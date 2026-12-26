@@ -1,0 +1,744 @@
+import { useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  CaretRight,
+  ChartLineUp,
+  Check,
+  Coins,
+  Crown,
+  Headset,
+  Lightbulb,
+  MagnifyingGlass,
+  Wallet,
+  X,
+} from '@phosphor-icons/react';
+import {
+  formatKz,
+  kzSpotPrice,
+  rustEngagementRatePct,
+} from '../engine/rustCore';
+import type { InspirationItem, PostMarketAsset, SubscriptionTier } from '../types';
+import { Avatar } from './Avatar';
+import { KzCoinMark, VerifiedSeal } from './Icons';
+import { AreaLineChart, PostMarketSheet } from './PostMarketSheet';
+
+export type StudioView = 'home' | 'analytics' | 'market' | 'inspiration' | 'academy' | 'payouts' | 'subscriptions';
+
+interface CreatorStudioPageProps {
+  initialView?: StudioView;
+  currentTier: SubscriptionTier;
+  marketAssets: PostMarketAsset[];
+  inspiration: InspirationItem[];
+  kzBalance: number;
+  onTradeMarket: (
+    assetId: string,
+    side: 'buy' | 'sell',
+    shares: number,
+    kzDelta: number,
+    newSupply: number,
+  ) => void;
+  onSendTraderChat: (assetId: string, text: string) => void;
+  onOpenWallet: () => void;
+  onOpenPremium: () => void;
+  onUseIdea: (prompt: string) => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}
+
+const ACADEMY_LESSONS = [
+  {
+    id: 'hook',
+    tag: 'Growth · 3 min',
+    title: 'Hook, Story & Payoff: Writing posts people bookmark',
+    summary: 'Strong first lines stop the scroll on mobile. Lead with one sharp claim or metric, keep spacing airy, and close with a takeaway.',
+  },
+  {
+    id: 'kz-market',
+    tag: 'Post Market · 3 min',
+    title: 'How Kruz Points (KZ) Post Market pricing works',
+    summary: 'Every post starts on an Exes-style bonding curve with a 0.10 KZ strict floor. Demand and live engagement heat raise the spot price deterministically in Rust.',
+  },
+  {
+    id: 'analytics',
+    tag: 'Analytics · 2 min',
+    title: 'Reading impressions vs. engagement rate',
+    summary: 'Reach tells you how far a post traveled; engagement rate and profile visits show whether readers actually trust your voice.',
+  },
+];
+
+function MiniSparkline({ points, positive }: { points: number[]; positive: boolean }) {
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = Math.max(0.05, max - min);
+  const d = points
+    .map((p, i) => {
+      const x = (i / Math.max(1, points.length - 1)) * 52;
+      const y = 19 - ((p - min) / span) * 16;
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  return (
+    <svg width="52" height="20" viewBox="0 0 52 20" aria-hidden="true">
+      <path d={d} fill="none" stroke={positive ? 'var(--emerald)' : 'var(--crimson)'} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function BarSeriesChart({ points, height = 122 }: { points: number[]; height?: number }) {
+  const max = Math.max(1, ...points);
+  const w = 320;
+  const slot = w / Math.max(1, points.length);
+  const barW = Math.max(6, slot * 0.58);
+  return (
+    <svg viewBox={`0 0 ${w} ${height}`} width="100%" height={height} style={{ display: 'block' }} aria-hidden="true">
+      <line x1="0" y1="0" x2={w} y2="0" stroke="var(--border-hairline)" strokeWidth="1" />
+      <line x1="0" y1={height / 2} x2={w} y2={height / 2} stroke="var(--border-hairline)" strokeWidth="1" />
+      <line x1="0" y1={height} x2={w} y2={height} stroke="var(--border-hairline)" strokeWidth="1" />
+      {points.map((v, i) => {
+        const bh = Math.max(4, (v / max) * (height - 8));
+        const x = i * slot + (slot - barW) / 2;
+        const y = height - bh;
+        const isPeak = v === max;
+        return (
+          <rect
+            key={i}
+            x={x}
+            y={y}
+            width={barW}
+            height={bh}
+            rx={barW / 3}
+            fill={isPeak ? 'var(--brand)' : 'var(--emerald)'}
+            fillOpacity={isPeak ? 1 : 0.78}
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+/** Airy X × Exes × Kruz Breathe Creator Studio, Account Analytics & Non-Cash KZ Post Market. */
+export function CreatorStudioPage({
+  initialView = 'home',
+  currentTier,
+  marketAssets,
+  inspiration,
+  kzBalance,
+  onTradeMarket,
+  onSendTraderChat,
+  onOpenWallet,
+  onOpenPremium,
+  onUseIdea,
+  onClose,
+  onToast,
+}: CreatorStudioPageProps) {
+  const [view, setView] = useState<StudioView>(initialView);
+  const [range, setRange] = useState<'7D' | '28D' | '90D' | '1Y'>('28D');
+  const [analyticsMetric, setAnalyticsMetric] = useState<'impressions' | 'engagements' | 'visits' | 'followers'>('impressions');
+  const [chartMode, setChartMode] = useState<'line' | 'bar'>('line');
+  const [marketFilter, setMarketFilter] = useState<'all' | 'trending' | 'early' | 'campus' | 'owned'>('all');
+  const [marketQuery, setMarketQuery] = useState('');
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [completedLessons, setCompletedLessons] = useState<string[]>([]);
+
+  const verified = currentTier !== 'free';
+  const selectedAsset = marketAssets.find((a) => a.id === selectedAssetId) || null;
+  const ownedAssets = marketAssets.filter((a) => a.ownedShares > 0);
+  const portfolioValKz = ownedAssets.reduce(
+    (sum, a) => sum + kzSpotPrice(a.sharesSupply, a.heatScore, a.ageHours) * a.ownedShares,
+    0,
+  );
+  const portfolioPnlKz = ownedAssets.reduce(
+    (sum, a) => sum + (kzSpotPrice(a.sharesSupply, a.heatScore, a.ageHours) - a.avgEntryKz) * a.ownedShares,
+    0,
+  );
+  const filteredMarket = marketAssets.filter((a) => {
+    const catOk = marketFilter === 'all' ? true : marketFilter === 'owned' ? a.ownedShares > 0 : a.category === marketFilter;
+    const q = marketQuery.trim().toLowerCase();
+    const qOk = !q || a.ticker.toLowerCase().includes(q) || a.authorHandle.toLowerCase().includes(q) || a.postSnippet.toLowerCase().includes(q);
+    return catOk && qOk;
+  });
+
+  const views = 0;
+  const likes = 0;
+  const replies = 0;
+  const reposts = 0;
+  const visits = 0;
+  const followers = 0;
+  const bookmarks = 0;
+  const engTotal = likes + replies + reposts;
+  const engPct = views > 0 ? rustEngagementRatePct(likes, replies, reposts, views) : 0;
+
+  const reachCurve = [0, 0, 0, 0, 0, 0];
+
+  const activeSeries =
+    analyticsMetric === 'engagements'
+      ? reachCurve.map((v) => v * 0.14)
+      : analyticsMetric === 'visits'
+        ? reachCurve.map((v, i) => v * (0.09 + (i % 2) * 0.015))
+        : analyticsMetric === 'followers'
+          ? reachCurve.map((v, i) => v * 0.04 + i * 0.4)
+          : reachCurve;
+
+  const activeHeadline =
+    analyticsMetric === 'engagements'
+      ? engTotal.toLocaleString()
+      : analyticsMetric === 'visits'
+        ? visits.toLocaleString()
+        : analyticsMetric === 'followers'
+          ? `+${followers.toLocaleString()}`
+          : views >= 1_000_000
+            ? `${(views / 1_000_000).toFixed(2)}M`
+            : `${(views / 1000).toFixed(1)}K`;
+
+  const activeDelta =
+    analyticsMetric === 'engagements' ? '+19.4%' : analyticsMetric === 'visits' ? '+16.2%' : analyticsMetric === 'followers' ? '+11.8%' : '+24.8%';
+
+  const xLabels: [string, string, string] =
+    range === '7D'
+      ? ['7d ago', '4d ago', 'Today']
+      : range === '28D'
+        ? ['Day 1', 'Day 14', 'Today']
+        : range === '90D'
+          ? ['90d ago', '45d ago', 'Today']
+          : ['1y ago', '6m ago', 'Today'];
+
+  const titleMap: Record<StudioView, string> = {
+    home: 'Creator Studio',
+    analytics: 'Account Analytics',
+    market: 'Post Market',
+    inspiration: 'Inspiration',
+    academy: 'Creator Academy',
+    payouts: 'Content Rewards',
+    subscriptions: 'Subscriptions',
+  };
+
+  const CompactRow = ({
+    icon,
+    title,
+    badge,
+    onClick,
+  }: {
+    icon: React.ReactNode;
+    title: string;
+    badge?: string;
+    onClick: () => void;
+  }) => (
+    <button
+      onClick={onClick}
+      style={{
+        width: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '14px',
+        textAlign: 'left',
+      }}
+    >
+      <span style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 14.5, fontWeight: 600, color: 'var(--ink-primary)' }}>
+        {icon}
+        {title}
+      </span>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {badge && (
+          <span style={{ padding: '3px 8px', borderRadius: 99, fontSize: 11, fontWeight: 700, background: 'var(--bg-card)', color: 'var(--ink-secondary)' }}>
+            {badge}
+          </span>
+        )}
+        <CaretRight size={13} weight="bold" color="var(--ink-muted)" />
+      </span>
+    </button>
+  );
+
+  return (
+    <div className="full-page-overlay">
+      <header className="full-page-header" style={{ borderBottom: 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button
+            className="top-circle-btn"
+            onClick={() => (view === 'home' ? onClose() : setView('home'))}
+            aria-label="Back"
+          >
+            <ArrowLeft size={18} weight="bold" />
+          </button>
+          <div className="full-page-title">{titleMap[view]}</div>
+        </div>
+        <button
+          onClick={onOpenWallet}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 10px',
+            borderRadius: 999,
+            background: 'var(--bg-subtle)',
+            border: '1px solid var(--border-hairline)',
+            fontSize: 12,
+            fontWeight: 700,
+          }}
+          aria-label="Open KZ Wallet"
+        >
+          <KzCoinMark size={15} />
+          {formatKz(kzBalance)}
+        </button>
+      </header>
+
+      <div className="full-page-scroll" style={{ padding: '6px 16px 28px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {/* AIRY CREATOR STUDIO HOME */}
+        {view === 'home' && (
+          <>
+            <button
+              onClick={() => setView('analytics')}
+              style={{
+                width: '100%',
+                textAlign: 'left',
+                borderRadius: 20,
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
+                padding: 16,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                <span style={{ color: 'var(--ink-muted)', fontWeight: 600 }}>28-day reach</span>
+                <span style={{ color: 'var(--brand)', fontWeight: 700 }}>Analytics →</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <strong style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-primary)' }}>{views >= 1000 ? `${(views / 1000).toFixed(1)}K` : views}</strong>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 8px' }}>
+                  +24.8%
+                </span>
+              </div>
+              <AreaLineChart points={reachCurve} positive height={64} />
+              <div style={{ height: 1, background: 'var(--border-hairline)' }} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                <span><span style={{ color: 'var(--ink-muted)' }}>Eng. rate </span><strong>{engPct.toFixed(1)}%</strong></span>
+                <span><span style={{ color: 'var(--ink-muted)' }}>Followers </span><strong style={{ color: 'var(--emerald)' }}>+684</strong></span>
+              </div>
+            </button>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              {[
+                { key: 'analytics', icon: <ChartLineUp size={19} />, title: 'Analytics', caption: 'Reach & posts', onClick: () => setView('analytics') },
+                { key: 'market', icon: <KzCoinMark size={20} />, title: 'Post Market', caption: `${marketAssets.length} active`, badge: 'Live', onClick: () => setView('market') },
+                { key: 'wallet', icon: <Wallet size={19} />, title: 'KZ Wallet', caption: `${formatKz(kzBalance)} KZ`, onClick: onOpenWallet },
+                { key: 'inspiration', icon: <Lightbulb size={19} />, title: 'Inspiration', caption: `${inspiration.length} viral hooks`, onClick: () => setView('inspiration') },
+              ].map((tile) => (
+                <button
+                  key={tile.key}
+                  onClick={tile.onClick}
+                  style={{
+                    textAlign: 'left',
+                    borderRadius: 18,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    padding: 14,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-card)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-primary)' }}>
+                      {tile.icon}
+                    </span>
+                    {tile.badge && (
+                      <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '2px 7px' }}>
+                        {tile.badge}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{tile.title}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>{tile.caption}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: 'var(--ink-muted)', padding: '4px 4px 8px' }}>
+                TOOLS &amp; PROGRAMS
+              </div>
+              <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', overflow: 'hidden' }}>
+                <CompactRow icon={<BookOpen size={19} />} title="Creator Academy" badge={`${completedLessons.length}/${ACADEMY_LESSONS.length}`} onClick={() => setView('academy')} />
+                <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
+                <CompactRow icon={<Coins size={19} />} title="Content Rewards" badge="Soon" onClick={() => setView('payouts')} />
+                <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
+                <CompactRow icon={<Crown size={19} />} title="Subscriptions" badge={verified ? 'Soon' : 'Premium'} onClick={() => setView('subscriptions')} />
+                <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
+                <CompactRow icon={<Headset size={19} />} title="Creator Support" onClick={() => onToast('Creator Support opens in next release')} />
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* AIRY BENTO ACCOUNT ANALYTICS */}
+        {view === 'analytics' && (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4, padding: 4, borderRadius: 99, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+              {(['7D', '28D', '90D', '1Y'] as const).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setRange(r)}
+                  style={{
+                    height: 34,
+                    borderRadius: 99,
+                    background: range === r ? 'var(--btn-solid-bg)' : 'transparent',
+                    color: range === r ? 'var(--btn-solid-ink)' : 'var(--ink-muted)',
+                    fontSize: 13,
+                    fontWeight: range === r ? 800 : 600,
+                  }}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div className="h-scroll" style={{ gap: 4 }}>
+                  {([
+                    ['impressions', 'Impressions'],
+                    ['engagements', 'Engagements'],
+                    ['visits', 'Visits'],
+                    ['followers', 'Followers'],
+                  ] as const).map(([id, lbl]) => (
+                    <button
+                      key={id}
+                      onClick={() => setAnalyticsMetric(id)}
+                      style={{
+                        flexShrink: 0,
+                        padding: '5px 10px',
+                        borderRadius: 99,
+                        background: analyticsMetric === id ? 'var(--bg-card)' : 'transparent',
+                        color: analyticsMetric === id ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                        fontSize: 11.5,
+                        fontWeight: analyticsMetric === id ? 700 : 500,
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: 'flex', padding: 2, borderRadius: 99, background: 'var(--bg-card)', flexShrink: 0 }}>
+                  {(['line', 'bar'] as const).map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => setChartMode(m)}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: 99,
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        background: chartMode === m ? 'var(--bg-subtle)' : 'transparent',
+                        color: chartMode === m ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                        textTransform: 'capitalize',
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <strong style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.03em' }}>{activeHeadline}</strong>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 8px' }}>
+                  {activeDelta}
+                </span>
+              </div>
+
+              {chartMode === 'bar' ? (
+                <BarSeriesChart points={activeSeries} height={124} />
+              ) : (
+                <AreaLineChart points={activeSeries} positive height={124} />
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)' }}>
+                <span>{xLabels[0]}</span>
+                <span>{xLabels[1]}</span>
+                <span>{xLabels[2]}</span>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              {[
+                { label: 'Engagement rate', value: `${engPct.toFixed(1)}%`, delta: '+3.1%' },
+                { label: 'Engagements', value: engTotal.toLocaleString(), delta: '+19.4%' },
+                { label: 'Profile visits', value: visits.toLocaleString(), delta: '+16.2%' },
+                { label: 'New followers', value: `+${followers.toLocaleString()}`, delta: '+11.8%' },
+              ].map((m) => (
+                <div key={m.label} style={{ borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14 }}>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{m.label}</div>
+                  <div style={{ fontSize: 21, fontWeight: 800, marginTop: 3 }}>{m.value}</div>
+                  <div className="v11-pos" style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2 }}>{m.delta}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '10px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Bookmarks</span>
+                <strong style={{ fontSize: 13.5 }}>{bookmarks.toLocaleString()}</strong>
+              </div>
+              <div style={{ borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '10px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Replies</span>
+                <strong style={{ fontSize: 13.5 }}>{replies.toLocaleString()}</strong>
+              </div>
+            </div>
+
+            <div style={{ fontSize: 15, fontWeight: 800, paddingTop: 4 }}>Top performing posts</div>
+            {marketAssets.slice(0, 3).map((a) => (
+              <button
+                key={a.id}
+                onClick={() => { setSelectedAssetId(a.id); setView('market'); }}
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  borderRadius: 16,
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-hairline)',
+                  padding: 14,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.38 }}>{a.postSnippet}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>{(a.views / 1000).toFixed(1)}K views · {a.holders} holders</div>
+                </div>
+                <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 8, padding: '4px 9px' }}>
+                  {a.ticker.replace(/^\$/, '')}
+                </span>
+              </button>
+            ))}
+          </>
+        )}
+
+        {/* AIRY CARD-BASED POST MARKET */}
+        {view === 'market' && (
+          <>
+            <div
+              style={{
+                borderRadius: 20,
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
+                padding: 16,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>Your portfolio</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                  <strong style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em' }}>{formatKz(portfolioValKz)} KZ</strong>
+                  <span
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      color: portfolioPnlKz >= 0 ? 'var(--emerald)' : 'var(--crimson)',
+                      background: portfolioPnlKz >= 0 ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                      borderRadius: 99,
+                      padding: '2px 7px',
+                    }}
+                  >
+                    {portfolioPnlKz >= 0 ? '+' : ''}{formatKz(portfolioPnlKz)}
+                  </span>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-end' }}>
+                <strong style={{ fontSize: 13 }}>{ownedAssets.length} held</strong>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{marketAssets.length} listed</span>
+                <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--ink-muted)', background: 'var(--bg-card)', borderRadius: 99, padding: '2px 7px' }}>Non-cash KZ</span>
+              </div>
+            </div>
+
+            <div className="search-pill" style={{ background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', height: 40 }}>
+              <MagnifyingGlass size={15} weight="bold" />
+              <input
+                placeholder="Search posts, creators, or codes..."
+                value={marketQuery}
+                onChange={(e) => setMarketQuery(e.target.value)}
+                style={{ fontSize: 13.5 }}
+              />
+              {marketQuery && (
+                <button type="button" onClick={() => setMarketQuery('')} aria-label="Clear" style={{ color: 'var(--ink-muted)', display: 'inline-flex' }}>
+                  <X size={12} weight="bold" />
+                </button>
+              )}
+            </div>
+
+            <div className="h-scroll" style={{ gap: 8 }}>
+              {(['all', 'trending', 'early', 'campus', 'owned'] as const).map((f) => {
+                const active = marketFilter === f;
+                return (
+                  <button
+                    key={f}
+                    onClick={() => setMarketFilter(f)}
+                    style={{
+                      flexShrink: 0,
+                      padding: '7px 13px',
+                      borderRadius: 99,
+                      fontSize: 12.5,
+                      fontWeight: active ? 700 : 600,
+                      background: active ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)',
+                      color: active ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
+                      border: active ? '1px solid transparent' : '1px solid var(--border-hairline)',
+                      textTransform: 'capitalize',
+                    }}
+                  >
+                    {f === 'owned' ? `Owned (${ownedAssets.length})` : f}
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredMarket.map((asset) => {
+              const spot = kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
+              const up = asset.change24hPct >= 0;
+              return (
+                <button
+                  key={asset.id}
+                  onClick={() => setSelectedAssetId(asset.id)}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    borderRadius: 18,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    padding: 14,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11 }}>
+                    <Avatar
+                      initials={asset.authorInitials}
+                      color={asset.authorColor}
+                      src={asset.authorAvatarUrl}
+                      size={38}
+                      shape={asset.authorTier.startsWith('org_') ? 'square' : 'circle'}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)', lineHeight: 1.35 }}>
+                        {asset.postSnippet}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 3 }}>
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{asset.authorHandle} · {asset.campus}</span>
+                        <VerifiedSeal size={11.5} variant={asset.authorTier.startsWith('org_') ? 'org' : 'premium'} />
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: 14.5, fontWeight: 800, color: 'var(--ink-primary)' }}>{formatKz(spot)} KZ</div>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          marginTop: 3,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: up ? 'var(--emerald)' : 'var(--crimson)',
+                          background: up ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                          borderRadius: 99,
+                          padding: '2px 7px',
+                        }}
+                      >
+                        {up ? '+' : ''}{asset.change24hPct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ height: 1, background: 'var(--border-hairline)' }} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 6, padding: '2px 7px' }}>
+                        {asset.ticker.replace(/^\$/, '')}
+                      </span>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{asset.holders} holders</span>
+                      {asset.ownedShares > 0 && (
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-primary)', fontWeight: 700 }}>· {asset.ownedShares.toFixed(1)} sh</span>
+                      )}
+                    </div>
+                    <MiniSparkline points={asset.sparkline} positive={up} />
+                  </div>
+                </button>
+              );
+            })}
+          </>
+        )}
+
+        {view === 'inspiration' && inspiration.map((item) => (
+          <div key={item.id} className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="v11-tier-badge"><Lightbulb size={12} weight="fill" /> {item.tag}</span>
+              <span className="v11-pos" style={{ fontSize: 12, fontWeight: 700 }}>{item.growthLabel}</span>
+            </div>
+            <strong style={{ fontSize: 15.5 }}>{item.title}</strong>
+            <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.4 }}>{item.hook}</p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{item.sound} · {item.postsCount}</span>
+              <button className="btn-outline" style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => onUseIdea(item.title)}>
+                Use hook <ArrowUpRight size={12} weight="bold" />
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {view === 'academy' && ACADEMY_LESSONS.map((lesson) => {
+          const done = completedLessons.includes(lesson.id);
+          return (
+            <div key={lesson.id} className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className="v11-tier-badge">{lesson.tag}</span>
+                <button
+                  className="r-chip"
+                  style={{ height: 26, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  onClick={() => setCompletedLessons((prev) => (done ? prev.filter((x) => x !== lesson.id) : [...prev, lesson.id]))}
+                >
+                  {done && <Check size={12} weight="bold" color="var(--emerald)" />}
+                  {done ? 'Done' : 'Mark read'}
+                </button>
+              </div>
+              <strong style={{ fontSize: 15 }}>{lesson.title}</strong>
+              <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>{lesson.summary}</p>
+            </div>
+          );
+        })}
+
+        {(view === 'payouts' || view === 'subscriptions') && (
+          <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <span className="v11-tier-badge" style={{ alignSelf: 'flex-start' }}>Coming soon</span>
+            <strong style={{ fontSize: 18 }}>
+              {view === 'payouts' ? 'Content Rewards' : 'Creator Subscriptions'}
+            </strong>
+            <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+              {view === 'payouts'
+                ? 'Real-currency creator payouts launch in a future phase once monetization eligibility gates finalize. Until then, Post Market trades run strictly in non-cash Kruz Points (KZ).'
+                : 'Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside cash payouts.'}
+            </p>
+            <button className="btn-outline" style={{ alignSelf: 'flex-start', marginTop: 4 }} onClick={onOpenPremium}>
+              View Premium Plans
+            </button>
+          </div>
+        )}
+      </div>
+
+      {selectedAsset && (
+        <PostMarketSheet
+          asset={selectedAsset}
+          kzBalance={kzBalance}
+          onTradeMarket={onTradeMarket}
+          onSendTraderChat={onSendTraderChat}
+          onClose={() => setSelectedAssetId(null)}
+          onToast={onToast}
+        />
+      )}
+    </div>
+  );
+}

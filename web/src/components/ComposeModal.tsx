@@ -1,0 +1,1292 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  At,
+  CalendarBlank,
+  CameraRotate,
+  CaretDown,
+  ChartBar,
+  Check,
+  EyeSlash,
+  Globe,
+  Hash,
+  Image as ImageIcon,
+  MapPin,
+  MusicNotes,
+  SealCheck,
+  SlidersHorizontal,
+  Timer,
+  Users,
+  VideoCamera,
+  X,
+} from '@phosphor-icons/react';
+import type { CommunityItem, PostMediaItem, PulsePost, UserProfile } from '../types';
+import { Avatar } from './Avatar';
+import { VerifiedSeal } from './Icons';
+import { MediaGrid } from './MediaGrid';
+import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
+import { useDraggableSheet } from './useDraggableSheet';
+
+type ComposeMode = 'post' | 'reel' | 'squad';
+
+const SOUNDS = [
+  'Original audio',
+  'Ambient Lo-Fi',
+  'Afro Instrumental',
+];
+
+const COMMUNITIES: { id: string; label: string; bg: string; mono: string }[] = [];
+
+const FLAIRS = ['Discussion', 'Question', 'Resources', 'Advice', 'Mask Mode'];
+
+interface ComposeThreadDraft {
+  id: string;
+  text: string;
+  mediaItems: PostMediaItem[];
+}
+
+interface ComposeModalProps {
+  initialMode?: ComposeMode;
+  quotedPost?: PulsePost | null;
+  communities?: CommunityItem[];
+  user: UserProfile;
+  campus: string;
+  onCreatePulse: (
+    body: string,
+    options?: {
+      pollOptions?: string[];
+      imageUrl?: string;
+      mediaItems?: PostMediaItem[];
+      topic?: string;
+      extraThreadReplies?: { text: string; imageUrl?: string; mediaItems?: PostMediaItem[] }[];
+      quotedPost?: PulsePost['quotedPost'];
+    },
+  ) => void;
+  onCreateReel: (caption: string, soundTitle: string, posterUrl: string, isLivePk: boolean) => void;
+  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[]) => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}
+
+/** Clean X-style Post / Quote / Reel / Squad composer. */
+export function ComposeModal({
+  initialMode = 'post',
+  quotedPost = null,
+  communities = [],
+  user,
+  campus,
+  onCreatePulse,
+  onCreateReel,
+  onCreateSquad,
+  onClose,
+  onToast,
+}: ComposeModalProps) {
+  const [mode, setMode] = useState<ComposeMode>(quotedPost ? 'post' : initialMode);
+
+  // Post state
+  const [replyPolicy, setReplyPolicy] = useState<'everyone' | 'following' | 'verified' | 'mentioned'>('everyone');
+  const [showReplyPolicySheet, setShowReplyPolicySheet] = useState(false);
+  const [threadItems, setThreadItems] = useState<ComposeThreadDraft[]>([
+    { id: 't-0', text: '', mediaItems: [] },
+  ]);
+  const [activeThreadIdx, setActiveThreadIdx] = useState(0);
+  const [showGallery, setShowGallery] = useState(false);
+  const [mediaTrayTab, setMediaTrayTab] = useState<'photos' | 'videos'>('photos');
+  const [addPoll, setAddPoll] = useState(false);
+  const [pollOpts, setPollOpts] = useState<string[]>(['', '']);
+  const [pollDays, setPollDays] = useState(1);
+  const [pollHours, setPollHours] = useState(0);
+  const [pollMinutes, setPollMinutes] = useState(0);
+  const [locationTag, setLocationTag] = useState<string | null>(null);
+  const [showScheduleSheet, setShowScheduleSheet] = useState(false);
+  const [schedDayIdx, setSchedDayIdx] = useState(1);
+  const [schedHour, setSchedHour] = useState(9);
+  const [schedMinIdx, setSchedMinIdx] = useState(0);
+  const [schedAmPm, setSchedAmPm] = useState<'AM' | 'PM'>('AM');
+  const [scheduled, setScheduled] = useState<string | null>(null);
+  const [scheduledPosts, setScheduledPosts] = useState<{ id: string; text: string; whenLabel: string }[]>([]);
+  const [drafts, setDrafts] = useState<string[]>([]);
+  const [showDrafts, setShowDrafts] = useState(false);
+  const [draftsTab, setDraftsTab] = useState<'drafts' | 'scheduled'>('drafts');
+
+  // Reel state
+  const [soundIdx, setSoundIdx] = useState(0);
+  const [durationMode, setDurationMode] = useState<'15s' | '60s' | 'Photo' | 'Live'>('15s');
+  const [speed, setSpeed] = useState<'1x' | '2x'>('1x');
+  const [timerOn, setTimerOn] = useState(false);
+  const [filterMode, setFilterMode] = useState<'Natural' | 'Warm' | 'Moody'>('Natural');
+  const [frontCamera, setFrontCamera] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recPct, setRecPct] = useState(0);
+  const [reelReady, setReelReady] = useState(false);
+  const [reelCaption, setReelCaption] = useState('');
+  const [liveCam, setLiveCam] = useState(false);
+  const [reelVideoUrl, setReelVideoUrl] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Squad state
+  const [selectedCommSlug, setSelectedCommSlug] = useState<string>(communities[0]?.slug ?? '');
+  const selectedComm = communities.find((c) => c.slug === selectedCommSlug) || communities[0] || null;
+  const [showCommPicker, setShowCommPicker] = useState(false);
+  const [squadTitle, setSquadTitle] = useState('');
+  const [squadBody, setSquadBody] = useState('');
+  const [flair, setFlair] = useState('Discussion');
+  const [maskMode, setMaskMode] = useState(false);
+  const [squadMedia, setSquadMedia] = useState<PostMediaItem[]>([]);
+
+  useEffect(() => {
+    if (!recording) return;
+    const t = window.setInterval(() => {
+      setRecPct((p) => {
+        if (p >= 100) {
+          setRecording(false);
+          setReelReady(true);
+          return 100;
+        }
+        return p + 4;
+      });
+    }, 100);
+    return () => window.clearInterval(t);
+  }, [recording]);
+
+  useEffect(() => () => {
+    streamRef.current?.getTracks().forEach((tr) => tr.stop());
+  }, []);
+
+  const tryEnableCam = async () => {
+    setFrontCamera((v) => !v);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        onToast(!frontCamera ? 'Switched to front camera' : 'Switched to rear camera');
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setLiveCam(true);
+    } catch {
+      onToast(!frontCamera ? 'Switched to front camera' : 'Switched to rear camera');
+    }
+  };
+
+  const safeActiveIdx = Math.min(Math.max(activeThreadIdx, 0), threadItems.length - 1);
+  const mainItem = threadItems[0];
+  const activeItem = threadItems[safeActiveIdx];
+  const mainText = mainItem.text;
+  const currentText = activeItem.text;
+  const mentionQuery = mode === 'post' ? activeMentionQuery(currentText) : mode === 'squad' ? activeMentionQuery(squadBody) : null;
+  const charCount = currentText.length;
+  const maxChars = 280;
+  const ringRatio = Math.min(1, charCount / maxChars);
+  const ringCircumference = 2 * Math.PI * 9;
+  const ringColor = charCount > maxChars ? '#FF3B30' : charCount > 240 ? '#FF9F0A' : 'var(--brand)';
+  const replyPolicyMeta = {
+    everyone: { label: 'Everyone can reply', icon: <Globe size={15} weight="bold" /> },
+    following: { label: 'Accounts you follow can reply', icon: <Users size={15} weight="bold" /> },
+    verified: { label: 'Only verified accounts can reply', icon: <SealCheck size={15} weight="fill" /> },
+    mentioned: { label: 'Only accounts you mention can reply', icon: <At size={15} weight="bold" /> },
+  }[replyPolicy];
+  const SCHEDULE_DAYS = ['Today', 'Tomorrow', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const SCHEDULE_MINUTES = ['00', '15', '30', '45'];
+  const pollDurationLabel = [pollDays > 0 ? `${pollDays}d` : '', pollHours > 0 ? `${pollHours}h` : '', (pollMinutes > 0 || (pollDays === 0 && pollHours === 0)) ? `${pollMinutes}m` : ''].filter(Boolean).join(' ');
+  const policySheet = useDraggableSheet({ allowExpand: false, onDismiss: () => setShowReplyPolicySheet(false) });
+  const schedSheet = useDraggableSheet({ allowExpand: false, onDismiss: () => setShowScheduleSheet(false) });
+
+  const canSubmit =
+    mode === 'post'
+      ? (threadItems.some((it) => it.text.trim().length > 0 || it.mediaItems.length > 0) || Boolean(quotedPost)) &&
+        threadItems.every((it) => it.text.length <= maxChars)
+      : mode === 'squad'
+        ? squadTitle.trim().length > 0 && selectedComm !== null
+        : reelReady || reelCaption.trim().length > 0;
+
+  const submit = () => {
+    if (!canSubmit) return;
+    if (mode === 'post') {
+      if (scheduled) {
+        setScheduledPosts((prev) => [{ id: `sch-${Date.now()}`, text: mainText.trim() || 'Scheduled post', whenLabel: scheduled }, ...prev]);
+        onToast(`Scheduled for ${scheduled}`);
+        onClose();
+        return;
+      }
+      const validPolls = addPoll ? pollOpts.map((o) => o.trim()).filter(Boolean) : [];
+      const extraReplies = threadItems
+        .slice(1)
+        .filter((it) => it.text.trim().length > 0 || it.mediaItems.length > 0)
+        .map((it) => ({ text: it.text.trim(), imageUrl: it.mediaItems[0]?.url, mediaItems: it.mediaItems }));
+      const quoteSnapshot = quotedPost
+        ? {
+            id: quotedPost.id,
+            authorName: quotedPost.author.name,
+            handle: quotedPost.author.handle,
+            campus: quotedPost.author.campus,
+            avatarUrl: quotedPost.author.avatarUrl,
+            initials: quotedPost.author.initials,
+            accentColor: quotedPost.author.accentColor,
+            verified: quotedPost.author.verified,
+            timeAgo: quotedPost.timeAgo,
+            imageUrl: quotedPost.imageUrl,
+            body: quotedPost.body,
+          }
+        : undefined;
+
+      onCreatePulse(mainText.trim() || (quotedPost ? '' : mainItem.mediaItems.length > 1 ? `Shared ${mainItem.mediaItems.length} photos.` : mainItem.mediaItems[0]?.type === 'video' ? 'Shared a video.' : 'Shared a photo.'), {
+        pollOptions: validPolls.length >= 2 ? validPolls : undefined,
+        imageUrl: mainItem.mediaItems[0]?.url,
+        mediaItems: mainItem.mediaItems.length ? mainItem.mediaItems : undefined,
+        topic: locationTag || undefined,
+        extraThreadReplies: extraReplies.length > 0 ? extraReplies : undefined,
+        quotedPost: quoteSnapshot,
+      });
+      onClose();
+    } else if (mode === 'squad') {
+      if (!selectedComm) {
+        onToast('Create a community in Squads first');
+        return;
+      }
+      onCreateSquad(
+        selectedComm.slug,
+        selectedComm.accentColor || '#FF5A36',
+        squadTitle.trim(),
+        squadBody.trim(),
+        maskMode ? 'Anonymous' : flair,
+        maskMode,
+        squadMedia[0]?.url,
+        squadMedia.length ? squadMedia : undefined,
+      );
+      onClose();
+    } else {
+      onCreateReel(
+        reelCaption.trim() || 'Fresh clip',
+        SOUNDS[soundIdx],
+        reelVideoUrl,
+        durationMode === 'Live',
+      );
+      onClose();
+    }
+  };
+
+  const handleDraftsClick = () => {
+    if (mode === 'post' && mainText.trim()) {
+      setDrafts((prev) => [mainText.trim(), ...prev.filter((d) => d !== mainText.trim())]);
+      onToast('Saved to Drafts');
+    } else {
+      setShowDrafts(true);
+    }
+  };
+
+  if (mode === 'reel') {
+    const filterCss =
+      filterMode === 'Warm'
+        ? 'sepia(0.25) saturate(1.18)'
+        : filterMode === 'Moody'
+          ? 'contrast(1.15) brightness(0.88)'
+          : 'none';
+
+    return (
+      <div className="composer-fullscreen" style={{ background: '#000000', color: '#FFFFFF' }}>
+        <div className="tt-studio">
+          {liveCam ? (
+            <video
+              ref={videoRef}
+              autoPlay
+              muted
+              playsInline
+              className="reel-bg"
+              style={{ transform: frontCamera ? 'scaleX(-1)' : 'none', filter: filterCss }}
+            />
+          ) : reelVideoUrl ? (
+            <video
+              src={reelVideoUrl}
+              muted
+              loop
+              autoPlay
+              playsInline
+              className="reel-bg"
+              style={{ transform: frontCamera ? 'scaleX(-1)' : 'none', filter: filterCss, opacity: reelReady ? 0.8 : 0.96 }}
+            />
+          ) : (
+            <div className="reel-bg" style={{ background: '#0A0B0E', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+              <VideoCamera size={32} weight="fill" color="#FF4F04" />
+              <div style={{ fontSize: 15, fontWeight: 700 }}>Pick a video from your device</div>
+              <button
+                type="button"
+                onClick={() => videoInputRef.current?.click()}
+                style={{ borderRadius: 999, padding: '8px 18px', background: '#fff', color: '#0A0B0E', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}
+              >
+                Open Gallery
+              </button>
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setReelVideoUrl(URL.createObjectURL(file));
+                  setReelReady(true);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          )}
+          <div className="reel-scrim-top" />
+          <div className="reel-scrim-bottom" />
+
+          {(recording || recPct > 0) && (
+            <div style={{ position: 'absolute', top: 'calc(6px + var(--safe-top))', left: 10, right: 10, height: 3, borderRadius: 99, background: 'rgba(255,255,255,0.28)', zIndex: 15 }}>
+              <div style={{ width: `${recPct}%`, height: '100%', borderRadius: 99, background: '#FF5A36' }} />
+            </div>
+          )}
+
+          <div style={{ position: 'relative', zIndex: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 'calc(16px + var(--safe-top)) 14px 0' }}>
+            <button className="vibe-circle-btn" style={{ width: 34, height: 34 }} onClick={onClose} aria-label="Close camera">
+              <X size={18} weight="bold" />
+            </button>
+
+            <button className="vibe-quiet-pill" onClick={() => setSoundIdx((i) => (i + 1) % SOUNDS.length)} style={{ fontSize: 12.5 }}>
+              <MusicNotes size={14} weight="fill" />
+              {SOUNDS[soundIdx]}
+            </button>
+
+            <button className="vibe-quiet-pill" style={{ fontSize: 12 }} onClick={() => setMode('post')}>
+              Post
+            </button>
+          </div>
+
+          {!reelReady && (
+            <div style={{ position: 'absolute', right: 12, top: 'calc(76px + var(--safe-top))', zIndex: 12, display: 'flex', flexDirection: 'column', gap: 18, alignItems: 'center' }}>
+              <button className="tk-rail-btn" onClick={tryEnableCam}>
+                <CameraRotate size={24} weight="fill" />
+                <span style={{ fontSize: 10.5 }}>Flip</span>
+              </button>
+              <button className="tk-rail-btn" onClick={() => setSpeed((s) => (s === '1x' ? '2x' : '1x'))}>
+                <span style={{ fontSize: 12.5, fontWeight: 800, padding: '2px 5px', border: '1.8px solid #fff', borderRadius: 6 }}>{speed}</span>
+                <span style={{ fontSize: 10.5 }}>Speed</span>
+              </button>
+              <button className="tk-rail-btn" onClick={() => { setTimerOn((v) => !v); onToast(!timerOn ? '3s timer ON' : 'Timer OFF'); }}>
+                <Timer size={24} weight="fill" color={timerOn ? '#FF5A36' : '#FFFFFF'} />
+                <span style={{ fontSize: 10.5 }}>Timer</span>
+              </button>
+              <button
+                className="tk-rail-btn"
+                onClick={() => {
+                  const list: ('Natural' | 'Warm' | 'Moody')[] = ['Natural', 'Warm', 'Moody'];
+                  setFilterMode(list[(list.indexOf(filterMode) + 1) % list.length]);
+                }}
+              >
+                <SlidersHorizontal size={23} weight="bold" />
+                <span style={{ fontSize: 10.5 }}>{filterMode}</span>
+              </button>
+            </div>
+          )}
+
+          <div style={{ position: 'relative', zIndex: 12, marginTop: 'auto', padding: '0 18px calc(22px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
+            {reelReady ? (
+              <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <input
+                  className="input-field"
+                  style={{ background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', borderRadius: 12 }}
+                  placeholder="Write a caption for your reel..."
+                  value={reelCaption}
+                  onChange={(e) => setReelCaption(e.target.value)}
+                />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    className="btn-outline"
+                    style={{ borderColor: 'rgba(255,255,255,0.3)', color: '#FFFFFF' }}
+                    onClick={() => { setReelReady(false); setRecPct(0); }}
+                  >
+                    Retake
+                  </button>
+                  <button className="btn-primary" style={{ flex: 1, background: '#FFFFFF', color: '#000000' }} onClick={submit}>
+                    Publish Reel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', gap: 18, fontSize: 13.5, fontWeight: 600 }}>
+                  {(['15s', '60s', 'Photo', 'Live'] as const).map((d) => (
+                    <button key={d} onClick={() => setDurationMode(d)} style={{ color: durationMode === d ? '#FFFFFF' : 'rgba(255,255,255,0.52)' }}>
+                      {d}
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
+                  <button
+                    style={{ justifySelf: 'start', color: '#FFFFFF', fontSize: 12.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    onClick={() => setReelReady(true)}
+                  >
+                    <ImageIcon size={20} weight="fill" />
+                    Upload
+                  </button>
+
+                  <button
+                    className="tt-shutter-outer"
+                    onClick={() => {
+                      if (recording) {
+                        setRecording(false);
+                        setReelReady(true);
+                      } else {
+                        setRecPct(4);
+                        setRecording(true);
+                      }
+                    }}
+                    aria-label="Record reel"
+                  >
+                    <div className={`tt-shutter-inner ${recording ? 'recording' : ''}`} />
+                  </button>
+
+                  <button
+                    style={{ justifySelf: 'end', color: 'rgba(255,255,255,0.88)', fontSize: 12.5, fontWeight: 600 }}
+                    onClick={() => setMode('squad')}
+                  >
+                    Squad
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="composer-fullscreen">
+      {/* Clean X-style Header: Cancel left · Drafts + Post right */}
+      <header
+        style={{
+          height: 'calc(54px + var(--safe-top))',
+          paddingTop: 'var(--safe-top)',
+          paddingLeft: 16,
+          paddingRight: 16,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          background: 'var(--bg-canvas)',
+          borderBottom: quotedPost ? '1px solid var(--border-hairline)' : 'none',
+          flexShrink: 0,
+        }}
+      >
+        <button onClick={onClose} style={{ fontSize: 15, color: 'var(--ink-secondary)', fontWeight: 500 }}>
+          Cancel
+        </button>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          {mode === 'post' && (
+            <button
+              onClick={handleDraftsClick}
+              style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}
+            >
+              Drafts{drafts.length + scheduledPosts.length > 0 ? ` (${drafts.length + scheduledPosts.length})` : ''}
+            </button>
+          )}
+          <button
+            className="composer-cta"
+            disabled={!canSubmit}
+            onClick={submit}
+          >
+            {quotedPost ? 'Quote' : scheduled ? 'Schedule' : 'Post'}
+          </button>
+        </div>
+      </header>
+
+      {/* Flat underline mode tabs (hidden when quoting) */}
+      {!quotedPost && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, 1fr)',
+            borderBottom: '1px solid var(--border-hairline)',
+            background: 'var(--bg-canvas)',
+            flexShrink: 0,
+          }}
+        >
+          {(['post', 'reel', 'squad'] as const).map((m) => {
+            const active = mode === m;
+            return (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                style={{
+                  height: 40,
+                  fontSize: 13.5,
+                  fontWeight: active ? 700 : 500,
+                  color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                  position: 'relative',
+                  textTransform: 'capitalize',
+                }}
+              >
+                {m}
+                {active && (
+                  <span style={{ position: 'absolute', left: '28%', right: '28%', bottom: 0, height: 2, borderRadius: 99, background: 'var(--ink-primary)' }} />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="composer-body" style={{ padding: '16px 16px 26px' }}>
+        {mode === 'post' && (
+          <>
+            {scheduled && (
+              <button
+                type="button"
+                onClick={() => setShowScheduleSheet(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 52, marginBottom: 10, fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}
+              >
+                <CalendarBlank size={14} color="var(--brand)" weight="bold" />
+                <span>Will send {scheduled}</span>
+                <span style={{ color: 'var(--brand)', fontWeight: 700, marginLeft: 4 }}>Edit</span>
+              </button>
+            )}
+            {threadItems.map((item, idx) => {
+              const isActive = idx === safeActiveIdx;
+              const dimOpacity = threadItems.length > 1 && !isActive ? 0.58 : 1;
+              return (
+                <div
+                  key={item.id}
+                  className="t-post-grid"
+                  style={{ opacity: dimOpacity, transition: 'opacity 0.14s ease' }}
+                  onClick={() => setActiveThreadIdx(idx)}
+                >
+                  <div className="t-avatar-col" style={{ width: 40 }}>
+                    <Avatar
+                      initials={user.initials}
+                      color={user.accentColor}
+                      src={user.avatarUrl}
+                      shape={user.avatarShape}
+                      size={idx === 0 ? 40 : 34}
+                    />
+                    <div className="t-connector" style={{ marginBottom: 4 }} />
+                  </div>
+
+                  <div style={{ paddingBottom: idx < threadItems.length - 1 ? 16 : (quotedPost != null ? 6 : 12), minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                        <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{user.handle}</strong>
+                        {threadItems.length > 1 && (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: 'var(--ink-muted)',
+                              background: 'var(--bg-card)',
+                              borderRadius: 999,
+                              padding: '2px 7px',
+                            }}
+                          >
+                            {idx + 1}/{threadItems.length}
+                          </span>
+                        )}
+                      </span>
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setThreadItems((prev) => {
+                              const next = prev.filter((_, i) => i !== idx);
+                              setActiveThreadIdx(Math.min(safeActiveIdx, next.length - 1));
+                              return next;
+                            });
+                          }}
+                          style={{ color: 'var(--ink-muted)' }}
+                          aria-label="Remove thread item"
+                        >
+                          <X size={15} weight="bold" />
+                        </button>
+                      )}
+                    </div>
+
+                    <textarea
+                      className="composer-textarea"
+                      rows={1}
+                      style={{
+                        minHeight: item.mediaItems.length > 0 || (idx === 0 && (quotedPost || addPoll || locationTag)) ? 24 : 52,
+                        fieldSizing: 'content' as const,
+                      } as React.CSSProperties}
+                      placeholder={idx === 0 ? (quotedPost ? 'Add a comment...' : addPoll ? 'Ask a question...' : "What's happening?") : 'Add to this thread...'}
+                      value={item.text}
+                      onFocus={() => setActiveThreadIdx(idx)}
+                      onChange={(e) => {
+                        setActiveThreadIdx(idx);
+                        const nextText = e.target.value;
+                        e.currentTarget.style.height = 'auto';
+                        e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px`;
+                        setThreadItems((prev) => prev.map((x, i) => (i === idx ? { ...x, text: nextText } : x)));
+                      }}
+                    />
+
+                    {/* Per-thread-item multi-media grid (1 video or 1-4 photos) locked to THIS item */}
+                    {item.mediaItems.length > 0 && (
+                      <div style={{ marginTop: 8, marginBottom: 4 }}>
+                        <MediaGrid
+                          media={item.mediaItems}
+                          maxHeight={228}
+                          onRemoveAt={(remIdx) =>
+                            setThreadItems((prev) =>
+                              prev.map((x, i) =>
+                                i === idx ? { ...x, mediaItems: x.mediaItems.filter((_, mI) => mI !== remIdx) } : x,
+                              ),
+                            )
+                          }
+                        />
+                      </div>
+                    )}
+
+                    {/* Item-0-only attachments (Quote, Poll, Location) stay anchored to post #1 */}
+                    {idx === 0 && (
+                      <>
+                        {quotedPost && (
+                          <div
+                            style={{
+                              marginTop: 8,
+                              marginBottom: 4,
+                              borderRadius: 16,
+                              border: '1px solid var(--border-hairline)',
+                              background: 'var(--bg-subtle)',
+                              padding: 12,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 6,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                              <Avatar
+                                initials={quotedPost.author.initials}
+                                color={quotedPost.author.accentColor}
+                                src={quotedPost.author.avatarUrl}
+                                shape={quotedPost.author.avatarShape}
+                                size={18}
+                              />
+                              <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{quotedPost.author.name}</strong>
+                              {quotedPost.author.verified && <VerifiedSeal size={12} />}
+                              <span style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                @{quotedPost.author.handle} · {quotedPost.timeAgo}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                              {quotedPost.body}
+                            </div>
+                            {quotedPost.imageUrl && (
+                              <img
+                                src={quotedPost.imageUrl}
+                                alt=""
+                                style={{ width: '100%', maxHeight: 200, objectFit: 'cover', borderRadius: 10, marginTop: 2 }}
+                              />
+                            )}
+                          </div>
+                        )}
+
+                        {addPoll && (
+                          <div className="tonal-card" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8, marginBottom: 4, padding: 14, borderRadius: 16 }}>
+                            {pollOpts.map((opt, pIdx) => (
+                              <div key={pIdx} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-canvas)', border: '1px solid var(--border-hairline)', borderRadius: 10, padding: '8px 12px' }}>
+                                  <input
+                                    style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', fontSize: 14, color: 'var(--ink-primary)' }}
+                                    placeholder={`Choice ${pIdx + 1}${pIdx >= 2 ? ' (optional)' : ''}`}
+                                    maxLength={25}
+                                    value={opt}
+                                    onChange={(e) => setPollOpts((prev) => prev.map((x, i) => (i === pIdx ? e.target.value : x)))}
+                                  />
+                                  <span style={{ fontSize: 11, color: 'var(--ink-muted)', marginLeft: 8 }}>{opt.length}/25</span>
+                                </div>
+                                {pIdx >= 2 && (
+                                  <button type="button" onClick={() => setPollOpts((prev) => prev.filter((_, i) => i !== pIdx))} aria-label="Remove choice">
+                                    <X size={15} color="var(--ink-muted)" />
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                            {pollOpts.length < 4 && (
+                              <button
+                                type="button"
+                                style={{ alignSelf: 'flex-start', fontSize: 13, fontWeight: 700, color: 'var(--brand)' }}
+                                onClick={() => setPollOpts((prev) => [...prev, ''])}
+                              >
+                                + Add choice
+                              </button>
+                            )}
+                            <div style={{ height: 1, background: 'var(--border-hairline)' }} />
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-primary)' }}>Poll length</span>
+                              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--brand)' }}>{pollDurationLabel}</span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                              {[
+                                { label: 'Days', val: pollDays, min: 0, max: 7, set: setPollDays },
+                                { label: 'Hours', val: pollHours, min: 0, max: 23, set: setPollHours },
+                                { label: 'Min', val: pollMinutes, min: pollDays === 0 && pollHours === 0 ? 5 : 0, max: 59, set: setPollMinutes },
+                              ].map((s) => (
+                                <div key={s.label} style={{ background: 'var(--bg-canvas)', borderRadius: 12, padding: '7px 8px', textAlign: 'center' }}>
+                                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 4 }}>{s.label}</div>
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <button type="button" disabled={s.val <= s.min} onClick={() => s.set(Math.max(s.min, s.val - 1))} style={{ fontWeight: 800, padding: '0 6px', color: s.val > s.min ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>−</button>
+                                    <strong style={{ fontSize: 14 }}>{s.val}</strong>
+                                    <button type="button" disabled={s.val >= s.max} onClick={() => s.set(Math.min(s.max, s.val + 1))} style={{ fontWeight: 800, padding: '0 6px', color: s.val < s.max ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>+</button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                            <button type="button" onClick={() => setAddPoll(false)} style={{ paddingTop: 4, fontSize: 13, fontWeight: 600, color: 'var(--crimson)' }}>
+                              Remove poll
+                            </button>
+                          </div>
+                        )}
+
+                        {locationTag && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, marginBottom: 2 }}>
+                            <button type="button" className="r-chip" style={{ height: 28, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }} onClick={() => setLocationTag(null)}>
+                              <MapPin size={12} /> {locationTag} ×
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Connected Add to thread row */}
+            <button
+              type="button"
+              className="composer-add-thread"
+              onClick={() => {
+                setThreadItems((prev) => {
+                  const next = [...prev, { id: `t-${Date.now()}`, text: '', mediaItems: [] }];
+                  setActiveThreadIdx(next.length - 1);
+                  return next;
+                });
+              }}
+            >
+              <div style={{ width: 40, display: 'flex', justifyContent: 'center', opacity: 0.45 }}>
+                <Avatar
+                  initials={user.initials}
+                  color={user.accentColor}
+                  src={user.avatarUrl}
+                  shape={user.avatarShape}
+                  size={24}
+                />
+              </div>
+              <span>Add to thread</span>
+            </button>
+          </>
+        )}
+
+        {mode === 'squad' && (
+          <>
+            <button
+              className="tonal-card"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left', padding: '11px 14px' }}
+              onClick={() => setShowCommPicker((v) => !v)}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="r-comm-avatar" style={{ width: 28, height: 28, background: selectedComm?.accentColor || '#2E323B' }}>
+                  {selectedComm ? selectedComm.name.slice(0, 2).toUpperCase() : 'K/'}
+                </span>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                    {selectedComm ? selectedComm.slug : 'No community yet'}
+                  </div>
+                </div>
+              </div>
+              <CaretDown size={16} weight="bold" color="var(--ink-muted)" />
+            </button>
+
+            {showCommPicker && (
+              <div className="tonal-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {communities.length === 0 ? (
+                  <div style={{ padding: '10px 6px', fontSize: 13, color: 'var(--ink-muted)' }}>
+                    Create a community in Squads to post here.
+                  </div>
+                ) : communities.map((c) => (
+                  <button
+                    key={c.slug}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 6px', textAlign: 'left' }}
+                    onClick={() => { setSelectedCommSlug(c.slug); setShowCommPicker(false); }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, fontWeight: 600, fontSize: 14 }}>
+                      <span className="r-comm-avatar" style={{ background: c.accentColor || '#FF5A36' }}>
+                        {c.name.slice(0, 2).toUpperCase()}
+                      </span>
+                      {c.slug}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <input
+              className="composer-title-input"
+              placeholder="Title"
+              value={squadTitle}
+              onChange={(e) => setSquadTitle(e.target.value)}
+            />
+
+            <div className="h-scroll" style={{ gap: 6 }}>
+              {FLAIRS.map((f) => (
+                <button
+                  key={f}
+                  className={`r-chip ${flair === f ? 'active' : ''}`}
+                  style={{ height: 30, fontSize: 12.5 }}
+                  onClick={() => {
+                    setFlair(f);
+                    if (f === 'Mask Mode') setMaskMode(true);
+                  }}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+
+            <textarea
+              className="composer-textarea"
+              rows={5}
+              placeholder="Body text (optional)"
+              value={squadBody}
+              onChange={(e) => setSquadBody(e.target.value)}
+            />
+
+            {squadMedia.length > 0 && (
+              <div style={{ marginTop: 4 }}>
+                <MediaGrid
+                  media={squadMedia}
+                  maxHeight={220}
+                  onRemoveAt={(remIdx) => setSquadMedia((prev) => prev.filter((_, i) => i !== remIdx))}
+                />
+              </div>
+            )}
+
+            <div className="tonal-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, fontWeight: 600 }}>
+                <EyeSlash size={17} />
+                Post anonymously (Mask Mode)
+              </span>
+              <button className={`toggle-btn ${maskMode ? 'on' : ''}`} onClick={() => setMaskMode((v) => !v)}>
+                <span className="toggle-knob" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {(mode === 'post' || mode === 'squad') && showGallery && (() => {
+        const curList = mode === 'post' ? activeItem.mediaItems : squadMedia;
+        const photoCount = curList.filter((m) => m.type === 'image').length;
+        const applyList = (updater: (prev: PostMediaItem[]) => PostMediaItem[]) => {
+          if (mode === 'post') {
+            setThreadItems((prev) => prev.map((x, i) => (i === safeActiveIdx ? { ...x, mediaItems: updater(x.mediaItems) } : x)));
+          } else {
+            setSquadMedia(updater);
+          }
+        };
+        return (
+          <div className="composer-quick-gallery">
+            <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 8 }}>
+              <button
+                type="button"
+                onClick={() => setMediaTrayTab('photos')}
+                style={{ fontSize: 12, fontWeight: mediaTrayTab === 'photos' ? 800 : 600, color: mediaTrayTab === 'photos' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}
+              >
+                Photos ({photoCount}/4)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaTrayTab('videos')}
+                style={{ fontSize: 12, fontWeight: mediaTrayTab === 'videos' ? 800 : 600, color: mediaTrayTab === 'videos' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}
+              >
+                Videos
+              </button>
+            </div>
+            <div className="gallery-tray">
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files || []).slice(0, 4);
+                  if (!files.length) return;
+                  Promise.all(
+                    files.map(
+                      (file) =>
+                        new Promise<PostMediaItem>((resolve) => {
+                          const r = new FileReader();
+                          r.onload = () => resolve({ type: 'image', url: String(r.result || ''), alt: file.name });
+                          r.readAsDataURL(file);
+                        }),
+                    ),
+                  ).then((items) => {
+                    applyList((prev) => [...prev.filter((m) => m.type === 'image'), ...items.filter((i) => i.url)].slice(0, 4));
+                    if (mode === 'post' && safeActiveIdx === 0) setAddPoll(false);
+                  });
+                  e.target.value = '';
+                }}
+              />
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const url = URL.createObjectURL(file);
+                  applyList(() => [{ type: 'video', url, durationLabel: '', alt: file.name }]);
+                  if (mode === 'post' && safeActiveIdx === 0) setAddPoll(false);
+                  setShowGallery(false);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="gallery-thumb"
+                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontSize: 11, fontWeight: 700, border: '1px solid var(--border-hairline)' }}
+                onClick={() => (mediaTrayTab === 'photos' ? photoInputRef.current?.click() : videoInputRef.current?.click())}
+              >
+                {mediaTrayTab === 'photos' ? <ImageIcon size={18} /> : <VideoCamera size={18} />}
+                <span>{mediaTrayTab === 'photos' ? 'Choose photos' : 'Choose video'}</span>
+              </button>
+              {curList.filter((m) => (mediaTrayTab === 'photos' ? m.type === 'image' : m.type === 'video')).map((m, idx) => (
+                <button
+                  key={`${m.url}-${idx}`}
+                  type="button"
+                  className="gallery-thumb selected"
+                  onClick={() => applyList((prev) => prev.filter((x) => x.url !== m.url))}
+                >
+                  {m.type === 'video' ? <video src={m.url} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <img src={m.url} alt={m.alt || ''} />}
+                  <span className="gallery-check">{idx + 1}</span>
+                </button>
+              ))}
+              {curList.length === 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', fontSize: 12, color: 'var(--ink-muted)', paddingLeft: 8 }}>
+                  Pick from your device
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {mentionQuery !== null && (
+        <MentionSuggestions
+          query={mentionQuery}
+          onSelect={(handle) => {
+            if (mode === 'post') {
+              setThreadItems((prev) =>
+                prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: insertMentionHandle(x.text, handle) } : x)),
+              );
+            } else {
+              setSquadBody((prev) => insertMentionHandle(prev, handle));
+            }
+          }}
+        />
+      )}
+
+      {(mode === 'post' || mode === 'squad') && (
+        <>
+          {mode === 'post' && (
+            <button
+              type="button"
+              onClick={() => setShowReplyPolicySheet(true)}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                padding: '10px 16px',
+                background: 'var(--bg-canvas)',
+                color: 'var(--brand)',
+                fontSize: 13.5,
+                fontWeight: 700,
+                textAlign: 'left',
+              }}
+            >
+              {replyPolicyMeta.icon}
+              <span>{replyPolicyMeta.label}</span>
+            </button>
+          )}
+
+          <div className="composer-toolbar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  if (mode === 'post' && addPoll && safeActiveIdx === 0) {
+                    onToast('Remove the poll to attach photos');
+                  } else {
+                    setMediaTrayTab('photos');
+                    setShowGallery((v) => !v || mediaTrayTab !== 'photos');
+                  }
+                }}
+                aria-label="Attach photos"
+              >
+                <ImageIcon size={21} weight={showGallery && mediaTrayTab === 'photos' ? 'fill' : 'regular'} color={showGallery && mediaTrayTab === 'photos' ? 'var(--brand)' : (addPoll && safeActiveIdx === 0) ? 'var(--ink-muted)' : 'var(--ink-secondary)'} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => {
+                  if (mode === 'post' && addPoll && safeActiveIdx === 0) {
+                    onToast('Remove the poll to attach a video');
+                  } else {
+                    setMediaTrayTab('videos');
+                    setShowGallery((v) => !v || mediaTrayTab !== 'videos');
+                  }
+                }}
+                aria-label="Attach video"
+              >
+                <VideoCamera size={21} weight={showGallery && mediaTrayTab === 'videos' ? 'fill' : 'regular'} color={showGallery && mediaTrayTab === 'videos' ? 'var(--brand)' : (addPoll && safeActiveIdx === 0) ? 'var(--ink-muted)' : 'var(--ink-secondary)'} />
+              </button>
+              {mode === 'post' && (
+                <>
+                  <button
+                    className="icon-btn"
+                    onClick={() => {
+                      if (mainItem.mediaItems.length > 0 && !addPoll) {
+                        setThreadItems((prev) => prev.map((x, i) => (i === 0 ? { ...x, mediaItems: [] } : x)));
+                        setShowGallery(false);
+                      }
+                      setActiveThreadIdx(0);
+                      setAddPoll((v) => !v);
+                    }}
+                    aria-label="Poll"
+                  >
+                    <ChartBar size={21} weight={addPoll ? 'fill' : 'regular'} color={addPoll ? 'var(--brand)' : 'var(--ink-secondary)'} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={() => setLocationTag((l) => (l ? null : `Akoka, ${campus}`))}
+                    aria-label="Location"
+                  >
+                    <MapPin size={20} weight={locationTag ? 'fill' : 'regular'} color={locationTag ? 'var(--brand)' : 'var(--ink-secondary)'} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={() => {
+                      if (addPoll) {
+                        onToast('Polls publish immediately — remove poll to schedule');
+                      } else {
+                        setShowScheduleSheet(true);
+                      }
+                    }}
+                    aria-label="Schedule"
+                  >
+                    <CalendarBlank size={20} weight={scheduled ? 'fill' : 'regular'} color={scheduled ? 'var(--brand)' : 'var(--ink-secondary)'} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={() =>
+                      setThreadItems((prev) =>
+                        prev.map((x, i) =>
+                          i === safeActiveIdx ? { ...x, text: `${x.text}${x.text && !x.text.endsWith(' ') ? ' ' : ''}@` } : x,
+                        ),
+                      )
+                    }
+                    aria-label="Mention someone"
+                  >
+                    <At size={20} weight="regular" color="var(--ink-secondary)" />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    onClick={() =>
+                      setThreadItems((prev) =>
+                        prev.map((x, i) =>
+                          i === safeActiveIdx ? { ...x, text: `${x.text}${x.text && !x.text.endsWith(' ') ? ' ' : ''}#${campus}` } : x,
+                        ),
+                      )
+                    }
+                    aria-label="Insert campus tag"
+                  >
+                    <Hash size={20} weight="regular" color="var(--ink-secondary)" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {mode === 'post' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {charCount > 240 && (
+                  <span style={{ fontSize: 12, fontWeight: 600, color: ringColor }}>
+                    {maxChars - charCount}
+                  </span>
+                )}
+                <svg width="24" height="24" viewBox="0 0 24 24" aria-label={`${charCount} of ${maxChars} characters`}>
+                  <circle cx="12" cy="12" r="9" fill="none" stroke="var(--border-strong)" strokeWidth="2.2" />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                    fill="none"
+                    stroke={ringColor}
+                    strokeWidth="2.2"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringCircumference * (1 - ringRatio)}
+                    strokeLinecap="round"
+                    transform="rotate(-90 12 12)"
+                  />
+                </svg>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {showReplyPolicySheet && (
+        <div className="sheet-backdrop" style={{ ...policySheet.backdropStyle, zIndex: 112 }} onClick={() => setShowReplyPolicySheet(false)}>
+          <div className="sheet-panel verified-sheet-panel" style={policySheet.panelStyle} onClick={(e) => e.stopPropagation()}>
+            <div {...policySheet.handleProps}><div className="sheet-handle" /></div>
+            <div style={{ padding: '6px 20px 22px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ fontSize: 19, fontWeight: 800, color: 'var(--ink-primary)' }}>Who can reply?</strong>
+              <span style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginBottom: 8 }}>
+                Choose who can reply to this post. Anyone mentioned can always reply.
+              </span>
+              {([
+                { key: 'everyone', title: 'Everyone', icon: <Globe size={20} color="#fff" weight="bold" /> },
+                { key: 'following', title: 'Accounts you follow', icon: <Users size={20} color="#fff" weight="bold" /> },
+                { key: 'verified', title: 'Verified accounts', icon: <SealCheck size={20} color="#fff" weight="fill" /> },
+                { key: 'mentioned', title: 'Only accounts you mention', icon: <At size={20} color="#fff" weight="bold" /> },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => { setReplyPolicy(opt.key); setShowReplyPolicySheet(false); }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 4px', textAlign: 'left' }}
+                >
+                  <span style={{ width: 40, height: 40, borderRadius: '50%', background: 'var(--brand)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {opt.icon}
+                  </span>
+                  <strong style={{ flex: 1, fontSize: 15, color: 'var(--ink-primary)' }}>{opt.title}</strong>
+                  {replyPolicy === opt.key && <Check size={18} weight="bold" color="var(--brand)" />}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showScheduleSheet && (
+        <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 112 }} onClick={() => setShowScheduleSheet(false)}>
+          <div className="sheet-panel verified-sheet-panel" style={schedSheet.panelStyle} onClick={(e) => e.stopPropagation()}>
+            <div {...schedSheet.handleProps}><div className="sheet-handle" /></div>
+            <div style={{ padding: '6px 20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 18, fontWeight: 800 }}>Schedule post</strong>
+                {scheduled && (
+                  <button type="button" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--crimson)' }} onClick={() => { setScheduled(null); setShowScheduleSheet(false); }}>
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, background: 'var(--bg-subtle)', fontSize: 13.5, fontWeight: 600 }}>
+                <CalendarBlank size={16} weight="bold" color="var(--brand)" />
+                Will send on {SCHEDULE_DAYS[schedDayIdx]}, {schedHour}:{SCHEDULE_MINUTES[schedMinIdx]} {schedAmPm}
+              </div>
+              <div className="h-scroll" style={{ gap: 8 }}>
+                {SCHEDULE_DAYS.map((d, idx) => (
+                  <button key={d} type="button" className={`r-chip ${schedDayIdx === idx ? 'active' : ''}`} onClick={() => setSchedDayIdx(idx)}>
+                    {d}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
+                <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: '8px 10px', textAlign: 'center' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>Hour</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <button type="button" onClick={() => setSchedHour((h) => (h <= 1 ? 12 : h - 1))} style={{ fontWeight: 800, padding: '0 6px' }}>−</button>
+                    <strong>{schedHour}</strong>
+                    <button type="button" onClick={() => setSchedHour((h) => (h >= 12 ? 1 : h + 1))} style={{ fontWeight: 800, padding: '0 6px' }}>+</button>
+                  </div>
+                </div>
+                <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: '8px 10px', textAlign: 'center' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>Min</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <button type="button" onClick={() => setSchedMinIdx((i) => (i + 3) % 4)} style={{ fontWeight: 800, padding: '0 6px' }}>−</button>
+                    <strong>{SCHEDULE_MINUTES[schedMinIdx]}</strong>
+                    <button type="button" onClick={() => setSchedMinIdx((i) => (i + 1) % 4)} style={{ fontWeight: 800, padding: '0 6px' }}>+</button>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setSchedAmPm((p) => (p === 'AM' ? 'PM' : 'AM'))} style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: '8px 10px', textAlign: 'center' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>Period</div>
+                  <strong style={{ color: 'var(--brand)', fontSize: 15 }}>{schedAmPm}</strong>
+                </button>
+              </div>
+              <button
+                type="button"
+                className="verified-sheet-cta"
+                onClick={() => {
+                  const lbl = `${SCHEDULE_DAYS[schedDayIdx]}, ${schedHour}:${SCHEDULE_MINUTES[schedMinIdx]} ${schedAmPm}`;
+                  setScheduled(lbl);
+                  setShowScheduleSheet(false);
+                  onToast(`Post scheduled for ${lbl}`);
+                }}
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showDrafts && (
+        <div className="sheet-backdrop" onClick={() => setShowDrafts(false)} style={{ zIndex: 110 }}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div style={{ padding: '12px 18px', borderBottom: '1px solid var(--border-hairline)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 18 }}>
+                <button type="button" onClick={() => setDraftsTab('drafts')} style={{ fontSize: 15, fontWeight: draftsTab === 'drafts' ? 800 : 600, color: draftsTab === 'drafts' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                  Drafts ({drafts.length})
+                </button>
+                <button type="button" onClick={() => setDraftsTab('scheduled')} style={{ fontSize: 15, fontWeight: draftsTab === 'scheduled' ? 800 : 600, color: draftsTab === 'scheduled' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                  Scheduled ({scheduledPosts.length})
+                </button>
+              </div>
+              <button onClick={() => setShowDrafts(false)} aria-label="Close"><X size={18} weight="bold" /></button>
+            </div>
+            <div className="sheet-body" style={{ gap: 10 }}>
+              {draftsTab === 'drafts' ? (
+                drafts.length === 0 ? (
+                  <div style={{ padding: 24, textAlign: 'center', fontSize: 13.5, color: 'var(--ink-muted)' }}>
+                    No saved drafts yet.
+                  </div>
+                ) : (
+                  drafts.map((d, i) => (
+                    <button key={i} style={{ textAlign: 'left', padding: '12px 14px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', fontSize: 13.5, color: 'var(--ink-primary)' }} onClick={() => { setThreadItems([{ id: 't-draft', text: d, mediaItems: [] }]); setActiveThreadIdx(0); setShowDrafts(false); }}>
+                      {d}
+                    </button>
+                  ))
+                )
+              ) : scheduledPosts.length === 0 ? (
+                <div style={{ padding: 24, textAlign: 'center', fontSize: 13.5, color: 'var(--ink-muted)' }}>
+                  No scheduled posts yet.
+                </div>
+              ) : (
+                scheduledPosts.map((sp) => (
+                  <div key={sp.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', marginBottom: 2 }}>{sp.whenLabel}</div>
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{sp.text}</div>
+                    </div>
+                    <button type="button" onClick={() => setScheduledPosts((prev) => prev.filter((x) => x.id !== sp.id))} aria-label="Delete scheduled">
+                      <X size={15} color="var(--ink-muted)" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

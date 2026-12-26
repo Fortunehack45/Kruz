@@ -1,0 +1,473 @@
+export type AppTab = 'pulse' | 'squads' | 'vibe' | 'reels' | 'chat';
+export type ThemeMode = 'oled' | 'dark' | 'light';
+export type AvatarShape = 'circle' | 'square';
+export type SubscriptionTier =
+  | 'free'
+  | 'premium'
+  | 'premium_pro'
+  | 'gov_school'
+  | 'org_starter'
+  | 'org_growth'
+  | 'org_scale'
+  | 'org_custom';
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  handle: string;
+  campus: string;
+  department: string;
+  level: string;
+  initials: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  accentColor: string;
+  avatarShape: AvatarShape;
+  verified: boolean;
+  isGov?: boolean;
+  kycVerified: boolean;
+  subscriptionTier?: SubscriptionTier;
+  affiliatedOrg?: string;
+  bio: string;
+  location?: string;
+  website?: string;
+  followers: number;
+  following: number;
+}
+
+export interface PollOption {
+  id: string;
+  label: string;
+  votes: number;
+}
+
+export interface CashtagCard {
+  ticker: string;
+  label: string;
+  priceNgn: number;
+  changePct: number;
+  sparkline: number[];
+}
+
+export interface PostMediaItem {
+  url: string;
+  type: 'image' | 'video';
+  durationLabel?: string;
+  alt?: string;
+}
+
+export interface StorySlide {
+  id: string;
+  type: 'photo' | 'video' | 'text';
+  mediaUrl?: string;
+  caption: string;
+  bgStart?: string;
+  bgEnd?: string;
+  musicTag?: string;
+  campusSticker?: string;
+  locationStyle?: number;
+  locationOffsetX?: number;
+  locationOffsetY?: number;
+  textOverlay?: string;
+  textStyle?: number;
+  timeAgo: string;
+  durationMs?: number;
+  liked?: boolean;
+  viewers?: string[];
+}
+
+export interface StoryGroup {
+  id: string;
+  authorName: string;
+  handle: string;
+  campus: string;
+  initials: string;
+  accentColor: string;
+  avatarUrl?: string;
+  verified?: boolean;
+  affiliatedOrg?: string;
+  isCloseFriends?: boolean;
+  isSelf?: boolean;
+  seen?: boolean;
+  slides: StorySlide[];
+}
+
+export interface PostReply {
+  id: string;
+  author: Pick<
+    UserProfile,
+    'name' | 'handle' | 'campus' | 'initials' | 'avatarUrl' | 'accentColor' | 'avatarShape' | 'verified' | 'affiliatedOrg'
+  >;
+  body: string;
+  timeAgo: string;
+  likes: number;
+  liked?: boolean;
+  reposts?: number;
+  reposted?: boolean;
+  bookmarked?: boolean;
+  imageUrl?: string;
+  mediaItems?: PostMediaItem[];
+  views?: number;
+  replies?: PostReply[];
+}
+
+export interface PulsePost {
+  id: string;
+  author: UserProfile;
+  collabUsers?: Pick<UserProfile, 'name' | 'initials' | 'avatarUrl' | 'accentColor'>[];
+  timeAgo: string;
+  timestampFull?: string;
+  body: string;
+  category: 'for-you' | 'campus' | 'following';
+  topic?: string;
+  tags: string[];
+  views: number;
+  likes: number;
+  liked?: boolean;
+  reposts: number;
+  quotes?: number;
+  bookmarks?: number;
+  reposted?: boolean;
+  bookmarked?: boolean;
+  replies: PostReply[];
+  imageUrl?: string;
+  imageAlt?: string;
+  mediaItems?: PostMediaItem[];
+  poll?: {
+    totalVotes: number;
+    endsIn: string;
+    userVotedId?: string;
+    options: PollOption[];
+  };
+  cashtag?: CashtagCard;
+  quotedPost?: {
+    id?: string;
+    authorName: string;
+    handle: string;
+    campus: string;
+    avatarUrl?: string;
+    initials: string;
+    accentColor: string;
+    verified?: boolean;
+    affiliatedOrg?: string;
+    timeAgo?: string;
+    imageUrl?: string;
+    mediaItems?: PostMediaItem[];
+    body: string;
+  };
+  mediaCard?: {
+    title: string;
+    subtitle: string;
+    badge: string;
+  };
+}
+
+export interface SquadComment {
+  id: string;
+  author: string;
+  campus: string;
+  timeAgo: string;
+  body: string;
+  score: number;
+  replyCount?: number;
+  userVote?: 1 | -1 | 0;
+  isOp?: boolean;
+  anonymousMask?: boolean;
+  children?: SquadComment[];
+}
+
+export interface SquadPost {
+  id: string;
+  community: string;
+  communityColor: string;
+  author: string;
+  campus: string;
+  timeAgo: string;
+  flair: string;
+  title: string;
+  body: string;
+  imageUrl?: string;
+  mediaItems?: PostMediaItem[];
+  affiliatedOrg?: string;
+  score: number;
+  replyCount?: number;
+  userVote?: 1 | -1 | 0;
+  joined?: boolean;
+  bookmarked?: boolean;
+  reposts?: number;
+  reposted?: boolean;
+  anonymousMask?: boolean;
+  comments: SquadComment[];
+  crosspostedTo?: string;
+  crosspostSourceId?: string;
+  crosspostOriginCommunity?: string;
+  crosspostOriginAuthor?: string;
+}
+
+export interface VibePeer {
+  id: string;
+  name: string;
+  handle: string;
+  campus: string;
+  course: string;
+  level: string;
+  initials: string;
+  videoPosterUrl: string;
+  avatarUrl: string;
+  accentColor: string;
+  verifiedEdu: boolean;
+  kycVerified: boolean;
+  affiliatedOrg?: string;
+  onlineStatus: string;
+  interests: string[];
+  icebreakers: string[];
+  vibeTag: string;
+}
+
+export interface ReelComment {
+  id: string;
+  user: string;
+  avatarUrl?: string;
+  initials: string;
+  color: string;
+  text: string;
+  timeAgo: string;
+  likes: number;
+  liked?: boolean;
+  isCreator?: boolean;
+  likedByCreator?: boolean;
+  replies?: Omit<ReelComment, 'replies'>[];
+}
+
+export interface ReelItem {
+  id: string;
+  creator: UserProfile;
+  caption: string;
+  soundTitle: string;
+  videoPosterUrl: string;
+  badgeText: string;
+  durationSec: number;
+  likes: number;
+  liked?: boolean;
+  bookmarked?: boolean;
+  followingCreator?: boolean;
+  commentCount?: number;
+  comments: ReelComment[];
+  reposts: number;
+  shares: number;
+  friendRepost?: {
+    author: string;
+    initials: string;
+    color: string;
+    avatarUrl?: string;
+    note?: string;
+  };
+  isLivePk?: boolean;
+  category: 'for-you' | 'following' | 'live';
+  pkOpponent?: {
+    name: string;
+    campus: string;
+    initials: string;
+    avatarUrl?: string;
+    accentColor: string;
+    score: number;
+  };
+  pkHostScore?: number;
+  viewers?: number;
+}
+
+export interface ChatReaction {
+  emoji: string;
+  count: number;
+  reacted?: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: 'me' | 'them' | 'system';
+  senderName?: string;
+  text: string;
+  time: string;
+  isVoiceNote?: boolean;
+  voiceDuration?: string;
+  reactions?: string[];
+  discordReactions?: ChatReaction[];
+  replyTo?: { author: string; text: string };
+  edited?: boolean;
+  unsent?: boolean;
+  status?: 'sent' | 'delivered' | 'seen';
+}
+
+export interface DiscordChannel {
+  id: string;
+  name: string;
+  type: 'text' | 'voice' | 'announcement';
+  topic: string;
+  unread?: number;
+  activeCount?: number;
+  messages: ChatMessage[];
+}
+
+export interface DiscordServer {
+  id: string;
+  name: string;
+  initials: string;
+  color: string;
+  avatarUrl?: string;
+  onlineCount: number;
+  memberCount: number;
+  verifiedOrg?: boolean;
+  channels: DiscordChannel[];
+}
+
+export interface CommunityItem {
+  slug: string;
+  name: string;
+  description: string;
+  rules: string[];
+  campus: string;
+  accentColor: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  creatorId?: string;
+  membersCount: number;
+  joined: boolean;
+  isAdmin: boolean;
+  isPrivate: boolean;
+}
+
+export interface ChatThread {
+  id: string;
+  type: 'dm' | 'group' | 'world';
+  name: string;
+  subtitle: string;
+  initials: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  description?: string;
+  rules?: string[];
+  inviteCode?: string;
+  isPublic?: boolean;
+  isAdmin?: boolean;
+  creatorId?: string;
+  accentColor: string;
+  avatarShape: AvatarShape;
+  affiliatedOrg?: string;
+  verified?: boolean;
+  unread: number;
+  lastTime: string;
+  encrypted: boolean;
+  online?: boolean;
+  memberCount?: number;
+  messages: ChatMessage[];
+}
+
+export interface AudioSpace {
+  id: string;
+  title: string;
+  campus: string;
+  hostName: string;
+  hostInitials: string;
+  hostAvatarUrl?: string;
+  hostColor: string;
+  listeners: number;
+  topic: string;
+  isLive: boolean;
+  speakers: { name: string; role: string; initials: string; avatarUrl?: string; color: string; speaking?: boolean }[];
+}
+
+export interface MarketTraderMessage {
+  id: string;
+  author: string;
+  handle: string;
+  initials: string;
+  avatarUrl?: string;
+  color: string;
+  text: string;
+  time: string;
+  shares: number;
+  pnlPct: number;
+}
+
+export interface PostMarketAsset {
+  id: string;
+  ticker: string;
+  postSnippet: string;
+  authorName: string;
+  authorHandle: string;
+  authorInitials: string;
+  authorAvatarUrl?: string;
+  authorColor: string;
+  authorTier: SubscriptionTier;
+  affiliatedOrg?: string;
+  campus: string;
+  sharesSupply: number;
+  heatScore: number;
+  ageHours: number;
+  priceFloorKz: number;
+  change24hPct: number;
+  volumeKz: number;
+  holders: number;
+  ownedShares: number;
+  avgEntryKz: number;
+  sparkline: number[];
+  views: number;
+  category: 'trending' | 'early' | 'campus';
+  mediaUrl?: string;
+  mediaCount?: number;
+  isVideo?: boolean;
+  videoDurationLabel?: string;
+  traderChat: MarketTraderMessage[];
+}
+
+export interface WalletTransaction {
+  id: string;
+  title: string;
+  subtitle: string;
+  amountKz: number;
+  category: 'claims' | 'market' | 'royalties';
+  timeAgo: string;
+  status: 'completed' | 'pending';
+}
+
+export interface CampusInfo {
+  code: string;
+  fullName: string;
+  city: string;
+  studentsCount: string;
+  category?: 'All' | 'Federal' | 'State' | 'Private';
+}
+
+export interface InspirationItem {
+  id: string;
+  tag: string;
+  title: string;
+  hook: string;
+  sound: string;
+  growthLabel: string;
+  postsCount: string;
+}
+
+export interface AiAgentSwitch {
+  key: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface NotificationItem {
+  id: string;
+  type: 'like' | 'reply' | 'vibe' | 'space' | 'repost' | 'campus';
+  category: 'mention' | 'reply' | 'campus' | 'like' | 'vibe' | 'space';
+  actorName: string;
+  actorHandle: string;
+  actorInitials: string;
+  actorAvatarUrl?: string;
+  actorColor: string;
+  title: string;
+  body: string;
+  timeAgo: string;
+  read: boolean;
+  targetTab?: AppTab;
+  targetPostId?: string;
+}

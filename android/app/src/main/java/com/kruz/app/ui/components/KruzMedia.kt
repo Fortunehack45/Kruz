@@ -1,0 +1,662 @@
+package com.kruz.app.ui.components
+
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.LruCache
+import androidx.annotation.DrawableRes
+import java.net.HttpURLConnection
+import java.net.URL
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kruz.app.R
+import com.kruz.app.model.PostMediaItem
+import com.kruz.app.ui.theme.KruzThemeMode
+import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** Holds the user's real picked profile picture bitmap (when selected via Photo Picker). */
+val LocalUserAvatarBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
+
+/** Holds the user's real picked cover banner bitmap (when selected via Photo Picker). */
+val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
+
+/** Lightweight memory cache for remote HTTPS and content:// media images. */
+private object KruzRemoteImageCache {
+    val bitmaps = LruCache<String, ImageBitmap>(48)
+}
+
+@Composable
+fun KruzMediaImage(
+    @DrawableRes resId: Int?,
+    url: String?,
+    contentDescription: String?,
+    contentScale: ContentScale = ContentScale.Crop,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
+    var remoteBmp by remember(url) {
+        mutableStateOf(if (!url.isNullOrBlank()) KruzRemoteImageCache.bitmaps.get(url) else null)
+    }
+
+    LaunchedEffect(url) {
+        if (url.isNullOrBlank()) {
+            remoteBmp = null
+            return@LaunchedEffect
+        }
+        KruzRemoteImageCache.bitmaps.get(url)?.let {
+            remoteBmp = it
+            return@LaunchedEffect
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    url.startsWith("http://") || url.startsWith("https://") -> {
+                        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 8_000
+                            readTimeout = 10_000
+                            instanceFollowRedirects = true
+                        }
+                        conn.inputStream.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        }
+                    }
+                    url.startsWith("content://") -> {
+                        val uri = Uri.parse(url)
+                        val decoded = runCatching {
+                            ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            }
+                        }.getOrNull()
+                        if (decoded != null) {
+                            decoded
+                        } else if (android.os.Build.VERSION.SDK_INT >= 29) {
+                            runCatching {
+                                ctx.contentResolver.loadThumbnail(uri, android.util.Size(720, 720), null).asImageBitmap()
+                            }.getOrNull()
+                        } else {
+                            val mmr = android.media.MediaMetadataRetriever()
+                            try {
+                                mmr.setDataSource(ctx, uri)
+                                mmr.getFrameAtTime(0)?.asImageBitmap()
+                            } finally {
+                                runCatching { mmr.release() }
+                            }
+                        }
+                    }
+                    else -> null
+                }
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            KruzRemoteImageCache.bitmaps.put(url, loaded)
+            remoteBmp = loaded
+        }
+    }
+
+    when {
+        remoteBmp != null -> Image(
+            bitmap = remoteBmp!!,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+        resId != null -> Image(
+            painter = painterResource(resId),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier,
+        )
+        else -> Box(modifier = modifier.background(p.bgCard))
+    }
+}
+
+/** Safely decodes a device photo URI on IO thread, downsampled around 512px max to stay crisp and fast. */
+@Composable
+fun rememberDecodedAvatarBitmap(uri: Uri?): ImageBitmap? {
+    val context = LocalContext.current
+    var bitmap by remember(uri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(uri) {
+        if (uri == null) {
+            bitmap = null
+            return@LaunchedEffect
+        }
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxDim / sample > 512) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+    }
+    return bitmap
+}
+
+/** Applies the union of navigation bar and IME (keyboard) insets so composers sit flush above the keyboard. */
+@Composable
+fun Modifier.kruzImeNavPadding(): Modifier =
+    this.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+
+@Composable
+fun KruzAvatar(
+    initials: String,
+    colorHex: Long,
+    @DrawableRes drawableRes: Int? = null,
+    avatarUrl: String? = null,
+    size: Dp = 38.dp,
+    isSquare: Boolean = false,
+    isSelfAvatar: Boolean = false,
+    customBitmap: ImageBitmap? = null,
+    modifier: Modifier = Modifier,
+) {
+    val shape = if (isSquare) RoundedCornerShape(size * 0.24f) else CircleShape
+    val resolvedBmp = customBitmap ?: if (isSelfAvatar) LocalUserAvatarBitmap.current else null
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(Color(colorHex)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (resolvedBmp != null) {
+            Image(
+                bitmap = resolvedBmp,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (!avatarUrl.isNullOrBlank()) {
+            KruzMediaImage(
+                resId = drawableRes,
+                url = avatarUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (drawableRes != null) {
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = initials.take(2).uppercase(),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.34f).coerceAtLeast(9f).sp,
+            )
+        }
+    }
+}
+
+/** Crisp custom Kruz toggle switch (coral #FF5A36 brand, zero Material 3 lavender/purple). */
+@Composable
+fun KruzSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) p.brand else Color(0xFF3A3A3C),
+        label = "kruzSwitchTrack",
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 18.dp else 0.dp,
+        label = "kruzSwitchThumb",
+    )
+
+    Box(
+        modifier = modifier
+            .width(42.dp)
+            .height(24.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .clickable(
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() },
+            ) { onCheckedChange(!checked) }
+            .padding(3.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(Color.White),
+        )
+    }
+}
+
+@Composable
+fun VerifiedBadge(size: Dp = 14.dp, isOrg: Boolean = false, isGov: Boolean = false) {
+    KruzVerifiedSeal(size = size, isOrg = isOrg, isGov = isGov)
+}
+
+@Composable
+fun MediaFrame(
+    @DrawableRes drawableRes: Int,
+    modifier: Modifier = Modifier,
+    aspectRatio: Float = 16f / 9f,
+    onClick: (() -> Unit)? = null,
+) {
+    val p = LocalKruzPalette.current
+    val openMedia = LocalOpenMediaViewer.current
+    Image(
+        painter = painterResource(drawableRes),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+            .clickable {
+                if (onClick != null) onClick()
+                else openMedia(KruzMediaViewerPayload(listOf(PostMediaItem(resId = drawableRes)), 0))
+            },
+    )
+}
+
+/**
+ * Adaptive X-style multi-media grid (1 photo, 1 playable video, 2 side-by-side,
+ * 3 hero-left + 2 stacked right, 4 balanced 2x2 quad). Optional [onRemoveAt] for Compose previews.
+ */
+@Composable
+fun KruzMediaGrid(
+    media: List<PostMediaItem>,
+    modifier: Modifier = Modifier,
+    maxHeightDp: Dp = 224.dp,
+    authorName: String = "",
+    authorHandle: String = "",
+    caption: String = "",
+    onRemoveAt: ((Int) -> Unit)? = null,
+    onItemClick: ((Int) -> Unit)? = null,
+) {
+    if (media.isEmpty()) return
+    val p = LocalKruzPalette.current
+    val outerShape = RoundedCornerShape(14.dp)
+    val openMedia = LocalOpenMediaViewer.current
+    val handleTileTap: (Int) -> Unit = { idx ->
+        if (onItemClick != null) onItemClick(idx)
+        else if (onRemoveAt == null) {
+            openMedia(
+                KruzMediaViewerPayload(
+                    items = media,
+                    initialIndex = idx,
+                    authorName = authorName,
+                    authorHandle = authorHandle,
+                    caption = caption,
+                ),
+            )
+        }
+    }
+
+    if (media.size == 1 && media[0].isVideo) {
+        val clip = media[0]
+        var playing by remember(clip.resId, clip.url) { mutableStateOf(false) }
+        var muted by remember(clip.resId, clip.url) { mutableStateOf(true) }
+        var progress by remember(clip.resId, clip.url) { mutableFloatStateOf(0.28f) }
+
+        LaunchedEffect(playing) {
+            while (playing) {
+                delay(120)
+                progress = if (progress >= 1f) 0f else progress + 0.025f
+            }
+        }
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 148.dp, max = maxHeightDp)
+                .aspectRatio(16f / 10f)
+                .clip(outerShape)
+                .background(Color.Black)
+                .border(1.dp, p.borderHairline, outerShape)
+                .clickable { playing = !playing },
+        ) {
+            KruzMediaImage(
+                resId = clip.resId,
+                url = clip.url,
+                contentDescription = clip.altText.ifBlank { "Video attachment" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (playing) 0.10f else 0.24f)),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xBB000000))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (playing) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                    contentDescription = if (playing) "Pause" else "Play",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (clip.durationLabel.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xCC000000))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = if (playing) "Playing · ${clip.durationLabel}" else clip.durationLabel,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xCC000000))
+                    .clickable { muted = !muted },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (muted) KruzIcons.SpeakerSimpleHigh else KruzIcons.SpeakerHighFill,
+                    contentDescription = if (muted) "Unmute" else "Mute",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (playing) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.28f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progress)
+                            .background(p.brand),
+                    )
+                }
+            }
+            if (onRemoveAt != null) {
+                RemoveMediaChip(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    onClick = { onRemoveAt(0) },
+                )
+            }
+        }
+        return
+    }
+
+    @Composable
+    fun MediaTile(item: PostMediaItem, index: Int, tileModifier: Modifier) {
+        Box(
+            modifier = tileModifier
+                .background(p.bgSubtle)
+                .clickable(enabled = onRemoveAt == null || onItemClick != null) { handleTileTap(index) },
+        ) {
+            KruzMediaImage(
+                resId = item.resId,
+                url = item.url,
+                contentDescription = item.altText.ifBlank { "Photo ${index + 1}" },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (item.isVideo && item.durationLabel.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xCC000000))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(item.durationLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (onRemoveAt != null) {
+                RemoveMediaChip(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                    onClick = { onRemoveAt(index) },
+                )
+            }
+        }
+    }
+
+    val gutter = 2.dp
+    when (media.size) {
+        1 -> Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeightDp)
+                .aspectRatio(16f / 10f)
+                .clip(outerShape)
+                .border(1.dp, p.borderHairline, outerShape),
+        ) {
+            MediaTile(media[0], 0, Modifier.fillMaxSize())
+        }
+        2 -> Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(minOf(maxHeightDp, 192.dp))
+                .clip(outerShape)
+                .border(1.dp, p.borderHairline, outerShape),
+            horizontalArrangement = Arrangement.spacedBy(gutter),
+        ) {
+            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+            MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
+        }
+        3 -> Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(minOf(maxHeightDp, 212.dp))
+                .clip(outerShape)
+                .border(1.dp, p.borderHairline, outerShape),
+            horizontalArrangement = Arrangement.spacedBy(gutter),
+        ) {
+            MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+            Column(modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(gutter)) {
+                MediaTile(media[1], 1, Modifier.fillMaxWidth().weight(1f))
+                MediaTile(media[2], 2, Modifier.fillMaxWidth().weight(1f))
+            }
+        }
+        else -> Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(minOf(maxHeightDp, 224.dp))
+                .clip(outerShape)
+                .border(1.dp, p.borderHairline, outerShape),
+            verticalArrangement = Arrangement.spacedBy(gutter),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                MediaTile(media[0], 0, Modifier.weight(1f).fillMaxHeight())
+                MediaTile(media[1], 1, Modifier.weight(1f).fillMaxHeight())
+            }
+            Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(gutter)) {
+                MediaTile(media[2], 2, Modifier.weight(1f).fillMaxHeight())
+                MediaTile(media[3], 3, Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoveMediaChip(modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(Color(0xC2000000))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(KruzIcons.XBold, contentDescription = "Remove media", tint = Color.White, modifier = Modifier.size(12.dp))
+    }
+}
+
+@Composable
+fun MiniSparkline(
+    points: List<Float>,
+    positive: Boolean,
+    modifier: Modifier = Modifier.width(76.dp).height(28.dp),
+) {
+    val p = LocalKruzPalette.current
+    val strokeColor = if (positive) p.emerald else p.crimson
+    if (points.size < 2) return
+    Canvas(modifier = modifier) {
+        val min = points.minOrNull() ?: 0f
+        val max = points.maxOrNull() ?: 1f
+        val range = (max - min).coerceAtLeast(1f)
+        val path = Path()
+        points.forEachIndexed { idx, value ->
+            val x = (idx.toFloat() / (points.size - 1)) * size.width
+            val y = size.height - ((value - min) / range) * (size.height - 4f) - 2f
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = strokeColor,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+/** Crisp rounded-square + diagonal pencil icon matching Phosphor NotePencil 1:1. */
+@Composable
+fun NotePencilIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(20.dp),
+) {
+    Canvas(modifier = modifier) {
+        val sw = size.minDimension * 0.085f
+        val pad = sw * 1.1f
+        val boxSize = size.minDimension - pad * 2f
+        val left = pad
+        val top = pad + boxSize * 0.14f
+        val w = boxSize * 0.86f
+        val h = boxSize * 0.86f
+        val r = boxSize * 0.16f
+
+        val boxPath = Path().apply {
+            moveTo(left + w * 0.56f, top)
+            lineTo(left + r, top)
+            quadraticTo(left, top, left, top + r)
+            lineTo(left, top + h - r)
+            quadraticTo(left, top + h, left + r, top + h)
+            lineTo(left + w - r, top + h)
+            quadraticTo(left + w, top + h, left + w, top + h - r)
+            lineTo(left + w, top + h * 0.44f)
+        }
+        drawPath(boxPath, color = tint, style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        drawLine(
+            color = tint,
+            start = Offset(left + w * 0.44f, top + h * 0.56f),
+            end = Offset(size.width - pad, pad),
+            strokeWidth = sw,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+/** Clean icon-only monochrome theme switcher button cycling Black (Dark) -> Dim (OLED) -> Light. */
+@Composable
+fun KruzThemeToggleButton(
+    themeMode: KruzThemeMode,
+    onCycle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(p.bgCard)
+            .clickable(onClick = onCycle),
+        contentAlignment = Alignment.Center,
+    ) {
+        Crossfade(
+            targetState = themeMode,
+            animationSpec = tween(140),
+            label = "kruzThemeCrossfade",
+        ) { mode ->
+            val icon = if (mode == KruzThemeMode.LIGHT) KruzIcons.Sun else KruzIcons.Moon
+            val tint = if (mode == KruzThemeMode.OLED) p.inkSecondary else p.inkPrimary
+            Icon(
+                imageVector = icon,
+                contentDescription = "Switch theme (${mode.label})",
+                tint = tint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}

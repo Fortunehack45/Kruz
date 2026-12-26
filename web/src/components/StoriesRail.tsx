@@ -1,0 +1,798 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Export,
+  Heart,
+  MagnifyingGlass,
+  MapPin,
+  MusicNotes,
+  PaperPlaneRight,
+  Plus,
+  Users,
+  X,
+} from '@phosphor-icons/react';
+
+const STORY_LOCATIONS = [
+  'UNILAG, Akoka',
+  'Victoria Island, Lagos',
+  'Lekki Phase 1',
+  'Yaba Tech Hub',
+  'Wuse II, Abuja',
+  'OAU, Ile-Ife',
+];
+
+const STORY_MUSIC_TRACKS = [
+  'Original audio',
+  'Ambient Lo-Fi',
+  'Afro Instrumental',
+  'Late Night Synth',
+  'Acoustic Live',
+];
+import type { StoryGroup, StorySlide, UserProfile } from '../types';
+import { Avatar } from './Avatar';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
+
+const STORY_BG_PRESETS = [
+  { label: 'Obsidian', start: '#141720', end: '#0A0B0E' },
+  { label: 'Coral Dusk', start: '#3A1811', end: '#141118' },
+  { label: 'Deep Indigo', start: '#151C38', end: '#0D0F18' },
+  { label: 'Forest Slate', start: '#0E291D', end: '#0C1414' },
+  { label: 'Espresso', start: '#2D2112', end: '#110F0E' },
+];
+
+export function StoriesRail({
+  stories,
+  selfStory,
+  currentUser,
+  onOpenStory,
+  onOpenComposer,
+}: {
+  stories: StoryGroup[];
+  selfStory: StoryGroup | null;
+  currentUser: UserProfile;
+  onOpenStory: (idx: number) => void;
+  onOpenComposer: () => void;
+}) {
+  const hasSelf = Boolean(selfStory && selfStory.slides.length > 0);
+  return (
+    <div
+      style={{
+        display: 'flex',
+        gap: 12,
+        overflowX: 'auto',
+        padding: '4px 14px 2px',
+        scrollbarWidth: 'none',
+      }}
+    >
+      <div style={{ width: 66, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+        <div style={{ position: 'relative', width: 64, height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <button
+            type="button"
+            onClick={() => (hasSelf ? onOpenStory(-1) : onOpenComposer())}
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: '50%',
+              padding: hasSelf ? 2.5 : 0,
+              background: hasSelf ? 'linear-gradient(135deg, #FF5A36, #FF8A50)' : 'transparent',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            aria-label="Your story"
+          >
+            <div style={{ width: '100%', height: '100%', borderRadius: '50%', padding: hasSelf ? 2 : 0, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} size={hasSelf ? 55 : 58} />
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenComposer}
+            aria-label="Add story"
+            style={{
+              position: 'absolute',
+              right: -1,
+              bottom: -1,
+              width: 21,
+              height: 21,
+              borderRadius: '50%',
+              background: 'var(--brand)',
+              border: '2px solid var(--bg-canvas)',
+              color: '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Plus size={11} weight="bold" />
+          </button>
+        </div>
+        <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 66 }}>
+          Your story
+        </span>
+      </div>
+
+      {stories.map((g, idx) => {
+        const ring = g.seen
+          ? 'var(--border-strong)'
+          : g.isCloseFriends
+            ? 'linear-gradient(135deg, #22C55E, #4ADE80)'
+            : 'linear-gradient(135deg, #FF5A36, #FF8A50)';
+        const shortName = g.handle.split('_')[0];
+        return (
+          <button
+            key={g.id}
+            type="button"
+            onClick={() => onOpenStory(idx)}
+            style={{ width: 66, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}
+          >
+            <div style={{ width: 64, height: 64, borderRadius: '50%', padding: g.seen ? 1.5 : 2.2, background: ring }}>
+              <div style={{ width: '100%', height: '100%', borderRadius: '50%', padding: 2.5, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Avatar initials={g.initials} color={g.accentColor} src={g.avatarUrl} size={55} />
+              </div>
+            </div>
+            <span
+              style={{
+                fontSize: 11.5,
+                color: g.seen ? 'var(--ink-muted)' : 'var(--ink-primary)',
+                fontWeight: g.seen ? 400 : 600,
+                textTransform: 'capitalize',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                maxWidth: 66,
+              }}
+            >
+              {shortName}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function StoryViewerModal({
+  groups,
+  initialGroupIdx,
+  onMarkSeen,
+  onToggleSlideLike,
+  onSendReply,
+  onOpenComposer,
+  onDeleteSlide,
+  onToast,
+  onClose,
+}: {
+  groups: StoryGroup[];
+  initialGroupIdx: number;
+  onMarkSeen: (gid: string) => void;
+  onToggleSlideLike: (gid: string, sid: string) => void;
+  onSendReply: (group: StoryGroup, text: string) => void;
+  onOpenComposer: () => void;
+  onDeleteSlide: (gid: string, sid: string) => void;
+  onToast: (msg: string) => void;
+  onClose: () => void;
+}) {
+  const [groupIdx, setGroupIdx] = useState(Math.max(0, Math.min(initialGroupIdx, groups.length - 1)));
+  const [slideIdx, setSlideIdx] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [replyFocused, setReplyFocused] = useState(false);
+  const [showViewers, setShowViewers] = useState(false);
+
+  const activeGroup = groups[groupIdx];
+  const slide = activeGroup?.slides[Math.min(slideIdx, Math.max(0, (activeGroup?.slides.length || 1) - 1))];
+
+  useEffect(() => {
+    if (activeGroup) onMarkSeen(activeGroup.id);
+    setProgress(0);
+  }, [groupIdx, slideIdx]);
+
+  const goNext = () => {
+    if (!activeGroup) return onClose();
+    if (slideIdx < activeGroup.slides.length - 1) {
+      setSlideIdx((s) => s + 1);
+    } else if (groupIdx < groups.length - 1) {
+      onMarkSeen(activeGroup.id);
+      setGroupIdx((g) => g + 1);
+      setSlideIdx(0);
+    } else {
+      onMarkSeen(activeGroup.id);
+      onClose();
+    }
+  };
+
+  const goPrev = () => {
+    if (slideIdx > 0) setSlideIdx((s) => s - 1);
+    else if (groupIdx > 0) {
+      setGroupIdx((g) => g - 1);
+      setSlideIdx(0);
+    }
+  };
+
+  useEffect(() => {
+    if (!slide || paused || replyFocused || showViewers) return;
+    const t = window.setInterval(() => {
+      setProgress((p) => {
+        if (p >= 100) {
+          goNext();
+          return 0;
+        }
+        return p + 1.8;
+      });
+    }, 100);
+    return () => window.clearInterval(t);
+  }, [groupIdx, slideIdx, paused, replyFocused, showViewers]);
+
+  if (!activeGroup || !slide) return null;
+
+  return (
+    <div
+      style={{ position: 'absolute', inset: 0, zIndex: 90, background: '#000', color: '#fff', display: 'flex', flexDirection: 'column' }}
+      onPointerDown={() => setPaused(true)}
+      onPointerUp={() => setPaused(false)}
+    >
+      {slide.type === 'text' || !slide.mediaUrl ? (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: `linear-gradient(180deg, ${slide.bgStart || '#141720'}, ${slide.bgEnd || '#0A0B0E'})`,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '0 28px',
+            gap: 16,
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: 24, lineHeight: 1.32, fontWeight: 800 }}>{slide.caption}</div>
+          {slide.campusSticker && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#fff', color: '#121216', borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}>
+              <MapPin size={13} color="#FF5A36" weight="fill" /> {slide.campusSticker}
+            </span>
+          )}
+        </div>
+      ) : (
+        <>
+          <img src={slide.mediaUrl} alt={slide.caption} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 140, background: 'linear-gradient(180deg, rgba(0,0,0,0.72), transparent)' }} />
+          <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 220, background: 'linear-gradient(0deg, rgba(0,0,0,0.82), transparent)' }} />
+          {slide.caption && (
+            <div style={{ position: 'absolute', left: 18, right: 18, bottom: 84, fontSize: 15.5, fontWeight: 600, lineHeight: 1.35 }}>
+              {slide.caption}
+            </div>
+          )}
+          {slide.textOverlay && (
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '42%',
+                transform: 'translate(-50%, -50%)',
+                fontSize: 21,
+                fontWeight: 800,
+                textAlign: 'center',
+                padding: slide.textStyle ? '7px 14px' : '0 20px',
+                borderRadius: 12,
+                background: slide.textStyle === 1 ? '#FFFFFF' : slide.textStyle === 2 ? '#FF4F04' : 'transparent',
+                color: slide.textStyle === 1 ? '#121216' : '#FFFFFF',
+                zIndex: 3,
+              }}
+            >
+              {slide.textOverlay}
+            </div>
+          )}
+          {slide.campusSticker && (
+            <span
+              style={{
+                position: 'absolute',
+                left: `${50 + (slide.locationOffsetX ?? 0) * 100}%`,
+                top: `${50 + (slide.locationOffsetY ?? 0) * 100}%`,
+                transform: 'translate(-50%, -50%)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                background: slide.locationStyle === 1 ? 'rgba(18,20,26,0.85)' : slide.locationStyle === 2 ? '#FF4F04' : '#FFFFFF',
+                color: slide.locationStyle === 0 || slide.locationStyle === undefined ? '#121216' : '#FFFFFF',
+                border: slide.locationStyle === 1 ? '1px solid rgba(255,255,255,0.16)' : 'none',
+                borderRadius: 10,
+                padding: '6px 12px',
+                fontSize: 12,
+                fontWeight: 700,
+                zIndex: 3,
+              }}
+            >
+              <MapPin size={13} color={slide.locationStyle === 2 ? '#FFFFFF' : '#FF4F04'} weight="fill" /> {slide.campusSticker}
+            </span>
+          )}
+        </>
+      )}
+
+      {/* Invisible tap zones */}
+      <div style={{ position: 'absolute', inset: '108px 0 110px', display: 'flex', zIndex: 4 }}>
+        <button type="button" style={{ width: '32%', height: '100%' }} aria-label="Previous slide" onClick={(e) => { e.stopPropagation(); goPrev(); }} />
+        <button type="button" style={{ width: '68%', height: '100%' }} aria-label="Next slide" onClick={(e) => { e.stopPropagation(); goNext(); }} />
+      </div>
+
+      {/* Top segmented bars + author header */}
+      <div style={{ position: 'relative', zIndex: 6, padding: 'calc(10px + var(--safe-top)) 12px 0', opacity: paused ? 0 : 1, transition: 'opacity 0.14s' }}>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
+          {activeGroup.slides.map((s, i) => (
+            <div key={s.id} style={{ flex: 1, height: 2.5, borderRadius: 99, background: 'rgba(255,255,255,0.28)', overflow: 'hidden' }}>
+              <div style={{ width: `${i < slideIdx ? 100 : i === slideIdx ? progress : 0}%`, height: '100%', background: '#fff' }} />
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Avatar initials={activeGroup.initials} color={activeGroup.accentColor} src={activeGroup.avatarUrl} size={34} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>{activeGroup.authorName}</strong>
+                {activeGroup.verified && <VerifiedSeal size={12} />}
+                {activeGroup.affiliatedOrg && <AffiliateBadge orgName={activeGroup.affiliatedOrg} size={13} />}
+                <span style={{ fontSize: 12, opacity: 0.72 }}>{slide.timeAgo}</span>
+                {activeGroup.isCloseFriends && (
+                  <span style={{ fontSize: 10, fontWeight: 700, background: '#22C55E', color: '#fff', borderRadius: 99, padding: '1px 6px' }}>Close</span>
+                )}
+              </div>
+              {slide.musicTag && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, opacity: 0.8 }}>
+                  <MusicNotes size={11} weight="fill" /> {slide.musicTag}
+                </div>
+              )}
+            </div>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close story" style={{ width: 34, height: 34, borderRadius: '50%', background: 'rgba(0,0,0,0.45)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <X size={16} weight="bold" />
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom reply / reactions / viewers */}
+      <div
+        style={{ position: 'relative', zIndex: 6, marginTop: 'auto', padding: '0 14px calc(14px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 10, opacity: paused ? 0 : 1 }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {replyFocused && !activeGroup.isSelf && (
+          <div style={{ display: 'flex', justifyContent: 'space-evenly' }}>
+            {['🔥', '😂', '👏', '❤️'].map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => { onSendReply(activeGroup, emoji); setReplyFocused(false); }}
+                style={{ fontSize: 22, padding: '6px 12px', borderRadius: 99, background: 'rgba(21,24,33,0.86)' }}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
+        {activeGroup.isSelf ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <button type="button" onClick={() => setShowViewers(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 99, background: 'rgba(21,24,33,0.85)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', fontSize: 13, fontWeight: 700 }}>
+              <Users size={15} /> Seen by {slide.viewers?.length || 0}
+            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" onClick={() => { onDeleteSlide(activeGroup.id, slide.id); onToast('Story slide deleted'); }} style={{ padding: '9px 14px', borderRadius: 99, background: 'rgba(21,24,33,0.85)', color: '#EF4444', fontSize: 13, fontWeight: 700 }}>Delete</button>
+              <button type="button" onClick={onOpenComposer} style={{ padding: '9px 14px', borderRadius: 99, background: '#fff', color: '#0A0B0E', fontSize: 13, fontWeight: 700 }}>+ Add</button>
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ flex: 1, height: 44, borderRadius: 99, background: 'rgba(20,23,32,0.82)', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', padding: '0 16px', gap: 8 }}>
+              <input
+                value={replyText}
+                onFocus={() => setReplyFocused(true)}
+                onBlur={() => setTimeout(() => setReplyFocused(false), 160)}
+                onChange={(e) => setReplyText(e.target.value)}
+                placeholder={`Reply to ${activeGroup.authorName.split(' ')[0]}...`}
+                style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: '#fff', fontSize: 14, caretColor: '#FF5A36' }}
+              />
+              {replyText.trim() && (
+                <button type="button" onClick={() => { onSendReply(activeGroup, replyText.trim()); setReplyText(''); setReplyFocused(false); }}>
+                  <PaperPlaneRight size={18} weight="fill" color="#FF5A36" />
+                </button>
+              )}
+            </div>
+            <button type="button" onClick={() => onToggleSlideLike(activeGroup.id, slide.id)} style={{ width: 44, height: 44, borderRadius: '50%', background: 'rgba(20,23,32,0.82)', border: '1px solid rgba(255,255,255,0.14)', color: slide.liked ? '#FF5A36' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Heart size={20} weight={slide.liked ? 'fill' : 'regular'} />
+            </button>
+            <button type="button" onClick={() => onToast('Story link copied')} style={{ width: 44, height: 44, borderRadius: '50%', background: 'rgba(20,23,32,0.82)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Export size={19} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {showViewers && (
+        <div className="sheet-backdrop" onClick={() => setShowViewers(false)}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '14px 20px 26px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <strong style={{ fontSize: 17 }}>Viewers ({slide.viewers?.length || 0})</strong>
+            {(slide.viewers || []).length === 0 ? (
+              <span style={{ color: 'var(--ink-muted)', fontSize: 13.5 }}>No views yet.</span>
+            ) : (
+              (slide.viewers || []).map((v) => (
+                <div key={v} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Avatar initials={v.slice(0, 2)} color="#2E323B" size={34} />
+                  <span style={{ fontWeight: 600, fontSize: 14 }}>{v}</span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StoryComposerModal({
+  campus,
+  onPublish,
+  onClose,
+}: {
+  campus: string;
+  onPublish: (slide: StorySlide, closeFriends: boolean) => void;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<'photo' | 'text'>('photo');
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [presetIdx, setPresetIdx] = useState(1);
+  const [caption, setCaption] = useState('');
+  const [locationLabel, setLocationLabel] = useState<string | null>(null);
+  const [locationStyle, setLocationStyle] = useState(0);
+  const [locOffset, setLocOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const [overTrash, setOverTrash] = useState(false);
+  const [selectedMusic, setSelectedMusic] = useState<string | null>(null);
+  const [textOverlay, setTextOverlay] = useState('');
+  const [textStyle, setTextStyle] = useState(0);
+  const [editingOverlay, setEditingOverlay] = useState(false);
+  const [showLocationSheet, setShowLocationSheet] = useState(false);
+  const [locationQuery, setLocationQuery] = useState('');
+  const [showMusicSheet, setShowMusicSheet] = useState(false);
+  const [closeFriends, setCloseFriends] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null);
+  const preset = STORY_BG_PRESETS[presetIdx];
+
+  const handleFile = (file?: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setMediaUrl(reader.result);
+        setMode('photo');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <div
+      ref={stageRef}
+      style={{ position: 'absolute', inset: 0, zIndex: 92, background: '#000', color: '#fff', display: 'flex', flexDirection: 'column', touchAction: 'none' }}
+      onPointerMove={(e) => {
+        if (!dragging || !dragStartRef.current || !stageRef.current) return;
+        const rect = stageRef.current.getBoundingClientRect();
+        const nx = Math.max(-0.35, Math.min(0.35, dragStartRef.current.ox + (e.clientX - dragStartRef.current.px) / rect.width));
+        const ny = Math.max(-0.35, Math.min(0.35, dragStartRef.current.oy + (e.clientY - dragStartRef.current.py) / rect.height));
+        setLocOffset({ x: nx, y: ny });
+        setOverTrash(ny > 0.24);
+      }}
+      onPointerUp={() => {
+        if (!dragging) return;
+        if (overTrash) {
+          setLocationLabel(null);
+          setLocOffset({ x: 0, y: 0 });
+        }
+        setDragging(false);
+        setOverTrash(false);
+        dragStartRef.current = null;
+      }}
+    >
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*,video/*"
+        style={{ display: 'none' }}
+        onChange={(e) => handleFile(e.target.files?.[0])}
+      />
+      {mode === 'photo' ? (
+        mediaUrl ? (
+          <>
+            <img src={mediaUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 130, background: 'linear-gradient(180deg, rgba(0,0,0,0.72), transparent)' }} />
+            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 240, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
+          </>
+        ) : (
+          <div style={{ position: 'absolute', inset: 0, background: '#0A0B0E', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32, textAlign: 'center' }}>
+            <div style={{ fontSize: 17, fontWeight: 800, color: '#fff' }}>Pick a photo or video</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.62)' }}>Choose from your device or switch to Text.</div>
+            <button type="button" onClick={() => fileRef.current?.click()} style={{ marginTop: 4, borderRadius: 999, padding: '9px 18px', background: '#fff', color: '#0A0B0E', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}>
+              Open Gallery
+            </button>
+          </div>
+        )
+      ) : (
+        <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${preset.start}, ${preset.end})` }} />
+      )}
+
+      <div style={{ position: 'relative', zIndex: 6, padding: 'calc(12px + var(--safe-top)) 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <button type="button" onClick={onClose} style={{ width: 36, height: 36, borderRadius: '50%', background: 'rgba(0,0,0,0.55)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <X size={16} weight="bold" />
+        </button>
+        <div style={{ display: 'flex', background: 'rgba(18,20,26,0.72)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 99, padding: 3 }}>
+          {(['photo', 'text'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              style={{ padding: '6px 14px', borderRadius: 99, fontSize: 12.5, fontWeight: 700, textTransform: 'capitalize', background: mode === m ? '#fff' : 'transparent', color: mode === m ? '#0A0B0E' : '#fff' }}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 7 }}>
+          <button type="button" onClick={() => setEditingOverlay((v) => !v)} style={{ width: 36, height: 36, borderRadius: '50%', background: editingOverlay || textOverlay ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 13.5, fontWeight: 800 }}>
+            Aa
+          </button>
+          <button type="button" onClick={() => setShowLocationSheet(true)} style={{ width: 36, height: 36, borderRadius: '50%', background: locationLabel ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <MapPin size={16} weight="fill" />
+          </button>
+          <button type="button" onClick={() => setShowMusicSheet(true)} style={{ width: 36, height: 36, borderRadius: '50%', background: selectedMusic ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <MusicNotes size={16} weight="fill" />
+          </button>
+        </div>
+      </div>
+
+      <div style={{ position: 'relative', zIndex: 5, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '0 26px', gap: 12, marginTop: -44 }}>
+        {mode === 'text' ? (
+          <textarea
+            value={caption}
+            maxLength={160}
+            rows={3}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="Share a moment..."
+            style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', color: '#fff', fontSize: 24, fontWeight: 800, textAlign: 'center', resize: 'none', caretColor: '#FF4F04' }}
+          />
+        ) : editingOverlay ? (
+          <input
+            value={textOverlay}
+            maxLength={80}
+            onChange={(e) => setTextOverlay(e.target.value)}
+            placeholder="Type overlay text..."
+            style={{ borderRadius: 12, background: 'rgba(10,11,14,0.72)', border: 'none', outline: 'none', color: '#fff', fontSize: 20, fontWeight: 800, textAlign: 'center', padding: '8px 14px', caretColor: '#FF4F04' }}
+          />
+        ) : textOverlay ? (
+          <button
+            type="button"
+            onClick={() => setTextStyle((s) => (s + 1) % 3)}
+            style={{ borderRadius: 12, padding: '7px 14px', fontSize: 21, fontWeight: 800, background: textStyle === 1 ? '#FFFFFF' : textStyle === 2 ? '#FF4F04' : 'transparent', color: textStyle === 1 ? '#121216' : '#FFFFFF' }}
+          >
+            {textOverlay}
+          </button>
+        ) : null}
+        {selectedMusic && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(21,24,33,0.82)', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', borderRadius: 99, padding: '6px 8px 6px 12px', fontSize: 12, fontWeight: 600 }}>
+            <button type="button" onClick={() => setShowMusicSheet(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#fff' }}>
+              <MusicNotes size={13} color="#FF4F04" weight="fill" /> {selectedMusic}
+            </button>
+            <button type="button" onClick={() => setSelectedMusic(null)} aria-label="Remove music" style={{ width: 18, height: 18, borderRadius: '50%', background: 'rgba(255,255,255,0.18)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <X size={10} weight="bold" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {locationLabel && (
+        <div
+          onPointerDown={(e) => {
+            dragStartRef.current = { px: e.clientX, py: e.clientY, ox: locOffset.x, oy: locOffset.y };
+            setDragging(true);
+          }}
+          onClick={() => { if (!dragging) setLocationStyle((s) => (s + 1) % 3); }}
+          style={{
+            position: 'absolute',
+            left: `${50 + locOffset.x * 100}%`,
+            top: `${50 + locOffset.y * 100}%`,
+            transform: 'translate(-50%, -50%)',
+            zIndex: 8,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            background: locationStyle === 1 ? 'rgba(18,20,26,0.86)' : locationStyle === 2 ? '#FF4F04' : '#FFFFFF',
+            color: locationStyle === 0 ? '#121216' : '#FFFFFF',
+            border: locationStyle === 1 ? '1px solid rgba(255,255,255,0.16)' : 'none',
+            borderRadius: 10,
+            padding: '6px 6px 6px 11px',
+            fontSize: 12,
+            fontWeight: 700,
+            cursor: 'grab',
+            userSelect: 'none',
+          }}
+        >
+          <MapPin size={13} color={locationStyle === 2 ? '#FFFFFF' : '#FF4F04'} weight="fill" />
+          <span>{locationLabel}</span>
+          <button
+            type="button"
+            aria-label="Remove location"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLocationLabel(null);
+              setLocOffset({ x: 0, y: 0 });
+            }}
+            style={{ width: 18, height: 18, borderRadius: '50%', background: locationStyle === 0 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.22)', color: locationStyle === 0 ? '#121216' : '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+          >
+            <X size={10} weight="bold" />
+          </button>
+        </div>
+      )}
+
+      {dragging && (
+        <div style={{ position: 'absolute', left: '50%', bottom: 140, transform: 'translateX(-50%)', zIndex: 9, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+          <div style={{ width: overTrash ? 62 : 50, height: overTrash ? 62 : 50, borderRadius: '50%', background: overTrash ? '#EF4444' : 'rgba(21,24,33,0.86)', border: `1.5px solid ${overTrash ? '#FFFFFF' : 'rgba(255,255,255,0.45)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <X size={20} weight="bold" color="#fff" />
+          </div>
+          <span style={{ fontSize: 11.5, fontWeight: 600 }}>Drop to remove</span>
+        </div>
+      )}
+
+      <div style={{ position: 'relative', zIndex: 6, padding: '0 16px calc(14px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 12, opacity: dragging ? 0.25 : 1 }}>
+        {mode === 'photo' ? (
+          <>
+            <input
+              value={caption}
+              maxLength={120}
+              onChange={(e) => setCaption(e.target.value)}
+              placeholder="Add a caption..."
+              style={{ width: '100%', height: 42, borderRadius: 99, background: 'rgba(21,24,33,0.82)', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', padding: '0 16px', fontSize: 14, outline: 'none', caretColor: '#FF4F04' }}
+            />
+            <div style={{ display: 'flex', gap: 8, overflowX: 'auto' }}>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                style={{ width: 52, height: 66, borderRadius: 10, flexShrink: 0, background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.28)', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, fontSize: 9.5, fontWeight: 600 }}
+              >
+                <Plus size={16} weight="bold" />
+                Gallery
+              </button>
+              {mediaUrl && (
+                <button
+                  type="button"
+                  onClick={() => setMediaUrl('')}
+                  style={{ width: 52, height: 66, borderRadius: 10, overflow: 'hidden', flexShrink: 0, border: '2.2px solid #FF4F04', padding: 0 }}
+                >
+                  <img src={mediaUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <div style={{ display: 'flex', gap: 10 }}>
+            {STORY_BG_PRESETS.map((p, idx) => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => setPresetIdx(idx)}
+                style={{ width: 38, height: 38, borderRadius: '50%', background: `linear-gradient(180deg, ${p.start}, ${p.end})`, border: presetIdx === idx ? '2.5px solid #fff' : '1px solid rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}
+              >
+                {presetIdx === idx && <Check size={14} weight="bold" />}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button
+            type="button"
+            onClick={() => setCloseFriends((v) => !v)}
+            style={{ height: 48, borderRadius: 99, background: 'rgba(21,24,33,0.86)', border: `1px solid ${closeFriends ? '#22C55E' : 'rgba(255,255,255,0.16)'}`, color: '#fff', padding: '0 16px', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 700 }}
+          >
+            <span style={{ width: 8, height: 8, borderRadius: '50%', background: closeFriends ? '#22C55E' : '#FF4F04' }} />
+            {closeFriends ? 'Close Friends' : 'Your Story'}
+          </button>
+          <button
+            type="button"
+            disabled={mode === 'photo' && !mediaUrl}
+            onClick={() =>
+              onPublish(
+                {
+                  id: `st-self-${Date.now()}`,
+                  type: mode,
+                  mediaUrl: mode === 'photo' ? mediaUrl : undefined,
+                  caption: caption.trim() || (mode === 'text' ? 'Good energy today' : ''),
+                  bgStart: preset.start,
+                  bgEnd: preset.end,
+                  musicTag: selectedMusic || undefined,
+                  campusSticker: locationLabel || undefined,
+                  locationStyle,
+                  locationOffsetX: locOffset.x,
+                  locationOffsetY: locOffset.y,
+                  textOverlay: textOverlay.trim() || undefined,
+                  textStyle,
+                  timeAgo: 'now',
+                  viewers: [],
+                },
+                closeFriends,
+              )
+            }
+            style={{ flex: 1, height: 48, borderRadius: 99, opacity: mode === 'photo' && !mediaUrl ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14.5, fontWeight: 800 }}
+          >
+            Share Story
+          </button>
+        </div>
+      </div>
+
+      {showLocationSheet && (
+        <div className="sheet-backdrop" onClick={() => setShowLocationSheet(false)} style={{ zIndex: 99 }}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 26px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 17 }}>Location sticker</strong>
+              {locationLabel && (
+                <button type="button" onClick={() => { setLocationLabel(null); setLocOffset({ x: 0, y: 0 }); setShowLocationSheet(false); }} style={{ fontSize: 13, fontWeight: 700, color: 'var(--crimson)' }}>
+                  Remove location
+                </button>
+              )}
+            </div>
+            <div className="kchat-search" style={{ height: 42 }}>
+              <MagnifyingGlass size={15} weight="bold" color="var(--ink-muted)" />
+              <input value={locationQuery} onChange={(e) => setLocationQuery(e.target.value)} placeholder="Search or type a place..." />
+            </div>
+            {locationQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => { setLocationLabel(locationQuery.trim()); setLocationQuery(''); setShowLocationSheet(false); }}
+                style={{ padding: '11px 14px', borderRadius: 12, background: 'rgba(255,79,4,0.12)', color: 'var(--ink-primary)', fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left' }}
+              >
+                <MapPin size={15} color="#FF4F04" weight="fill" /> Use "{locationQuery.trim()}"
+              </button>
+            )}
+            {STORY_LOCATIONS.filter((l) => !locationQuery.trim() || l.toLowerCase().includes(locationQuery.toLowerCase())).map((loc) => (
+              <button
+                key={loc}
+                type="button"
+                onClick={() => { setLocationLabel(loc); setShowLocationSheet(false); }}
+                style={{ padding: '11px 14px', borderRadius: 12, background: locationLabel === loc ? 'rgba(255,79,4,0.12)' : 'var(--bg-subtle)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 14, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}
+              >
+                <MapPin size={15} color="#FF4F04" weight="fill" /> {loc}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {showMusicSheet && (
+        <div className="sheet-backdrop" onClick={() => setShowMusicSheet(false)} style={{ zIndex: 99 }}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 26px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 17 }}>Add music</strong>
+              {selectedMusic && (
+                <button type="button" onClick={() => { setSelectedMusic(null); setShowMusicSheet(false); }} style={{ fontSize: 13, fontWeight: 700, color: 'var(--crimson)' }}>
+                  Remove music
+                </button>
+              )}
+            </div>
+            {STORY_MUSIC_TRACKS.map((track) => (
+              <button
+                key={track}
+                type="button"
+                onClick={() => { setSelectedMusic(track); setShowMusicSheet(false); }}
+                style={{ padding: '12px 14px', borderRadius: 12, background: selectedMusic === track ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}><MusicNotes size={16} color="#FF4F04" weight="fill" /> {track}</span>
+                {selectedMusic === track && <Check size={14} color="#FF4F04" weight="bold" />}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

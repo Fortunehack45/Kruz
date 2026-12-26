@@ -1,0 +1,568 @@
+﻿package com.kruz.app.model
+
+import androidx.annotation.DrawableRes
+import androidx.compose.runtime.Immutable
+import com.kruz.app.R
+
+enum class KruzTab(val label: String) {
+    PULSE("Home"),
+    SQUADS("Squads"),
+    VIBE("Vibe"),
+    REELS("Reels"),
+    CHAT("Chat"),
+}
+
+@Immutable
+data class PostMediaItem(
+    @DrawableRes val resId: Int? = null,
+    val url: String? = null,
+    val isVideo: Boolean = false,
+    val durationLabel: String = "",
+    val altText: String = "",
+)
+
+@Immutable
+data class StorySlideItem(
+    val id: String,
+    val type: String, // "photo" | "video" | "text"
+    @DrawableRes val mediaRes: Int? = null,
+    val mediaUri: String? = null,
+    val caption: String = "",
+    val bgHexStart: Long = 0xFF141720,
+    val bgHexEnd: Long = 0xFF281816,
+    val musicTag: String? = null,
+    val campusSticker: String? = null,
+    val locationStyle: Int = 0, // 0 white | 1 dark | 2 coral
+    val locationOffsetX: Float = 0f,
+    val locationOffsetY: Float = 0f,
+    val textOverlay: String = "",
+    val textStyle: Int = 0, // 0 bold shadow | 1 white pill | 2 coral pill
+    val timeAgo: String = "2m",
+    val durationMs: Long = 5500L,
+    val liked: Boolean = false,
+    val viewers: List<String> = emptyList(),
+)
+
+@Immutable
+data class StoryUserGroup(
+    val id: String,
+    val authorName: String,
+    val handle: String,
+    val campus: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val verified: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val isCloseFriends: Boolean = false,
+    val isSelf: Boolean = false,
+    val seen: Boolean = false,
+    val slides: List<StorySlideItem> = emptyList(),
+)
+
+data class PollOptionData(
+    val id: String,
+    val label: String,
+    val votes: Int,
+)
+
+data class PollData(
+    val totalVotes: Int,
+    val endsIn: String,
+    val options: List<PollOptionData>,
+    val userVotedId: String? = null,
+)
+
+data class CashtagData(
+    val ticker: String,
+    val label: String,
+    val priceNgn: Int,
+    val changePct: Float,
+    val sparkline: List<Float>,
+)
+
+data class SpaceSpeakerItem(
+    val name: String,
+    val role: String,
+    val initials: String,
+    val colorHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val speaking: Boolean = false,
+)
+
+data class SpaceItem(
+    val id: String,
+    val title: String,
+    val campus: String,
+    val topic: String = "Tech & Vibes",
+    val listeners: Int,
+    val avatarOneRes: Int?,
+    val avatarOneInitials: String,
+    val avatarOneColor: Long,
+    val avatarTwoRes: Int?,
+    val avatarTwoInitials: String,
+    val avatarTwoColor: Long,
+    val speakers: List<SpaceSpeakerItem> = emptyList(),
+)
+
+@Immutable
+data class PulseReplyItem(
+    val id: String,
+    val authorName: String,
+    val handle: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean,
+    val affiliatedOrg: String? = null,
+    val timeAgo: String,
+    val body: String,
+    val likes: Int,
+    val liked: Boolean = false,
+    val reposts: Int = 0,
+    val reposted: Boolean = false,
+    val bookmarked: Boolean = false,
+    @DrawableRes val imageRes: Int? = null,
+    val mediaItems: List<PostMediaItem> = emptyList(),
+    val views: Int = 120,
+    val replies: List<PulseReplyItem> = emptyList(),
+)
+
+@Immutable
+data class QuotedPostSnapshot(
+    val id: String,
+    val authorName: String,
+    val handle: String,
+    val campus: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val verified: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val timeAgo: String = "",
+    val body: String,
+    @DrawableRes val imageRes: Int? = null,
+    val mediaItems: List<PostMediaItem> = emptyList(),
+)
+
+@Immutable
+data class PulsePostItem(
+    val id: String,
+    val authorName: String,
+    val handle: String,
+    val campus: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean,
+    val verified: Boolean,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String?,
+    val timeAgo: String,
+    val timestampFull: String,
+    val category: String = "for-you",
+    val body: String,
+    @DrawableRes val imageRes: Int? = null,
+    val mediaItems: List<PostMediaItem> = emptyList(),
+    val poll: PollData? = null,
+    val cashtag: CashtagData? = null,
+    val quotedPost: QuotedPostSnapshot? = null,
+    val views: Int,
+    val likes: Int,
+    val liked: Boolean = false,
+    val reposts: Int,
+    val reposted: Boolean = false,
+    val quotes: Int = 0,
+    val bookmarks: Int = 0,
+    val bookmarked: Boolean = false,
+    val replies: List<PulseReplyItem> = emptyList(),
+) {
+    val effectiveMedia: List<PostMediaItem>
+        get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
+}
+
+@Immutable
+data class SquadCommentItem(
+    val id: String,
+    val author: String,
+    val campus: String,
+    val timeAgo: String,
+    val body: String,
+    val score: Int,
+    val userVote: Int = 0,
+    val isOp: Boolean = false,
+    val anonymousMask: Boolean = false,
+    val children: List<SquadCommentItem> = emptyList(),
+)
+
+@Immutable
+data class SquadThreadItem(
+    val id: String,
+    val community: String,
+    val communityMono: String,
+    val communityBg: Long,
+    @DrawableRes val communityAvatarRes: Int? = null,
+    val author: String,
+    val campus: String,
+    val timeAgo: String,
+    val flair: String,
+    val anonymousMask: Boolean,
+    val affiliatedOrg: String? = null,
+    val title: String,
+    val body: String,
+    @DrawableRes val imageRes: Int? = null,
+    val mediaItems: List<PostMediaItem> = emptyList(),
+    val score: Int,
+    val userVote: Int = 0,
+    val joined: Boolean = false,
+    val bookmarked: Boolean = false,
+    val reposts: Int = 0,
+    val reposted: Boolean = false,
+    val commentCount: Int,
+    val comments: List<SquadCommentItem> = emptyList(),
+    val crosspostedTo: String? = null,
+    val crosspostSourceId: String? = null,
+    val crosspostOriginCommunity: String? = null,
+    val crosspostOriginAuthor: String? = null,
+) {
+    val effectiveMedia: List<PostMediaItem>
+        get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
+}
+
+@Immutable
+data class VibePeerItem(
+    val id: String,
+    val name: String,
+    val campus: String,
+    val course: String,
+    val level: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val posterRes: Int? = null,
+    @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val posterUrl: String? = null,
+    val interest: String,
+    val icebreaker: String,
+    val verified: Boolean = true,
+    val affiliatedOrg: String? = null,
+)
+
+@Immutable
+data class ReelCommentItem(
+    val id: String,
+    val user: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val text: String,
+    val timeAgo: String,
+    val likes: Int,
+    val isCreator: Boolean = false,
+    val likedByCreator: Boolean = false,
+    val replies: List<ReelCommentItem> = emptyList(),
+)
+
+@Immutable
+data class ReelCardItem(
+    val id: String,
+    val creatorHandle: String,
+    val creatorInitials: String,
+    val creatorColor: Long,
+    @DrawableRes val creatorAvatarRes: Int? = null,
+    val affiliatedOrg: String? = null,
+    val campus: String,
+    val badge: String,
+    val caption: String,
+    val soundTitle: String,
+    val backdropHex: Long,
+    @DrawableRes val posterRes: Int? = null,
+    val posterUrl: String? = null,
+    @DrawableRes val opponentPosterRes: Int? = null,
+    val opponentPosterUrl: String? = null,
+    val isLivePk: Boolean,
+    val hostScore: Int = 0,
+    val opponentCampus: String = "",
+    val opponentScore: Int = 0,
+    val likes: Int,
+    val liked: Boolean = false,
+    val bookmarked: Boolean = false,
+    val shares: Int = 0,
+    val commentCount: Int = 0,
+    val comments: List<ReelCommentItem> = emptyList(),
+    val friendRepostAuthor: String? = null,
+    val friendRepostInitials: String? = null,
+    val friendRepostColor: Long = 0xFF3730A3,
+    @DrawableRes val friendRepostAvatarRes: Int? = null,
+    val friendRepostNote: String? = null,
+)
+
+enum class SubscriptionTier(val label: String, val isOrg: Boolean = false, val isGov: Boolean = false) {
+    FREE("Free"),
+    PREMIUM("Premium"),
+    PREMIUM_PRO("Premium Pro"),
+    GOV_SCHOOL("Campus & SUG Official", isOrg = false, isGov = true),
+    ORG_STARTER("Starter Org", isOrg = true),
+    ORG_GROWTH("Growth Business", isOrg = true),
+    ORG_SCALE("Scale Enterprise", isOrg = true),
+    ORG_CUSTOM("Custom Enterprise", isOrg = true),
+}
+
+data class ChatReactionItem(
+    val emoji: String,
+    val count: Int,
+    val reacted: Boolean = false,
+)
+
+data class ReplyRef(
+    val author: String,
+    val text: String,
+)
+
+data class ChatMessageItem(
+    val id: String,
+    val sender: String, // "me" | "them" | "system"
+    val senderName: String? = null,
+    val text: String,
+    val time: String,
+    val isVoiceNote: Boolean = false,
+    val voiceDuration: String? = null,
+    val reactions: List<String> = emptyList(),
+    val discordReactions: List<ChatReactionItem> = emptyList(),
+    val replyTo: ReplyRef? = null,
+    val edited: Boolean = false,
+    val unsent: Boolean = false,
+    val status: String = "seen", // "sent" | "delivered" | "seen"
+)
+
+data class DiscordChannelItem(
+    val id: String,
+    val name: String,
+    val type: String, // "text" | "voice" | "announcement"
+    val topic: String,
+    val unread: Int = 0,
+    val activeCount: Int = 0,
+    val messages: List<ChatMessageItem> = emptyList(),
+)
+
+data class DiscordServerItem(
+    val id: String,
+    val name: String,
+    val initials: String,
+    val colorHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val onlineCount: Int,
+    val memberCount: Int,
+    val verifiedOrg: Boolean = false,
+    val channels: List<DiscordChannelItem> = emptyList(),
+)
+
+data class MarketTraderMessageItem(
+    val id: String,
+    val author: String,
+    val handle: String,
+    val initials: String,
+    @DrawableRes val avatarRes: Int? = null,
+    val colorHex: Long,
+    val text: String,
+    val time: String,
+    val shares: Double,
+    val pnlPct: Int,
+)
+
+@Immutable
+data class PostMarketAssetItem(
+    val id: String,
+    val ticker: String,
+    val postSnippet: String,
+    val authorName: String,
+    val authorHandle: String,
+    val authorInitials: String,
+    @DrawableRes val authorAvatarRes: Int? = null,
+    val authorColorHex: Long,
+    val authorTier: SubscriptionTier,
+    val affiliatedOrg: String? = null,
+    val campus: String,
+    val sharesSupply: Double,
+    val heatScore: Int,
+    val ageHours: Double,
+    val priceFloorKz: Double = 0.10,
+    val change24hPct: Double,
+    val volumeKz: Double,
+    val holders: Int,
+    val ownedShares: Double,
+    val avgEntryKz: Double,
+    val sparkline: List<Float>,
+    val views: Int,
+    val category: String, // "trending" | "early" | "campus"
+    @DrawableRes val mediaRes: Int? = null,
+    val mediaCount: Int = 0,
+    val isVideo: Boolean = false,
+    val videoDurationLabel: String = "",
+    val traderChat: List<MarketTraderMessageItem> = emptyList(),
+)
+
+data class WalletTransactionItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val amountKz: Double,
+    val category: String, // "claims" | "market" | "royalties"
+    val timeAgo: String,
+    val pending: Boolean = false,
+)
+
+data class CampusInfo(
+    val code: String,
+    val fullName: String,
+    val city: String,
+    val studentsCount: String,
+    val category: String = "Federal",
+)
+
+data class InspirationTrendItem(
+    val id: String,
+    val tag: String,
+    val title: String,
+    val hook: String,
+    val sound: String,
+    val growthLabel: String,
+    val postsCount: String,
+)
+
+@Immutable
+data class CommunityItem(
+    val slug: String,
+    val name: String,
+    val description: String = "",
+    val rules: List<String> = emptyList(),
+    val campus: String = "ALL",
+    val accentHex: Long = 0xFFFF4F04,
+    val avatarUrl: String? = null,
+    val bannerUrl: String? = null,
+    val creatorId: String? = null,
+    val membersCount: Int = 0,
+    val joined: Boolean = false,
+    val isAdmin: Boolean = false,
+    val isPrivate: Boolean = false,
+)
+
+@Immutable
+data class ChatThreadItem(
+    val id: String,
+    val type: String,
+    val name: String,
+    val subtitle: String,
+    val initials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val bannerUrl: String? = null,
+    val description: String = "",
+    val rules: List<String> = emptyList(),
+    val inviteCode: String? = null,
+    val isPublic: Boolean = true,
+    val isAdmin: Boolean = false,
+    val creatorId: String? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val isGov: Boolean = false,
+    val online: Boolean = false,
+    val encrypted: Boolean,
+    val unread: Int,
+    val lastTime: String,
+    val memberCount: Int = 0,
+    val messages: List<ChatMessageItem> = emptyList(),
+)
+
+data class ExCoinAssetItem(
+    val id: String,
+    val ticker: String,
+    val title: String,
+    val creator: String,
+    val priceNgn: Int,
+    val changePct: Float,
+    val owned: Int,
+    val sparkline: List<Float>,
+)
+
+data class AiAgentSwitchItem(
+    val key: String,
+    val label: String,
+    val description: String,
+    val enabled: Boolean = false,
+)
+
+data class NotificationItem(
+    val id: String,
+    val type: String,
+    val category: String,
+    val actorName: String,
+    val actorHandle: String,
+    val actorInitials: String,
+    val accentHex: Long,
+    @DrawableRes val avatarRes: Int? = null,
+    val title: String,
+    val body: String,
+    val timeAgo: String,
+    val read: Boolean = false,
+    val targetTab: String? = null,
+    val targetPostId: String? = null,
+)
+
+/**
+ * Real non-mock runtime configuration & preview container for Kruz Android.
+ * Zero fake users, posts, chats, or demo balances exist in production source.
+ */
+object KruzConfig {
+    val campusDirectory: List<CampusInfo> = NIGERIAN_UNIVERSITIES
+    val sevenDayKzRewards: List<Int> = listOf(10, 15, 20, 25, 35, 50, 75)
+    val defaultAiSwitches: List<AiAgentSwitchItem> = listOf(
+        AiAgentSwitchItem("allow_post_media", "allow_post_media", "Let AI agents read uploaded media", false),
+        AiAgentSwitchItem("allow_account_profiles", "allow_account_profiles", "Share campus & bio with AI tools", false),
+        AiAgentSwitchItem("allow_bio_websites", "allow_bio_websites", "Expose external links from bio", false),
+        AiAgentSwitchItem("allow_account_mentions", "allow_account_mentions", "Allow AI access to @mentions", false),
+        AiAgentSwitchItem("allow_user_location", "allow_user_location", "Share approximate campus location", false),
+    )
+}
+
+/** Test-only data holder passed by Robolectric screenshot tests; null in production builds. */
+data class KruzPreviewData(
+    val userName: String = "",
+    val userHandle: String = "",
+    val userBio: String = "",
+    val userDept: String = "",
+    val userLevel: String = "",
+    val userLocation: String = "",
+    val userWebsite: String = "",
+    @DrawableRes val userAvatarRes: Int? = null,
+    @DrawableRes val userBannerRes: Int? = null,
+    val subscriptionTier: SubscriptionTier = SubscriptionTier.FREE,
+    val affiliatedOrg: String? = null,
+    val followingCount: Int = 0,
+    val followersCount: Int = 0,
+    val karmaCount: Int = 0,
+    val composeInitialMediaRes: Int? = null,
+    val composeInitialThreadDrafts: List<com.kruz.app.ui.screens.ComposeThreadEntry>? = null,
+    val posts: List<PulsePostItem> = emptyList(),
+    val threads: List<SquadThreadItem> = emptyList(),
+    val communities: List<CommunityItem> = emptyList(),
+    val reels: List<ReelCardItem> = emptyList(),
+    val stories: List<StoryUserGroup> = emptyList(),
+    val spaces: List<SpaceItem> = emptyList(),
+    val vibePeers: List<VibePeerItem> = emptyList(),
+    val chats: List<ChatThreadItem> = emptyList(),
+    val discordServers: List<DiscordServerItem> = emptyList(),
+    val marketAssets: List<PostMarketAssetItem> = emptyList(),
+    val walletTxs: List<WalletTransactionItem> = emptyList(),
+    val notifications: List<NotificationItem> = emptyList(),
+    val inspiration: List<InspirationTrendItem> = emptyList(),
+    val kzBalance: Double = 0.0,
+    val lifetimeEarnedKz: Double = 0.0,
+    val streakCount: Int = 0,
+)

@@ -1,0 +1,762 @@
+import SwiftUI
+import PhotosUI
+
+/// Exact #FF4F04 Kruz rounded-triangle mascot mark (iOS parity).
+struct KruzLogoMark: View {
+    var size: CGFloat = 24
+    var eyeOffsetX: CGFloat = 0
+    var eyeBlinkY: CGFloat = 1
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = min(geo.size.width, geo.size.height) / 100.0
+            ZStack {
+                Path { path in
+                    path.move(to: CGPoint(x: 44.8 * s, y: 18.8 * s))
+                    path.addQuadCurve(to: CGPoint(x: 55.2 * s, y: 18.8 * s), control: CGPoint(x: 50.0 * s, y: 10.0 * s))
+                    path.addLine(to: CGPoint(x: 89.2 * s, y: 78.6 * s))
+                    path.addQuadCurve(to: CGPoint(x: 84.2 * s, y: 87.3 * s), control: CGPoint(x: 94.2 * s, y: 87.3 * s))
+                    path.addLine(to: CGPoint(x: 15.8 * s, y: 87.3 * s))
+                    path.addQuadCurve(to: CGPoint(x: 10.8 * s, y: 78.6 * s), control: CGPoint(x: 5.8 * s, y: 87.3 * s))
+                    path.closeSubpath()
+                }
+                .fill(Color(red: 1.0, green: 0.310, blue: 0.016))
+
+                RoundedRectangle(cornerRadius: 2.8 * s)
+                    .fill(Color.white)
+                    .frame(width: 5.6 * s, height: 12.8 * s * max(0.08, eyeBlinkY))
+                    .rotationEffect(.degrees(23))
+                    .position(x: (42.2 + eyeOffsetX) * s, y: 43.2 * s)
+
+                RoundedRectangle(cornerRadius: 2.8 * s)
+                    .fill(Color.white)
+                    .frame(width: 5.6 * s, height: 12.8 * s * max(0.08, eyeBlinkY))
+                    .rotationEffect(.degrees(-23))
+                    .position(x: (57.8 + eyeOffsetX) * s, y: 43.2 * s)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Pull-to-refresh badge matching the exact post card surface (`palette.bgSubtle`)
+/// with the #FF4F04 tapered comet ring flush on the outer edge (zero outer black rim).
+struct KruzTaperedRingLoader: View {
+    let palette: KruzPalette
+    var size: CGFloat = 48
+    var pullProgress: CGFloat? = nil
+
+    @State private var phase: Double = 0
+
+    var body: some View {
+        let strokeBase = max(2.2, size * 0.062)
+        let maxStroke = strokeBase * 1.12
+        let inset = maxStroke * 0.5
+        let trackColor = palette.borderStrong
+        let headDeg = (phase * 360.0) + (sin(phase * 2.0 * .pi) * 26.0) - 90.0
+        let spanDeg = 110.0 + (sin(phase * 2.0 * .pi) * 52.0)
+        let eyeRad = headDeg * .pi / 180.0
+        let ex = pullProgress == nil ? CGFloat(cos(eyeRad) * 4.4) : 0
+        let blink: CGFloat = (pullProgress == nil && phase > 0.90 && phase < 0.96) ? 0.14 : 1.0
+
+        ZStack {
+            Circle()
+                .fill(palette.bgSubtle)
+                .shadow(color: .black.opacity(0.24), radius: 6, y: 3)
+
+            Circle()
+                .inset(by: inset)
+                .stroke(trackColor, lineWidth: strokeBase * 0.92)
+
+            if let prog = pullProgress {
+                Circle()
+                    .inset(by: inset)
+                    .trim(from: 0, to: min(1, max(0.01, prog)))
+                    .stroke(Color(red: 1.0, green: 0.310, blue: 0.016), style: StrokeStyle(lineWidth: maxStroke, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            } else {
+                let segs = 14
+                ForEach(0..<segs, id: \.self) { i in
+                    let frac = Double(i + 1) / Double(segs)
+                    let startAngle = (headDeg - spanDeg + Double(i) * (spanDeg / Double(segs)))
+                    let endAngle = startAngle + (spanDeg / Double(segs)) + 1.2
+                    Circle()
+                        .inset(by: inset)
+                        .trim(from: 0, to: max(0.004, (endAngle - startAngle) / 360.0))
+                        .stroke(
+                            Color(red: 1.0, green: 0.310, blue: 0.016).opacity(pow(frac, 1.5)),
+                            style: StrokeStyle(lineWidth: strokeBase * CGFloat(0.62 + frac * 0.50), lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(startAngle))
+                }
+            }
+
+            KruzLogoMark(size: size * 0.48, eyeOffsetX: ex, eyeBlinkY: blink)
+        }
+        .frame(width: size, height: size)
+        .onAppear {
+            guard pullProgress == nil else { return }
+            withAnimation(.linear(duration: 1.15).repeatForever(autoreverses: false)) {
+                phase = 1.0
+            }
+        }
+    }
+}
+
+/// Welcome screen honoring https://pin.it/2Dv0awXh4 in Kruz #000000 + #FF4F04 identity.
+struct KruzWelcomeView: View {
+    let onGetStarted: () -> Void
+    let onLogin: () -> Void
+
+    @State private var blinkY: CGFloat = 1
+    @State private var lookX: CGFloat = 0
+    @State private var bobY: CGFloat = 0
+    @State private var tiltDeg: Double = 0
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                HStack {
+                    (Text("kruz").foregroundColor(.white)
+                     + Text(".").foregroundColor(Color(red: 1.0, green: 0.310, blue: 0.016)))
+                        .font(.system(size: 21, weight: .heavy))
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 14)
+
+                Spacer().frame(height: 52)
+
+                Text("Your crowd")
+                    .font(.system(size: 31, weight: .heavy))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(Color(red: 0.96, green: 0.96, blue: 0.97))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .rotationEffect(.degrees(-3))
+
+                Text("all right here")
+                    .font(.system(size: 31, weight: .heavy))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(Color(red: 1.0, green: 0.310, blue: 0.016))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .rotationEffect(.degrees(2.2))
+                    .offset(x: 8, y: -6)
+
+                Text("Hang out, share moments, stay close.")
+                    .font(.system(size: 14.5))
+                    .foregroundColor(.white.opacity(0.68))
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 18)
+
+                Spacer()
+            }
+
+            // Pure single triangle extending off both sides & past bottom (zero rectangle)
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                let s = max(w / 78.0, h / 96.0)
+                let offsetX = (w - 100.0 * s) / 2.0
+                ZStack {
+                    Path { path in
+                        path.move(to: CGPoint(x: offsetX + 44.5 * s, y: 14.0 * s))
+                        path.addQuadCurve(
+                            to: CGPoint(x: offsetX + 55.5 * s, y: 14.0 * s),
+                            control: CGPoint(x: offsetX + 50.0 * s, y: 5.0 * s)
+                        )
+                        path.addLine(to: CGPoint(x: offsetX + 132.0 * s, y: 146.0 * s))
+                        path.addLine(to: CGPoint(x: offsetX - 32.0 * s, y: 146.0 * s))
+                        path.closeSubpath()
+                    }
+                    .fill(Color(red: 1.0, green: 0.310, blue: 0.016))
+
+                    RoundedRectangle(cornerRadius: 2.8 * s)
+                        .fill(Color.white)
+                        .frame(width: 5.6 * s, height: 12.8 * s * max(0.06, blinkY))
+                        .rotationEffect(.degrees(23))
+                        .position(x: offsetX + (42.5 + lookX) * s, y: 42.5 * s)
+
+                    RoundedRectangle(cornerRadius: 2.8 * s)
+                        .fill(Color.white)
+                        .frame(width: 5.6 * s, height: 12.8 * s * max(0.06, blinkY))
+                        .rotationEffect(.degrees(-23))
+                        .position(x: offsetX + (57.5 + lookX) * s, y: 42.5 * s)
+                }
+            }
+            .frame(height: UIScreen.main.bounds.height * 0.56)
+            .rotationEffect(.degrees(tiltDeg), anchor: .bottom)
+            .offset(y: 28 + bobY)
+            .ignoresSafeArea(edges: .bottom)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                    bobY = -3
+                    tiltDeg = 0.75
+                    lookX = 3.8
+                }
+                Timer.scheduledTimer(withTimeInterval: 4.4, repeats: true) { _ in
+                    withAnimation(.easeInOut(duration: 0.09)) { blinkY = 0.08 }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+                        withAnimation(.easeInOut(duration: 0.09)) { blinkY = 1.0 }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+                        withAnimation(.easeInOut(duration: 0.09)) { blinkY = 0.08 }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) {
+                        withAnimation(.easeInOut(duration: 0.09)) { blinkY = 1.0 }
+                    }
+                }
+            }
+
+            VStack(spacing: 14) {
+                Button(action: onGetStarted) {
+                    Text("Get Started")
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundColor(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .background(Color.white)
+                        .clipShape(Capsule())
+                }
+                Button(action: onLogin) {
+                    (Text("Already have an account? ").foregroundColor(.white.opacity(0.88))
+                     + Text("Log in").foregroundColor(.white).fontWeight(.heavy).underline())
+                        .font(.system(size: 13.5))
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 28)
+        }
+    }
+}
+
+/// Crisp 1.15s splash reveal consuming all taps so no touch leaks onto Home underneath.
+struct KruzSplashOverlayView: View {
+    let palette: KruzPalette
+    let onFinished: () -> Void
+    @State private var scale: CGFloat = 0.24
+    @State private var blinkY: CGFloat = 0.08
+
+    var body: some View {
+        ZStack {
+            palette.bgCanvas.ignoresSafeArea()
+            KruzLogoMark(size: 86, eyeBlinkY: blinkY)
+                .scaleEffect(scale)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {}
+        .onAppear {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.72)) {
+                scale = 1.0
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                withAnimation(.easeOut(duration: 0.14)) { blinkY = 1.0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) {
+                onFinished()
+            }
+        }
+    }
+}
+
+/// Full iOS Welcome + Login + 6-Step Sign-Up Onboarding (native PhotosPicker, zero "Choose a look", broad Home Hub & 2-col Interests).
+struct KruzOnboardingAuthView: View {
+    let palette: KruzPalette
+    @State var stage: String
+    let initialHub: String
+    let onComplete: (_ name: String, _ handle: String, _ hub: String, _ avatarImage: UIImage?, _ isNewSignup: Bool) -> Void
+
+    @State private var loginId = ""
+    @State private var loginPw = ""
+    @State private var loginShowPw = false
+
+    @State private var fullName = ""
+    @State private var usePhone = false
+    @State private var emailOrPhone = ""
+    @State private var dobMonthIdx = 2
+    @State private var dobDay = 14
+    @State private var dobYear = 2004
+    private let dobMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    private func isLeapYear(_ y: Int) -> Bool {
+        (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
+    }
+
+    private func daysInMonth(monthIdx: Int, year: Int) -> Int {
+        switch monthIdx {
+        case 1: return isLeapYear(year) ? 29 : 28
+        case 3, 5, 8, 10: return 30
+        default: return 31
+        }
+    }
+
+    private var exactAge: Int {
+        let comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        let cy = comps.year ?? 2026
+        let cm = (comps.month ?? 1) - 1
+        let cd = comps.day ?? 1
+        var age = cy - dobYear
+        if cm < dobMonthIdx || (cm == dobMonthIdx && cd < dobDay) { age -= 1 }
+        return max(13, min(99, age))
+    }
+    @State private var password = ""
+    @State private var showPw = false
+    @State private var handle = ""
+    @State private var pickedPhotoItem: PhotosPickerItem? = nil
+    @State private var pickedAvatarImage: UIImage? = nil
+    @State private var selectedHub = "Lagos"
+    @State private var hubFilter = "All"
+    @State private var hubQuery = ""
+    @State private var selectedInterests: Set<String> = []
+    @State private var joinedSquads: Set<String> = []
+    @State private var followedCreators: Set<String> = []
+
+    @State private var authError: String? = nil
+    @State private var authBusy = false
+    private let brandOrange = Color(red: 1.0, green: 0.310, blue: 0.016)
+    private let hubs: [(String, String, String, String)] = [
+        ("Lagos", "City", "city", "LG"),
+        ("Abuja", "City", "city", "AB"),
+        ("Port Harcourt", "City", "city", "PH"),
+        ("Ibadan", "City", "city", "IB"),
+        ("Diaspora", "Community", "community", "NG"),
+        ("Enugu", "Enugu State", "city", "EN"),
+        ("UNILAG", "Campus · Akoka", "campus", "UL"),
+        ("OAU", "Campus · Ife", "campus", "OA"),
+        ("UI", "Campus · Ibadan", "campus", "UI"),
+        ("ABU", "Campus · Zaria", "campus", "AZ"),
+    ]
+
+    private let interestGroups: [(String, [(String, String, String)])] = [
+        ("Trending & Local", [("Trending NG", "Top talk right now", "chart.line.uptrend.xyaxis"), ("Campus Life", "Schools & gists", "graduationcap")]),
+        ("Culture & Vibes", [("Afrobeats", "Music & live sets", "music.note"), ("Memes", "Daily laughs", "face.smiling"), ("Nightlife", "Events & spots", "moon"), ("Film & TV", "Reviews & clips", "play.circle")]),
+        ("Tech & Money", [("Tech & AI", "Apps & gadgets", "sparkles"), ("Startups", "Founders & builds", "lightbulb"), ("Business", "Markets & deals", "chart.bar"), ("Gaming", "Clips & streams", "bolt")]),
+        ("Lifestyle & Sports", [("Sports", "Match talk & clips", "flame"), ("Style", "Fits & drops", "paintbrush"), ("Photography", "Frames & edits", "camera"), ("Food", "Spots & recipes", "mappin")]),
+    ]
+
+    var body: some View {
+        ZStack {
+            (stage == "welcome" ? Color.black : palette.bgCanvas).ignoresSafeArea()
+
+            switch stage {
+            case "welcome":
+                KruzWelcomeView(
+                    onGetStarted: { withAnimation(.easeInOut(duration: 0.2)) { stage = "signup_1" } },
+                    onLogin: { withAnimation(.easeInOut(duration: 0.2)) { stage = "login" } }
+                )
+            case "login":
+                loginView
+            default:
+                let step = Int(stage.replacingOccurrences(of: "signup_", with: "")) ?? 1
+                signupScaffold(step: step)
+            }
+        }
+        .onAppear { selectedHub = initialHub.isEmpty ? "Lagos" : initialHub }
+        .onChange(of: pickedPhotoItem) { newItem in
+            Task {
+                if let data = try? await newItem?.loadTransferable(type: Data.self),
+                   let img = UIImage(data: data) {
+                    await MainActor.run { pickedAvatarImage = img }
+                }
+            }
+        }
+    }
+
+    private var loginView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                HStack {
+                    Button { stage = "welcome" } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    Spacer()
+                }
+                KruzLogoMark(size: 34)
+            }
+            .frame(height: 52)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Welcome back").font(.system(size: 28, weight: .heavy)).foregroundColor(palette.inkPrimary).padding(.top, 20)
+                    Text("Pick up right where you left off.").font(.system(size: 14)).foregroundColor(palette.inkMuted).padding(.bottom, 10)
+
+                    TextField("Email, phone, or @username", text: $loginId)
+                        .padding(.horizontal, 15).frame(height: 52)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle).overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1)))
+
+                    HStack {
+                        Group {
+                            if loginShowPw { TextField("Password", text: $loginPw) }
+                            else { SecureField("Password", text: $loginPw) }
+                        }
+                        Button { loginShowPw.toggle() } label: {
+                            Image(systemName: loginShowPw ? "eye.slash" : "eye").foregroundColor(palette.inkMuted)
+                        }
+                    }
+                    .padding(.horizontal, 15).frame(height: 52)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle).overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1)))
+
+                    if let err = authError {
+                        Text(err).font(.system(size: 12.5, weight: .medium)).foregroundColor(brandOrange)
+                    }
+
+                    Button {
+                        guard !authBusy else { return }
+                        let email = loginId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard email.contains("@"), loginPw.count >= 6 else {
+                            authError = "Enter a valid email and 6+ character password."
+                            return
+                        }
+                        authBusy = true
+                        authError = nil
+                        Task {
+                            let res = await KruzBackendClient.shared.signIn(email: email, password: loginPw)
+                            await MainActor.run {
+                                authBusy = false
+                                switch res {
+                                case .failure(let e):
+                                    authError = e.localizedDescription
+                                case .success:
+                                    onComplete("Kruz User", email.components(separatedBy: "@").first ?? "kruz_user", selectedHub, nil, false)
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(authBusy ? "Signing in..." : "Log in").font(.system(size: 15.5, weight: .heavy)).foregroundColor(palette.bgCanvas)
+                            .frame(maxWidth: .infinity).frame(height: 52).background(Capsule().fill(palette.inkPrimary))
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                Text("Don't have an account?").foregroundColor(palette.inkMuted)
+                Button("Sign up") { stage = "signup_1" }.foregroundColor(brandOrange).fontWeight(.bold)
+                Spacer()
+            }
+            .font(.system(size: 13.5)).padding(.vertical, 14)
+        }
+        .padding(.horizontal, 22)
+    }
+
+    private func signupScaffold(step: Int) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Button { stage = step <= 1 ? "welcome" : "signup_\(step - 1)" } label: {
+                    Image(systemName: "arrow.left").font(.system(size: 16, weight: .bold)).foregroundColor(palette.inkPrimary)
+                        .frame(width: 36, height: 36).background(Circle().fill(palette.bgCard))
+                }
+                HStack(spacing: 5) {
+                    ForEach(1...6, id: \.self) { i in
+                        Capsule().fill(i <= step ? brandOrange : palette.borderHairline).frame(height: 3)
+                    }
+                }
+                if step >= 4 && step <= 5 {
+                    Button("Skip") {
+                        stage = "signup_\(step + 1)"
+                    }
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundColor(palette.inkMuted)
+                }
+            }
+            .frame(height: 48)
+
+            switch step {
+            case 1:
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Create your account").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                    HStack {
+                        TextField("Full name", text: Binding(
+                            get: { fullName },
+                            set: { fullName = String($0.prefix(16)) }
+                        ))
+                        Text("\(fullName.count)/16")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    TextField(usePhone ? "Phone number" : "Email address", text: $emailOrPhone)
+                        .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    HStack {
+                        Spacer()
+                        Button(usePhone ? "Use email instead" : "Use phone instead") { usePhone.toggle() }
+                            .font(.system(size: 13, weight: .semibold)).foregroundColor(brandOrange)
+                    }
+                    HStack {
+                        Text("Date of birth").font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                        Spacer()
+                        Text("\(exactAge) years old").font(.system(size: 12, weight: .bold)).foregroundColor(brandOrange)
+                            .padding(.horizontal, 10).padding(.vertical, 4).background(Capsule().fill(brandOrange.opacity(0.14)))
+                    }
+                    let maxDay = daysInMonth(monthIdx: dobMonthIdx, year: dobYear)
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(0..<dobMonths.count, id: \.self) { idx in
+                                Button(dobMonths[idx]) {
+                                    dobMonthIdx = idx
+                                    dobDay = min(dobDay, daysInMonth(monthIdx: idx, year: dobYear))
+                                }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Month").font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
+                                Text(dobMonths[dobMonthIdx]).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 54)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        }
+                        Menu {
+                            ForEach(1...maxDay, id: \.self) { d in
+                                Button("\(d)") { dobDay = d }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Day").font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
+                                Text("\(min(dobDay, maxDay))").font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 54)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        }
+                        Menu {
+                            ForEach((1970...2012).reversed(), id: \.self) { y in
+                                Button(String(y)) {
+                                    dobYear = y
+                                    dobDay = min(dobDay, daysInMonth(monthIdx: dobMonthIdx, year: y))
+                                }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Year").font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
+                                Text(String(dobYear)).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 54)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        }
+                    }
+                    Spacer()
+                    nextButton("Next") { stage = "signup_2" }
+                }
+            case 2:
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("You'll need a password").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                    HStack {
+                        Group {
+                            if showPw { TextField("Create password", text: $password) }
+                            else { SecureField("Create password", text: $password) }
+                        }
+                        Button { showPw.toggle() } label: { Image(systemName: showPw ? "eye.slash" : "eye").foregroundColor(palette.inkMuted) }
+                    }
+                    .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    Spacer()
+                    nextButton("Next") { stage = "signup_3" }
+                }
+            case 3:
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("What should we call you?").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                    HStack(spacing: 14) {
+                        PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                            ZStack(alignment: .bottomTrailing) {
+                                if let img = pickedAvatarImage {
+                                    Image(uiImage: img).resizable().scaledToFill().frame(width: 64, height: 64).clipShape(Circle())
+                                } else {
+                                    Circle().fill(Color(red: 0.18, green: 0.20, blue: 0.23)).frame(width: 64, height: 64)
+                                        .overlay(Text(String((fullName.isEmpty ? "K" : fullName).prefix(2)).uppercased()).font(.system(size: 20, weight: .bold)).foregroundColor(.white))
+                                }
+                                Circle().fill(brandOrange).frame(width: 24, height: 24)
+                                    .overlay(Image(systemName: "camera.fill").font(.system(size: 10)).foregroundColor(.white))
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(fullName.isEmpty ? "Your name" : fullName).font(.system(size: 16, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                            Text("@\(handle)").font(.system(size: 13)).foregroundColor(palette.inkMuted)
+                            HStack(spacing: 10) {
+                                PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
+                                    Label(pickedAvatarImage == nil ? "Add photo" : "Change", systemImage: "camera.fill")
+                                        .font(.system(size: 11.5, weight: .bold)).foregroundColor(brandOrange)
+                                        .padding(.horizontal, 11).padding(.vertical, 5).background(Capsule().fill(brandOrange.opacity(0.14)))
+                                }
+                                if pickedAvatarImage != nil {
+                                    Button("Remove") { pickedAvatarImage = nil; pickedPhotoItem = nil }
+                                        .font(.system(size: 12, weight: .semibold)).foregroundColor(palette.inkMuted)
+                                }
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(14).background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle).overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1)))
+
+                    HStack {
+                        Text("@").font(.system(size: 17, weight: .heavy)).foregroundColor(brandOrange)
+                        TextField("username", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+
+                    let baseHandle = String((fullName.isEmpty ? "kruz" : fullName).lowercased().filter { $0.isLetter || $0.isNumber }.prefix(10))
+                    let suggestions = ["\(baseHandle)_ng", "\(baseHandle)_live", "\(baseHandle)_hq"]
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Suggestions").font(.system(size: 12, weight: .semibold)).foregroundColor(palette.inkMuted)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(suggestions, id: \.self) { s in
+                                    Button { handle = s } label: {
+                                        Text("@\(s)")
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .foregroundColor(handle == s ? palette.bgCanvas : palette.inkPrimary)
+                                            .padding(.horizontal, 13)
+                                            .padding(.vertical, 7)
+                                            .background(Capsule().fill(handle == s ? palette.inkPrimary : palette.bgSubtle))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    Spacer()
+                    nextButton("Next") { stage = "signup_4" }
+                }
+            case 4:
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Pick your home hub").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                    HStack(spacing: 8) {
+                        ForEach(["All", "Cities", "Campuses"], id: \.self) { t in
+                            Button(t) { hubFilter = t }
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundColor(hubFilter == t ? palette.bgCanvas : palette.inkSecondary)
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(Capsule().fill(hubFilter == t ? palette.inkPrimary : palette.bgSubtle))
+                        }
+                    }
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            ForEach(hubs.filter {
+                                (hubFilter == "All" || (hubFilter == "Cities" ? $0.2 != "campus" : $0.2 == "campus")) &&
+                                (hubQuery.isEmpty || $0.0.localizedCaseInsensitiveContains(hubQuery))
+                            }, id: \.0) { h in
+                                Button { selectedHub = h.0 } label: {
+                                    HStack(spacing: 12) {
+                                        RoundedRectangle(cornerRadius: 11).fill(brandOrange).frame(width: 38, height: 38)
+                                            .overlay(Text(h.3).font(.system(size: 12.5, weight: .heavy)).foregroundColor(.white))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(h.0).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                            Text(h.1).font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                                        }
+                                        Spacer()
+                                        if selectedHub == h.0 {
+                                            Image(systemName: "checkmark.circle.fill").foregroundColor(brandOrange).font(.system(size: 20))
+                                        }
+                                    }
+                                    .padding(.vertical, 11)
+                                }
+                                Divider().overlay(palette.borderHairline)
+                            }
+                        }
+                    }
+                    nextButton("Continue with \(selectedHub)") { stage = "signup_5" }
+                }
+            case 5:
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("What do you want to see?").font(.system(size: 25, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                            Text("Pick at least 3 to shape your feed.").font(.system(size: 13.5)).foregroundColor(palette.inkMuted)
+                        }
+                        Spacer()
+                        Text("\(selectedInterests.count) picked").font(.system(size: 12, weight: .bold)).foregroundColor(brandOrange)
+                            .padding(.horizontal, 10).padding(.vertical, 5).background(Capsule().fill(brandOrange.opacity(0.14)))
+                    }
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(interestGroups, id: \.0) { group in
+                                Text(group.0).font(.system(size: 12, weight: .bold)).foregroundColor(palette.inkSecondary)
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+                                    ForEach(group.1, id: \.0) { tile in
+                                        let sel = selectedInterests.contains(tile.0)
+                                        Button {
+                                            if sel { selectedInterests.remove(tile.0) } else { selectedInterests.insert(tile.0) }
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 8) {
+                                                HStack {
+                                                    Image(systemName: tile.2).font(.system(size: 14)).foregroundColor(sel ? brandOrange : palette.inkSecondary)
+                                                        .frame(width: 28, height: 28).background(RoundedRectangle(cornerRadius: 8).fill(sel ? brandOrange.opacity(0.16) : palette.bgCard))
+                                                    Spacer()
+                                                    Image(systemName: sel ? "checkmark.circle.fill" : "circle").foregroundColor(sel ? brandOrange : palette.borderHairline)
+                                                }
+                                                Text(tile.0).font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary).lineLimit(1)
+                                                Text(tile.1).font(.system(size: 11)).foregroundColor(palette.inkMuted).lineLimit(1)
+                                            }
+                                            .padding(12)
+                                            .background(RoundedRectangle(cornerRadius: 16).fill(sel ? brandOrange.opacity(0.08) : palette.bgSubtle).overlay(RoundedRectangle(cornerRadius: 16).stroke(sel ? brandOrange : palette.borderHairline, lineWidth: sel ? 1.5 : 1)))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    nextButton("Continue") { stage = "signup_6" }
+                }
+            default:
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Start with a few favorites").font(.system(size: 26, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Communities you join will appear here.")
+                                .font(.system(size: 13.5))
+                                .foregroundColor(palette.inkMuted)
+                                .padding(.vertical, 16)
+                        }
+                    }
+                    if let err = authError {
+                        Text(err).font(.system(size: 12.5, weight: .medium)).foregroundColor(brandOrange)
+                    }
+                    nextButton(authBusy ? "Creating account..." : "Create account") {
+                        guard !authBusy else { return }
+                        let email = emailOrPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !fullName.trimmingCharacters(in: .whitespaces).isEmpty, email.contains("@"), password.count >= 8 else {
+                            authError = "Enter your name, valid email, and 8+ character password."
+                            return
+                        }
+                        authBusy = true
+                        authError = nil
+                        Task {
+                            let res = await KruzBackendClient.shared.signUp(email: email, password: password)
+                            await MainActor.run {
+                                authBusy = false
+                                switch res {
+                                case .failure(let e):
+                                    authError = e.localizedDescription
+                                case .success(let obj):
+                                    if (obj["access_token"] as? String)?.isEmpty == false {
+                                        onComplete(String(fullName.prefix(16)), handle, selectedHub, pickedAvatarImage, true)
+                                    } else {
+                                        authError = "Check your email to confirm your account, then log in."
+                                        stage = "login"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 16)
+    }
+
+    private func nextButton(_ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label).font(.system(size: 15.5, weight: .heavy)).foregroundColor(palette.bgCanvas)
+                .frame(maxWidth: .infinity).frame(height: 52).background(Capsule().fill(palette.inkPrimary))
+        }
+    }
+}

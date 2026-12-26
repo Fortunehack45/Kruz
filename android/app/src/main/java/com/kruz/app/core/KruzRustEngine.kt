@@ -1,0 +1,326 @@
+package com.kruz.app.core
+
+import androidx.compose.runtime.Immutable
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlin.math.sqrt
+
+@Immutable
+data class KzQuoteBundle(
+    val spot: Double,
+    val buyShares: Double,
+    val newSpotAfterBuy: Double,
+    val sellProceeds: Double,
+    val positionValue: Double,
+    val unrealizedPnl: Double,
+    val roiPct: Double,
+    val marketCap: Double,
+)
+
+@Immutable
+data class ForYouRankInput(
+    val likes: Double,
+    val replies: Double,
+    val authorReplies: Double = 0.0,
+    val reposts: Double,
+    val quotes: Double = 0.0,
+    val bookmarks: Double = 0.0,
+    val views: Double,
+    val dwellSecs: Double = 6.0,
+    val kzVolume: Double = 0.0,
+    val ageHours: Double,
+    val affinity: Double = 1.0,
+    val negSignals: Double = 0.0,
+)
+
+/**
+ * Native Rust Core Engine v1.3 bridge (`rust/kruz-core`).
+ * Upgrades to Newton-Raphson bonding-curve solving (~8x faster than v1.2 bisection),
+ * single-`exp` heat decay, and single-call [KzQuoteBundle] calculations.
+ * Uses native JNI (`libkruz_core.so`) when bundled, or exact v1.3 Kotlin parity fallback.
+ */
+object KruzRustEngine {
+    private const val KZ_BASE = 1.0
+    private const val KZ_K = 0.045
+    private const val KZ_K_DIV_21 = KZ_K / 2.10
+    private const val KZ_FLOOR = 0.10
+    private const val NEG_LN2_DIV_24 = -0.6931471805599453 / 24.0
+    private const val DEFAULT_FEE_FRAC = 0.03
+
+    val isNativeLoaded: Boolean = tryLoadNative()
+
+    private fun tryLoadNative(): Boolean = try {
+        System.loadLibrary("kruz_core")
+        true
+    } catch (_: Throwable) {
+        try {
+            val stream = KruzRustEngine::class.java.classLoader?.getResourceAsStream("native/kruz_core.dll")
+            if (stream != null) {
+                val tmp = kotlin.io.path.createTempFile("kruz_core_", ".dll").toFile()
+                tmp.deleteOnExit()
+                stream.use { input -> tmp.outputStream().use { out -> input.copyTo(out) } }
+                System.load(tmp.absolutePath)
+                true
+            } else false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private external fun nativeEngineVersion(): Int
+    private external fun nativeKzSpotPriceCents(supplyX100: Long, heatScore: Int, hoursX10: Int): Long
+    private external fun nativeKzBuySharesX100(supplyX100: Long, spendCents: Long, heatScore: Int, hoursX10: Int, feeBps: Long): Long
+    private external fun nativeKzSellProceedsCents(supplyX100: Long, sellSharesX100: Long, heatScore: Int, hoursX10: Int, feeBps: Long): Long
+    private external fun nativeKzFeeCents(amountCents: Long, feeBps: Long): Long
+    private external fun nativeRankPulseScore(likes: Int, reposts: Int, replies: Int, views: Int, ageMins: Int, boostTier: Int): Double
+    private external fun nativeWilsonScoreX1000(upvotes: Int, downvotes: Int): Int
+    private external fun nativeEngagementRateBps(likes: Int, replies: Int, reposts: Int, views: Int): Int
+    private external fun nativeKzSpotPriceF64(supply: Double, heatScore: Double, ageHours: Double): Double
+    private external fun nativeKzBuySharesF64(supply: Double, spendKz: Double, heatScore: Double, ageHours: Double, feeFrac: Double): Double
+    private external fun nativeKzSellProceedsF64(supply: Double, sellShares: Double, heatScore: Double, ageHours: Double, feeFrac: Double): Double
+
+    private fun curvePrice(s: Double): Double {
+        val x = if (s > 0.0) s else 0.0
+        return KZ_BASE + KZ_K * x.pow(1.10)
+    }
+
+    private fun curveIntegral(s: Double): Double {
+        val x = if (s > 0.0) s else 0.0
+        if (x == 0.0) return 0.0
+        val x11 = x.pow(1.10)
+        return KZ_BASE * x + KZ_K_DIV_21 * (x * x11)
+    }
+
+    private fun heatMult(heatScore: Int, ageHours: Double): Double {
+        val h = if (ageHours > 0.0) ageHours else 0.0
+        val hs = if (heatScore > 0) heatScore.toDouble() else 0.0
+        val decay = exp(h * NEG_LN2_DIV_24)
+        return (1.0 + ln(1.0 + hs) * 0.20 * decay).coerceIn(0.25, 4.0)
+    }
+
+    private fun buySharesNewton(sharesSupply: Double, netSpend: Double, hm: Double): Double {
+        if (netSpend <= 0.0) return 0.0
+        val s0 = if (sharesSupply > 0.0) sharesSupply else 0.0
+        val safeHm = if (hm > 0.25) hm else 0.25
+        val targetDelta = netSpend / safeHm
+        val target = curveIntegral(s0) + targetDelta
+        var x = (s0 + targetDelta / curvePrice(s0)).coerceAtLeast(s0)
+        val tol = 1e-11 * target.coerceAtLeast(1.0)
+        repeat(10) {
+            val x11 = if (x > 0.0) x.pow(1.10) else 0.0
+            val fx = KZ_BASE * x + KZ_K_DIV_21 * (x * x11)
+            val err = fx - target
+            if (abs(err) <= tol) return@repeat
+            val dfx = KZ_BASE + KZ_K * x11
+            val next = (x - err / dfx).coerceAtLeast(s0)
+            if (abs(next - x) <= 1e-12 * next.coerceAtLeast(1.0)) {
+                x = next
+                return@repeat
+            }
+            x = next
+        }
+        return (x - s0).coerceAtLeast(0.0).coerceAtMost(netSpend / KZ_FLOOR)
+    }
+
+    fun version(): Int = if (isNativeLoaded) nativeEngineVersion() else 140
+
+    fun kzSpotPrice(sharesSupply: Double, heatScore: Int, ageHours: Double): Double {
+        if (isNativeLoaded) {
+            return (nativeKzSpotPriceF64(sharesSupply, heatScore.toDouble(), ageHours) * 100.0).roundToLong() / 100.0
+        }
+        return (curvePrice(sharesSupply) * heatMult(heatScore, ageHours)).coerceAtLeast(KZ_FLOOR).let { (it * 100.0).roundToLong() / 100.0 }
+    }
+
+    fun kzBuyShares(sharesSupply: Double, spendKz: Double, heatScore: Int, ageHours: Double, feeBps: Long = 300L): Double {
+        val feeFrac = (feeBps.toDouble() / 10_000.0).coerceIn(0.0, 1.0)
+        if (isNativeLoaded) {
+            return floor(nativeKzBuySharesF64(sharesSupply, spendKz, heatScore.toDouble(), ageHours, feeFrac) * 100.0) / 100.0
+        }
+        val net = spendKz * (1.0 - feeFrac)
+        if (net <= 0.0) return 0.0
+        return floor(buySharesNewton(sharesSupply, net, heatMult(heatScore, ageHours)) * 100.0) / 100.0
+    }
+
+    fun kzBuySharesExact(sharesSupply: Double, spendKz: Double, heatScore: Int, ageHours: Double, feeBps: Long = 300L): Double {
+        val feeFrac = (feeBps.toDouble() / 10_000.0).coerceIn(0.0, 1.0)
+        if (isNativeLoaded) {
+            return nativeKzBuySharesF64(sharesSupply, spendKz, heatScore.toDouble(), ageHours, feeFrac)
+        }
+        val net = spendKz * (1.0 - feeFrac)
+        return buySharesNewton(sharesSupply, net, heatMult(heatScore, ageHours))
+    }
+
+    fun kzSellProceeds(sharesSupply: Double, sellShares: Double, heatScore: Int, ageHours: Double, feeBps: Long = 300L): Double {
+        val feeFrac = (feeBps.toDouble() / 10_000.0).coerceIn(0.0, 1.0)
+        if (isNativeLoaded) {
+            return (nativeKzSellProceedsF64(sharesSupply, sellShares, heatScore.toDouble(), ageHours, feeFrac) * 100.0).roundToLong() / 100.0
+        }
+        val qty = sellShares.coerceIn(0.0, sharesSupply.coerceAtLeast(0.0))
+        if (qty <= 0.0) return 0.0
+        val hm = heatMult(heatScore, ageHours)
+        val gross = ((curveIntegral(sharesSupply) - curveIntegral(sharesSupply - qty)) * hm).coerceAtLeast(qty * KZ_FLOOR)
+        return (gross * (1.0 - feeFrac) * 100.0).roundToLong() / 100.0
+    }
+
+    fun kzQuoteBundle(
+        supply: Double,
+        buyBudgetKz: Double,
+        sellShares: Double,
+        holdShares: Double,
+        avgEntryKz: Double,
+    ): KzQuoteBundle {
+        val s0 = supply.coerceAtLeast(0.0)
+        val hm = heatMult(20, 4.0)
+        val spot = (curvePrice(s0) * hm).coerceAtLeast(KZ_FLOOR)
+        val buyShares = buySharesNewton(s0, buyBudgetKz.coerceAtLeast(0.0) * (1.0 - DEFAULT_FEE_FRAC), hm)
+        val newSpotAfterBuy = (curvePrice(s0 + buyShares) * hm).coerceAtLeast(KZ_FLOOR)
+        val qty = sellShares.coerceIn(0.0, s0)
+        val sellProceeds = if (qty > 0.0) {
+            ((curveIntegral(s0) - curveIntegral(s0 - qty)) * hm).coerceAtLeast(qty * KZ_FLOOR) * (1.0 - DEFAULT_FEE_FRAC)
+        } else 0.0
+        val posVal = holdShares.coerceAtLeast(0.0) * spot
+        val basis = holdShares.coerceAtLeast(0.0) * avgEntryKz.coerceAtLeast(0.0)
+        val pnl = posVal - basis
+        val roiPct = if (basis > 1e-6) (pnl / basis) * 100.0 else 0.0
+        return KzQuoteBundle(
+            spot = spot,
+            buyShares = buyShares,
+            newSpotAfterBuy = newSpotAfterBuy,
+            sellProceeds = sellProceeds,
+            positionValue = posVal,
+            unrealizedPnl = pnl,
+            roiPct = roiPct,
+            marketCap = s0 * spot,
+        )
+    }
+
+    fun kzFee(amountKz: Double, feeBps: Long = 300L): Double {
+        if (isNativeLoaded) return nativeKzFeeCents((amountKz * 100.0).roundToLong().coerceAtLeast(0L), feeBps) / 100.0
+        return ((amountKz.coerceAtLeast(0.0) * feeBps / 10_000.0) * 100.0).roundToLong() / 100.0
+    }
+
+    fun engagementRatePct(likes: Int, replies: Int, reposts: Int, views: Int): Double {
+        val bps = if (isNativeLoaded) {
+            nativeEngagementRateBps(likes, replies, reposts, views)
+        } else {
+            val weighted = likes.toLong() + replies.toLong() * 2L + reposts.toLong() * 2L
+            ((weighted * 10_000L) / views.coerceAtLeast(1).toLong()).coerceIn(0L, 10_000L).toInt()
+        }
+        return bps / 100.0
+    }
+
+    fun wilsonScoreX1000(upvotes: Int, downvotes: Int): Int {
+        if (isNativeLoaded) return nativeWilsonScoreX1000(upvotes, downvotes)
+        val n = (upvotes + downvotes).toDouble()
+        if (n <= 0.0) return 0
+        val z = 1.96
+        val z2 = z * z
+        val phat = upvotes / n
+        val num = phat + z2 / (2.0 * n) - z * sqrt((phat * (1.0 - phat) + z2 / (4.0 * n)) / n)
+        val den = 1.0 + z2 / n
+        return ((num / den).coerceIn(0.0, 1.0) * 1000.0).roundToInt()
+    }
+
+    fun formatKz(v: Double): String = String.format("%,.2f", v)
+
+    /** X Heavy Ranker inspired "For You" Pulse scorer (v1.4). */
+    fun rankForYouV14(x: ForYouRankInput): Double {
+        val pos = x.likes.coerceAtLeast(0.0) * 1.0 +
+            x.replies.coerceAtLeast(0.0) * 6.5 +
+            x.authorReplies.coerceAtLeast(0.0) * 15.0 +
+            x.reposts.coerceAtLeast(0.0) * 4.5 +
+            x.quotes.coerceAtLeast(0.0) * 6.0 +
+            x.bookmarks.coerceAtLeast(0.0) * 5.0 +
+            (x.dwellSecs.coerceAtLeast(0.0) / 10.0).coerceAtMost(8.0) * 2.2 +
+            ln(1.0 + x.kzVolume.coerceAtLeast(0.0)) * 3.8
+        val prior = ln(1.0 + x.views.coerceAtLeast(0.0)) * 0.9
+        val negAtten = exp(-x.negSignals.coerceAtLeast(0.0) * 0.45).coerceAtLeast(0.05)
+        val affMult = (0.65 + x.affinity.coerceIn(0.0, 2.0) * 0.65).coerceIn(0.65, 1.95)
+        val gravity = (x.ageHours.coerceAtLeast(0.0) + 1.8).pow(1.32)
+        return ((pos + prior) * affMult * negAtten) / gravity
+    }
+
+    fun rankForYouBatch(items: List<ForYouRankInput>): List<Double> = items.map(::rankForYouV14)
+
+    /** Author diversity decay so one author cannot monopolize consecutive feed slots. */
+    fun <T> applyAuthorDiversity(
+        items: List<T>,
+        scores: List<Double>,
+        decayFactor: Double = 0.62,
+        floor: Double = 0.25,
+        authorKey: (T) -> String,
+    ): List<T> {
+        val seen = mutableMapOf<String, Int>()
+        val order = items.indices.sortedWith(compareByDescending<Int> { scores.getOrElse(it) { 0.0 } }.thenBy { it })
+        val adjusted = order.map { idx ->
+            val key = authorKey(items[idx])
+            val count = seen.getOrDefault(key, 0)
+            seen[key] = count + 1
+            val mult = decayFactor.pow(count).coerceAtLeast(floor)
+            idx to (scores.getOrElse(idx) { 0.0 } * mult)
+        }
+        return adjusted.sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { it.first }).map { items[it.first] }
+    }
+
+    /** TikTok Monolith inspired Reel scorer (completion & rewatches dominate). */
+    fun rankReelV14(
+        watchRatio: Double,
+        rewatches: Double,
+        likes: Double,
+        comments: Double,
+        shares: Double,
+        saves: Double,
+        skips: Double,
+        ageHours: Double,
+    ): Double {
+        val completion = watchRatio.coerceIn(0.0, 3.0) * 42.0 + rewatches.coerceAtLeast(0.0) * 18.0
+        val social = likes.coerceAtLeast(0.0) * 1.1 +
+            comments.coerceAtLeast(0.0) * 4.5 +
+            shares.coerceAtLeast(0.0) * 7.5 +
+            saves.coerceAtLeast(0.0) * 5.8
+        val base = (completion + social - skips.coerceAtLeast(0.0) * 9.0).coerceAtLeast(0.05)
+        return base / (ageHours.coerceAtLeast(0.0) + 2.0).pow(1.18)
+    }
+
+    /** Instagram Stories closeness scorer (unseen + close friends + DM recency). */
+    fun rankStoryClosenessV14(
+        dmRecencyHours: Double,
+        mutualInteractions: Double,
+        closeFriends: Boolean,
+        unseen: Boolean,
+        ageHours: Double,
+    ): Double {
+        val unseenBoost = if (unseen) 100.0 else 0.0
+        val cfBoost = if (closeFriends) 18.0 else 0.0
+        val dmScore = 32.0 * exp(-dmRecencyHours.coerceAtLeast(0.0) / 36.0)
+        val mutualScore = ln(1.0 + mutualInteractions.coerceAtLeast(0.0)) * 9.0
+        val freshness = 14.0 * exp(-ageHours.coerceAtLeast(0.0) / 12.0)
+        return unseenBoost + cfBoost + dmScore + mutualScore + freshness
+    }
+
+    /** Reddit Hot + Wilson 95% lower-bound hybrid scorer for Squad communities. */
+    fun rankSquadHotV14(upvotes: Double, downvotes: Double, comments: Double, ageHours: Double): Double {
+        val net = upvotes - downvotes
+        val order = kotlin.math.log10(abs(net).coerceAtLeast(1.0))
+        val sign = when {
+            net > 0.0 -> 1.0
+            net < 0.0 -> -1.0
+            else -> 0.0
+        }
+        val n = (upvotes.coerceAtLeast(0.0) + downvotes.coerceAtLeast(0.0)).coerceAtLeast(0.0)
+        val wilson = if (n > 0.0) {
+            val z = 1.96
+            val z2 = z * z
+            val phat = upvotes.coerceAtLeast(0.0) / n
+            val num = phat + z2 / (2.0 * n) - z * sqrt((phat * (1.0 - phat) + z2 / (4.0 * n)) / n)
+            val den = 1.0 + z2 / n
+            (num / den).coerceIn(0.0, 1.0)
+        } else 0.0
+        return (sign * order * 3.0) + (wilson * 4.5) + ln(1.0 + comments.coerceAtLeast(0.0)) * 0.85 - (ageHours.coerceAtLeast(0.0) / 12.5) * 2.2
+    }
+}

@@ -1,0 +1,175 @@
+//! Raw JNI C-ABI bridge (zero external crates) for `com.kruz.app.core.KruzRustEngine`.
+
+use core::ffi::c_void;
+
+type JniEnv = *mut c_void;
+type JClass = *mut c_void;
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeEngineVersion(
+    _env: JniEnv,
+    _cls: JClass,
+) -> i32 {
+    crate::kruz_engine_version() as i32
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzSpotPriceCents(
+    _env: JniEnv,
+    _cls: JClass,
+    supply_x100: i64,
+    heat_score: i32,
+    hours_x10: i32,
+) -> i64 {
+    crate::kruz_kz_spot_price_cents(
+        supply_x100.max(0) as u64,
+        heat_score.max(0) as u32,
+        hours_x10.max(0) as u32,
+    ) as i64
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzBuySharesX100(
+    _env: JniEnv,
+    _cls: JClass,
+    supply_x100: i64,
+    spend_cents: i64,
+    heat_score: i32,
+    hours_x10: i32,
+    fee_bps: i64,
+) -> i64 {
+    crate::kruz_kz_buy_shares_x100(
+        supply_x100.max(0) as u64,
+        spend_cents.max(0) as u64,
+        heat_score.max(0) as u32,
+        hours_x10.max(0) as u32,
+        fee_bps.max(0) as u64,
+    ) as i64
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzSellProceedsCents(
+    _env: JniEnv,
+    _cls: JClass,
+    supply_x100: i64,
+    sell_shares_x100: i64,
+    heat_score: i32,
+    hours_x10: i32,
+    fee_bps: i64,
+) -> i64 {
+    crate::kruz_kz_sell_proceeds_cents(
+        supply_x100.max(0) as u64,
+        sell_shares_x100.max(0) as u64,
+        heat_score.max(0) as u32,
+        hours_x10.max(0) as u32,
+        fee_bps.max(0) as u64,
+    ) as i64
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzFeeCents(
+    _env: JniEnv,
+    _cls: JClass,
+    amount_cents: i64,
+    fee_bps: i64,
+) -> i64 {
+    crate::kruz_kz_fee_cents(amount_cents.max(0) as u64, fee_bps.max(0) as u64) as i64
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankPulseScore(
+    _env: JniEnv,
+    _cls: JClass,
+    likes: i32,
+    reposts: i32,
+    replies: i32,
+    views: i32,
+    age_mins: i32,
+    boost_tier: i32,
+) -> f64 {
+    crate::kruz_rank_pulse_score(
+        likes.max(0) as u32,
+        reposts.max(0) as u32,
+        replies.max(0) as u32,
+        views.max(0) as u32,
+        age_mins.max(0) as u32,
+        boost_tier.max(0) as u32,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeWilsonScoreX1000(
+    _env: JniEnv,
+    _cls: JClass,
+    upvotes: i32,
+    downvotes: i32,
+) -> i32 {
+    crate::kruz_wilson_score_x1000(upvotes.max(0) as u32, downvotes.max(0) as u32) as i32
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeEngagementRateBps(
+    _env: JniEnv,
+    _cls: JClass,
+    likes: i32,
+    replies: i32,
+    reposts: i32,
+    views: i32,
+) -> i32 {
+    crate::kruz_engagement_rate_bps(
+        likes.max(0) as u32,
+        replies.max(0) as u32,
+        reposts.max(0) as u32,
+        views.max(0) as u32,
+    ) as i32
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzSpotPriceF64(
+    _env: JniEnv,
+    _cls: JClass,
+    supply: f64,
+    heat_score: f64,
+    age_hours: f64,
+) -> f64 {
+    crate::kruz_kz_spot_price_f64(supply, heat_score, age_hours)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzBuySharesF64(
+    _env: JniEnv,
+    _cls: JClass,
+    supply: f64,
+    spend_kz: f64,
+    heat_score: f64,
+    age_hours: f64,
+    fee_frac: f64,
+) -> f64 {
+    crate::kruz_kz_buy_shares_f64(supply, spend_kz, heat_score, age_hours, fee_frac)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzSellProceedsF64(
+    _env: JniEnv,
+    _cls: JClass,
+    supply: f64,
+    sell_shares: f64,
+    heat_score: f64,
+    age_hours: f64,
+    fee_frac: f64,
+) -> f64 {
+    crate::kruz_kz_sell_proceeds_f64(supply, sell_shares, heat_score, age_hours, fee_frac)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzQuoteBundle(
+    _env: JniEnv,
+    _cls: JClass,
+    supply: f64,
+    buy_budget_kz: f64,
+    sell_shares: f64,
+    hold_shares: f64,
+    avg_entry_kz: f64,
+) -> i32 {
+    crate::kruz_kz_quote_bundle(supply, buy_budget_kz, sell_shares, hold_shares, avg_entry_kz) as i32
+}

@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kruz — Logo Motion Studio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0A0A0C;
+      --surface: #121317;
+      --border: rgba(255,255,255,0.08);
+      --ink: #F4F5F7;
+      --muted: rgba(244,245,247,0.52);
+      --brand: #FF4F04;
+      --track: rgba(255,255,255,0.10);
+      --chip: #1C1E24;
+    }
+    [data-theme="light"] {
+      --bg: #F6F6F8;
+      --surface: #FFFFFF;
+      --border: rgba(17,18,22,0.09);
+      --ink: #111216;
+      --muted: rgba(17,18,22,0.52);
+      --track: rgba(17,18,22,0.09);
+      --chip: #E8E9EE;
+    }
+    body {
+      background: var(--bg); color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh; padding: 28px 20px 60px; -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+    header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    .wm { font-size: 22px; font-weight: 800; letter-spacing: -0.055em; }
+    .wm span { color: var(--brand); }
+    .sub { color: var(--muted); font-size: 13px; margin-left: 10px; font-weight: 500; }
+    .actions { display: flex; align-items: center; gap: 8px; }
+    button, a.btn {
+      font: inherit; font-size: 12.5px; font-weight: 600; padding: 7px 13px; border-radius: 999px;
+      background: var(--chip); color: var(--ink); border: 1px solid var(--border);
+      cursor: pointer; text-decoration: none; transition: opacity 140ms ease;
+    }
+    button:hover, a.btn:hover { opacity: 0.82; }
+    button.primary { background: var(--ink); color: var(--bg); border-color: transparent; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
+      overflow: hidden; display: flex; flex-direction: column;
+    }
+    .stage {
+      height: 224px; display: flex; align-items: center; justify-content: center;
+      position: relative; background: var(--bg); border-bottom: 1px solid var(--border); cursor: pointer;
+    }
+    .meta { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
+    .meta-top { display: flex; align-items: center; justify-content: space-between; }
+    .meta strong { font-size: 14.5px; font-weight: 700; letter-spacing: -0.02em; }
+    .tag { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .meta p { font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+    .ltr { font-size: 56px; font-weight: 800; letter-spacing: -0.055em; }
+
+    /* PTR Live Demo (Feed locked, transparent tapered ring overlays right over card) */
+    .ptr-card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; overflow: hidden; }
+    .ptr-phone {
+      position: relative; height: 286px; background: var(--bg); overflow: hidden;
+      user-select: none; -webkit-user-select: none; touch-action: none; cursor: grab;
+    }
+    .ptr-phone:active { cursor: grabbing; }
+    .ptr-hdr {
+      position: relative; z-index: 5; height: 50px; padding: 0 18px;
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--bg); border-bottom: 1px solid var(--border);
+    }
+    .ptr-ring-slot {
+      position: absolute; left: 50%; top: 108px; width: 52px; height: 52px;
+      transform: translate(-50%, -26px) scale(0.8); opacity: 0; pointer-events: none; z-index: 8;
+      background: transparent; border: none; box-shadow: none;
+    }
+    .ptr-feed { position: relative; z-index: 4; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+    .post {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .post-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+    .av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; color: #fff; }
+    .post p { font-size: 13px; color: var(--ink); opacity: 0.86; line-height: 1.4; }
+    .hint { font-size: 12px; color: var(--muted); font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div><span class="wm">kruz<span>.</span></span><span class="sub">Logo Motion Direction Study — Polished Pass</span></div>
+      <div class="actions">
+        <button id="replay-all" class="primary">Replay All</button>
+        <button id="toggle-theme">Light Mode</button>
+        <a class="btn" href="/">Open Kruz App</a>
+      </div>
+    </header>
+
+    <section class="grid">
+      <!-- Option A: Precision Choreography -->
+      <article class="card">
+        <div class="stage" id="stage-a" title="Click to replay">
+          <svg viewBox="0 0 320 180" width="300" height="170" aria-label="Option A Precision Reveal">
+            <g class="ltr" fill="currentColor" text-anchor="middle">
+              <text id="ak" x="100" y="106">k</text>
+              <text id="ar" x="131" y="106">r</text>
+              <text id="au" x="163" y="106">u</text>
+              <text id="az" x="195" y="106">z</text>
+            </g>
+            <g id="a-mark">
+              <path id="a-body" fill="#FF4F04" />
+              <g id="a-eyes" opacity="0">
+                <g id="a-el"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF" /></g>
+                <g id="a-er"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF" /></g>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="meta">
+          <div class="meta-top"><strong>A · Precision Choreography</strong><span class="tag">1.15s · Linear / Apple</span></div>
+          <p>Per-letter staggered exit, anticipation squeeze on the dot, sweeping arc into center with 6-Bézier morph, +3.5% lock overshoot, and 45ms delayed eye entrance.</p>
+        </div>
+      </article>
+
+      <!-- Option B: Tapered Comet Ring + Eye-Track -->
+      <article class="card">
+        <div class="stage" aria-label="Option B Tapered Comet Ring Loader">
+          <svg id="b-svg" viewBox="0 0 64 64" width="68" height="68" style="overflow:visible;">
+            <defs>
+              <linearGradient id="comet-grad-b" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#FF4F04" stop-opacity="0" />
+                <stop offset="55%" stop-color="#FF4F04" stop-opacity="0.45" />
+                <stop offset="100%" stop-color="#FF4F04" stop-opacity="1" />
+              </linearGradient>
+            </defs>
+            <circle cx="32" cy="32" r="27" fill="none" stroke="var(--track)" stroke-width="2.0" />
+            <g id="b-ring-g"></g>
+            <g transform="translate(32, 33) scale(0.36)">
+              <path fill="#FF4F04" d="M -5.1 -31.1 Q 0 -40.0 5.1 -31.1 L 36.1 22.6 Q 41.2 31.4 31.0 31.4 L -31.0 31.4 Q -41.2 31.4 -36.1 22.6 Z"/>
+              <g id="b-eyes">
+                <g id="b-el" transform="translate(-7.2, -10.5) rotate(23)"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF"/></g>
+                <g id="b-er" transform="translate(7.2, -10.5) rotate(-23)"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF"/></g>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="meta">
+          <div class="meta-top"><strong>B · Tapered Comet Ring</strong><span class="tag">Background-less · Silky</span></div>
+          <p>Zero background, border, or shadow. A smooth tapered comet arc orbits with non-linear velocity around the rock-solid logo while the eyes quietly track the bright head.</p>
+        </div>
+      </article>
+
+      <!-- Option C: Physics Dot Hop -->
+      <article class="card">
+        <div class="stage" id="stage-c" title="Click to replay">
+          <svg viewBox="0 0 320 180" width="300" height="170" aria-label="Option C Physics Dot Hop">
+            <g class="ltr" fill="currentColor" text-anchor="middle">
+              <text id="ck" x="100" y="106">k</text>
+              <text id="cr" x="131" y="106">r</text>
+              <text id="cu" x="163" y="106">u</text>
+              <text id="cz" x="195" y="106">z</text>
+            </g>
+            <ellipse id="c-sh" cx="218" cy="112" rx="8" ry="1.8" fill="#000" opacity="0.22" />
+            <g id="c-rig">
+              <path id="c-ll" fill="none" stroke="#FF4F04" stroke-width="4.8" stroke-linecap="round" />
+              <path id="c-lr" fill="none" stroke="#FF4F04" stroke-width="4.8" stroke-linecap="round" />
+              <path id="c-al" fill="none" stroke="#FF4F04" stroke-width="4.2" stroke-linecap="round" />
+              <path id="c-ar" fill="none" stroke="#FF4F04" stroke-width="4.2" stroke-linecap="round" />
+              <path id="c-body" fill="#FF4F04" />
+              <g id="c-eyes" opacity="0">
+                <g id="c-el"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF" /></g>
+                <g id="c-er"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF" /></g>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="meta">
+          <div class="meta-top"><strong>C · Physics Dot Hop</strong><span class="tag">1.45s · Squash & Stretch</span></div>
+          <p>Volume-preserving squash on takeoff/landing, overlapping arm lag, grounded contact shadow, crisp monoline limbs retracting cleanly into the exact #FF4F04 mark.</p>
+        </div>
+      </article>
+    </section>
+
+    <!-- LIVE OVERLAID BACKGROUND-LESS PULL-TO-REFRESH -->
+    <section class="ptr-card">
+      <div class="meta" style="border-bottom: 1px solid var(--border); flex-direction: row; align-items: center; justify-content: space-between;">
+        <div>
+          <strong>Overlaid Pull-to-Refresh (Background-less Tapered Ring)</strong>
+          <p style="margin-top: 2px;">Feed stays locked in place — drag down or tap Simulate Pull to see the transparent tapered ring drop straight over the top card.</p>
+        </div>
+        <button id="sim-ptr">Simulate Pull</button>
+      </div>
+      <div class="ptr-phone" id="ptr-phone">
+        <div class="ptr-hdr">
+          <span class="wm" style="font-size:19px;">kruz<span>.</span></span>
+          <span class="hint" id="ptr-hint">Drag down to refresh</span>
+        </div>
+
+        <div class="ptr-ring-slot" id="ptr-ring-slot">
+          <svg viewBox="0 0 64 64" width="52" height="52" style="overflow:visible;">
+            <circle id="pr-track" cx="32" cy="32" r="27" fill="none" stroke="var(--track)" stroke-width="2.2" />
+            <circle id="pr-pull" cx="32" cy="32" r="27" fill="none" stroke="#FF4F04" stroke-width="2.6"
+              stroke-linecap="round" stroke-dasharray="169.65" stroke-dashoffset="169.65"
+              transform="rotate(-90 32 32)" />
+            <g id="pr-comet" style="opacity:0;"></g>
+            <g id="pr-logo" transform="translate(32, 33) scale(0.36)">
+              <path fill="#FF4F04" d="M -5.1 -31.1 Q 0 -40.0 5.1 -31.1 L 36.1 22.6 Q 41.2 31.4 31.0 31.4 L -31.0 31.4 Q -41.2 31.4 -36.1 22.6 Z"/>
+              <g id="pr-eyes">
+                <g id="pr-el" transform="translate(-7.2, -10.5) rotate(23)"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF"/></g>
+                <g id="pr-er" transform="translate(7.2, -10.5) rotate(-23)"><rect x="-2.9" y="-6.1" width="5.8" height="12.2" rx="2.9" fill="#FFFFFF"/></g>
+              </g>
+            </g>
+          </svg>
+        </div>
+
+        <div class="ptr-feed">
+          <div class="post">
+            <div class="post-head">
+              <span class="av" style="background:#3730A3;">AO</span>
+              <strong>Adaeze Okafor</strong>
+              <span style="color:var(--muted);">@ada_creates · 4m</span>
+            </div>
+            <p id="pr-post-1">Moremi walkway right before 7pm night class never misses.</p>
+          </div>
+          <div class="post">
+            <div class="post-head">
+              <span class="av" style="background:#0369A1;">CE</span>
+              <strong>Chidi Eze</strong>
+              <span style="color:var(--muted);">@chidi_yaba · 18m</span>
+            </div>
+            <p>Shipping k/tech-ng demo builds on campus hotspot tonight.</p>
+          </div>
+          <div class="post">
+            <div class="post-head">
+              <span class="av" style="background:#86198F;">ZB</span>
+              <strong>Zainab Bello</strong>
+              <span style="color:var(--muted);">@zee_abj · 26m</span>
+            </div>
+            <p>Campus Wi-Fi hits 100Mbps everywhere except the exact CBT hall.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const TRI_V = [{ x: 0.0, y: -40.0 }, { x: 41.2, y: 31.4 }, { x: -41.2, y: 31.4 }];
+    const D_C = 10.2, H_R = 0.58;
+    const norm = (x,y) => { const l = Math.hypot(x,y)||1; return { x:x/l, y:y/l }; };
+    const lerp = (a,b,t) => a+(b-a)*t;
+    const c01 = x => Math.max(0, Math.min(1, x));
+    const easeOut = x => 1 - Math.pow(1 - c01(x), 3);
+    const easeInOut = x => { const t = c01(x); return t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2; };
+    const easeQuint = x => { const t = c01(x); return t < 0.5 ? 16*t*t*t*t*t : 1 - Math.pow(-2*t+2, 5)/2; };
+    const spring = (t, amp, damp, omega) => 1 + amp * Math.exp(-damp * t) * Math.cos(omega * t);
+
+    function buildTri(){const sp=[],ep=[];for(let i=0;i<3;i++){const p=TRI_V[(i+2)%3],c=TRI_V[i],n=TRI_V[(i+1)%3];const u1=norm(p.x-c.x,p.y-c.y),u2=norm(n.x-c.x,n.y-c.y);sp.push({x:c.x+u1.x*D_C,y:c.y+u1.y*D_C});ep.push({x:c.x+u2.x*D_C,y:c.y+u2.y*D_C});}const segs=[];for(let i=0;i<3;i++){const c=TRI_V[i],s=sp[i],e=ep[i],ns=sp[(i+1)%3];segs.push([lerp(s.x,c.x,H_R),lerp(s.y,c.y,H_R),lerp(e.x,c.x,H_R),lerp(e.y,c.y,H_R),e.x,e.y]);segs.push([lerp(e.x,ns.x,1/3),lerp(e.y,ns.y,1/3),lerp(e.x,ns.x,2/3),lerp(e.y,ns.y,2/3),ns.x,ns.y]);}return{start:sp[0],segs};}
+    function buildDot(r){const k=r*(4/3)*Math.tan(Math.PI/12),ang=Array.from({length:6},(_,i)=>(-120+i*60)*Math.PI/180),pt=a=>({x:Math.cos(a)*r,y:Math.sin(a)*r}),tn=a=>({x:-Math.sin(a),y:Math.cos(a)});return{start:pt(ang[0]),segs:ang.map((a0,i)=>{const a1=i===5?ang[0]+Math.PI*2:ang[i+1],p0=pt(a0),t0=tn(a0),p1=pt(a1),t1=tn(a1);return[p0.x+t0.x*k,p0.y+t0.y*k,p1.x-t1.x*k,p1.y-t1.y*k,p1.x,p1.y];})};}
+    const TRI=buildTri(), DOT=buildDot(9.4);
+    function morphD(t){const k=c01(t);let d=`M ${lerp(DOT.start.x,TRI.start.x,k).toFixed(2)} ${lerp(DOT.start.y,TRI.start.y,k).toFixed(2)}`;for(let i=0;i<6;i++){const a=DOT.segs[i],b=TRI.segs[i];d+=` C ${lerp(a[0],b[0],k).toFixed(2)} ${lerp(a[1],b[1],k).toFixed(2)}, ${lerp(a[2],b[2],k).toFixed(2)} ${lerp(a[3],b[3],k).toFixed(2)}, ${lerp(a[4],b[4],k).toFixed(2)} ${lerp(a[5],b[5],k).toFixed(2)}`;}return d+' Z';}
+
+    // Build silky multi-stop tapered comet arc (14 fading segments + bright rounded head)
+    function makeComet(host) {
+      const segs = 14, r = 27, cx = 32, cy = 32;
+      const els = [];
+      for (let i = 0; i < segs; i++) {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('fill', 'none');
+        p.setAttribute('stroke', '#FF4F04');
+        p.setAttribute('stroke-linecap', 'round');
+        p.setAttribute('stroke-width', (1.2 + (i / segs) * 1.65).toFixed(2));
+        p.setAttribute('stroke-opacity', Math.pow((i + 1) / segs, 1.5).toFixed(2));
+        host.appendChild(p);
+        els.push(p);
+      }
+      return (headRad, spanRad) => {
+        for (let i = 0; i < segs; i++) {
+          const a0 = headRad - spanRad * (1 - i / segs);
+          const a1 = headRad - spanRad * (1 - (i + 1) / segs);
+          const x0 = cx + Math.cos(a0) * r, y0 = cy + Math.sin(a0) * r;
+          const x1 = cx + Math.cos(a1) * r, y1 = cy + Math.sin(a1) * r;
+          els[i].setAttribute('d', `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${r} ${r} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`);
+        }
+      };
+    }
+
+    const drawCometB = makeComet(document.getElementById('b-ring-g'));
+    const drawCometP = makeComet(document.getElementById('pr-comet'));
+
+    document.getElementById('toggle-theme').addEventListener('click', e => {
+      const light = document.documentElement.getAttribute('data-theme') !== 'light';
+      document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
+      e.target.textContent = light ? 'Dark Mode' : 'Light Mode';
+    });
+
+    let tA = 0, tC = 0;
+    document.getElementById('replay-all').addEventListener('click', () => { tA = 0; tC = 0; });
+    document.getElementById('stage-a').addEventListener('click', () => { tA = 0; });
+    document.getElementById('stage-c').addEventListener('click', () => { tC = 0; });
+
+    const aL = [ { el: document.getElementById('az'), at: 0.24 }, { el: document.getElementById('au'), at: 0.29 }, { el: document.getElementById('ar'), at: 0.34 }, { el: document.getElementById('ak'), at: 0.39 } ];
+    const cL = [ { el: document.getElementById('cz'), at: 0.30 }, { el: document.getElementById('cu'), at: 0.44 }, { el: document.getElementById('cr'), at: 0.58 }, { el: document.getElementById('ck'), at: 0.72 } ];
+
+    const aMark=document.getElementById('a-mark'),aBody=document.getElementById('a-body'),aEyes=document.getElementById('a-eyes'),aEl=document.getElementById('a-el'),aEr=document.getElementById('a-er');
+    const bEyes=document.getElementById('b-eyes'),bEl=document.getElementById('b-el'),bEr=document.getElementById('b-er');
+    const cRig=document.getElementById('c-rig'),cBody=document.getElementById('c-body'),cSh=document.getElementById('c-sh'),cEyes=document.getElementById('c-eyes'),cEl=document.getElementById('c-el'),cEr=document.getElementById('c-er'),cLL=document.getElementById('c-ll'),cLR=document.getElementById('c-lr'),cAL=document.getElementById('c-al'),cAR=document.getElementById('c-ar');
+    function seg(el,x0,y0,x1,y1,ext){if(ext<=0.02){el.setAttribute('d','');return;}el.setAttribute('d',`M ${x0.toFixed(1)} ${y0.toFixed(1)} L ${lerp(x0,x1,ext).toFixed(1)} ${lerp(y0,y1,ext).toFixed(1)}`);}
+
+    // PTR interactive
+    const phone=document.getElementById('ptr-phone'),slot=document.getElementById('ptr-ring-slot'),prTrack=document.getElementById('pr-track'),prPull=document.getElementById('pr-pull'),prComet=document.getElementById('pr-comet'),prLogo=document.getElementById('pr-logo'),prEyes=document.getElementById('pr-eyes'),prEl=document.getElementById('pr-el'),prEr=document.getElementById('pr-er'),prHint=document.getElementById('ptr-hint');
+    const CIRC=2*Math.PI*27;
+    let pState='idle',startY=0,pull=0,pClk=0,pulls=0,detentT=0,wasArmed=false;
+
+    phone.addEventListener('pointerdown',e=>{if(pState==='refresh')return;pState='drag';startY=e.clientY;wasArmed=false;phone.setPointerCapture(e.pointerId);});
+    phone.addEventListener('pointermove',e=>{if(pState!=='drag')return;pull=84*(1-Math.exp(-Math.max(0,e.clientY-startY)*0.012));});
+    const endD=()=>{if(pState!=='drag')return;pState=pull>=60?'refresh':'resolve';pClk=0;};
+    phone.addEventListener('pointerup',endD);phone.addEventListener('pointercancel',endD);
+    document.getElementById('sim-ptr').addEventListener('click',()=>{if(pState!=='refresh'){pState='sim';wasArmed=false;pClk=0;}});
+
+    let last=performance.now(), clk=0;
+    function tick(now){
+      const dt=Math.min(0.05,(now-last)/1000); last=now; clk+=dt;
+
+      // Silky non-linear orbital comet velocity
+      const cycle=(clk % 1.15) / 1.15;
+      const headAng = (clk * 5.1) + Math.sin(cycle * Math.PI * 2) * 0.45 - Math.PI / 2;
+      const spanRad = 1.9 + Math.sin(cycle * Math.PI * 2) * 0.95;
+
+      // ── Option A: Precision Choreography (staggered letters + anticipation + delayed eyes)
+      tA = (tA + dt) % 2.7;
+      aL.forEach(({ el, at }) => {
+        if (tA < at) { el.setAttribute('opacity', '1'); el.setAttribute('transform', 'translate(0,0)'); }
+        else { const d = easeOut(c01((tA - at) / 0.24)); el.setAttribute('opacity', (1 - d).toFixed(2)); el.setAttribute('transform', `translate(${(d * -14).toFixed(1)}, 0)`); }
+      });
+      if (tA < 0.20) {
+        aBody.setAttribute('d', morphD(0)); aMark.setAttribute('transform', 'translate(218, 98) scale(1)'); aEyes.setAttribute('opacity', '0');
+      } else if (tA < 0.34) {
+        const s = easeOut(c01((tA - 0.20) / 0.14));
+        const sx = lerp(1, 1.24, s), sy = 1 / sx;
+        aBody.setAttribute('d', morphD(0)); aMark.setAttribute('transform', `translate(218, ${(98 + s * 2).toFixed(1)}) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`); aEyes.setAttribute('opacity', '0');
+      } else if (tA < 1.15) {
+        const p = c01((tA - 0.34) / 0.81);
+        const mv = easeQuint(p);
+        const arc = Math.sin(p * Math.PI) * 14;
+        const m = easeQuint(c01((p - 0.08) / 0.72));
+        const lockS = p > 0.78 ? spring((p - 0.78) * 5.0, 0.055, 8.5, 22) : 1.0;
+        aBody.setAttribute('d', morphD(m));
+        aMark.setAttribute('transform', `translate(${lerp(218, 160, mv).toFixed(1)}, ${(lerp(100, 92, mv) - arc).toFixed(1)}) scale(${(lerp(0.88, 1.0, mv) * lockS).toFixed(3)})`);
+        const eP = c01((p - 0.56) / 0.30);
+        aEyes.setAttribute('opacity', easeOut(eP).toFixed(2));
+        aEyes.setAttribute('transform', `translate(0, ${lerp(4, 0, easeOut(eP)).toFixed(1)}) scale(${lerp(0.75, 1, easeOut(eP)).toFixed(3)})`);
+        aEl.setAttribute('transform', 'translate(-7.2, -10.5) rotate(23)');
+        aEr.setAttribute('transform', 'translate(7.2, -10.5) rotate(-23)');
+      } else {
+        aBody.setAttribute('d', morphD(1)); aMark.setAttribute('transform', 'translate(160, 92) scale(1)'); aEyes.setAttribute('opacity', '1'); aEyes.setAttribute('transform', 'translate(0,0) scale(1)');
+        const bp = (tA > 1.52 && tA < 1.66) ? Math.max(0.08, Math.abs(Math.cos(((tA - 1.52) / 0.14) * Math.PI))) : 1;
+        aEl.setAttribute('transform', `translate(-7.2, -10.5) rotate(23) scale(1, ${bp.toFixed(2)})`);
+        aEr.setAttribute('transform', `translate(7.2, -10.5) rotate(-23) scale(1, ${bp.toFixed(2)})`);
+      }
+
+      // ── Option B: Tapered Comet Ring + Eye Track
+      drawCometB(headAng, spanRad);
+      const bBlink = (clk % 3.1) > 2.97 ? 0.12 : 1;
+      bEyes.setAttribute('transform', `translate(${(Math.cos(headAng) * 3.0).toFixed(2)}, ${(Math.sin(headAng) * 2.2).toFixed(2)})`);
+      bEl.setAttribute('transform', `translate(-7.2, -10.5) rotate(23) scale(1, ${bBlink.toFixed(2)})`);
+      bEr.setAttribute('transform', `translate(7.2, -10.5) rotate(-23) scale(1, ${bBlink.toFixed(2)})`);
+
+      // ── Option C: Physics Dot Hop (volume-preserving squash + arm lag + grounded shadow)
+      tC = (tC + dt) % 2.95;
+      cL.forEach(({ el, at }) => {
+        if (tC < at) { el.setAttribute('opacity', '1'); el.setAttribute('transform', 'translate(0,0)'); }
+        else { const d = easeOut(c01((tC - at) / 0.22)); el.setAttribute('opacity', (1 - d).toFixed(2)); el.setAttribute('transform', `translate(${(d * -8).toFixed(1)}, 0)`); }
+      });
+      if (tC < 0.20) {
+        cBody.setAttribute('d', morphD(0)); cRig.setAttribute('transform', 'translate(218, 98)'); cEyes.setAttribute('opacity', '0');
+        cSh.setAttribute('cx', '218'); cSh.setAttribute('rx', '8'); cSh.setAttribute('opacity', '0.20');
+        seg(cLL,0,0,0,0,0); seg(cLR,0,0,0,0,0); seg(cAL,0,0,0,0,0); seg(cAR,0,0,0,0,0);
+      } else if (tC < 0.90) {
+        const p = c01((tC - 0.20) / 0.70);
+        const cx = lerp(218, 160, easeInOut(p));
+        const st = p * Math.PI * 2;
+        const hop = Math.abs(Math.sin(st));
+        const sq = Math.abs(Math.sin(st)) < 0.18 ? 1.14 : (1 - hop * 0.08);
+        const sy = 1 / sq;
+        const cy = 96 - hop * 19;
+        const sw = Math.sin(st) * 7.5;
+        const lag = Math.sin(st - 0.45) * 6.5;
+        const ext = easeOut(c01(p / 0.18));
+        cBody.setAttribute('d', morphD(0));
+        cRig.setAttribute('transform', `translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(-6) scale(${sq.toFixed(3)}, ${sy.toFixed(3)})`);
+        seg(cLL, -3.5, 6.5, -3.5 + sw, 17.5 - hop*4, ext); seg(cLR, 3.5, 6.5, 3.5 - sw, 17.5 - hop*4, ext);
+        seg(cAL, -7.5, 1, -13 - lag*0.5, 5 - hop*5, ext); seg(cAR, 7.5, 1, 13 + lag*0.5, 5 - hop*5, ext);
+        cEyes.setAttribute('opacity', '1'); cEyes.setAttribute('transform', 'translate(-1.5, 4.2) scale(0.5)');
+        cEl.setAttribute('transform', 'translate(-7.2,-10.5) rotate(23)'); cEr.setAttribute('transform', 'translate(7.2,-10.5) rotate(-23)');
+        cSh.setAttribute('cx', cx.toFixed(1)); cSh.setAttribute('rx', (9.5 - hop*3.5).toFixed(1)); cSh.setAttribute('opacity', (0.24 - hop*0.12).toFixed(2));
+      } else if (tC < 1.40) {
+        const p = c01((tC - 0.90) / 0.50), m = easeQuint(p), arc = Math.sin(p * Math.PI), ext = 1 - easeOut(c01(p / 0.30));
+        const sy = 1 + arc * 0.08, sx = 1 / sy;
+        cBody.setAttribute('d', morphD(m));
+        cRig.setAttribute('transform', `translate(160, ${(lerp(96, 92, p) - arc*22).toFixed(1)}) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`);
+        seg(cLL, -3.5, 6.5, -5, 18, ext); seg(cLR, 3.5, 6.5, 5, 18, ext);
+        seg(cAL, -7.5, 1, -14, -5, ext); seg(cAR, 7.5, 1, 14, -5, ext);
+        cEyes.setAttribute('opacity', '1'); cEyes.setAttribute('transform', `translate(0, ${lerp(4.2,0,m).toFixed(1)}) scale(${lerp(0.5,1,m).toFixed(3)})`);
+        cSh.setAttribute('cx', '160'); cSh.setAttribute('rx', (lerp(12,26,m) * (1-arc*0.4)).toFixed(1)); cSh.setAttribute('opacity', (0.20*(1-arc*0.45)).toFixed(2));
+      } else {
+        const sp = spring((tC - 1.40) * 1.4, -0.055, 9, 22);
+        cBody.setAttribute('d', morphD(1));
+        cRig.setAttribute('transform', `translate(160, ${(92 + (1-sp)*22).toFixed(1)}) scale(${(1/sp).toFixed(3)}, ${sp.toFixed(3)})`);
+        seg(cLL,0,0,0,0,0); seg(cLR,0,0,0,0,0); seg(cAL,0,0,0,0,0); seg(cAR,0,0,0,0,0);
+        const bp = (tC > 1.76 && tC < 1.90) ? Math.max(0.08, Math.abs(Math.cos(((tC-1.76)/0.14)*Math.PI))) : 1;
+        cEyes.setAttribute('opacity', '1'); cEyes.setAttribute('transform', 'translate(0,0) scale(1)');
+        cEl.setAttribute('transform', `translate(-7.2,-10.5) rotate(23) scale(1,${bp.toFixed(2)})`);
+        cEr.setAttribute('transform', `translate(7.2,-10.5) rotate(-23) scale(1,${bp.toFixed(2)})`);
+        cSh.setAttribute('cx', '160'); cSh.setAttribute('rx', '25'); cSh.setAttribute('opacity', '0.18');
+      }
+
+      // ── Live Overlaid Background-less PTR with detent tick & tapered comet
+      if (pState === 'sim') {
+        pClk += dt; const p = c01(pClk / 0.46); pull = easeOut(p) * 72;
+        if (p >= 1) { pState = 'refresh'; pClk = 0; detentT = 0.25; }
+      } else if (pState === 'refresh') {
+        pClk += dt; pull = lerp(pull, 64, Math.min(1, dt * 11));
+        if (pClk > 2.2) { pState = 'resolve'; pClk = 0; pulls++; document.getElementById('pr-post-1').textContent = pulls % 2 === 1 ? 'New thread in k/unilag: library seats just opened on floor 3.' : 'Moremi walkway right before 7pm night class never misses.'; }
+      } else if (pState === 'resolve') {
+        pClk += dt; pull *= Math.max(0, 1 - dt * 12); if (pull < 0.7) { pull = 0; pState = 'idle'; }
+      }
+      if (detentT > 0) detentT = Math.max(0, detentT - dt);
+      const pg = c01(pull / 60);
+      if (pg >= 1 && !wasArmed) { wasArmed = true; detentT = 0.22; }
+      if (pg < 0.9 && pState === 'drag') wasArmed = false;
+
+      if (pState === 'idle') {
+        slot.style.opacity = '0'; prComet.style.opacity = '0'; prHint.textContent = 'Drag down to refresh';
+      } else {
+        const pop = detentT > 0 ? 1 + Math.sin((detentT / 0.22) * Math.PI) * 0.11 : 1;
+        slot.style.opacity = c01(pg * 2.1).toFixed(2);
+        slot.style.transform = `translate(-50%, ${lerp(-28, 0, easeOut(pg)).toFixed(1)}px) scale(${(lerp(0.76, 1.0, easeOut(pg)) * pop).toFixed(3)})`;
+        if (pState === 'refresh') {
+          prHint.textContent = 'Refreshing…';
+          prTrack.style.opacity = '1'; prPull.style.opacity = '0'; prComet.style.opacity = '1';
+          drawCometP(headAng, spanRad);
+          const pb = (pClk % 1.9) > 1.77 ? 0.12 : 1;
+          prEyes.setAttribute('transform', `translate(${(Math.cos(headAng) * 2.9).toFixed(2)}, ${(Math.sin(headAng) * 2.1).toFixed(2)})`);
+          prEl.setAttribute('transform', `translate(-7.2,-10.5) rotate(23) scale(1,${pb.toFixed(2)})`);
+          prEr.setAttribute('transform', `translate(7.2,-10.5) rotate(-23) scale(1,${pb.toFixed(2)})`);
+        } else {
+          prHint.textContent = pState === 'resolve' ? 'Updated' : pg >= 1 ? 'Release' : 'Keep pulling';
+          prComet.style.opacity = '0';
+          prTrack.style.opacity = pState === 'resolve' ? '0' : '1';
+          prPull.style.opacity = pState === 'resolve' ? '0' : '1';
+          prPull.setAttribute('stroke-dashoffset', (CIRC * (1 - pg)).toFixed(1));
+          prEyes.setAttribute('transform', `translate(0, ${lerp(2.2, 0, pg).toFixed(1)})`);
+          prEl.setAttribute('transform', 'translate(-7.2,-10.5) rotate(23)');
+          prEr.setAttribute('transform', 'translate(7.2,-10.5) rotate(-23)');
+        }
+      }
+
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

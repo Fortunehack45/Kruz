@@ -1,0 +1,33 @@
+# Dependencies & Web builds
+node_modules/
+web/dist/
+.vite/
+*.tsbuildinfo
+
+# Android / Gradle builds & local config
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Rust build artifacts
+rust/**/target/
+
+# iOS / macOS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Environment secrets & logs
+.env
+.env.local
+.env.*.local
+*.log

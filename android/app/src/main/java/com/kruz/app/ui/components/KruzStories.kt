@@ -1,0 +1,1513 @@
+package com.kruz.app.ui.components
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
+import com.kruz.app.data.DeviceMediaEntry
+import com.kruz.app.data.DeviceMediaThumb
+import com.kruz.app.data.KruzDeviceGallery
+import com.kruz.app.model.StorySlideItem
+import com.kruz.app.model.StoryUserGroup
+import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val STORY_UNSEEN_BRUSH = Brush.linearGradient(
+    listOf(Color(0xFFFF5A36), Color(0xFFFF8A50)),
+)
+private val STORY_CF_BRUSH = Brush.linearGradient(
+    listOf(Color(0xFF22C55E), Color(0xFF4ADE80)),
+)
+
+private val STORY_BG_PRESETS = listOf(
+    "Obsidian" to (0xFF141720L to 0xFF0A0B0EL),
+    "Coral Dusk" to (0xFF3A1811L to 0xFF141118L),
+    "Deep Indigo" to (0xFF151C38L to 0xFF0D0F18L),
+    "Forest Slate" to (0xFF0E291DL to 0xFF0C1414L),
+    "Espresso" to (0xFF2D2112L to 0xFF110F0EL),
+)
+
+/** Clean borderless Stories rail directly under the Pulse filter pills. */
+@Composable
+fun KruzStoriesRail(
+    stories: List<StoryUserGroup>,
+    selfStory: StoryUserGroup?,
+    @DrawableRes userAvatarRes: Int? = null,
+    onOpenStory: (Int) -> Unit,
+    onOpenComposer: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val hasSelfSlides = selfStory != null && selfStory.slides.isNotEmpty()
+
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 2.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        // Slot 0: Your Story (compose when empty, or view + corner '+' badge when active)
+        item(key = "story-self") {
+            Column(
+                modifier = Modifier
+                    .width(66.dp)
+                    .clickable {
+                        if (hasSelfSlides) onOpenStory(-1) else onOpenComposer()
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                    if (hasSelfSlides) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .border(2.2.dp, STORY_UNSEEN_BRUSH, CircleShape)
+                                .padding(3.5.dp),
+                        ) {
+                            KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 57.dp, modifier = Modifier.fillMaxSize())
+                        }
+                    } else {
+                        KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 58.dp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = (-1).dp, y = (-1).dp)
+                            .size(21.dp)
+                            .clip(CircleShape)
+                            .background(p.brand)
+                            .border(2.dp, p.bgCanvas, CircleShape)
+                            .clickable(onClick = onOpenComposer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            KruzIcons.PlusBold,
+                            contentDescription = "Add story",
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    }
+                }
+                Text(
+                    "Your story",
+                    color = p.inkSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        itemsIndexed(stories, key = { _, it -> it.id }) { idx, group ->
+            Column(
+                modifier = Modifier
+                    .width(66.dp)
+                    .clickable { onOpenStory(idx) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .then(
+                            when {
+                                group.seen -> Modifier.border(1.5.dp, p.borderStrong, CircleShape)
+                                group.isCloseFriends -> Modifier.border(2.2.dp, STORY_CF_BRUSH, CircleShape)
+                                else -> Modifier.border(2.2.dp, STORY_UNSEEN_BRUSH, CircleShape)
+                            },
+                        )
+                        .padding(3.5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KruzAvatar(
+                        initials = group.initials,
+                        colorHex = group.accentHex,
+                        drawableRes = group.avatarRes,
+                        size = 57.dp,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Text(
+                    text = group.handle.substringBefore("_").replaceFirstChar { it.uppercase() },
+                    color = if (group.seen) p.inkMuted else p.inkPrimary,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (group.seen) FontWeight.Normal else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Fullscreen Story Viewer with segmented progress, press-hold pause, swipe-down dismiss, DM reply & viewers sheet. */
+@Composable
+fun StoryViewerOverlay(
+    groups: List<StoryUserGroup>,
+    initialGroupIdx: Int = 0,
+    autoAdvance: Boolean = true,
+    onMarkSeen: (String) -> Unit,
+    onToggleSlideLike: (String, String) -> Unit,
+    onSendReply: (StoryUserGroup, String) -> Unit,
+    onOpenComposer: () -> Unit,
+    onDeleteSlide: (String, String) -> Unit = { _, _ -> },
+    onToast: (String) -> Unit = {},
+    onClose: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    val offscreenPx = with(density) { 900.dp.toPx() }
+
+    if (groups.isEmpty()) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
+
+    var groupIdx by remember(initialGroupIdx) { mutableIntStateOf(initialGroupIdx.coerceIn(0, groups.lastIndex)) }
+    var slideIdx by remember(groupIdx) { mutableIntStateOf(0) }
+    var isHolding by remember { mutableStateOf(false) }
+    var replyText by remember { mutableStateOf("") }
+    var replyFocused by remember { mutableStateOf(false) }
+    var showViewersSheet by remember { mutableStateOf(false) }
+    val dragOffsetY = remember { Animatable(0f) }
+
+    val activeGroup = groups[groupIdx.coerceIn(0, groups.lastIndex)]
+    val safeSlideIdx = slideIdx.coerceIn(0, activeGroup.slides.lastIndex)
+    val slide = activeGroup.slides[safeSlideIdx]
+    val paused = isHolding || replyFocused || showViewersSheet
+
+    val progress = remember(groupIdx, safeSlideIdx, autoAdvance) { Animatable(if (autoAdvance) 0f else 0.42f) }
+
+    fun goNext() {
+        if (safeSlideIdx < activeGroup.slides.lastIndex) {
+            slideIdx = safeSlideIdx + 1
+        } else if (groupIdx < groups.lastIndex) {
+            onMarkSeen(activeGroup.id)
+            groupIdx += 1
+            slideIdx = 0
+        } else {
+            onMarkSeen(activeGroup.id)
+            onClose()
+        }
+    }
+
+    fun goPrev() {
+        if (safeSlideIdx > 0) {
+            slideIdx = safeSlideIdx - 1
+        } else if (groupIdx > 0) {
+            groupIdx -= 1
+            slideIdx = 0
+        }
+    }
+
+    LaunchedEffect(activeGroup.id) {
+        onMarkSeen(activeGroup.id)
+    }
+
+    LaunchedEffect(groupIdx, safeSlideIdx, paused, autoAdvance) {
+        if (autoAdvance && !paused) {
+            val remainingFrac = (1f - progress.value).coerceAtLeast(0f)
+            val dur = (slide.durationMs * remainingFrac).toInt().coerceAtLeast(200)
+            progress.animateTo(1f, tween(dur, easing = LinearEasing))
+            if (progress.value >= 0.999f) {
+                goNext()
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = (1f - (dragOffsetY.value / 700f)).coerceIn(0.45f, 1f)))
+            .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
+            .pointerInput(groupIdx, safeSlideIdx) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            if (dragOffsetY.value > dismissThresholdPx) {
+                                dragOffsetY.animateTo(offscreenPx, tween(170))
+                                onClose()
+                            } else {
+                                dragOffsetY.animateTo(0f, tween(180))
+                            }
+                        }
+                    },
+                    onVerticalDrag = { change, amount ->
+                        val next = (dragOffsetY.value + amount).coerceAtLeast(0f)
+                        if (next > 0f || amount > 0f) {
+                            change.consume()
+                            scope.launch { dragOffsetY.snapTo(next) }
+                        }
+                    },
+                )
+            },
+    ) {
+        // Full-bleed Story Slide Media / Gradient Text Card
+        val pickedBitmap = rememberDecodedAvatarBitmap(slide.mediaUri?.let { runCatching { Uri.parse(it) }.getOrNull() })
+        val locBg = when (slide.locationStyle) {
+            1 -> Color(0xD912141A)
+            2 -> Color(0xFFFF4F04)
+            else -> Color.White
+        }
+        val locFg = if (slide.locationStyle == 0) Color(0xFF121216) else Color.White
+        val locPinTint = if (slide.locationStyle == 2) Color.White else Color(0xFFFF4F04)
+
+        if (slide.type == "text" || (slide.mediaRes == null && slide.mediaUri.isNullOrBlank())) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(slide.bgHexStart), Color(slide.bgHexEnd))))
+                    .padding(horizontal = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        text = slide.caption,
+                        color = Color.White,
+                        fontSize = 24.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        } else {
+            KruzMediaImage(
+                resId = slide.mediaRes,
+                url = slide.mediaUri,
+                contentDescription = slide.caption,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Legibility top & bottom scrims (zero blur)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
+            )
+            if (slide.caption.isNotBlank()) {
+                Text(
+                    text = slide.caption,
+                    color = Color.White,
+                    fontSize = 15.5.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .kruzImeNavPadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 84.dp),
+                )
+            }
+        }
+
+        // Persisted Instagram-style Text Overlay & Positioned Location Sticker
+        if (slide.textOverlay.isNotBlank()) {
+            val txtMod = when (slide.textStyle) {
+                1 -> Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).padding(horizontal = 14.dp, vertical = 7.dp)
+                2 -> Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFFF4F04)).padding(horizontal = 14.dp, vertical = 7.dp)
+                else -> Modifier.padding(horizontal = 24.dp)
+            }
+            Text(
+                text = slide.textOverlay,
+                color = if (slide.textStyle == 1) Color(0xFF121216) else Color.White,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center).offset(y = (-54).dp).then(txtMod),
+            )
+        }
+        if (!slide.campusSticker.isNullOrBlank()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val maxW = with(LocalDensity.current) { maxWidth.toPx() }
+                val maxH = with(LocalDensity.current) { maxHeight.toPx() }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset {
+                            IntOffset(
+                                x = (slide.locationOffsetX * maxW).roundToInt(),
+                                y = (slide.locationOffsetY * maxH).roundToInt(),
+                            )
+                        }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(locBg)
+                        .border(if (slide.locationStyle == 1) 1.dp else 0.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(KruzIcons.MapPin, contentDescription = null, tint = locPinTint, modifier = Modifier.size(13.dp))
+                    Text(slide.campusSticker, color = locFg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Invisible left/right tap & press-hold pause overlay
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 110.dp, bottom = 120.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(0.32f)
+                    .fillMaxHeight()
+                    .pointerInput(groupIdx, safeSlideIdx) {
+                        detectTapGestures(
+                            onTap = { goPrev() },
+                            onPress = {
+                                val job = scope.launch { delay(180); isHolding = true }
+                                tryAwaitRelease()
+                                job.cancel()
+                                isHolding = false
+                            },
+                        )
+                    },
+            )
+            Box(
+                modifier = Modifier
+                    .weight(0.68f)
+                    .fillMaxHeight()
+                    .pointerInput(groupIdx, safeSlideIdx) {
+                        detectTapGestures(
+                            onTap = { goNext() },
+                            onPress = {
+                                val job = scope.launch { delay(180); isHolding = true }
+                                tryAwaitRelease()
+                                job.cancel()
+                                isHolding = false
+                            },
+                        )
+                    },
+            )
+        }
+
+        // Top chrome (segmented progress + author header)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .alpha(if (isHolding) 0f else 1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                activeGroup.slides.forEachIndexed { i, _ ->
+                    val frac = when {
+                        i < safeSlideIdx -> 1f
+                        i == safeSlideIdx -> progress.value
+                        else -> 0f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.28f)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(frac)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    KruzAvatar(activeGroup.initials, activeGroup.accentHex, activeGroup.avatarRes, size = 34.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(activeGroup.authorName, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            if (activeGroup.verified) VerifiedBadge(size = 12.dp)
+                            if (!activeGroup.affiliatedOrg.isNullOrBlank()) {
+                                KruzAffiliateBadge(orgName = activeGroup.affiliatedOrg, size = 13.dp)
+                            }
+                            Text(slide.timeAgo, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                            if (activeGroup.isCloseFriends) {
+                                Text(
+                                    "Close",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF22C55E))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+                        if (!slide.musicTag.isNullOrBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(11.dp))
+                                Text(slide.musicTag, color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000))
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.XBold, contentDescription = "Close story", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // Bottom reply / quick reactions OR own-story viewers dock
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .kruzImeNavPadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp)
+                .alpha(if (isHolding) 0f else 1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (replyFocused && !activeGroup.isSelf) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    listOf("🔥", "😂", "👏", "❤️").forEach { emoji ->
+                        Text(
+                            emoji,
+                            fontSize = 24.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC151821))
+                                .clickable {
+                                    onSendReply(activeGroup, emoji)
+                                    replyFocused = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+
+            if (activeGroup.isSelf) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xCC151821))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { showViewersSheet = true }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(KruzIcons.Users, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Text("Seen by ${slide.viewers.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC151821))
+                                .clickable {
+                                    onDeleteSlide(activeGroup.id, slide.id)
+                                    onToast("Story slide deleted")
+                                }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                        ) {
+                            Text("Delete", color = Color(0xFFEF4444), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable(onClick = onOpenComposer)
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                        ) {
+                            Text("+ Add", color = Color(0xFF0A0B0E), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC141720))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                            cursorBrush = SolidColor(Color(0xFFFF5A36)),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { replyFocused = it.isFocused },
+                            decorationBox = { inner ->
+                                if (replyText.isEmpty()) {
+                                    Text("Reply to ${activeGroup.authorName.substringBefore(" ")}...", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                                }
+                                inner()
+                            },
+                        )
+                        if (replyText.isNotBlank()) {
+                            Icon(
+                                KruzIcons.PaperPlaneRightFill,
+                                contentDescription = "Send reply",
+                                tint = Color(0xFFFF5A36),
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable {
+                                        onSendReply(activeGroup, replyText.trim())
+                                        replyText = ""
+                                        replyFocused = false
+                                    },
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC141720))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { onToggleSlideLike(activeGroup.id, slide.id) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (slide.liked) KruzIcons.HeartFill else KruzIcons.Heart,
+                            contentDescription = "Like story",
+                            tint = if (slide.liked) Color(0xFFFF5A36) else Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC141720))
+                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .clickable { onToast("Story link copied") },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.Export, contentDescription = "Share story", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+        }
+
+        if (showViewersSheet) {
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.56f,
+                sheetBg = p.sheetBg,
+                onDismiss = { showViewersSheet = false },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Viewers (${slide.viewers.size})", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    HorizontalDivider(color = p.borderHairline)
+                    if (slide.viewers.isEmpty()) {
+                        Text("No views yet.", color = p.inkMuted, fontSize = 13.5.sp)
+                    } else {
+                        slide.viewers.forEach { viewer ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                KruzAvatar(viewer.take(2), 0xFF2E323B, size = 34.dp)
+                                Text(viewer, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val STORY_LOCATIONS = listOf(
+    "UNILAG, Akoka",
+    "Victoria Island, Lagos",
+    "Lekki Phase 1",
+    "Yaba Tech Hub",
+    "Wuse II, Abuja",
+    "OAU, Ile-Ife",
+)
+
+private val STORY_MUSIC_TRACKS = listOf(
+    "Original audio",
+    "Ambient Lo-Fi",
+    "Afro Instrumental",
+    "Late Night Synth",
+    "Acoustic Live",
+)
+
+/** Instagram-style Story Composer backed by real device MediaStore photos/videos + system Photo Picker. */
+@Composable
+fun StoryComposerOverlay(
+    campus: String,
+    onPublish: (slide: StorySlideItem, isCloseFriends: Boolean) -> Unit,
+    onClose: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
+    var mode by remember { mutableStateOf("photo") } // "photo" | "text"
+    var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedIsVideo by remember { mutableStateOf(false) }
+    var recentMedia by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
+    var hasMediaPerm by remember {
+        mutableStateOf(
+            KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false) ||
+                KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = true),
+        )
+    }
+    var presetIdx by remember { mutableIntStateOf(1) }
+    var caption by remember { mutableStateOf("") }
+    var locationLabel by remember { mutableStateOf<String?>(null) }
+    var locationStyle by remember { mutableIntStateOf(0) } // 0 white | 1 dark | 2 coral
+    var locationOffsetX by remember { mutableFloatStateOf(0f) }
+    var locationOffsetY by remember { mutableFloatStateOf(0f) }
+    var isDraggingSticker by remember { mutableStateOf(false) }
+    var isOverTrash by remember { mutableStateOf(false) }
+    var selectedMusic by remember { mutableStateOf<String?>(null) }
+    var textOverlay by remember { mutableStateOf("") }
+    var textStyle by remember { mutableIntStateOf(0) }
+    var editingTextOverlay by remember { mutableStateOf(false) }
+    var showLocationSheet by remember { mutableStateOf(false) }
+    var locationQuery by remember { mutableStateOf("") }
+    var showMusicSheet by remember { mutableStateOf(false) }
+    var closeFriends by remember { mutableStateOf(false) }
+
+    val mediaPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasMediaPerm = KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false) ||
+            KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = true)
+    }
+
+    LaunchedEffect(hasMediaPerm) {
+        if (hasMediaPerm) {
+            recentMedia = KruzDeviceGallery.queryRecentVisualMedia(ctx, 24)
+        }
+    }
+
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            selectedMediaUri = uri
+            selectedIsVideo = ctx.contentResolver.getType(uri)?.startsWith("video/") == true
+            mode = "photo"
+        }
+    }
+    val (bgStart, bgEnd) = STORY_BG_PRESETS[presetIdx].second
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        val canvasW = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val canvasH = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
+
+        if (mode == "photo") {
+            if (selectedMediaUri != null) {
+                KruzMediaImage(
+                    resId = null,
+                    url = selectedMediaUri.toString(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0A0B0E))
+                        .padding(horizontal = 32.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1A1B20)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.Image, contentDescription = null, tint = p.brand, modifier = Modifier.size(26.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Pick a photo or video",
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Choose from your device gallery or switch to Text.",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable {
+                                    mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                }
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                        ) {
+                            Text("Open Gallery", color = Color(0xFF0A0B0E), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (!hasMediaPerm) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                                    .clickable { mediaPermLauncher.launch(KruzDeviceGallery.requiredMediaPermissions()) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                            ) {
+                                Text("Allow access", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(bgStart), Color(bgEnd)))),
+            )
+        }
+
+        // Top controls: Close | Photo/Text | Aa / Location / Music
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0x88000000)).clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0x9912141A))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    .padding(3.dp),
+            ) {
+                listOf("photo" to "Photo", "text" to "Text").forEach { (key, label) ->
+                    val active = mode == key
+                    Text(
+                        label,
+                        color = if (active) Color(0xFF0A0B0E) else Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (active) Color.White else Color.Transparent)
+                            .clickable { mode = key }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (editingTextOverlay || textOverlay.isNotBlank()) Color(0xFFFF4F04) else Color(0x88000000))
+                        .clickable { editingTextOverlay = !editingTextOverlay },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Aa", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (!locationLabel.isNullOrBlank()) Color(0xFFFF4F04) else Color(0x88000000))
+                        .clickable { showLocationSheet = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.MapPin, contentDescription = "Location sticker", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (!selectedMusic.isNullOrBlank()) Color(0xFFFF4F04) else Color(0x88000000))
+                        .clickable { showMusicSheet = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.MusicNotesFill, contentDescription = "Add music", tint = Color.White, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // Center text mode input OR optional Aa overlay
+        Column(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .offset(y = (-54).dp)
+                .padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (mode == "text") {
+                BasicTextField(
+                    value = caption,
+                    onValueChange = { if (it.length <= 160) caption = it },
+                    textStyle = TextStyle(
+                        color = Color.White,
+                        fontSize = 25.sp,
+                        lineHeight = 33.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                    decorationBox = { inner ->
+                        if (caption.isEmpty()) {
+                            Text(
+                                "Share a moment...",
+                                color = Color.White.copy(alpha = 0.55f),
+                                fontSize = 25.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        inner()
+                    },
+                )
+            } else if (editingTextOverlay) {
+                BasicTextField(
+                    value = textOverlay,
+                    onValueChange = { if (it.length <= 80) textOverlay = it },
+                    textStyle = TextStyle(
+                        color = Color.White,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center,
+                    ),
+                    cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xB30A0B0E))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    decorationBox = { inner ->
+                        if (textOverlay.isEmpty()) {
+                            Text("Type overlay text...", color = Color.White.copy(alpha = 0.6f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        }
+                        inner()
+                    },
+                )
+            } else if (textOverlay.isNotBlank()) {
+                val txtBg = when (textStyle) {
+                    1 -> Color.White
+                    2 -> Color(0xFFFF4F04)
+                    else -> Color.Transparent
+                }
+                Text(
+                    textOverlay,
+                    color = if (textStyle == 1) Color(0xFF121216) else Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(txtBg)
+                        .clickable { textStyle = (textStyle + 1) % 3 }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                )
+            }
+            if (!selectedMusic.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xCC151821))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable { showMusicSheet = true }
+                        .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(13.dp))
+                    Text(selectedMusic!!, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.18f))
+                            .clickable { selectedMusic = null },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.XBold, contentDescription = "Remove music", tint = Color.White, modifier = Modifier.size(9.dp))
+                    }
+                }
+            }
+        }
+
+        // Draggable, style-cycling, one-tap-removable Instagram Location Sticker
+        val curLoc = locationLabel
+        if (!curLoc.isNullOrBlank()) {
+            val locBg = when (locationStyle) {
+                1 -> Color(0xD912141A)
+                2 -> Color(0xFFFF4F04)
+                else -> Color.White
+            }
+            val locFg = if (locationStyle == 0) Color(0xFF121216) else Color.White
+            val locPinTint = if (locationStyle == 2) Color.White else Color(0xFFFF4F04)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset {
+                        IntOffset(
+                            x = (locationOffsetX * canvasW).roundToInt(),
+                            y = (locationOffsetY * canvasH).roundToInt(),
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { isDraggingSticker = true },
+                            onDragCancel = {
+                                isDraggingSticker = false
+                                isOverTrash = false
+                            },
+                            onDragEnd = {
+                                if (isOverTrash) {
+                                    locationLabel = null
+                                    locationOffsetX = 0f
+                                    locationOffsetY = 0f
+                                }
+                                isDraggingSticker = false
+                                isOverTrash = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                locationOffsetX = (locationOffsetX + dragAmount.x / canvasW).coerceIn(-0.35f, 0.35f)
+                                locationOffsetY = (locationOffsetY + dragAmount.y / canvasH).coerceIn(-0.35f, 0.35f)
+                                isOverTrash = locationOffsetY > 0.24f
+                            },
+                        )
+                    }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(locBg)
+                    .border(if (locationStyle == 1) 1.dp else 0.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                    .clickable { locationStyle = (locationStyle + 1) % 3 }
+                    .padding(start = 11.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(KruzIcons.MapPin, contentDescription = null, tint = locPinTint, modifier = Modifier.size(13.dp))
+                Text(curLoc, color = locFg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(if (locationStyle == 0) Color(0x1A000000) else Color.White.copy(alpha = 0.22f))
+                        .clickable {
+                            locationLabel = null
+                            locationOffsetX = 0f
+                            locationOffsetY = 0f
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.XBold, contentDescription = "Remove location", tint = locFg, modifier = Modifier.size(9.dp))
+                }
+            }
+        }
+
+        // Trash dropzone when dragging location sticker
+        if (isDraggingSticker) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 140.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (isOverTrash) 62.dp else 50.dp)
+                        .clip(CircleShape)
+                        .background(if (isOverTrash) Color(0xFFEF4444) else Color(0xCC151821))
+                        .border(1.5.dp, if (isOverTrash) Color.White else Color.White.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.XBold, contentDescription = "Remove sticker", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Text("Drop to remove", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        // Bottom Controls
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .kruzImeNavPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .alpha(if (isDraggingSticker) 0.25f else 1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (mode == "photo") {
+                BasicTextField(
+                    value = caption,
+                    onValueChange = { if (it.length <= 120) caption = it },
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
+                    cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(Color(0xCC151821))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    decorationBox = { inner ->
+                        if (caption.isEmpty()) Text("Add a caption...", color = Color.White.copy(alpha = 0.6f), fontSize = 14.5.sp)
+                        inner()
+                    },
+                )
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    item(key = "story_gallery_btn") {
+                        Column(
+                            modifier = Modifier
+                                .size(width = 52.dp, height = 66.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xCC151821))
+                                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                                .clickable {
+                                    mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                },
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(KruzIcons.PlusBold, contentDescription = "Pick from gallery", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Text("Gallery", color = Color.White.copy(alpha = 0.85f), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (!hasMediaPerm) {
+                        item(key = "story_perm_btn") {
+                            Row(
+                                modifier = Modifier
+                                    .height(66.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xCC151821))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                                    .clickable { mediaPermLauncher.launch(KruzDeviceGallery.requiredMediaPermissions()) }
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Icon(KruzIcons.Image, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(15.dp))
+                                Text("Show recent photos & videos", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else if (recentMedia.isNotEmpty()) {
+                        items(recentMedia, key = { "${it.isVideo}-${it.id}" }) { entry ->
+                            val active = selectedMediaUri == entry.uri
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 52.dp, height = 66.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(if (active) 2.2.dp else 1.dp, if (active) Color(0xFFFF4F04) else Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedMediaUri = entry.uri
+                                        selectedIsVideo = entry.isVideo
+                                    },
+                            ) {
+                                DeviceMediaThumb(entry = entry, modifier = Modifier.fillMaxSize())
+                                if (entry.isVideo && entry.durationLabel.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(3.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xCC000000))
+                                            .padding(horizontal = 3.dp, vertical = 1.dp),
+                                    ) {
+                                        Text(entry.durationLabel, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    STORY_BG_PRESETS.forEachIndexed { idx, (label, pair) ->
+                        val active = presetIdx == idx
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Brush.verticalGradient(listOf(Color(pair.first), Color(pair.second))))
+                                .border(if (active) 2.5.dp else 1.dp, if (active) Color.White else Color.White.copy(alpha = 0.24f), CircleShape)
+                                .clickable { presetIdx = idx },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (active) Icon(KruzIcons.CheckBold, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC151821))
+                        .border(1.dp, if (closeFriends) Color(0xFF22C55E) else Color.White.copy(alpha = 0.16f), CircleShape)
+                        .clickable { closeFriends = !closeFriends }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (closeFriends) Color(0xFF22C55E) else Color(0xFFFF4F04)),
+                    )
+                    Text(
+                        if (closeFriends) "Close Friends" else "Your Story",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                val canShareStory = mode == "text" || selectedMediaUri != null
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                !canShareStory -> Color(0x66FFFFFF)
+                                closeFriends -> Color(0xFF22C55E)
+                                else -> Color.White
+                            },
+                        )
+                        .clickable(enabled = canShareStory) {
+                            val slide = StorySlideItem(
+                                id = "st-self-${System.currentTimeMillis()}",
+                                type = if (mode == "photo" && selectedIsVideo) "video" else mode,
+                                mediaRes = null,
+                                mediaUri = if (mode == "photo") selectedMediaUri?.toString() else null,
+                                caption = caption.trim().ifBlank {
+                                    if (mode == "text") "Good energy today" else ""
+                                },
+                                bgHexStart = bgStart,
+                                bgHexEnd = bgEnd,
+                                musicTag = selectedMusic,
+                                campusSticker = locationLabel,
+                                locationStyle = locationStyle,
+                                locationOffsetX = locationOffsetX,
+                                locationOffsetY = locationOffsetY,
+                                textOverlay = textOverlay.trim(),
+                                textStyle = textStyle,
+                                timeAgo = "now",
+                                viewers = emptyList(),
+                            )
+                            onPublish(slide, closeFriends)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Share Story",
+                        color = if (closeFriends && canShareStory) Color.White else Color(0xFF0A0B0E),
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        // Searchable Location Picker Sheet (with Remove location!)
+        if (showLocationSheet) {
+            val matches = STORY_LOCATIONS.filter { locationQuery.isBlank() || it.contains(locationQuery, ignoreCase = true) }
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.56f,
+                sheetBg = p.sheetBg,
+                onDismiss = { showLocationSheet = false },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Location sticker", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        if (!locationLabel.isNullOrBlank()) {
+                            Text(
+                                "Remove location",
+                                color = p.crimson,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    locationLabel = null
+                                    locationOffsetX = 0f
+                                    locationOffsetY = 0f
+                                    showLocationSheet = false
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                        BasicTextField(
+                            value = locationQuery,
+                            onValueChange = { locationQuery = it },
+                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                            cursorBrush = SolidColor(p.brand),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (locationQuery.isEmpty()) Text("Search or type a place...", color = p.inkMuted, fontSize = 14.sp)
+                                inner()
+                            },
+                        )
+                    }
+                    if (locationQuery.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.brand.copy(alpha = 0.12f))
+                                .clickable {
+                                    locationLabel = locationQuery.trim()
+                                    locationQuery = ""
+                                    showLocationSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(KruzIcons.MapPin, contentDescription = null, tint = p.brand, modifier = Modifier.size(15.dp))
+                            Text("Use \"${locationQuery.trim()}\"", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    matches.forEach { loc ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (locationLabel == loc) p.brand.copy(alpha = 0.12f) else p.bgSubtle)
+                                .clickable {
+                                    locationLabel = loc
+                                    showLocationSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(KruzIcons.MapPin, contentDescription = null, tint = p.brand, modifier = Modifier.size(15.dp))
+                            Text(loc, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Selectable / Removable Music Picker Sheet
+        if (showMusicSheet) {
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.56f,
+                sheetBg = p.sheetBg,
+                onDismiss = { showMusicSheet = false },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Add music", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                        if (!selectedMusic.isNullOrBlank()) {
+                            Text(
+                                "Remove music",
+                                color = p.crimson,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable {
+                                    selectedMusic = null
+                                    showMusicSheet = false
+                                },
+                            )
+                        }
+                    }
+                    STORY_MUSIC_TRACKS.forEach { track ->
+                        val active = selectedMusic == track
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (active) p.brand.copy(alpha = 0.14f) else p.bgSubtle)
+                                .clickable {
+                                    selectedMusic = track
+                                    showMusicSheet = false
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
+                                Text(track, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (active) Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

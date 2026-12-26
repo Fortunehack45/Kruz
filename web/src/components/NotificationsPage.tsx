@@ -1,0 +1,148 @@
+import { useState, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  Broadcast,
+  ChatCircle,
+  Heart,
+  MapPin,
+  Repeat,
+  VideoCamera,
+} from '@phosphor-icons/react';
+import type { NotificationItem } from '../types';
+import { Avatar } from './Avatar';
+
+type NotifFilter = 'all' | 'mentions' | 'replies' | 'campus';
+
+interface NotificationsPageProps {
+  notifications: NotificationItem[];
+  onMarkAllRead: () => void;
+  onSelectNotification: (item: NotificationItem) => void;
+  onBack: () => void;
+}
+
+function TypeBadge({ type }: { type: NotificationItem['type'] }) {
+  const map: Record<NotificationItem['type'], { bg: string; icon: ReactNode }> = {
+    like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
+    reply: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
+    repost: { bg: '#22C55E', icon: <Repeat size={10} weight="bold" color="#FFFFFF" /> },
+    vibe: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
+    space: { bg: '#FF5A36', icon: <Broadcast size={10} weight="fill" color="#FFFFFF" /> },
+    campus: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
+  };
+  const cfg = map[type];
+  return (
+    <span className="notif-type-badge" style={{ background: cfg.bg }}>
+      {cfg.icon}
+    </span>
+  );
+}
+
+/** Full-Screen Notifications Page — Kruz Breathe aesthetic. */
+export function NotificationsPage({
+  notifications,
+  onMarkAllRead,
+  onSelectNotification,
+  onBack,
+}: NotificationsPageProps) {
+  const [filter, setFilter] = useState<NotifFilter>('all');
+
+  const filtered = notifications.filter((n) => {
+    if (filter === 'all') return true;
+    if (filter === 'mentions') return n.category === 'mention';
+    if (filter === 'replies') return n.category === 'reply';
+    return n.category === 'campus' || n.category === 'space';
+  });
+
+  const unreadItems = filtered.filter((n) => !n.read);
+  const earlierItems = filtered.filter((n) => n.read);
+
+  const renderRow = (n: NotificationItem) => (
+    <button
+      key={n.id}
+      className={`notif-row ${!n.read ? 'unread' : ''}`}
+      onClick={() => onSelectNotification(n)}
+    >
+      <div className="notif-avatar-wrap">
+        <Avatar
+          initials={n.actorInitials}
+          color={n.actorColor}
+          src={n.actorAvatarUrl}
+          size={42}
+        />
+        <TypeBadge type={n.type} />
+      </div>
+
+      <div className="notif-copy">
+        <div className="notif-line">
+          <strong style={{ color: 'var(--ink-primary)' }}>{n.actorName}</strong>{' '}
+          <span style={{ color: 'var(--ink-secondary)' }}>{n.title}</span>
+        </div>
+        <div className="notif-body">{n.body}</div>
+        <div className="notif-time">{n.timeAgo}</div>
+      </div>
+
+      {!n.read && <span className="notif-unread-dot" />}
+    </button>
+  );
+
+  return (
+    <div className="full-page-overlay">
+      <header className="full-page-header" style={{ borderBottom: 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button className="top-circle-btn" onClick={onBack} aria-label="Back">
+            <ArrowLeft size={18} weight="bold" />
+          </button>
+          <span className="full-page-title">Notifications</span>
+        </div>
+        <button
+          className="notif-mark-btn"
+          onClick={onMarkAllRead}
+        >
+          Mark all read
+        </button>
+      </header>
+
+      <div className="k-filter-row" style={{ paddingTop: 4, paddingBottom: 10 }}>
+        {(
+          [
+            { id: 'all', label: 'All' },
+            { id: 'mentions', label: 'Mentions' },
+            { id: 'replies', label: 'Replies' },
+            { id: 'campus', label: 'Campus' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            className={`k-filter-pill ${filter === t.id ? 'active' : ''}`}
+            onClick={() => setFilter(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="full-page-scroll">
+        {filtered.length === 0 ? (
+          <div style={{ padding: 48, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+            Nothing here yet.
+          </div>
+        ) : (
+          <>
+            {unreadItems.length > 0 && (
+              <section>
+                <div className="notif-group-label">New</div>
+                {unreadItems.map(renderRow)}
+              </section>
+            )}
+            {earlierItems.length > 0 && (
+              <section>
+                <div className="notif-group-label">Earlier</div>
+                {earlierItems.map(renderRow)}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

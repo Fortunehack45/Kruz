@@ -1,0 +1,811 @@
+package com.kruz.app.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kruz.app.R
+import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.ReelCardItem
+import com.kruz.app.model.SquadThreadItem
+import com.kruz.app.ui.components.KruzAffiliateBadge
+import com.kruz.app.ui.components.KruzDraggableSheet
+import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzMediaGrid
+import com.kruz.app.ui.components.KruzMentionUser
+import com.kruz.app.ui.components.KRUZ_MENTION_USERS
+import com.kruz.app.ui.components.KruzRichText
+import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.components.kruzImeNavPadding
+import com.kruz.app.ui.theme.LocalKruzPalette
+import java.util.Locale
+
+private data class SearchTrend(val topic: String, val subtitle: String, val count: String)
+private data class SearchCommunity(val id: String, val name: String, val mono: String, val bgHex: Long, val avatarRes: Int?, val members: String, val desc: String)
+
+private val SEARCH_TRENDS: List<SearchTrend> = emptyList()
+private val SEARCH_COMMUNITIES: List<SearchCommunity> = emptyList()
+
+private val SEARCH_PEOPLE_AFFILIATIONS = emptyMap<String, String>()
+
+private fun fmtCompact(n: Int): String = if (n >= 1000) {
+    val v = n / 1000.0
+    val s = String.format(Locale.US, "%.1f", v)
+    if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
+} else "$n"
+
+/** Full-screen Unified Multi-Vertical Search: Top · Posts · Reels · Squads · People. */
+@Composable
+fun SearchScreen(
+    posts: List<PulsePostItem>,
+    reels: List<ReelCardItem>,
+    threads: List<SquadThreadItem>,
+    initialQuery: String = "",
+    initialTab: Int = 0, // 0=Top, 1=Posts, 2=Reels, 3=Squads, 4=People
+    onOpenPost: (String) -> Unit,
+    onOpenReel: (String) -> Unit,
+    onOpenSquad: (String) -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onClose: () -> Unit,
+    onToast: (String) -> Unit = {},
+) {
+    val p = LocalKruzPalette.current
+    val tabs = listOf("Top", "Posts", "Reels", "Squads", "People")
+    var query by remember { mutableStateOf(initialQuery) }
+    var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, tabs.lastIndex)) }
+    var recents by remember { mutableStateOf(emptyList<String>()) }
+    var joinedComms by remember { mutableStateOf(emptySet<String>()) }
+    var followedHandles by remember { mutableStateOf(setOf<String>()) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var filterCampus by remember { mutableStateOf("All") }
+    var sortBy by remember { mutableStateOf("Relevant") }
+
+    val q = query.trim().lowercase()
+    val liveTrends = remember(posts, threads) {
+        val tags = posts.flatMap { Regex("#([A-Za-z0-9_]{2,24})").findAll(it.body).map { m -> "#${m.groupValues[1]}" }.toList() }
+            .groupingBy { it }.eachCount()
+            .entries.sortedByDescending { it.value }.take(5)
+            .map { (tag, cnt) -> SearchTrend(tag, "Trending · Posts", "$cnt post${if (cnt == 1) "" else "s"}") }
+        if (tags.isNotEmpty()) tags else threads.take(5).map { SearchTrend(it.community, "Active Squad", "${it.commentCount} replies") }
+    }
+
+    val matchedPosts = remember(q, posts, filterCampus, sortBy) {
+        if (q.isEmpty()) emptyList() else posts.filter {
+            val campusOk = filterCampus == "All" || it.campus.equals(filterCampus, ignoreCase = true)
+            campusOk && (
+                it.body.lowercase().contains(q) ||
+                    it.authorName.lowercase().contains(q) ||
+                    it.handle.lowercase().contains(q) ||
+                    it.campus.lowercase().contains(q)
+                )
+        }.let { if (sortBy == "Latest") it else it.sortedByDescending { post -> post.likes + post.reposts * 2 } }
+    }
+
+    val matchedReels = remember(q, reels, filterCampus) {
+        if (q.isEmpty()) emptyList() else reels.filter {
+            val campusOk = filterCampus == "All" || it.campus.equals(filterCampus, ignoreCase = true)
+            campusOk && (
+                it.caption.lowercase().contains(q) ||
+                    it.creatorHandle.lowercase().contains(q) ||
+                    it.soundTitle.lowercase().contains(q) ||
+                    it.campus.lowercase().contains(q) ||
+                    it.badge.lowercase().contains(q)
+                )
+        }
+    }
+
+    val matchedCommunities = remember(q) {
+        if (q.isEmpty()) emptyList() else SEARCH_COMMUNITIES.filter {
+            it.name.lowercase().contains(q) || it.desc.lowercase().contains(q)
+        }
+    }
+
+    val matchedThreads = remember(q, threads, filterCampus) {
+        if (q.isEmpty()) emptyList() else threads.filter {
+            val campusOk = filterCampus == "All" || it.campus.equals(filterCampus, ignoreCase = true)
+            campusOk && (
+                it.title.lowercase().contains(q) ||
+                    it.body.lowercase().contains(q) ||
+                    it.community.lowercase().contains(q) ||
+                    it.author.lowercase().contains(q) ||
+                    it.campus.lowercase().contains(q)
+                )
+        }
+    }
+
+    val matchedPeople = remember(q) {
+        if (q.isEmpty()) emptyList() else KRUZ_MENTION_USERS.filter {
+            it.name.lowercase().contains(q) ||
+                it.handle.lowercase().contains(q) ||
+                (SEARCH_PEOPLE_AFFILIATIONS[it.handle]?.lowercase()?.contains(q) == true)
+        }
+    }
+
+    fun selectQuery(term: String) {
+        query = term
+        recents = (listOf(term) + recents.filterNot { it.equals(term, ignoreCase = true) }).take(6)
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Sticky top search header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(p.bgCanvas)
+                    .statusBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(19.dp))
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .border(1.dp, p.borderHairline, CircleShape)
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                            cursorBrush = SolidColor(p.brand),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            decorationBox = { inner ->
+                                if (query.isEmpty()) {
+                                    Text(
+                                        "Search posts, reels, k/squads, people...",
+                                        color = p.inkMuted,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                inner()
+                            },
+                        )
+                        if (query.isNotEmpty()) {
+                            Icon(
+                                KruzIcons.XBold,
+                                contentDescription = "Clear",
+                                tint = p.inkMuted,
+                                modifier = Modifier.size(15.dp).clickable { query = "" },
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable { showFilterSheet = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.SlidersHorizontal, contentDescription = "Filter", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
+                        if (filterCampus != "All" || sortBy != "Relevant") {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-6).dp, y = 6.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(p.brand),
+                            )
+                        }
+                    }
+                }
+
+                // Flat-underline multi-vertical tabs when actively searching
+                if (q.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                        tabs.forEachIndexed { idx, label ->
+                            val active = activeTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clickable { activeTab = idx },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (active) p.inkPrimary else p.inkMuted,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                )
+                                if (active) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth(0.55f)
+                                            .height(2.dp)
+                                            .clip(CircleShape)
+                                            .background(p.brand),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+            }
+
+            // Results / Explore Body
+            LazyColumn(
+                modifier = Modifier.weight(1f).kruzImeNavPadding(),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (q.isEmpty()) {
+                    // Zero-state: Recent searches
+                    if (recents.isNotEmpty()) {
+                        item(key = "recents") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Recent", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(
+                                        "Clear all",
+                                        color = p.brand,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { recents = emptyList() },
+                                    )
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(recents, key = { it }) { term ->
+                                        Row(
+                                            modifier = Modifier
+                                                .height(34.dp)
+                                                .clip(CircleShape)
+                                                .background(p.bgCard)
+                                                .border(1.dp, p.borderHairline, CircleShape)
+                                                .clickable { selectQuery(term) }
+                                                .padding(start = 13.dp, end = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(term, color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                            Icon(
+                                                KruzIcons.XBold,
+                                                contentDescription = "Remove",
+                                                tint = p.inkMuted,
+                                                modifier = Modifier.size(11.dp).clickable { recents = recents.filterNot { it == term } },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Trending
+                    item(key = "trends-header") {
+                        Text(
+                            "Trending",
+                            color = p.inkPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                    if (liveTrends.isEmpty()) {
+                        item(key = "trends-empty") {
+                            Text(
+                                "Nothing trending yet.",
+                                color = p.inkMuted,
+                                fontSize = 13.5.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        items(liveTrends, key = { it.topic }) { trend ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectQuery(trend.topic) }
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                    Text(trend.subtitle, color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                    Text(trend.topic, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Text(trend.count, color = p.inkSecondary, fontSize = 12.sp)
+                                }
+                                Icon(KruzIcons.ArrowUpRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+
+                    if (SEARCH_COMMUNITIES.isNotEmpty()) {
+                    // Explore Communities strip
+                    item(key = "explore-comms") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Text(
+                                "Explore Squads",
+                                color = p.inkPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(SEARCH_COMMUNITIES, key = { it.id }) { comm ->
+                                    val isJoined = joinedComms.contains(comm.id)
+                                    Column(
+                                        modifier = Modifier
+                                            .width(172.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                            .clickable { selectQuery(comm.name) }
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, size = 32.dp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(comm.name, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                Text("${comm.members} members", color = p.inkMuted, fontSize = 11.sp)
+                                            }
+                                        }
+                                        Text(comm.desc, color = p.inkSecondary, fontSize = 12.sp, maxLines = 2, lineHeight = 16.sp)
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(30.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isJoined) p.bgCard else p.btnSolidBg)
+                                                .clickable {
+                                                    joinedComms = if (isJoined) joinedComms - comm.id else joinedComms + comm.id
+                                                    onToast(if (isJoined) "Left ${comm.name}" else "Joined ${comm.name}")
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                if (isJoined) "Joined" else "Join",
+                                                color = if (isJoined) p.inkSecondary else p.btnSolidInk,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
+
+                    // Trending Reels 2-column visual cards
+                    item(key = "trending-reels") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            Text(
+                                "Trending Reels",
+                                color = p.inkPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            ReelSearchGrid(reels = reels.take(2), onOpenReel = onOpenReel)
+                        }
+                    }
+                } else {
+                    // Active Search Results
+                    val anyMatch = matchedPosts.isNotEmpty() || matchedReels.isNotEmpty() || matchedCommunities.isNotEmpty() || matchedThreads.isNotEmpty() || matchedPeople.isNotEmpty()
+
+                    if (!anyMatch) {
+                        item(key = "empty") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(36.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(30.dp))
+                                Text("No matches for \"$query\"", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Try searching another keyword, handle, or #tag.", color = p.inkMuted, fontSize = 13.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("campus", "tech", "music").forEach { chip ->
+                                        Text(
+                                            chip,
+                                            color = p.inkPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.bgCard)
+                                                .clickable { selectQuery(chip) }
+                                                .padding(horizontal = 13.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // PEOPLE section (Top or People tab)
+                        if ((activeTab == 0 || activeTab == 4) && matchedPeople.isNotEmpty()) {
+                            item(key = "people-hdr") {
+                                SearchSectionTitle("People", if (activeTab == 0 && matchedPeople.size > 2) "See all" else null) { activeTab = 4 }
+                            }
+                            val peopleList = if (activeTab == 0) matchedPeople.take(2) else matchedPeople
+                            items(peopleList, key = { "pe-${it.handle}" }) { user ->
+                                val isFollowing = followedHandles.contains(user.handle)
+                                SearchPersonRow(
+                                    user = user,
+                                    org = SEARCH_PEOPLE_AFFILIATIONS[user.handle],
+                                    isFollowing = isFollowing,
+                                    onFollow = {
+                                        followedHandles = if (isFollowing) followedHandles - user.handle else followedHandles + user.handle
+                                        onToast(if (isFollowing) "Unfollowed @${user.handle}" else "Following @${user.handle}")
+                                    },
+                                    onClick = { onOpenProfile(user.handle) },
+                                )
+                            }
+                        }
+
+                        // COMMUNITIES section (Top or Squads tab)
+                        if ((activeTab == 0 || activeTab == 3) && matchedCommunities.isNotEmpty()) {
+                            item(key = "comms-hdr") {
+                                SearchSectionTitle("Squads", null) {}
+                            }
+                            items(matchedCommunities, key = { "cm-${it.id}" }) { comm ->
+                                val isJoined = joinedComms.contains(comm.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                        .clickable { activeTab = 3 }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, size = 38.dp)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(comm.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text("${comm.members} members · ${comm.desc}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        if (isJoined) "Joined" else "Join",
+                                        color = if (isJoined) p.inkSecondary else p.btnSolidInk,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isJoined) p.bgCard else p.btnSolidBg)
+                                            .clickable {
+                                                joinedComms = if (isJoined) joinedComms - comm.id else joinedComms + comm.id
+                                            }
+                                            .padding(horizontal = 13.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // REELS section (Top or Reels tab)
+                        if ((activeTab == 0 || activeTab == 2) && matchedReels.isNotEmpty()) {
+                            item(key = "reels-hdr") {
+                                SearchSectionTitle("Reels", if (activeTab == 0) "See all" else null) { activeTab = 2 }
+                            }
+                            item(key = "reels-grid") {
+                                ReelSearchGrid(
+                                    reels = if (activeTab == 0) matchedReels.take(2) else matchedReels,
+                                    onOpenReel = onOpenReel,
+                                )
+                            }
+                        }
+
+                        // POSTS section (Top or Posts tab)
+                        if ((activeTab == 0 || activeTab == 1) && matchedPosts.isNotEmpty()) {
+                            item(key = "posts-hdr") {
+                                SearchSectionTitle("Posts", if (activeTab == 0) "See all" else null) { activeTab = 1 }
+                            }
+                            val list = if (activeTab == 0) matchedPosts.take(3) else matchedPosts
+                            items(list, key = { "sp-${it.id}" }) { post ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                        .clickable { onOpenPost(post.id) }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                        KruzAvatar(post.initials, post.accentHex, post.avatarRes, size = 34.dp, isSquare = post.isSquareAvatar)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(post.authorName, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                if (post.verified) VerifiedBadge(size = 12.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
+                                                if (!post.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(post.affiliatedOrg, size = 13.dp)
+                                            }
+                                            Text("@${post.handle} · ${post.campus} · ${post.timeAgo}", color = p.inkMuted, fontSize = 11.5.sp)
+                                        }
+                                    }
+                                    KruzRichText(text = post.body, color = p.inkPrimary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    val media = post.effectiveMedia
+                                    if (media.isNotEmpty()) {
+                                        KruzMediaGrid(media = media, maxHeightDp = 160.dp)
+                                    }
+                                }
+                            }
+                        }
+
+                        // SQUAD THREADS section (Top or Squads tab)
+                        if ((activeTab == 0 || activeTab == 3) && matchedThreads.isNotEmpty()) {
+                            item(key = "threads-hdr") {
+                                SearchSectionTitle("Discussions", if (activeTab == 0) "See all" else null) { activeTab = 3 }
+                            }
+                            val tList = if (activeTab == 0) matchedThreads.take(2) else matchedThreads
+                            items(tList, key = { "st-${it.id}" }) { sq ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                        .clickable { onOpenSquad(sq.id) }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        KruzAvatar(sq.communityMono, sq.communityBg, sq.communityAvatarRes, size = 20.dp)
+                                        Text(sq.community, color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("· ${sq.timeAgo}", color = p.inkMuted, fontSize = 11.5.sp)
+                                    }
+                                    Text(sq.title, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp)
+                                    Text("${sq.score} votes · ${sq.commentCount} comments", color = p.inkMuted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showFilterSheet) {
+            KruzDraggableSheet(
+                defaultHeightFraction = null,
+                allowExpand = false,
+                scrimMaxAlpha = 0.56f,
+                sheetBg = p.sheetBg,
+                onDismiss = { showFilterSheet = false },
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("Filter search", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Campus", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("All", "UNILAG", "OAU", "UI", "ABU").forEach { c ->
+                                val active = filterCampus == c
+                                Text(
+                                    c,
+                                    color = if (active) p.btnSolidInk else p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (active) p.btnSolidBg else p.bgCard)
+                                        .clickable { filterCampus = c }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Sort posts by", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Relevant", "Latest").forEach { s ->
+                                val active = sortBy == s
+                                Text(
+                                    s,
+                                    color = if (active) p.btnSolidInk else p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (active) p.btnSolidBg else p.bgCard)
+                                        .clickable { sortBy = s }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .background(p.btnSolidBg)
+                            .clickable { showFilterSheet = false },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Apply filters", color = p.btnSolidInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchSectionTitle(title: String, action: String?, onAction: () -> Unit) {
+    val p = LocalKruzPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
+        if (action != null) {
+            Text(action, color = p.brand, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable(onClick = onAction))
+        }
+    }
+}
+
+@Composable
+private fun SearchPersonRow(
+    user: KruzMentionUser,
+    org: String?,
+    isFollowing: Boolean,
+    onFollow: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        KruzAvatar(user.initials, user.colorHex, user.avatarRes, size = 40.dp, isSquare = user.isOrg)
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(user.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (user.verified) VerifiedBadge(size = 13.dp, isOrg = user.isOrg)
+                if (!org.isNullOrBlank()) KruzAffiliateBadge(orgName = org, size = 13.dp)
+            }
+            Text("@${user.handle}", color = p.inkMuted, fontSize = 12.5.sp)
+        }
+        Text(
+            if (isFollowing) "Following" else "Follow",
+            color = if (isFollowing) p.inkSecondary else p.btnSolidInk,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (isFollowing) p.bgCard else p.btnSolidBg)
+                .clickable(onClick = onFollow)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReelSearchGrid(
+    reels: List<ReelCardItem>,
+    onOpenReel: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        reels.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { reel ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(9f / 13f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(reel.backdropHex))
+                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                            .clickable { onOpenReel(reel.id) },
+                    ) {
+                        com.kruz.app.ui.components.KruzMediaImage(
+                            resId = reel.posterRes,
+                            url = reel.posterUrl,
+                            contentDescription = reel.caption,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(100.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000)))),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                            Text(fmtCompact(reel.likes), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Column(
+                            modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(reel.caption, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                            Text("@${reel.creatorHandle}", color = Color.White.copy(alpha = 0.78f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}

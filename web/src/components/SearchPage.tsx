@@ -1,0 +1,357 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  MagnifyingGlass,
+  Play,
+  SlidersHorizontal,
+  X,
+} from '@phosphor-icons/react';
+import type { PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
+import { Avatar } from './Avatar';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { MediaGrid } from './MediaGrid';
+
+const TRENDS: { topic: string; subtitle: string; count: string }[] = [];
+
+const COMMUNITIES: { id: string; name: string; mono: string; bg: string; img?: string; members: string; desc: string }[] = [];
+
+const PEOPLE: { name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; org?: string }[] = [];
+
+function fmt(n: number) {
+  return n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K` : String(n);
+}
+
+export function SearchPage({
+  posts,
+  reels,
+  squads,
+  initialQuery = '',
+  initialTab = 'top',
+  onOpenPost,
+  onOpenReel,
+  onOpenSquad,
+  onOpenProfile,
+  onOpenMedia,
+  onClose,
+  onToast,
+}: {
+  posts: PulsePost[];
+  reels: ReelItem[];
+  squads: SquadPost[];
+  initialQuery?: string;
+  initialTab?: 'top' | 'posts' | 'reels' | 'squads' | 'people';
+  onOpenPost: (id: string) => void;
+  onOpenReel: (id: string) => void;
+  onOpenSquad: (id: string) => void;
+  onOpenProfile: (handle: string) => void;
+  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const [query, setQuery] = useState(initialQuery);
+  const [tab, setTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>(initialTab);
+  const [recents, setRecents] = useState<string[]>([]);
+  const [joined, setJoined] = useState<Record<string, boolean>>({});
+  const [followed, setFollowed] = useState<Record<string, boolean>>({});
+  const [showFilter, setShowFilter] = useState(false);
+  const [campusFilter, setCampusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState<'relevant' | 'latest'>('relevant');
+
+  const q = query.trim().toLowerCase();
+
+  const matchedPosts = useMemo(() => {
+    if (!q) return [];
+    const list = posts.filter((p) => {
+      const okCampus = campusFilter === 'All' || p.author.campus.toLowerCase() === campusFilter.toLowerCase();
+      return okCampus && (p.body.toLowerCase().includes(q) || p.author.name.toLowerCase().includes(q) || p.author.handle.toLowerCase().includes(q) || p.author.campus.toLowerCase().includes(q));
+    });
+    return sortBy === 'latest' ? list : [...list].sort((a, b) => (b.likes + b.reposts * 2) - (a.likes + a.reposts * 2));
+  }, [q, posts, campusFilter, sortBy]);
+
+  const matchedReels = useMemo(() => {
+    if (!q) return [];
+    return reels.filter((r) => {
+      const okCampus = campusFilter === 'All' || r.creator.campus.toLowerCase() === campusFilter.toLowerCase();
+      return okCampus && (r.caption.toLowerCase().includes(q) || r.creator.handle.toLowerCase().includes(q) || r.soundTitle.toLowerCase().includes(q) || r.creator.campus.toLowerCase().includes(q));
+    });
+  }, [q, reels, campusFilter]);
+
+  const matchedComms = useMemo(() => {
+    if (!q) return [];
+    return COMMUNITIES.filter((c) => c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
+  }, [q]);
+
+  const matchedSquads = useMemo(() => {
+    if (!q) return [];
+    return squads.filter((s) => s.title.toLowerCase().includes(q) || s.body.toLowerCase().includes(q) || s.community.toLowerCase().includes(q) || s.campus.toLowerCase().includes(q));
+  }, [q, squads]);
+
+  const matchedPeople = useMemo(() => {
+    if (!q) return [];
+    return PEOPLE.filter((p) => p.name.toLowerCase().includes(q) || p.handle.toLowerCase().includes(q) || (p.org || '').toLowerCase().includes(q));
+  }, [q]);
+
+  const selectQuery = (term: string) => {
+    setQuery(term);
+    setRecents((prev) => [term, ...prev.filter((r) => r.toLowerCase() !== term.toLowerCase())].slice(0, 6));
+  };
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 70, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column' }}>
+      <header style={{ paddingTop: 'var(--safe-top)', background: 'var(--bg-canvas)', borderBottom: '1px solid var(--border-hairline)', flexShrink: 0 }}>
+        <div style={{ height: 58, padding: '0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button type="button" onClick={onClose} aria-label="Back" style={{ width: 36, height: 36, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-primary)' }}>
+            <ArrowLeft size={19} weight="bold" />
+          </button>
+          <div style={{ flex: 1, height: 40, borderRadius: 99, background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', padding: '0 14px', gap: 8 }}>
+            <MagnifyingGlass size={16} weight="bold" color="var(--ink-muted)" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search posts, reels, k/squads, people..."
+              style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 13.5, caretColor: 'var(--brand)' }}
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search" style={{ color: 'var(--ink-muted)', display: 'flex' }}>
+                <X size={15} weight="bold" />
+              </button>
+            )}
+          </div>
+          <button type="button" onClick={() => setShowFilter(true)} aria-label="Filter search" style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-card)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-primary)', position: 'relative' }}>
+            <SlidersHorizontal size={17} />
+            {(campusFilter !== 'All' || sortBy !== 'relevant') && (
+              <span style={{ position: 'absolute', top: 6, right: 6, width: 7, height: 7, borderRadius: '50%', background: 'var(--brand)' }} />
+            )}
+          </button>
+        </div>
+
+        {q && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', padding: '0 6px' }}>
+            {(['top', 'posts', 'reels', 'squads', 'people'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTab(t)}
+                style={{ height: 40, fontSize: 13, fontWeight: tab === t ? 700 : 500, color: tab === t ? 'var(--ink-primary)' : 'var(--ink-muted)', position: 'relative', textTransform: 'capitalize' }}
+              >
+                {t}
+                {tab === t && <span style={{ position: 'absolute', left: '22%', right: '22%', bottom: 0, height: 2, borderRadius: 99, background: 'var(--brand)' }} />}
+              </button>
+            ))}
+          </div>
+        )}
+      </header>
+
+      <div style={{ flex: 1, overflowY: 'auto', padding: '12px 0 28px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {!q ? (
+          <>
+            {recents.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 16px' }}>
+                  <strong style={{ fontSize: 14.5 }}>Recent</strong>
+                  <button type="button" onClick={() => setRecents([])} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}>Clear all</button>
+                </div>
+                <div style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '0 16px' }}>
+                  {recents.map((term) => (
+                    <span key={term} style={{ height: 34, borderRadius: 99, background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '0 10px 0 13px', flexShrink: 0 }}>
+                      <button type="button" onClick={() => selectQuery(term)} style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--ink-primary)' }}>{term}</button>
+                      <button type="button" onClick={() => setRecents((p) => p.filter((x) => x !== term))} style={{ color: 'var(--ink-muted)', display: 'flex' }}><X size={11} weight="bold" /></button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <strong style={{ fontSize: 15, padding: '0 16px' }}>Trending on Campus</strong>
+            {TRENDS.map((tr) => (
+              <button key={tr.topic} type="button" onClick={() => selectQuery(tr.topic)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 16px', textAlign: 'left' }}>
+                <div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{tr.subtitle}</div>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>{tr.topic}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{tr.count}</div>
+                </div>
+                <ArrowUpRight size={16} color="var(--ink-muted)" />
+              </button>
+            ))}
+
+            <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Explore Squads</strong>
+            <div style={{ display: 'flex', gap: 10, overflowX: 'auto', padding: '0 16px' }}>
+              {COMMUNITIES.map((c) => (
+                <div key={c.id} style={{ width: 172, flexShrink: 0, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Avatar initials={c.mono} color={c.bg} src={c.img} size={32} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 700 }}>{c.name}</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{c.members} members</div>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>{c.desc}</div>
+                  <button
+                    type="button"
+                    onClick={() => { setJoined((p) => ({ ...p, [c.id]: !p[c.id] })); onToast(joined[c.id] ? `Left ${c.name}` : `Joined ${c.name}`); }}
+                    style={{ height: 30, borderRadius: 99, background: joined[c.id] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: joined[c.id] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)', fontSize: 12, fontWeight: 700 }}
+                  >
+                    {joined[c.id] ? 'Joined' : 'Join'}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Trending Reels</strong>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '0 14px' }}>
+              {reels.slice(0, 2).map((r) => (
+                <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0 }}>
+                  <img src={r.videoPosterUrl} alt={r.caption} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 100, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
+                  <span style={{ position: 'absolute', top: 8, left: 8, borderRadius: 99, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Play size={10} weight="fill" /> {fmt(r.likes)}
+                  </span>
+                  <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, color: '#fff' }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.3 }}>{r.caption.slice(0, 52)}</div>
+                    <div style={{ fontSize: 10.5, opacity: 0.78 }}>@{r.creator.handle}</div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            {(tab === 'top' || tab === 'people') && matchedPeople.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 14.5, padding: '0 16px' }}>People</strong>
+                {(tab === 'top' ? matchedPeople.slice(0, 2) : matchedPeople).map((u) => (
+                  <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
+                    <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
+                      <Avatar initials={u.initials} color={u.color} src={u.img} size={40} />
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 14 }}>{u.name}</strong>
+                          {u.verified && <VerifiedSeal size={13} />}
+                          {u.org && <AffiliateBadge orgName={u.org} size={13} />}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{u.handle}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFollowed((p) => ({ ...p, [u.handle]: !p[u.handle] }))}
+                      style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: followed[u.handle] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: followed[u.handle] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
+                    >
+                      {followed[u.handle] ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(tab === 'top' || tab === 'squads') && matchedComms.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 14px' }}>
+                <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Squads</strong>
+                {matchedComms.map((c) => (
+                  <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                    <Avatar initials={c.mono} color={c.bg} src={c.img} size={38} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>{c.name}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.members} members · {c.desc}</div>
+                    </div>
+                    <button type="button" onClick={() => setJoined((p) => ({ ...p, [c.id]: !p[c.id] }))} style={{ borderRadius: 99, padding: '6px 13px', fontSize: 12, fontWeight: 700, background: joined[c.id] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: joined[c.id] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}>
+                      {joined[c.id] ? 'Joined' : 'Join'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(tab === 'top' || tab === 'reels') && matchedReels.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 14.5, padding: '0 16px' }}>Reels</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '0 14px' }}>
+                  {(tab === 'top' ? matchedReels.slice(0, 2) : matchedReels).map((r) => (
+                    <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0 }}>
+                      <img src={r.videoPosterUrl} alt={r.caption} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 100, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
+                      <span style={{ position: 'absolute', top: 8, left: 8, borderRadius: 99, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Play size={10} weight="fill" /> {fmt(r.likes)}
+                      </span>
+                      <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, color: '#fff', fontSize: 11.5, fontWeight: 600 }}>{r.caption.slice(0, 50)}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(tab === 'top' || tab === 'posts') && matchedPosts.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 14px' }}>
+                <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Posts</strong>
+                {(tab === 'top' ? matchedPosts.slice(0, 3) : matchedPosts).map((p) => (
+                  <button key={p.id} type="button" onClick={() => onOpenPost(p.id)} style={{ textAlign: 'left', borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <Avatar initials={p.author.initials} color={p.author.accentColor} src={p.author.avatarUrl} size={34} />
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 13.5 }}>{p.author.name}</strong>
+                          {p.author.verified && <VerifiedSeal size={12.5} />}
+                          {p.author.affiliatedOrg && <AffiliateBadge orgName={p.author.affiliatedOrg} size={13} />}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{p.author.handle} · {p.author.campus} · {p.timeAgo}</div>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 14, lineHeight: 1.4, color: 'var(--ink-primary)' }}>{p.body}</div>
+                    {(p.mediaItems?.length || p.imageUrl) && (
+                      <MediaGrid
+                        media={p.mediaItems?.length ? p.mediaItems : [{ url: p.imageUrl!, type: 'image' }]}
+                        maxHeight={160}
+                        onOpenMedia={(items, idx) =>
+                          onOpenMedia?.(items, idx, { authorName: p.author.name, authorHandle: p.author.handle, caption: p.body })
+                        }
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {(tab === 'top' || tab === 'squads') && matchedSquads.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 14px' }}>
+                <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Discussions</strong>
+                {(tab === 'top' ? matchedSquads.slice(0, 2) : matchedSquads).map((sq) => (
+                  <button key={sq.id} type="button" onClick={() => onOpenSquad(sq.id)} style={{ textAlign: 'left', borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700 }}>{sq.community} <span style={{ color: 'var(--ink-muted)', fontWeight: 400 }}>· {sq.timeAgo}</span></div>
+                    <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{sq.title}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{sq.score} votes · {sq.replyCount || sq.comments.length} comments</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {showFilter && (
+        <div className="sheet-backdrop" onClick={() => setShowFilter(false)}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 20px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <strong style={{ fontSize: 18 }}>Filter search</strong>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {['All', 'UNILAG', 'OAU', 'UI', 'ABU'].map((c) => (
+                <button key={c} type="button" onClick={() => setCampusFilter(c)} style={{ borderRadius: 99, padding: '7px 13px', fontSize: 12.5, fontWeight: 700, background: campusFilter === c ? 'var(--btn-solid-bg)' : 'var(--bg-card)', color: campusFilter === c ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+                  {c}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {(['relevant', 'latest'] as const).map((s) => (
+                <button key={s} type="button" onClick={() => setSortBy(s)} style={{ borderRadius: 99, padding: '7px 14px', fontSize: 12.5, fontWeight: 700, textTransform: 'capitalize', background: sortBy === s ? 'var(--btn-solid-bg)' : 'var(--bg-card)', color: sortBy === s ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+                  {s}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => setShowFilter(false)} style={{ height: 44, borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 14, fontWeight: 700 }}>
+              Apply filters
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

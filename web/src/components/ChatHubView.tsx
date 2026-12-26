@@ -1,0 +1,1308 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowBendUpLeft,
+  ArrowLeft,
+  Bell,
+  BookmarkSimple,
+  CaretDown,
+  CaretRight,
+  ChatCircleDots,
+  Check,
+  Checks,
+  Clock,
+  Copy,
+  Flag,
+  HandPalm,
+  Hash,
+  Image as ImageIcon,
+  LockSimple,
+  MagnifyingGlass,
+  MapPin,
+  Microphone,
+  Minus,
+  PaperPlaneRight,
+  Pause,
+  PencilSimpleLine,
+  Phone,
+  PhoneDisconnect,
+  Play,
+  Plus,
+  ShareFat,
+  Smiley,
+  SpeakerSimpleHigh,
+  Trash,
+  User,
+  VideoCamera,
+  X,
+} from '@phosphor-icons/react';
+import type { ChatMessage, ChatThread, DiscordServer } from '../types';
+import { supabase } from '../services/supabase';
+import { Avatar } from './Avatar';
+import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
+
+const VOICE_BARS = [32, 60, 88, 52, 74, 96, 44, 68, 82, 38, 64, 48];
+const ROLE_COLORS: Record<string, string> = {};
+
+function resolveThreadHandle(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'kruz_user';
+}
+
+const SNOOZE_CYCLE = ['Off', '1 hour', '8 hours', '24 hours'];
+const QUICK_REACTIONS = ['❤️', '😂', '🔥', '😮', '😢', '👍'];
+
+interface ChatHubViewProps {
+  threads: ChatThread[];
+  servers: DiscordServer[];
+  initialThreadId?: string | null;
+  onSendMessage: (threadId: string, text: string, replyTo?: { author: string; text: string }) => void;
+  onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: { author: string; text: string }) => void;
+  onMarkRead: (threadId: string) => void;
+  onMarkUnread?: (threadId: string) => void;
+  onDeleteThread?: (threadId: string) => void;
+  onToggleReaction?: (threadId: string, msgId: string, emoji: string) => void;
+  onEditMessage?: (threadId: string, msgId: string, newText: string) => void;
+  onUnsendMessage?: (threadId: string, msgId: string) => void;
+  onOpenProfile?: (handle: string, name: string, avatarUrl?: string) => void;
+  onCreateGroup?: (res: EntityEditorResult) => void;
+  onUpdateGroup?: (groupId: string, res: EntityEditorResult) => void;
+  onJoinGroupByCode?: (code: string) => void;
+  onJoinPublicGroup?: (grp: ChatThread) => void;
+  onLeaveGroup?: (groupId: string) => void;
+  onStartDmWithUser?: (userId: string, name: string, handle: string) => void;
+  onThreadOpenChange?: (open: boolean) => void;
+  onToast?: (msg: string) => void;
+}
+
+/**
+ * Kruz Breathe Chat & Messaging UI — primarily Kruz's warm, rounded, card-based style
+ * with subtle Discord touches (hub pill switcher, collapsible #channels, reply quotes, reactions).
+ */
+export function ChatHubView({
+  threads,
+  servers,
+  initialThreadId = null,
+  onSendMessage,
+  onSendServerMessage,
+  onMarkRead,
+  onMarkUnread,
+  onDeleteThread,
+  onToggleReaction,
+  onEditMessage,
+  onUnsendMessage,
+  onOpenProfile,
+  onCreateGroup,
+  onUpdateGroup,
+  onJoinGroupByCode,
+  onJoinPublicGroup,
+  onLeaveGroup,
+  onStartDmWithUser,
+  onThreadOpenChange,
+  onToast,
+}: ChatHubViewProps) {
+  const [selectedServerId, setSelectedServerId] = useState<string>('dm');
+  const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId);
+  const [openChannelId, setOpenChannelId] = useState<string | null>(null);
+  const [showRoomInfo, setShowRoomInfo] = useState(false);
+  const [mutedIds, setMutedIds] = useState<Record<string, boolean>>({});
+  const [pinnedIds, setPinnedIds] = useState<Record<string, boolean>>({});
+  const [blockedIds, setBlockedIds] = useState<Record<string, boolean>>({});
+  const [snoozeMap, setSnoozeMap] = useState<Record<string, string>>({});
+  const [infoSearchOpen, setInfoSearchOpen] = useState(false);
+  const [infoSearchQuery, setInfoSearchQuery] = useState('');
+  const [query, setQuery] = useState('');
+  const [dmFilter, setDmFilter] = useState<'All' | 'Unread' | 'Groups'>('All');
+  const [draft, setDraft] = useState('');
+  const [replyTarget, setReplyTarget] = useState<{ author: string; text: string } | null>(null);
+  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [reactedMap, setReactedMap] = useState<Record<string, boolean>>({});
+  const [showTextCh, setShowTextCh] = useState(true);
+  const [showVoiceCh, setShowVoiceCh] = useState(true);
+  const [showAttach, setShowAttach] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [activeCall, setActiveCall] = useState<{ name: string; mode: 'audio' | 'video' } | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [actionMsgId, setActionMsgId] = useState<string | null>(null);
+  const [editingMsg, setEditingMsg] = useState<{ id: string; text: string } | null>(null);
+  const [showNewSheet, setShowNewSheet] = useState(false);
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<ChatThread | null>(null);
+  const [showJoinSheet, setShowJoinSheet] = useState(false);
+  const [inviteCodeDraft, setInviteCodeDraft] = useState('');
+  const [discoverQuery, setDiscoverQuery] = useState('');
+  const [discoverGroups, setDiscoverGroups] = useState<ChatThread[]>([]);
+  const [dmSearchQuery, setDmSearchQuery] = useState('');
+  const [dmUsers, setDmUsers] = useState<{ id: string; name: string; handle: string }[]>([]);
+  const [dragState, setDragState] = useState<{ id: string; startX: number; startY: number; dx: number; locked: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!showJoinSheet) return;
+    supabase
+      .from('conversations')
+      .select('id,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count')
+      .eq('kind', 'group')
+      .eq('is_public', true)
+      .order('members_count', { ascending: false })
+      .limit(30)
+      .then(({ data }) => {
+        const q = discoverQuery.trim().toLowerCase();
+        const mapped: ChatThread[] = (data || [])
+          .filter((g: any) => !q || `${g.title} ${g.description} ${g.invite_code}`.toLowerCase().includes(q))
+          .map((g: any) => ({
+            id: g.id,
+            type: 'group',
+            name: g.title || 'Group',
+            subtitle: g.description || 'Public group',
+            initials: (g.title || 'GC').slice(0, 2).toUpperCase(),
+            accentColor: g.accent_color || '#FF4F04',
+            avatarUrl: g.avatar_url || undefined,
+            bannerUrl: g.banner_url || undefined,
+            description: g.description || '',
+            rules: Array.isArray(g.rules) ? g.rules : [],
+            inviteCode: g.invite_code || undefined,
+            isPublic: Boolean(g.is_public),
+            memberCount: Number(g.members_count || 1),
+            avatarShape: 'square',
+            unread: 0,
+            lastTime: '',
+            encrypted: false,
+            messages: [],
+          }));
+        setDiscoverGroups(mapped);
+      });
+  }, [showJoinSheet, discoverQuery]);
+
+  useEffect(() => {
+    if (!showNewSheet) return;
+    const q = dmSearchQuery.trim().toLowerCase().replace(/^@/, '');
+    const queryBuilder = supabase.from('profiles').select('id,handle,display_name').limit(10);
+    (q ? queryBuilder.or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`) : queryBuilder).then(({ data }) => {
+      setDmUsers((data || []).map((u: any) => ({ id: u.id, name: u.display_name || u.handle, handle: u.handle })));
+    });
+  }, [showNewSheet, dmSearchQuery]);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressFiredRef = useRef(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearLongPress(), []);
+
+  const openThread = threads.find((t) => t.id === openThreadId) || null;
+  const activeServer = servers.find((s) => s.id === selectedServerId) || null;
+  const openChannel = activeServer?.channels.find((c) => c.id === openChannelId) || null;
+  const activeMessages: ChatMessage[] = openThread ? openThread.messages : openChannel ? openChannel.messages : [];
+  const activeRoomKey = openThread?.id || openChannel?.id || '';
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !activeRoomKey) return;
+    el.scrollTop = el.scrollHeight;
+    setShowScrollDown(false);
+  }, [activeRoomKey]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !activeRoomKey || activeMessages.length === 0) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [activeMessages.length, activeRoomKey]);
+
+  const setRoomOpen = (dmId: string | null, chId: string | null) => {
+    setOpenThreadId(dmId);
+    setOpenChannelId(chId);
+    setShowRoomInfo(false);
+    setInfoSearchOpen(false);
+    setInfoSearchQuery('');
+    setReplyTarget(null);
+    setShowAttach(false);
+    setShowEmoji(false);
+    onThreadOpenChange?.(dmId !== null || chId !== null);
+  };
+
+  if (showCreateGroup || editingGroup) {
+    const editing = editingGroup;
+    return (
+      <EntityEditorPage
+        modeTitle={editing ? 'Edit group' : 'New group chat'}
+        ctaLabel={editing ? 'Save' : 'Create'}
+        isCommunity={false}
+        isEdit={Boolean(editing)}
+        initialName={editing?.name}
+        initialDescription={editing?.description}
+        initialRules={editing?.rules}
+        initialAvatarUrl={editing?.avatarUrl}
+        initialBannerUrl={editing?.bannerUrl}
+        initialToggleValue={editing?.isPublic ?? true}
+        toggleLabel="Public group"
+        toggleSubtitle="Anyone can discover and join from Join"
+        onCancel={() => { setShowCreateGroup(false); setEditingGroup(null); }}
+        onSubmit={(res) => {
+          if (editing) {
+            onUpdateGroup?.(editing.id, res);
+            setEditingGroup(null);
+          } else {
+            onCreateGroup?.(res);
+            setShowCreateGroup(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // ─── X-STYLE CONVERSATION / CHANNEL INFO PAGE ──────────────────────────────
+  if (showRoomInfo && (openThread || (activeServer && openChannel))) {
+    const roomKey = openThread ? openThread.id : openChannel!.id;
+    const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
+    const roomHandle = openThread ? resolveThreadHandle(openThread.name) : openChannel!.name.toLowerCase();
+    const isMuted = Boolean(mutedIds[roomKey]);
+    const isPinned = Boolean(pinnedIds[roomKey]);
+    const isBlocked = Boolean(blockedIds[roomKey]);
+    const snoozeVal = snoozeMap[roomKey] || 'Off';
+    const voiceCount = activeMessages.filter((m) => m.isVoiceNote).length;
+    const q = infoSearchQuery.trim().toLowerCase();
+    const hits = q ? activeMessages.filter((m) => m.sender !== 'system' && m.text.toLowerCase().includes(q)) : [];
+
+    return (
+      <div className="kchat-room">
+        <div className="kchat-room-header" style={{ justifyContent: 'flex-start', gap: 12 }}>
+          <button type="button" className="kchat-icon-btn" onClick={() => { setShowRoomInfo(false); setInfoSearchOpen(false); setInfoSearchQuery(''); }} aria-label="Back">
+            <ArrowLeft size={17} weight="bold" />
+          </button>
+          <strong style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.025em' }}>
+            {openThread ? 'Conversation info' : 'Channel info'}
+          </strong>
+        </div>
+
+        <div className="kchat-scroll-body" style={{ gap: 14, paddingTop: 8, paddingBottom: 28 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '6px 0' }}>
+            {openThread ? (
+              <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} shape={openThread.avatarShape} size={76} />
+            ) : (
+              <span className="kchat-intro-hash" style={{ width: 76, height: 76, borderRadius: 24 }}>
+                <Hash size={34} weight="bold" color="var(--brand)" />
+              </span>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
+              <strong style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.025em' }}>{roomTitle}</strong>
+              {openThread?.verified && <VerifiedSeal size={15} variant={openThread.avatarShape === 'square' ? 'org' : 'premium'} />}
+              {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} size={15} />}
+            </div>
+            <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
+              {openThread?.type === 'group'
+                ? `${openThread.memberCount || 1} members · ${openThread.isPublic ? 'Public group' : 'Invite only'}`
+                : openThread
+                  ? `@${roomHandle}`
+                  : `${activeServer!.name} · ${activeServer!.memberCount} members`}
+            </span>
+            {openThread?.type === 'group' && openThread.description && (
+              <p style={{ margin: '2px 12px', fontSize: 13, color: 'var(--ink-secondary)', textAlign: 'center' }}>{openThread.description}</p>
+            )}
+            {openThread?.type === 'group' && openThread.inviteCode && (
+              <button
+                type="button"
+                className="kchat-enc-pill"
+                style={{ color: 'var(--brand)', fontWeight: 800, cursor: 'pointer' }}
+                onClick={() => { navigator.clipboard?.writeText(openThread.inviteCode || '').catch(() => {}); onToast?.(`Copied invite code ${openThread.inviteCode}`); }}
+              >
+                Invite: {openThread.inviteCode}
+              </button>
+            )}
+            {openThread?.type === 'group' && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                {openThread.isAdmin && (
+                  <button type="button" className="composer-cta" onClick={() => { setShowRoomInfo(false); setEditingGroup(openThread); }}>
+                    Edit group
+                  </button>
+                )}
+                <button
+                  type="button"
+                  style={{ height: 32, padding: '0 14px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--crimson)', fontSize: 12.5, fontWeight: 700 }}
+                  onClick={() => { onLeaveGroup?.(openThread.id); setRoomOpen(null, null); }}
+                >
+                  Leave group
+                </button>
+              </div>
+            )}
+            {openThread && openThread.type !== 'group' && (
+              <span className="kchat-enc-pill" style={{ color: 'var(--ink-secondary)' }}>
+                {openThread.online ? 'Active now' : 'Direct message'}
+              </span>
+            )}
+          </div>
+          {openThread?.type === 'group' && openThread.rules && openThread.rules.length > 0 && (
+            <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', padding: 14, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ fontSize: 14.5 }}>Group rules</strong>
+              {openThread.rules.map((r, i) => (
+                <div key={i} style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>{i + 1}. {r}</div>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (openThread && onOpenProfile) {
+                  setShowRoomInfo(false);
+                  onOpenProfile(roomHandle, openThread.name, openThread.avatarUrl);
+                }
+              }}
+              style={{ height: 68, borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 5, color: 'var(--ink-primary)', fontSize: 12, fontWeight: 600 }}
+            >
+              <User size={20} />
+              <span>{openThread ? 'Profile' : 'Hub'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInfoSearchOpen((v) => !v)}
+              style={{ height: 68, borderRadius: 16, background: infoSearchOpen ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 5, color: infoSearchOpen ? 'var(--brand)' : 'var(--ink-primary)', fontSize: 12, fontWeight: 600 }}
+            >
+              <MagnifyingGlass size={19} weight="bold" />
+              <span>Search</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMutedIds((prev) => ({ ...prev, [roomKey]: !isMuted }))}
+              style={{ height: 68, borderRadius: 16, background: isMuted ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 5, color: isMuted ? 'var(--brand)' : 'var(--ink-primary)', fontSize: 12, fontWeight: 600 }}
+            >
+              <Bell size={19} />
+              <span>{isMuted ? 'Muted' : 'Mute'}</span>
+            </button>
+          </div>
+
+          {infoSearchOpen && (
+            <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="kchat-search" style={{ height: 40, background: 'var(--bg-input)' }}>
+                <MagnifyingGlass size={15} weight="bold" color="var(--ink-muted)" />
+                <input
+                  type="text"
+                  placeholder="Search in conversation..."
+                  value={infoSearchQuery}
+                  onChange={(e) => setInfoSearchQuery(e.target.value)}
+                />
+              </div>
+              {q && (hits.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '0 4px' }}>No matching messages.</div>
+              ) : (
+                hits.map((h) => (
+                  <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 4px', fontSize: 13 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.text}</span>
+                    <span style={{ fontSize: 11, color: 'var(--ink-muted)', flexShrink: 0 }}>{h.time}</span>
+                  </div>
+                ))
+              ))}
+            </div>
+          )}
+
+          <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', padding: '4px 0' }}>
+            <button
+              type="button"
+              onClick={() => {
+                const next = SNOOZE_CYCLE[(SNOOZE_CYCLE.indexOf(snoozeVal) + 1) % SNOOZE_CYCLE.length];
+                setSnoozeMap((prev) => ({ ...prev, [roomKey]: next }));
+              }}
+              style={{ width: '100%', padding: '13px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}><Clock size={18} /> Snooze notifications</span>
+              <span style={{ borderRadius: 99, background: 'var(--bg-input)', color: snoozeVal === 'Off' ? 'var(--ink-muted)' : 'var(--brand)', fontSize: 12, fontWeight: 600, padding: '3px 10px' }}>{snoozeVal}</span>
+            </button>
+            <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}><BookmarkSimple size={18} /> Pin conversation</span>
+              <button type="button" className={`toggle-btn ${isPinned ? 'on' : ''}`} onClick={() => setPinnedIds((prev) => ({ ...prev, [roomKey]: !isPinned }))}><span className="toggle-knob" /></button>
+            </div>
+            {openThread && (
+              <button
+                type="button"
+                onClick={() => { onMarkUnread?.(openThread.id); setRoomOpen(null, null); }}
+                style={{ width: '100%', padding: '13px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}><ChatCircleDots size={18} /> Mark as unread</span>
+                <CaretRight size={13} weight="bold" color="var(--ink-muted)" />
+              </button>
+            )}
+          </div>
+
+          <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 14.5 }}>Media, voice & links</strong>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-muted)' }}>{voiceCount}</span>
+            </div>
+            {voiceCount > 0 ? (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ width: 64, height: 64, borderRadius: 12, background: 'var(--bg-input)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2 }}>
+                  <Microphone size={18} weight="fill" color="var(--brand)" />
+                  <span style={{ fontSize: 11.5, fontWeight: 700 }}>{voiceCount}</span>
+                </div>
+              </div>
+            ) : (
+              <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No shared media yet.</span>
+            )}
+          </div>
+
+          <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', padding: '4px 0' }}>
+            <div style={{ padding: '13px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+              <LockSimple size={18} weight="fill" color="var(--emerald)" />
+              <div>
+                <div style={{ fontSize: 14.5, fontWeight: 600 }}>End-to-end encrypted</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  {openThread ? `Secured between you and ${openThread.name}` : 'Protected with Kruz transport encryption'}
+                </div>
+              </div>
+            </div>
+            {openThread && (
+              <>
+                <button type="button" style={{ width: '100%', padding: '13px 16px', display: 'flex', alignItems: 'center', gap: 12, fontSize: 14.5, fontWeight: 500, color: 'var(--crimson)' }}>
+                  <Flag size={17} weight="fill" /> Report @{roomHandle}
+                </button>
+                <button type="button" onClick={() => setBlockedIds((prev) => ({ ...prev, [roomKey]: !isBlocked }))} style={{ width: '100%', padding: '13px 16px', display: 'flex', alignItems: 'center', gap: 12, fontSize: 14.5, fontWeight: 500, color: 'var(--crimson)' }}>
+                  <HandPalm size={17} weight="fill" /> {isBlocked ? `Unblock @${roomHandle}` : `Block @${roomHandle}`}
+                </button>
+                <button type="button" onClick={() => { onDeleteThread?.(openThread.id); setRoomOpen(null, null); }} style={{ width: '100%', padding: '13px 16px', display: 'flex', alignItems: 'center', gap: 12, fontSize: 14.5, fontWeight: 500, color: 'var(--crimson)' }}>
+                  <Minus size={17} weight="bold" /> Delete conversation
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const handleSend = () => {
+    const txt = draft.trim();
+    if (!txt) return;
+    if (openThread && editingMsg) {
+      onEditMessage?.(openThread.id, editingMsg.id, txt);
+      setEditingMsg(null);
+      setDraft('');
+      return;
+    }
+    if (openThread) {
+      onSendMessage(openThread.id, txt, replyTarget || undefined);
+    } else if (activeServer && openChannel) {
+      onSendServerMessage(activeServer.id, openChannel.id, txt, replyTarget || undefined);
+    }
+    setDraft('');
+    setReplyTarget(null);
+  };
+
+  // ─── FULL-SCREEN KRUZ MESSAGE ROOM ──────────────────────────────────────────
+  if (openThread || (activeServer && openChannel)) {
+    const isDmRoom = Boolean(openThread);
+    const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
+    const roomSub = openThread
+      ? (openThread.online ? 'Active now' : openThread.encrypted ? 'End-to-end encrypted' : `${openThread.memberCount || 0} online`)
+      : openChannel!.topic;
+    const messages: ChatMessage[] = openThread ? openThread.messages : openChannel!.messages;
+
+    return (
+      <div className="kchat-room">
+        <div className="kchat-room-header">
+          <div className="kchat-room-header-left">
+            <button type="button" className="kchat-icon-btn" onClick={() => setRoomOpen(null, null)} aria-label="Back">
+              <ArrowLeft size={17} weight="bold" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRoomInfo(true)}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1, textAlign: 'left', padding: '4px 0', borderRadius: 12 }}
+              aria-label="Conversation info"
+            >
+              {openThread ? (
+                <div style={{ position: 'relative', flexShrink: 0 }}>
+                  <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} shape={openThread.avatarShape} size={36} />
+                  {openThread.online && <span className="kchat-online-dot" />}
+                </div>
+              ) : (
+                <span className="kchat-channel-emblem">
+                  <Hash size={18} weight="bold" color="var(--brand)" />
+                </span>
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <strong className="kchat-room-title">{roomTitle}</strong>
+                  {openThread?.verified && <VerifiedSeal size={13} variant={openThread.avatarShape === 'square' ? 'org' : 'premium'} />}
+                  {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} size={13.5} />}
+                </div>
+                <div className="kchat-room-sub">{roomSub}</div>
+              </div>
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="kchat-icon-btn" onClick={() => setActiveCall({ name: roomTitle, mode: 'audio' })} aria-label="Voice call">
+              <Phone size={16} />
+            </button>
+            <button type="button" className="kchat-icon-btn" onClick={() => setActiveCall({ name: roomTitle, mode: 'video' })} aria-label="Video call">
+              <VideoCamera size={17} />
+            </button>
+          </div>
+        </div>
+
+        <div className="kchat-room-scroll-wrap">
+          <div
+            ref={scrollRef}
+            className="kchat-room-scroll"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setShowScrollDown(el.scrollHeight - el.scrollTop - el.clientHeight > 64);
+            }}
+          >
+            {/* Centered Kruz Intro (clickable -> Conversation info) */}
+            <button type="button" className="kchat-intro" onClick={() => setShowRoomInfo(true)} style={{ width: '100%', padding: '12px 12px 14px', borderRadius: 18 }}>
+              {openThread ? (
+                <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} shape={openThread.avatarShape} size={56} />
+              ) : (
+                <span className="kchat-intro-hash">
+                  <Hash size={26} weight="bold" color="var(--brand)" />
+                </span>
+              )}
+              <strong style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.025em', color: 'var(--ink-primary)' }}>{roomTitle}</strong>
+              <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
+                {openThread ? `Private conversation with ${openThread.name}` : openChannel!.topic}
+              </span>
+              <span className="kchat-enc-pill">
+                <LockSimple size={11} weight="fill" color="var(--emerald)" /> Encrypted · Kruz
+              </span>
+            </button>
+
+            <div className="kchat-day-pill-wrap">
+              <span className="kchat-day-pill">Today</span>
+            </div>
+
+            {messages.map((m, idx) => {
+              if (m.sender === 'system') {
+                return (
+                  <div key={m.id} style={{ padding: '6px 12px', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                    {m.text}
+                  </div>
+                );
+              }
+              const isMine = m.sender === 'me';
+              const authorName = m.senderName || (isMine ? 'You' : openThread?.name || 'Member');
+              const prev = idx > 0 ? messages[idx - 1] : null;
+              const next = idx < messages.length - 1 ? messages[idx + 1] : null;
+              const prevAuthor = prev && prev.sender !== 'system' ? prev.senderName || (prev.sender === 'me' ? 'You' : openThread?.name || 'Member') : null;
+              const nextAuthor = next && next.sender !== 'system' ? next.senderName || (next.sender === 'me' ? 'You' : openThread?.name || 'Member') : null;
+              const groupedPrev = prevAuthor === authorName && !m.replyTo;
+              const showAvatar = !isMine && (nextAuthor !== authorName || !isDmRoom);
+              const initials = authorName.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+              const avatarSrc = isMine ? undefined : openThread?.avatarUrl;
+              const isPlaying = playingVoiceId === m.id;
+              const reactions = m.discordReactions || (m.reactions?.length ? m.reactions.map((e) => ({ emoji: e, count: 1, reacted: true })) : []);
+
+              if (isDmRoom) {
+                const isLastMsg = idx === messages.length - 1;
+                const isLastMine = isMine && (nextAuthor !== authorName || isLastMsg);
+                const msgStatus = m.status || 'seen';
+                const dragDx = dragState?.id === m.id ? dragState.dx : 0;
+                const dragProgress = Math.min(1, Math.abs(dragDx) / 48);
+
+                if (m.unsent) {
+                  return (
+                    <div key={m.id} className={`kchat-dm-row ${isMine ? 'mine' : 'theirs'} ${groupedPrev ? 'grouped' : ''}`}>
+                      {!isMine && <div className="kchat-dm-avatar-slot" />}
+                      <span className="kchat-unsent-pill">
+                        {isMine ? 'You unsent a message' : `${authorName.split(' ')[0]} unsent a message`}
+                      </span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={m.id} className={`kchat-dm-row ${isMine ? 'mine' : 'theirs'} ${groupedPrev ? 'grouped' : ''}`}>
+                    <div
+                      className="kchat-swipe-wrap"
+                      onPointerDown={(e) => {
+                        if (e.button === 2) return;
+                        longPressFiredRef.current = false;
+                        clearLongPress();
+                        longPressTimerRef.current = window.setTimeout(() => {
+                          longPressFiredRef.current = true;
+                          navigator.vibrate?.(16);
+                          setActionMsgId(m.id);
+                          setDragState(null);
+                        }, 460);
+                        setDragState({ id: m.id, startX: e.clientX, startY: e.clientY, dx: 0, locked: false });
+                      }}
+                      onPointerMove={(e) => {
+                        if (!dragState || dragState.id !== m.id) return;
+                        const rawDx = e.clientX - dragState.startX;
+                        const rawDy = e.clientY - dragState.startY;
+                        if (Math.abs(rawDx) > 8 || Math.abs(rawDy) > 8) clearLongPress();
+                        if (!dragState.locked) {
+                          if (rawDx > 8 && Math.abs(rawDx) > Math.abs(rawDy)) {
+                            setDragState({ ...dragState, locked: true, dx: Math.min(72, rawDx) });
+                          }
+                          return;
+                        }
+                        setDragState({ ...dragState, dx: Math.min(72, Math.max(0, rawDx)) });
+                      }}
+                      onPointerUp={() => {
+                        clearLongPress();
+                        if (dragState?.id === m.id && dragState.dx >= 48) {
+                          navigator.vibrate?.(12);
+                          setEditingMsg(null);
+                          setReplyTarget({ author: authorName, text: m.text || 'Voice note' });
+                        }
+                        setDragState(null);
+                      }}
+                      onPointerCancel={() => {
+                        clearLongPress();
+                        setDragState(null);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        clearLongPress();
+                        setActionMsgId(m.id);
+                      }}
+                    >
+                      <div
+                        className="kchat-swipe-reply-hint"
+                        style={{
+                          opacity: dragProgress,
+                          transform: `scale(${0.65 + 0.35 * dragProgress})`,
+                        }}
+                        aria-hidden="true"
+                      >
+                        <ArrowBendUpLeft size={15} weight="bold" />
+                      </div>
+                      <div
+                        className={`kchat-swipe-content ${isMine ? 'mine' : 'theirs'}`}
+                        style={{
+                          transform: `translateX(${dragDx}px)`,
+                          transition: dragState?.id === m.id && dragState.locked ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        }}
+                      >
+                        {!isMine && (
+                          <div className="kchat-dm-avatar-slot">
+                            {showAvatar && <Avatar initials={initials} color="#2E323B" src={avatarSrc} shape="circle" size={28} />}
+                          </div>
+                        )}
+                        <div className={`kchat-dm-col ${isMine ? 'mine' : 'theirs'}`}>
+                          <button
+                            type="button"
+                            className={`kchat-bubble ${isMine ? 'mine' : 'theirs'}`}
+                            onClick={() => {
+                              if (longPressFiredRef.current) {
+                                longPressFiredRef.current = false;
+                                return;
+                              }
+                              setEditingMsg(null);
+                              setReplyTarget({ author: authorName, text: m.text || 'Voice note' });
+                            }}
+                          >
+                            {m.replyTo && (
+                              <div className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}>
+                                <span className="kchat-reply-bar" />
+                                <div>
+                                  <strong>{m.replyTo.author}</strong>
+                                  <span>{m.replyTo.text}</span>
+                                </div>
+                              </div>
+                            )}
+                            {m.isVoiceNote ? (
+                              <div
+                                className="kchat-voice"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPlayingVoiceId(isPlaying ? null : m.id);
+                                }}
+                              >
+                                <span className={`kchat-voice-btn ${isMine ? 'mine' : ''}`}>
+                                  {isPlaying ? <Pause size={12} weight="fill" /> : <Play size={12} weight="fill" />}
+                                </span>
+                                <div className="kchat-voice-bars">
+                                  {VOICE_BARS.map((h, bi) => (
+                                    <span
+                                      key={bi}
+                                      className={`kchat-voice-bar ${bi < (isPlaying ? 8 : 4) ? 'active' : ''} ${isMine ? 'mine' : ''}`}
+                                      style={{ height: `${Math.round(h * 0.22)}px` }}
+                                    />
+                                  ))}
+                                </div>
+                                <span className="kchat-voice-dur">{m.voiceDuration || '0:18'}</span>
+                              </div>
+                            ) : (
+                              <span>{m.text}</span>
+                            )}
+                          </button>
+
+                          {(reactions.length > 0 || nextAuthor !== authorName || m.edited || isLastMine) && (
+                            <div className="kchat-meta-row">
+                              {reactions.map((rx) => {
+                                const key = `${m.id}-${rx.emoji}`;
+                                const active = reactedMap[key] ?? rx.reacted;
+                                const count = rx.count + (active && !rx.reacted ? 1 : !active && rx.reacted ? -1 : 0);
+                                return (
+                                  <button
+                                    key={key}
+                                    type="button"
+                                    className={`kchat-rx-pill ${active ? 'active' : ''}`}
+                                    onClick={() => {
+                                      if (openThread && onToggleReaction && !m.discordReactions) {
+                                        onToggleReaction(openThread.id, m.id, rx.emoji);
+                                      } else {
+                                        setReactedMap((prevMap) => ({ ...prevMap, [key]: !active }));
+                                      }
+                                    }}
+                                  >
+                                    <span>{rx.emoji}</span>
+                                    <strong>{count}</strong>
+                                  </button>
+                                );
+                              })}
+                              {m.edited && <span className="kchat-edited-tag">Edited</span>}
+                              {nextAuthor !== authorName && <span className="kchat-time">{m.time}</span>}
+                              {isLastMine && (
+                                <span className={`kchat-status-wrap ${msgStatus === 'seen' ? 'seen' : ''}`} title={msgStatus === 'seen' ? 'Seen' : msgStatus === 'delivered' ? 'Delivered' : 'Sent'}>
+                                  {msgStatus === 'sent' ? <Check size={12} weight="bold" /> : <Checks size={13} weight="bold" />}
+                                  {msgStatus === 'seen' && openThread && (
+                                    <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} shape="circle" size={13} />
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              }
+
+              // Subtle Discord grouped layout inside Kruz tonal cards for #channels
+              return (
+                <div
+                  key={m.id}
+                  className="kchat-channel-card"
+                  style={{ marginTop: groupedPrev ? 0 : 4 }}
+                  onClick={() => setReplyTarget({ author: authorName, text: m.text || 'Voice note' })}
+                >
+                  {m.replyTo && (
+                    <div className="kchat-ch-reply">
+                      <span className="kchat-reply-bar" />
+                      <span>{m.replyTo.author}: {m.replyTo.text}</span>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                    <Avatar initials={initials} color="#2E323B" src={avatarSrc} shape="circle" size={32} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                        <strong style={{ fontSize: 13.5, color: ROLE_COLORS[authorName] || 'var(--ink-primary)' }}>{authorName}</strong>
+                        <span className="kchat-time">{m.time}</span>
+                      </div>
+                      <div style={{ fontSize: 14, lineHeight: 1.4, color: 'var(--ink-primary)' }}>{m.text}</div>
+                      {reactions.length > 0 && (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                          {reactions.map((rx) => {
+                            const key = `${m.id}-${rx.emoji}`;
+                            const active = reactedMap[key] ?? rx.reacted;
+                            const count = rx.count + (active && !rx.reacted ? 1 : !active && rx.reacted ? -1 : 0);
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                className={`kchat-rx-pill ${active ? 'active' : ''}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setReactedMap((prevMap) => ({ ...prevMap, [key]: !active }));
+                                }}
+                              >
+                                <span>{rx.emoji}</span>
+                                <strong>{count}</strong>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="kchat-top-fade" aria-hidden="true" />
+          {showScrollDown && (
+            <button
+              type="button"
+              className="kchat-scroll-fab"
+              onClick={() => {
+                const el = scrollRef.current;
+                if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+              }}
+              aria-label="Scroll to latest message"
+            >
+              <CaretDown size={17} weight="bold" />
+            </button>
+          )}
+        </div>
+
+        {showAttach && (
+          <div className="kchat-strip h-scroll">
+            {[
+              { label: 'Photo', icon: <ImageIcon size={14} color="var(--brand)" /> },
+              { label: 'Voice', icon: <Microphone size={14} color="var(--brand)" /> },
+              { label: 'Location', icon: <MapPin size={14} color="var(--brand)" /> },
+              { label: 'Post', icon: <ShareFat size={14} color="var(--brand)" /> },
+            ].map((item) => (
+              <button key={item.label} type="button" className="kchat-strip-pill" onClick={() => setShowAttach(false)}>
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showEmoji && (
+          <div className="kchat-strip">
+            {['🔥', '😂', '❤️', '🙌', '🫡', '💯'].map((em) => (
+              <button key={em} type="button" className="kchat-emoji-btn" onClick={() => { setDraft((d) => d + em); setShowEmoji(false); }}>
+                {em}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {editingMsg && (
+          <div className="kchat-reply-banner" style={{ borderRadius: 14, padding: '8px 12px', border: '1px solid var(--border-hairline)', margin: '5px 12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+              <PencilSimpleLine size={16} color="var(--brand)" weight="bold" />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--brand)', fontWeight: 700 }}>Editing message</div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {editingMsg.text}
+                </div>
+              </div>
+            </div>
+            <button type="button" onClick={() => { setEditingMsg(null); setDraft(''); }} aria-label="Cancel edit" style={{ width: 24, height: 24, borderRadius: '50%', background: 'var(--bg-input)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <X size={12} weight="bold" color="var(--ink-muted)" />
+            </button>
+          </div>
+        )}
+
+        {!editingMsg && replyTarget && (
+          <div className="kchat-reply-banner" style={{ borderRadius: 14, padding: '8px 12px', border: '1px solid var(--border-hairline)', margin: '5px 12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+              <span className="kchat-reply-bar" style={{ height: 28, width: 2.5, borderRadius: 99, flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--brand)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Replying to {replyTarget.author}
+                </div>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {replyTarget.text}
+                </div>
+              </div>
+            </div>
+            <button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" style={{ width: 24, height: 24, borderRadius: '50%', background: 'var(--bg-input)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <X size={12} weight="bold" color="var(--ink-muted)" />
+            </button>
+          </div>
+        )}
+
+        {actionMsgId && openThread && (() => {
+          const target = openThread.messages.find((msg) => msg.id === actionMsgId);
+          if (!target || target.unsent) return null;
+          const isMine = target.sender === 'me';
+          const targetAuthor = target.senderName || (isMine ? 'You' : openThread.name);
+          const currentReactions = new Set(target.reactions ?? []);
+          return (
+            <div className="kchat-action-backdrop" onClick={() => setActionMsgId(null)}>
+              <div className="kchat-reaction-tray" onClick={(e) => e.stopPropagation()}>
+                {QUICK_REACTIONS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    className={currentReactions.has(em) ? 'selected' : ''}
+                    onClick={() => {
+                      onToggleReaction?.(openThread.id, target.id, em);
+                      setActionMsgId(null);
+                    }}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+              <div className="kchat-action-card" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="kchat-action-row"
+                  onClick={() => {
+                    setEditingMsg(null);
+                    setReplyTarget({ author: targetAuthor, text: target.text || 'Voice note' });
+                    setActionMsgId(null);
+                  }}
+                >
+                  <ArrowBendUpLeft size={17} /> Reply
+                </button>
+                {!target.isVoiceNote && (
+                  <button
+                    type="button"
+                    className="kchat-action-row"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(target.text).catch(() => {});
+                      onToast?.('Copied message');
+                      setActionMsgId(null);
+                    }}
+                  >
+                    <Copy size={17} /> Copy text
+                  </button>
+                )}
+                {isMine && !target.isVoiceNote && (
+                  <button
+                    type="button"
+                    className="kchat-action-row"
+                    onClick={() => {
+                      setReplyTarget(null);
+                      setEditingMsg({ id: target.id, text: target.text });
+                      setDraft(target.text);
+                      setActionMsgId(null);
+                    }}
+                  >
+                    <PencilSimpleLine size={17} /> Edit message
+                  </button>
+                )}
+                {isMine && (
+                  <button
+                    type="button"
+                    className="kchat-action-row danger"
+                    onClick={() => {
+                      onUnsendMessage?.(openThread.id, target.id);
+                      setActionMsgId(null);
+                    }}
+                  >
+                    <Trash size={17} /> Unsend
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        <div className="kchat-composer">
+          <button
+            type="button"
+            className={`kchat-comp-circle ${showAttach ? 'active' : ''}`}
+            onClick={() => { setShowAttach((v) => !v); setShowEmoji(false); }}
+            aria-label="Attach"
+          >
+            {showAttach ? <X size={17} weight="bold" /> : <Plus size={17} weight="bold" />}
+          </button>
+          <div className="kchat-comp-input-wrap">
+            <input
+              type="text"
+              className="kchat-comp-input"
+              placeholder={openThread ? `Message ${openThread.name.split(' ')[0]}` : `Message #${openChannel!.name}`}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+            />
+            <button
+              type="button"
+              onClick={() => { setShowEmoji((v) => !v); setShowAttach(false); }}
+              aria-label="Emoji"
+              style={{ color: showEmoji ? 'var(--brand)' : 'var(--ink-secondary)', display: 'inline-flex' }}
+            >
+              <Smiley size={20} />
+            </button>
+          </div>
+          <button
+            type="button"
+            className={`kchat-comp-circle ${draft.trim() ? 'send' : ''}`}
+            onClick={handleSend}
+            aria-label={draft.trim() ? 'Send message' : 'Record voice note'}
+          >
+            {draft.trim() ? <PaperPlaneRight size={17} weight="fill" /> : <Microphone size={17} weight="fill" />}
+          </button>
+        </div>
+
+        {activeCall && (
+          <div className="kchat-call-overlay">
+            <div style={{ textAlign: 'center' }}>
+              {openThread && <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} size={84} />}
+              <h2 style={{ margin: '14px 0 4px', color: '#FFFFFF', fontSize: 22, fontWeight: 800 }}>{activeCall.name}</h2>
+              <p style={{ margin: 0, color: '#9CA3AF', fontSize: 14 }}>
+                {activeCall.mode === 'video' ? 'Video call · Connecting…' : 'Voice call · Connected'}
+              </p>
+            </div>
+            <button type="button" className="kchat-end-call" onClick={() => setActiveCall(null)} aria-label="End call">
+              <PhoneDisconnect size={24} weight="fill" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ─── FULL-WIDTH KRUZ BREATHE MESSAGES HUB (No left vertical server rail!) ───
+  const filteredThreads = threads.filter((t) => {
+    const q = query.trim().toLowerCase();
+    const qOk = !q || t.name.toLowerCase().includes(q) || t.subtitle.toLowerCase().includes(q);
+    const fOk = dmFilter === 'All' ? true : dmFilter === 'Unread' ? t.unread > 0 : t.type !== 'dm';
+    return qOk && fOk;
+  });
+  const activeNow = threads.filter((t) => t.online);
+  const totalDmUnread = threads.reduce((acc, t) => acc + t.unread, 0);
+
+  return (
+    <div className="kchat-hub">
+      <div className="kchat-hub-header">
+        <span className="kchat-hub-title">Messages</span>
+        <button
+          type="button"
+          className="kchat-new-btn"
+          onClick={() => setShowNewSheet(true)}
+        >
+          <Plus size={14} weight="bold" /> New
+        </button>
+      </div>
+
+      {/* Horizontal Kruz Hub Switcher Pills (subtle Discord access) */}
+      <div className="kchat-hub-pills h-scroll">
+        <button
+          type="button"
+          className={`kchat-hub-pill ${selectedServerId === 'dm' ? 'active' : ''}`}
+          onClick={() => { setSelectedServerId('dm'); setOpenChannelId(null); }}
+        >
+          <span>Direct</span>
+          {totalDmUnread > 0 && <span className="kchat-pill-badge">{totalDmUnread > 99 ? '99+' : totalDmUnread}</span>}
+        </button>
+        {servers.map((srv) => {
+          const active = selectedServerId === srv.id;
+          const unread = srv.channels.reduce((a, c) => a + (c.unread ?? 0), 0);
+          return (
+            <button
+              key={srv.id}
+              type="button"
+              className={`kchat-hub-pill with-avatar ${active ? 'active' : ''}`}
+              onClick={() => { setSelectedServerId(srv.id); setOpenChannelId(null); }}
+            >
+              <Avatar initials={srv.initials} color={srv.color} src={srv.avatarUrl} shape="circle" size={24} />
+              <span>{srv.name}</span>
+              {unread > 0 && <span className="kchat-pill-dot" />}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className="kchat-hub-pill"
+          style={{ background: 'var(--bg-subtle)' }}
+          onClick={() => setShowJoinSheet(true)}
+        >
+          <Plus size={13} weight="bold" color="var(--brand)" /> Join
+        </button>
+      </div>
+
+      {showNewSheet && (
+        <div className="sheet-backdrop" style={{ zIndex: 110 }} onClick={() => setShowNewSheet(false)}>
+          <div className="sheet-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={(e) => e.stopPropagation()}>
+            <strong style={{ fontSize: 18 }}>New message</strong>
+            <button
+              type="button"
+              onClick={() => { setShowNewSheet(false); setShowCreateGroup(true); }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 14, borderRadius: 16, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontWeight: 700, fontSize: 14.5 }}
+            >
+              <span>Create group chat</span>
+              <CaretRight size={14} weight="bold" />
+            </button>
+            <div className="kchat-search">
+              <MagnifyingGlass size={15} weight="bold" color="var(--ink-muted)" />
+              <input placeholder="Search @username..." value={dmSearchQuery} onChange={(e) => setDmSearchQuery(e.target.value)} />
+            </div>
+            {dmUsers.map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                onClick={() => { setShowNewSheet(false); onStartDmWithUser?.(u.id, u.name, u.handle); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px', textAlign: 'left', color: 'var(--ink-primary)' }}
+              >
+                <Avatar initials={u.name.slice(0, 2).toUpperCase()} color="#2E323B" shape="circle" size={34} />
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{u.name}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{u.handle}</div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {showJoinSheet && (
+        <div className="sheet-backdrop" style={{ zIndex: 110 }} onClick={() => setShowJoinSheet(false)}>
+          <div className="sheet-panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }} onClick={(e) => e.stopPropagation()}>
+            <strong style={{ fontSize: 18 }}>Join a group chat</strong>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                className="edit-field-input"
+                style={{ flex: 1, height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}
+                placeholder="Invite code (e.g. KRZ-7X2M)"
+                value={inviteCodeDraft}
+                onChange={(e) => setInviteCodeDraft(e.target.value.toUpperCase().slice(0, 12))}
+              />
+              <button
+                type="button"
+                className="composer-cta"
+                disabled={inviteCodeDraft.trim().length < 4}
+                onClick={() => { onJoinGroupByCode?.(inviteCodeDraft.trim()); setInviteCodeDraft(''); setShowJoinSheet(false); }}
+              >
+                Join
+              </button>
+            </div>
+            <div className="kchat-search">
+              <MagnifyingGlass size={15} weight="bold" color="var(--ink-muted)" />
+              <input placeholder="Search public groups..." value={discoverQuery} onChange={(e) => setDiscoverQuery(e.target.value)} />
+            </div>
+            {discoverGroups.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', padding: '10px 4px' }}>No public groups yet.</div>
+            ) : discoverGroups.map((g) => (
+              <div key={g.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 12, borderRadius: 14, background: 'var(--bg-card)' }}>
+                <div>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{g.name}</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{g.memberCount} members</div>
+                </div>
+                <button type="button" className="composer-cta" onClick={() => { onJoinPublicGroup?.(g); setShowJoinSheet(false); }}>Join</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {selectedServerId === 'dm' ? (
+        <div className="kchat-scroll-body">
+          <div className="kchat-search">
+            <MagnifyingGlass size={16} weight="bold" color="var(--ink-muted)" />
+            <input
+              type="text"
+              placeholder="Search conversations..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+
+          {activeNow.length > 0 && (
+            <div className="kchat-active-row h-scroll">
+              {activeNow.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="kchat-active-item"
+                  onClick={() => { onMarkRead(t.id); setRoomOpen(t.id, null); }}
+                >
+                  <div style={{ position: 'relative' }}>
+                    <Avatar initials={t.initials} color={t.accentColor} src={t.avatarUrl} shape="circle" size={50} />
+                    <span className="kchat-online-dot lg" />
+                  </div>
+                  <span>{t.name.split(' ')[0]}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            {(['All', 'Unread', 'Groups'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`kchat-filter-pill ${dmFilter === m ? 'active' : ''}`}
+                onClick={() => setDmFilter(m)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {filteredThreads.length === 0 ? (
+              <div style={{ padding: '44px 24px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <strong style={{ color: 'var(--ink-primary)', fontSize: 15 }}>No messages yet</strong>
+                <span>Start a new conversation with someone on Kruz.</span>
+              </div>
+            ) : filteredThreads.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="kchat-thread-card"
+                onClick={() => { onMarkRead(t.id); setRoomOpen(t.id, null); }}
+              >
+                <div style={{ position: 'relative', flexShrink: 0 }}>
+                  <Avatar initials={t.initials} color={t.accentColor} src={t.avatarUrl} shape={t.avatarShape} size={46} />
+                  {t.online && <span className="kchat-online-dot on-card" />}
+                </div>
+                <div className="kchat-thread-mid">
+                  <div className="kchat-thread-top">
+                    <strong className="kchat-thread-name">{t.name}</strong>
+                    {t.verified && <VerifiedSeal size={13} variant={t.avatarShape === 'square' ? 'org' : 'premium'} />}
+                    {t.affiliatedOrg && <AffiliateBadge orgName={t.affiliatedOrg} size={13.5} />}
+                    {t.encrypted && <LockSimple size={11} weight="fill" color="var(--ink-muted)" />}
+                  </div>
+                  <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}>{t.subtitle}</div>
+                </div>
+                <div className="kchat-thread-right">
+                  <span className={`kchat-thread-time ${t.unread > 0 ? 'unread' : ''}`}>{t.lastTime}</span>
+                  {t.unread > 0 && <span className="kchat-unread-pill">{t.unread}</span>}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : activeServer ? (
+        <div className="kchat-scroll-body">
+          <div className="kchat-server-hero">
+            <Avatar initials={activeServer.initials} color={activeServer.color} src={activeServer.avatarUrl} shape="square" size={46} />
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <strong style={{ fontSize: 17, fontWeight: 800 }}>{activeServer.name}</strong>
+                {activeServer.verifiedOrg && <VerifiedSeal size={14} variant="org" />}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--emerald)' }} />
+                {activeServer.onlineCount} online · {activeServer.memberCount} members
+              </div>
+            </div>
+          </div>
+
+          <div className="kchat-section-card">
+            <button type="button" className="kchat-section-head" onClick={() => setShowTextCh((v) => !v)}>
+              {showTextCh ? <CaretDown size={12} weight="bold" /> : <CaretRight size={12} weight="bold" />}
+              <span>CHANNELS</span>
+            </button>
+            {showTextCh && activeServer.channels.filter((c) => c.type !== 'voice').map((ch) => (
+              <button key={ch.id} type="button" className="kchat-ch-row" onClick={() => setRoomOpen(null, ch.id)}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                  <Hash size={17} color={(ch.unread ?? 0) > 0 ? 'var(--brand)' : 'var(--ink-muted)'} />
+                  <div style={{ textAlign: 'left', minWidth: 0 }}>
+                    <div style={{ fontSize: 14, fontWeight: (ch.unread ?? 0) > 0 ? 700 : 600, color: 'var(--ink-primary)' }}>{ch.name}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ch.topic}</div>
+                  </div>
+                </div>
+                {(ch.unread ?? 0) > 0 && <span className="kchat-unread-pill">{ch.unread}</span>}
+              </button>
+            ))}
+          </div>
+
+          {activeServer.channels.some((c) => c.type === 'voice') && (
+            <div className="kchat-section-card">
+              <button type="button" className="kchat-section-head" onClick={() => setShowVoiceCh((v) => !v)}>
+                {showVoiceCh ? <CaretDown size={12} weight="bold" /> : <CaretRight size={12} weight="bold" />}
+                <span>VOICE LOUNGES</span>
+              </button>
+              {showVoiceCh && activeServer.channels.filter((c) => c.type === 'voice').map((ch) => (
+                <div key={ch.id} className="kchat-ch-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <SpeakerSimpleHigh size={17} color="var(--emerald)" />
+                    <span style={{ fontSize: 14, fontWeight: 600 }}>{ch.name}</span>
+                  </div>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--emerald)' }}>{ch.activeCount} live</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

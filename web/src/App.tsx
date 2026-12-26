@@ -1,0 +1,2267 @@
+import { useEffect, useRef, useState } from 'react';
+import { PencilSimpleLine, Repeat } from '@phosphor-icons/react';
+import { BRAND } from './config/brand';
+import { initRustCore } from './engine/rustCore';
+import {
+  CAMPUS_DIRECTORY,
+  DEFAULT_AI_SWITCHES,
+  EMPTY_PROFILE,
+} from './data/constants';
+import { supabase } from './services/supabase';
+import { fetchAllLiveData, fetchCommunities, uploadKruzMedia } from './services/kruzApi';
+import { InAppBrowserSheet } from './components/InAppBrowserSheet';
+import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
+import type {
+  AiAgentSwitch,
+  AppTab,
+  AudioSpace,
+  AvatarShape,
+  ChatThread,
+  CommunityItem,
+  DiscordServer,
+  NotificationItem,
+  PostMarketAsset,
+  PostMediaItem,
+  PostReply,
+  PulsePost,
+  ReelItem,
+  SquadComment,
+  SquadPost,
+  StoryGroup,
+  StorySlide,
+  SubscriptionTier,
+  ThemeMode,
+  UserProfile,
+  VibePeer,
+  WalletTransaction,
+} from './types';
+import { BookmarksPage } from './components/BookmarksPage';
+import { BottomTabBar } from './components/BottomTabBar';
+import { CampusPickerSheet } from './components/CampusPickerSheet';
+import { useDraggableSheet } from './components/useDraggableSheet';
+import { ChatHubView } from './components/ChatHubView';
+import { ComposeModal } from './components/ComposeModal';
+import { CreatorStudioPage } from './components/CreatorStudioPage';
+import { NotificationsPage } from './components/NotificationsPage';
+import { OnboardingAuth } from './components/OnboardingAuth';
+import { KruzPullToRefresh, KruzSplashOverlay } from './components/KruzBrandMotion';
+import { PostMarketSheet } from './components/PostMarketSheet';
+import { PremiumPage } from './components/PremiumPage';
+import { ProfileAndHubSheet } from './components/ProfileAndHubSheet';
+import { ProfilePage } from './components/ProfilePage';
+import { PulseFeedView } from './components/PulseFeedView';
+import { ReelsView } from './components/ReelsView';
+import { CrosspostPickerSheet, ReelRepostNoteSheet, ShareSheet } from './components/ShareSheet';
+import { SearchPage } from './components/SearchPage';
+import { SideDrawer } from './components/SideDrawer';
+import { SpaceMiniPlayer } from './components/SpaceMiniPlayer';
+import { SquadsView } from './components/SquadsView';
+import { StoryComposerModal, StoryViewerModal } from './components/StoriesRail';
+import { TopBar } from './components/TopBar';
+import { VibeMatchView } from './components/VibeMatchView';
+import { WalletPage } from './components/WalletPage';
+
+export function App() {
+  const params = new URLSearchParams(window.location.search);
+  const initialTabParam = params.get('tab');
+  const initialComposeRaw = params.get('compose');
+  const initialCompose =
+    initialComposeRaw === 'post' || initialComposeRaw === 'reel' || initialComposeRaw === 'squad'
+      ? initialComposeRaw
+      : null;
+  const initialSheetParam = params.get('sheet');
+  const initialView = params.get('view');
+  const initialThread = params.get('thread');
+
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    if (initialView === 'chat-room') return 'chat';
+    if (initialThread === 'pulse') return 'pulse';
+    if (initialThread === 'squad') return 'squads';
+    if (initialThread === 'reel-comments') return 'reels';
+    return initialTabParam === 'pulse' || initialTabParam === 'squads' || initialTabParam === 'vibe' || initialTabParam === 'reels' || initialTabParam === 'chat'
+      ? initialTabParam
+      : 'pulse';
+  });
+  const [openPulsePostId, setOpenPulsePostId] = useState<string | null>(
+    initialThread === 'pulse' ? 'p-0' : null,
+  );
+  const [openSquadPostId, setOpenSquadPostId] = useState<string | null>(
+    initialThread === 'squad' ? 'sq-1' : null,
+  );
+  const [chatRoomOpen, setChatRoomOpen] = useState<boolean>(initialView === 'chat-room');
+  const [chromeHidden, setChromeHidden] = useState<boolean>(false);
+  const [headerOffsetPx, setHeaderOffsetPx] = useState<number>(0);
+  const headerOffsetRef = useRef<number>(0);
+  const [feedScrolled, setFeedScrolled] = useState<boolean>(false);
+  const lastScrollTopRef = useRef<number>(0);
+  const [showCampusPicker, setShowCampusPicker] = useState<boolean>(false);
+  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [campus, setCampus] = useState<string>(BRAND.defaultCampus);
+  const [dataSaver, setDataSaver] = useState<boolean>(true);
+  const [user, setUser] = useState<UserProfile>(EMPTY_PROFILE);
+  const [profileViewUser, setProfileViewUser] = useState<UserProfile | null>(null);
+  const [profileInitialTab, setProfileInitialTab] = useState<'posts' | 'replies' | 'kz' | 'saved'>('posts');
+  const [profileInitialEdit, setProfileInitialEdit] = useState(initialView === 'edit-profile');
+  const [expandSpacesNonce, setExpandSpacesNonce] = useState(0);
+  const [drawerOpen, setDrawerOpen] = useState(initialView === 'drawer');
+  const [squadSearchOpen, setSquadSearchOpen] = useState(false);
+  const [stories, setStories] = useState<StoryGroup[]>([]);
+  const [selfStory, setSelfStory] = useState<StoryGroup | null>(null);
+  const [openStoryIdx, setOpenStoryIdx] = useState<number | null>(null);
+  const [showStoryComposer, setShowStoryComposer] = useState<boolean>(initialView === 'story-composer');
+  const [showSearch, setShowSearch] = useState<boolean>(initialView === 'search');
+  const [searchInitialTab, setSearchInitialTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>('top');
+  const [lightbox, setLightbox] = useState<MediaLightboxPayload | null>(null);
+  const [browserUrl, setBrowserUrl] = useState<string | null>(null);
+  const [authUserId, setAuthUserId] = useState<string | null>(null);
+  const [spaces, setSpaces] = useState<AudioSpace[]>([]);
+  const [authStage, setAuthStage] = useState<null | 'welcome' | 'login' | 'signup_1' | 'signup_2' | 'signup_3' | 'signup_4' | 'signup_5' | 'signup_6'>(() => {
+    if (initialView === 'welcome') return 'welcome';
+    if (initialView === 'login') return 'login';
+    if (initialView === 'signup' || initialView === 'signup-account') return 'signup_1';
+    if (initialView === 'signup-password') return 'signup_2';
+    if (initialView === 'signup-username') return 'signup_3';
+    if (initialView === 'signup-hub' || initialView === 'signup-campus') return 'signup_4';
+    if (initialView === 'signup-interests') return 'signup_5';
+    if (initialView === 'signup-starter' || initialView === 'signup-squads') return 'signup_6';
+    return initialTabParam || initialView || initialThread || initialCompose || initialSheetParam ? null : 'welcome';
+  });
+  const [showSplash, setShowSplash] = useState<boolean>(false);
+
+  const [posts, setPosts] = useState<PulsePost[]>([]);
+  const [squadPosts, setSquadPosts] = useState<SquadPost[]>([]);
+  const [communities, setCommunities] = useState<CommunityItem[]>([]);
+  const [reels, setReels] = useState<ReelItem[]>([]);
+  const [threads, setThreads] = useState<ChatThread[]>([]);
+  const [servers, setServers] = useState<DiscordServer[]>([]);
+  const [marketAssets, setMarketAssets] = useState<PostMarketAsset[]>([]);
+  const [openMarketAssetId, setOpenMarketAssetId] = useState<string | null>(null);
+  const [kzBalance, setKzBalance] = useState<number>(0);
+  const [lifetimeEarnedKz, setLifetimeEarnedKz] = useState<number>(0);
+  const [streakCount, setStreakCount] = useState<number>(0);
+  const [claimedToday, setClaimedToday] = useState<boolean>(false);
+  const [walletTxs, setWalletTxs] = useState<WalletTransaction[]>([]);
+  const [aiSwitches, setAiSwitches] = useState<AiAgentSwitch[]>(DEFAULT_AI_SWITCHES);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [activeSpace, setActiveSpace] = useState<AudioSpace | null>(null);
+  const [spaceInitialExpanded, setSpaceInitialExpanded] = useState(initialView === 'space');
+
+  const [sheet, setSheet] = useState<
+    null | 'settings' | 'notifications' | 'compose' | 'premium' | 'premium-org' | 'creator-studio' | 'post-market' | 'analytics' | 'wallet' | 'bookmarks'
+  >(() => {
+    if (initialCompose || initialView === 'compose-quote') return 'compose';
+    if (initialView === 'settings' || initialSheetParam === 'settings') return 'settings';
+    if (initialView === 'notifications' || initialSheetParam === 'notifications') return 'notifications';
+    if (initialView === 'premium') return 'premium';
+    if (initialView === 'premium-org') return 'premium-org';
+    if (initialView === 'creator-studio') return 'creator-studio';
+    if (initialView === 'post-market') return 'post-market';
+    if (initialView === 'analytics') return 'analytics';
+    if (initialView === 'wallet') return 'wallet';
+    if (initialView === 'bookmarks') return 'bookmarks';
+    return null;
+  });
+  const [composeMode, setComposeMode] = useState<'post' | 'reel' | 'squad'>(initialCompose || 'post');
+  const [quotedPostForCompose, setQuotedPostForCompose] = useState<PulsePost | null>(null);
+  const [repostSheetPost, setRepostSheetPost] = useState<PulsePost | null>(null);
+  const [repostSheetSquad, setRepostSheetSquad] = useState<SquadPost | null>(null);
+  const [shareSheetPulseId, setShareSheetPulseId] = useState<string | null>(null);
+  const [shareSheetSquadId, setShareSheetSquadId] = useState<string | null>(null);
+  const [shareSheetReelId, setShareSheetReelId] = useState<string | null>(null);
+  const [crosspostPickerSquad, setCrosspostPickerSquad] = useState<SquadPost | null>(null);
+  const [repostedReelNotes, setRepostedReelNotes] = useState<Record<string, string>>({});
+  const [repostNoteReelId, setRepostNoteReelId] = useState<string | null>(null);
+  const [pinnedPostId, setPinnedPostId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    void initRustCore();
+  }, []);
+
+  const hydrateLiveData = async (uid?: string | null) => {
+    try {
+      const [data, commList] = await Promise.all([
+        fetchAllLiveData(uid || undefined),
+        fetchCommunities(uid || undefined),
+      ]);
+      if (data.profile) setUser(data.profile);
+      setPosts(data.posts);
+      setSquadPosts(data.squadPosts);
+      setCommunities(commList);
+      setReels(data.reels);
+      setStories(data.stories);
+      setSpaces(data.spaces);
+      setThreads(data.threads);
+      setMarketAssets(data.marketAssets);
+      setWalletTxs(data.walletTxs);
+      setNotifications(data.notifications);
+      setKzBalance(data.kzBalance);
+      setLifetimeEarnedKz(data.lifetimeEarnedKz);
+      setStreakCount(data.streakCount);
+      setClaimedToday(data.claimedToday);
+    } catch {
+      // Keep calm empty state if offline
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const uid = data.session?.user?.id ?? null;
+      setAuthUserId(uid);
+      if (uid) {
+        setAuthStage(null);
+        void hydrateLiveData(uid);
+      } else {
+        void hydrateLiveData(null);
+      }
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      const uid = session?.user?.id ?? null;
+      setAuthUserId(uid);
+      if (uid) void hydrateLiveData(uid);
+    });
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'light' ? '#F5F5F7' : theme === 'oled' ? '#12151C' : '#0C0C0E');
+    }
+  }, [theme]);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2400);
+  };
+
+  const handlePost = async (mode: 'pulse' | 'squad' | 'reel', payload: Record<string, any>) => {
+    if (!authUserId) return;
+    const { data, error } = await supabase
+      .from('posts')
+      .insert({
+        author_id: authUserId,
+        kind: mode,
+        campus,
+        ...payload,
+      })
+      .select('id')
+      .maybeSingle();
+    if (error) showToast(error.message || 'Could not sync post');
+    return data?.id as string | undefined;
+  };
+
+  const syncEngagement = (postId: string, kind: 'like' | 'repost' | 'bookmark', active: boolean) => {
+    if (!authUserId) return;
+    if (active) {
+      void supabase.from('post_engagements').upsert({ post_id: postId, user_id: authUserId, kind });
+    } else {
+      void supabase.from('post_engagements').delete().eq('post_id', postId).eq('user_id', authUserId).eq('kind', kind);
+    }
+  };
+
+  const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+  const cycleCampus = () => {
+    setShowCampusPicker(true);
+  };
+
+  const handleCrosspostSquad = (source: SquadPost, targetCommunity: string, targetColor: string) => {
+    const copy: SquadPost = {
+      id: `sq-xp-${Date.now()}`,
+      community: targetCommunity,
+      communityColor: targetColor,
+      author: user.handle,
+      campus,
+      timeAgo: 'now',
+      flair: source.flair,
+      title: source.title,
+      body: source.body,
+      imageUrl: source.imageUrl,
+      score: 1,
+      replyCount: 0,
+      userVote: 1,
+      joined: true,
+      anonymousMask: false,
+      comments: [],
+      crosspostSourceId: source.id,
+      crosspostOriginCommunity: source.community,
+      crosspostOriginAuthor: source.author,
+    };
+    setSquadPosts((prev) => [
+      copy,
+      ...prev.map((s) => (s.id === source.id ? { ...s, crosspostedTo: targetCommunity } : s)),
+    ]);
+    showToast(`Crossposted to ${targetCommunity}`);
+  };
+
+  const handleUncrosspostSquad = (target: SquadPost) => {
+    const sourceId = target.crosspostSourceId ?? target.id;
+    const removedCommunity = target.crosspostedTo ?? target.community;
+    const removedIds = new Set(
+      squadPosts
+        .filter((s) => s.crosspostSourceId === sourceId || (target.crosspostSourceId && s.id === target.id))
+        .map((s) => s.id),
+    );
+    setSquadPosts((prev) =>
+      prev
+        .filter((s) => !removedIds.has(s.id))
+        .map((s) => (s.id === sourceId ? { ...s, crosspostedTo: undefined } : s)),
+    );
+    if (openSquadPostId && removedIds.has(openSquadPostId)) {
+      setOpenSquadPostId(null);
+    }
+    showToast(`Removed crosspost from ${removedCommunity}`);
+  };
+
+  const cycleTheme = () => {
+    const order: ThemeMode[] = ['dark', 'oled', 'light'];
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    setTheme(next);
+    showToast(`Theme: ${next === 'dark' ? 'Black' : next === 'oled' ? 'Dim' : 'Light'}`);
+  };
+
+  const handleTradeMarket = (
+    assetId: string,
+    side: 'buy' | 'sell',
+    shares: number,
+    kzDelta: number,
+    newSupply: number,
+  ) => {
+    setMarketAssets((prev) =>
+      prev.map((a) =>
+        a.id !== assetId
+          ? a
+          : {
+              ...a,
+              sharesSupply: newSupply,
+              volumeKz: a.volumeKz + Math.abs(kzDelta),
+              ownedShares: side === 'buy' ? a.ownedShares + shares : Math.max(0, a.ownedShares - shares),
+              avgEntryKz:
+                side === 'buy' && a.ownedShares === 0
+                  ? Math.abs(kzDelta) / Math.max(0.01, shares)
+                  : a.avgEntryKz,
+            },
+      ),
+    );
+    setKzBalance((b) => Math.max(0, b + kzDelta));
+    const asset = marketAssets.find((a) => a.id === assetId);
+    if (authUserId && isUuid(assetId)) {
+      void supabase.rpc('execute_kz_trade', {
+        p_market_id: assetId,
+        p_side: side,
+        p_kz_amount: Number(Math.abs(kzDelta).toFixed(2)),
+      }).then(({ error }) => {
+        if (error) showToast(error.message || 'Trade sync failed');
+      });
+    }
+  };
+
+  const handleSendTraderChat = (assetId: string, text: string) => {
+    setMarketAssets((prev) =>
+      prev.map((a) =>
+        a.id !== assetId
+          ? a
+          : {
+              ...a,
+              traderChat: [
+                ...a.traderChat,
+                {
+                  id: `tc-${Date.now()}`,
+                  author: user.name,
+                  handle: user.handle,
+                  initials: user.initials,
+                  avatarUrl: user.avatarUrl,
+                  color: user.accentColor,
+                  text,
+                  time: 'now',
+                  shares: a.ownedShares,
+                  pnlPct: 0,
+                },
+              ],
+            },
+      ),
+    );
+  };
+
+  const openMarketForPulsePost = (post: PulsePost) => {
+    const existing = marketAssets.find(
+      (a) => a.id === `pm-${post.id}` || a.postSnippet === post.body,
+    );
+    if (existing) {
+      setOpenMarketAssetId(existing.id);
+      return;
+    }
+    const cleanHandle = post.author.handle.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4) || 'KRUZ';
+    const newAsset: PostMarketAsset = {
+      id: `pm-${post.id}`,
+      ticker: cleanHandle,
+      postSnippet: post.body,
+      authorName: post.author.name,
+      authorHandle: post.author.handle,
+      authorInitials: post.author.initials,
+      authorAvatarUrl: post.author.avatarUrl,
+      authorColor: post.author.accentColor,
+      authorTier: post.author.subscriptionTier || (post.author.verified ? 'premium' : 'free'),
+      campus: post.author.campus,
+      sharesSupply: Number(Math.max(4.0, Math.min(28.0, post.likes / 40 + 4)).toFixed(1)),
+      heatScore: Math.max(12, Math.min(98, Math.round(post.likes / 10 + post.reposts / 5))),
+      ageHours: 2.0,
+      priceFloorKz: 0.1,
+      change24hPct: Number((8.5 + (post.reposts % 24)).toFixed(1)),
+      volumeKz: Number(Math.max(120, post.likes * 1.4).toFixed(1)),
+      holders: Math.max(12, Math.round(post.likes / 12)),
+      ownedShares: 0,
+      avgEntryKz: 0,
+      sparkline: [1.35, 1.48, 1.41, 1.66, 1.59, 1.88, 1.79, 2.05, 1.98, 2.24],
+      views: post.views,
+      category: 'campus',
+      mediaUrl: post.mediaItems?.[0]?.url || post.imageUrl,
+      mediaCount: post.mediaItems?.length || (post.imageUrl ? 1 : 0),
+      isVideo: post.mediaItems?.[0]?.type === 'video',
+      videoDurationLabel: post.mediaItems?.[0]?.durationLabel || '',
+      traderChat: [],
+    };
+    setMarketAssets((prev) => [newAsset, ...prev]);
+    setOpenMarketAssetId(newAsset.id);
+  };
+
+  const openMarketForSquadPost = (sq: SquadPost) => {
+    const existing = marketAssets.find((a) => a.id === `pm-${sq.id}`);
+    if (existing) { setOpenMarketAssetId(existing.id); return; }
+    const tag = sq.community.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4) || 'SQD';
+    const newAsset: PostMarketAsset = {
+      id: `pm-${sq.id}`,
+      ticker: tag,
+      postSnippet: sq.title,
+      authorName: sq.author,
+      authorHandle: sq.author.replace(/\s+/g, '').toLowerCase(),
+      authorInitials: sq.author.slice(0, 2).toUpperCase(),
+      authorColor: sq.communityColor || '#2C2C32',
+      authorTier: 'free',
+      campus: sq.campus,
+      sharesSupply: Number(Math.max(4.0, Math.min(24.0, sq.score / 45 + 4)).toFixed(1)),
+      heatScore: Math.max(15, Math.min(95, Math.round(sq.score / 12))),
+      ageHours: 3.0,
+      priceFloorKz: 0.1,
+      change24hPct: Number((6.2 + (sq.score % 28)).toFixed(1)),
+      volumeKz: Number(Math.max(180, sq.score * 1.1).toFixed(1)),
+      holders: Math.max(14, Math.round(sq.score / 14)),
+      ownedShares: 0,
+      avgEntryKz: 0,
+      sparkline: [1.18, 1.32, 1.24, 1.54, 1.46, 1.78, 1.69, 1.94, 2.12],
+      views: Math.max(800, sq.score * 18),
+      category: 'campus',
+      mediaUrl: sq.mediaItems?.[0]?.url || sq.imageUrl,
+      mediaCount: sq.mediaItems?.length || (sq.imageUrl ? 1 : 0),
+      isVideo: sq.mediaItems?.[0]?.type === 'video',
+      videoDurationLabel: sq.mediaItems?.[0]?.durationLabel || '',
+      traderChat: [],
+    };
+    setMarketAssets((prev) => [newAsset, ...prev]);
+    setOpenMarketAssetId(newAsset.id);
+  };
+
+  const openMarketForReel = (reel: ReelItem) => {
+    const existing = marketAssets.find((a) => a.id === `pm-${reel.id}`);
+    if (existing) { setOpenMarketAssetId(existing.id); return; }
+    const tag = reel.creator.handle.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4) || 'REEL';
+    const newAsset: PostMarketAsset = {
+      id: `pm-${reel.id}`,
+      ticker: tag,
+      postSnippet: reel.caption,
+      authorName: reel.creator.name,
+      authorHandle: reel.creator.handle,
+      authorInitials: reel.creator.initials,
+      authorAvatarUrl: reel.creator.avatarUrl,
+      authorColor: reel.creator.accentColor,
+      authorTier: reel.creator.subscriptionTier || (reel.creator.verified ? 'premium' : 'free'),
+      campus: reel.creator.campus,
+      sharesSupply: Number(Math.max(6.0, Math.min(32.0, reel.likes / 650 + 5)).toFixed(1)),
+      heatScore: Math.max(25, Math.min(99, Math.round(reel.likes / 250))),
+      ageHours: 1.5,
+      priceFloorKz: 0.1,
+      change24hPct: Number((12.4 + (reel.shares % 32)).toFixed(1)),
+      volumeKz: Number(Math.max(320, reel.likes * 0.22).toFixed(1)),
+      holders: Math.max(22, Math.round(reel.likes / 180)),
+      ownedShares: 0,
+      avgEntryKz: 0,
+      sparkline: [1.45, 1.62, 1.55, 1.92, 1.84, 2.28, 2.15, 2.64, 2.52, 2.89],
+      views: Math.max(2400, reel.likes * 12),
+      category: 'trending',
+      mediaUrl: reel.videoPosterUrl,
+      mediaCount: 1,
+      isVideo: true,
+      videoDurationLabel: '0:24',
+      traderChat: [],
+    };
+    setMarketAssets((prev) => [newAsset, ...prev]);
+    setOpenMarketAssetId(newAsset.id);
+  };
+
+  const unreadMessages = threads.reduce((acc, t) => acc + t.unread, 0);
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const bookmarkedCount =
+    posts.filter((p) => p.bookmarked).length +
+    squadPosts.filter((s) => s.bookmarked).length +
+    reels.filter((r) => r.bookmarked).length;
+
+  const isFullBleed = !profileViewUser && (activeTab === 'reels' || activeTab === 'vibe');
+  const isThreadOpen =
+    !profileViewUser &&
+    ((activeTab === 'pulse' && Boolean(openPulsePostId)) ||
+      (activeTab === 'squads' && Boolean(openSquadPostId)));
+  const showTopBar = !profileViewUser && !isFullBleed && !isThreadOpen && activeTab !== 'chat';
+  const isChatRoomOpen = !profileViewUser && activeTab === 'chat' && chatRoomOpen;
+  const showBottomBar = !isThreadOpen && !isChatRoomOpen;
+  const autoHideChrome =
+    !profileViewUser && !isFullBleed && !isThreadOpen && (activeTab === 'pulse' || activeTab === 'squads');
+  const autoHideBottomBar = autoHideChrome || Boolean(profileViewUser && !isThreadOpen && !isChatRoomOpen);
+  const drawerAllowed =
+    !authStage &&
+    !profileViewUser &&
+    !isThreadOpen &&
+    !sheet &&
+    !showSearch &&
+    !showStoryComposer &&
+    openStoryIdx === null &&
+    (activeTab === 'pulse' || activeTab === 'squads' || (activeTab === 'chat' && !chatRoomOpen));
+  const drawerSwipeRef = useRef<{ startX: number; startY: number } | null>(null);
+  const statusTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    if (!drawerAllowed && drawerOpen) {
+      setDrawerOpen(false);
+    }
+  }, [drawerAllowed, drawerOpen]);
+
+  useEffect(() => () => {
+    statusTimersRef.current.forEach((id) => window.clearTimeout(id));
+    statusTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    setChromeHidden(false);
+    lastScrollTopRef.current = 0;
+  }, [activeTab, openPulsePostId, openSquadPostId, profileViewUser, drawerOpen]);
+
+  const updateReplyTree = (list: PostReply[], replyId: string, updater: (r: PostReply) => PostReply): PostReply[] =>
+    list.map((r) => {
+      if (r.id === replyId) return updater(r);
+      if (r.replies?.length) return { ...r, replies: updateReplyTree(r.replies, replyId, updater) };
+      return r;
+    });
+
+  const appendReplyTree = (list: PostReply[], parentId: string, entry: PostReply): PostReply[] =>
+    list.map((r) => {
+      if (r.id === parentId) return { ...r, replies: [...(r.replies ?? []), entry] };
+      if (r.replies?.length) return { ...r, replies: appendReplyTree(r.replies, parentId, entry) };
+      return r;
+    });
+
+  const openComposer = (defaultMode: 'post' | 'reel' | 'squad') => {
+    setComposeMode(defaultMode);
+    setSheet('compose');
+  };
+
+  return (
+    <div className="app-outer">
+      <div
+        className="mobile-shell"
+        onTouchStart={(e) => {
+          if (!drawerAllowed || drawerOpen || e.touches.length !== 1) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const localX = e.touches[0].clientX - rect.left;
+          if (localX <= 28) {
+            drawerSwipeRef.current = { startX: localX, startY: e.touches[0].clientY };
+          }
+        }}
+        onTouchEnd={(e) => {
+          const s = drawerSwipeRef.current;
+          drawerSwipeRef.current = null;
+          if (!s || !drawerAllowed || drawerOpen || e.changedTouches.length !== 1) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const dx = e.changedTouches[0].clientX - rect.left - s.startX;
+          const dy = e.changedTouches[0].clientY - s.startY;
+          if (dx >= 56 && Math.abs(dy) < 40) {
+            setDrawerOpen(true);
+          }
+        }}
+      >
+        {authStage ? (
+          <OnboardingAuth
+            initialStage={authStage}
+            initialCampus={campus}
+            onOpenUrl={(url) => setBrowserUrl(url)}
+            onComplete={(name, handle, chosenCampus, chosenAvatarUrl, isNewSignup) => {
+              setUser((u) => ({
+                ...u,
+                name: name || u.name,
+                handle: handle || u.handle,
+                campus: chosenCampus || u.campus,
+                avatarUrl: chosenAvatarUrl || u.avatarUrl,
+              }));
+              setCampus(chosenCampus || campus);
+              // Reset all sub-screens/overlays so auth ALWAYS lands on clean main Home Pulse feed
+              setOpenPulsePostId(null);
+              setOpenSquadPostId(null);
+              setOpenMarketAssetId(null);
+              setSheet(null);
+              setProfileViewUser(null);
+              setProfileInitialEdit(false);
+              setShowSearch(false);
+              setOpenStoryIdx(null);
+              setShowStoryComposer(false);
+              setChatRoomOpen(false);
+              setDrawerOpen(false);
+              setRepostSheetPost(null);
+              setRepostSheetSquad(null);
+              setShareSheetPulseId(null);
+              setShareSheetSquadId(null);
+              setShareSheetReelId(null);
+              setCrosspostPickerSquad(null);
+              setRepostNoteReelId(null);
+              setActiveTab('pulse');
+              if (isNewSignup) {
+                setShowSplash(true);
+              } else {
+                showToast(`Welcome back, @${handle || user.handle}`);
+              }
+              setAuthStage(null);
+            }}
+          />
+        ) : (
+        <>
+        {toastMsg && (
+          <div
+            className="toast"
+            style={{
+              bottom:
+                !showBottomBar || (autoHideBottomBar && chromeHidden)
+                  ? 'calc(var(--safe-bottom) + 14px)'
+                  : activeSpace && !isFullBleed && !isThreadOpen && !isChatRoomOpen
+                    ? 'calc(var(--bottom-bar-h) + var(--safe-bottom) + 70px)'
+                    : 'calc(var(--bottom-bar-h) + var(--safe-bottom) + 12px)',
+            }}
+            role="status"
+            aria-live="polite"
+            onClick={() => setToastMsg(null)}
+          >
+            <span className="toast-dot" aria-hidden="true" />
+            <span className="toast-text">{toastMsg}</span>
+          </div>
+        )}
+
+        {showTopBar && (
+          <TopBar
+            activeTab={activeTab}
+            user={user}
+            unreadNotifs={unreadNotifs}
+            autoHide={autoHideChrome}
+            hidden={chromeHidden}
+            scrolled={feedScrolled}
+            offsetPx={autoHideChrome ? headerOffsetPx : undefined}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onOpenNotifications={() => {
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+              setSheet('notifications');
+            }}
+            onOpenCompose={() => openComposer(activeTab === 'squads' ? 'squad' : 'post')}
+            onOpenSearch={() => {
+              setSearchInitialTab('top');
+              setShowSearch(true);
+            }}
+            onToggleSquadSearch={() => {
+              setSearchInitialTab('squads');
+              setShowSearch(true);
+            }}
+          />
+        )}
+
+        {autoHideChrome && (
+          <div
+            className="top-edge-fade"
+            style={{ opacity: Math.min(1, (headerOffsetPx / 56) * 1.35) }}
+            aria-hidden="true"
+          />
+        )}
+
+        <main
+          className={`shell-main ${isFullBleed || isThreadOpen || (!profileViewUser && activeTab === 'chat') ? 'no-scroll' : ''} ${autoHideChrome ? 'has-floating-chrome' : ''}`}
+          onScroll={(e) => {
+            if (!autoHideChrome) return;
+            const el = e.currentTarget;
+            if (el.scrollHeight <= el.clientHeight + 8) {
+              lastScrollTopRef.current = 0;
+              headerOffsetRef.current = 0;
+              setHeaderOffsetPx(0);
+              setChromeHidden(false);
+              setFeedScrolled(false);
+              return;
+            }
+            const st = Math.max(0, el.scrollTop);
+            const delta = st - lastScrollTopRef.current;
+            lastScrollTopRef.current = st;
+            const nextOffset = st <= 0 ? 0 : Math.max(0, Math.min(56, headerOffsetRef.current + delta));
+            headerOffsetRef.current = nextOffset;
+            setHeaderOffsetPx(nextOffset);
+            setChromeHidden(nextOffset >= 48);
+            setFeedScrolled(st > nextOffset + 4);
+          }}
+        >
+          {profileViewUser ? (
+            <ProfilePage
+              profile={profileViewUser.id === user.id ? user : profileViewUser}
+              isSelf={profileViewUser.id === user.id}
+              posts={posts}
+              reels={reels}
+              marketAssets={marketAssets}
+              kzBalance={kzBalance}
+              initialTab={profileInitialTab}
+              initialEditOpen={profileInitialEdit}
+              pinnedPostId={pinnedPostId}
+              onTogglePinPost={(id) => setPinnedPostId((cur) => (cur === id ? null : id))}
+              onDeletePost={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
+              onBack={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(null); }}
+              onUpdateProfile={(patch) => {
+                setUser((prev) => ({ ...prev, ...patch }));
+                setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
+                if (authUserId) {
+                  void supabase.from('profiles').update({
+                    ...(patch.name !== undefined ? { display_name: patch.name.slice(0, 16) } : {}),
+                    ...(patch.handle !== undefined ? { handle: patch.handle.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) } : {}),
+                    ...(patch.bio !== undefined ? { bio: patch.bio } : {}),
+                    ...(patch.campus !== undefined ? { campus: patch.campus } : {}),
+                    ...(patch.department !== undefined ? { department: patch.department } : {}),
+                    ...(patch.level !== undefined ? { academic_level: patch.level } : {}),
+                    ...(patch.location !== undefined ? { location: patch.location } : {}),
+                    ...(patch.website !== undefined ? { website: patch.website } : {}),
+                    ...(patch.avatarUrl !== undefined ? { avatar_url: patch.avatarUrl || null } : {}),
+                    ...(patch.bannerUrl !== undefined ? { banner_url: patch.bannerUrl || null } : {}),
+                    ...(patch.avatarShape !== undefined ? { avatar_shape: patch.avatarShape } : {}),
+                  }).eq('id', authUserId);
+                }
+              }}
+              onMessageUser={() => {
+                setProfileInitialEdit(false);
+                setProfileViewUser(null);
+                setActiveTab('chat');
+              }}
+              onOpenPremium={() => {
+                setProfileInitialEdit(false);
+                setProfileViewUser(null);
+                setSheet('premium');
+              }}
+              onOpenMarketAsset={(id) => setOpenMarketAssetId(id)}
+              onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
+              onOpenUrl={(url) => setBrowserUrl(url)}
+              onNavScroll={setChromeHidden}
+              onToast={showToast}
+            />
+          ) : (
+            <>
+              {activeTab === 'pulse' && (
+                <KruzPullToRefresh onRefresh={() => showToast('Pulse refreshed')}>
+                <PulseFeedView
+                  posts={posts}
+                  spaces={spaces}
+                  stories={stories}
+                  selfStory={selfStory}
+                  campus={campus}
+                  currentUser={user}
+                  openPostId={openPulsePostId}
+                  expandSpacesNonce={expandSpacesNonce}
+                  onOpenPost={setOpenPulsePostId}
+                  onOpenStory={(idx) => setOpenStoryIdx(idx)}
+                  onOpenStoryComposer={() => setShowStoryComposer(true)}
+                  onJoinSpace={(sp) => { setSpaceInitialExpanded(true); setActiveSpace(sp); }}
+                  onOpenProfile={(p) => { setOpenPulsePostId(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(p); }}
+                  onOpenPostMarket={openMarketForPulsePost}
+                  onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
+                  onOpenUrl={(url) => setBrowserUrl(url)}
+                  onOpenRepostMenu={(post) => setRepostSheetPost(post)}
+                  onOpenShareSheet={(post) => setShareSheetPulseId(post.id)}
+                  onQuotePost={(post) => {
+                    setQuotedPostForCompose(post);
+                    setComposeMode('post');
+                    setSheet('compose');
+                  }}
+                  onDeletePost={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
+                  pinnedPostId={pinnedPostId}
+                  onTogglePinPost={(id) => setPinnedPostId((cur) => (cur === id ? null : id))}
+                  onOpenPremium={() => { setOpenPulsePostId(null); setSheet('premium'); }}
+                  onToggleLike={(id) => {
+                    const target = posts.find((p) => p.id === id);
+                    const nextActive = !target?.liked;
+                    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, liked: !p.liked, likes: p.likes + (p.liked ? -1 : 1) } : p)));
+                    if (isUuid(id)) syncEngagement(id, 'like', nextActive);
+                  }}
+                  onToggleRepost={(id) => {
+                    const target = posts.find((p) => p.id === id);
+                    const nextActive = !target?.reposted;
+                    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+                    if (isUuid(id)) syncEngagement(id, 'repost', nextActive);
+                  }}
+                  onToggleBookmark={(id) => {
+                    const target = posts.find((p) => p.id === id);
+                    const nextActive = !target?.bookmarked;
+                    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, bookmarked: !p.bookmarked } : p)));
+                    if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
+                    showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+                  }}
+                  onToggleReplyLike={(postId, replyId) =>
+                    setPosts((prev) =>
+                      prev.map((p) =>
+                        p.id === postId
+                          ? {
+                              ...p,
+                              replies: updateReplyTree(p.replies, replyId, (r) => ({
+                                ...r,
+                                liked: !r.liked,
+                                likes: r.likes + (r.liked ? -1 : 1),
+                              })),
+                            }
+                          : p,
+                      ),
+                    )
+                  }
+                  onToggleReplyRepost={(postId, replyId) =>
+                    setPosts((prev) =>
+                      prev.map((p) =>
+                        p.id === postId
+                          ? {
+                              ...p,
+                              replies: updateReplyTree(p.replies, replyId, (r) => ({
+                                ...r,
+                                reposted: !r.reposted,
+                                reposts: (r.reposts ?? 0) + (r.reposted ? -1 : 1),
+                              })),
+                            }
+                          : p,
+                      ),
+                    )
+                  }
+                  onToggleReplyBookmark={(postId, replyId) =>
+                    setPosts((prev) =>
+                      prev.map((p) =>
+                        p.id === postId
+                          ? {
+                              ...p,
+                              replies: updateReplyTree(p.replies, replyId, (r) => ({
+                                ...r,
+                                bookmarked: !r.bookmarked,
+                              })),
+                            }
+                          : p,
+                      ),
+                    )
+                  }
+                  onVotePoll={(postId, optionId) => {
+                    if (authUserId && isUuid(postId)) {
+                      void supabase.rpc('toggle_poll_vote', { p_post_id: postId, p_option_id: optionId });
+                    }
+                    setPosts((prev) =>
+                      prev.map((p) => {
+                        if (p.id !== postId || !p.poll) return p;
+                        const prevId = p.poll.userVotedId;
+                        if (prevId === optionId) {
+                          return {
+                            ...p,
+                            poll: {
+                              ...p.poll,
+                              userVotedId: undefined,
+                              totalVotes: Math.max(0, p.poll.totalVotes - 1),
+                              options: p.poll.options.map((o) =>
+                                o.id === optionId ? { ...o, votes: Math.max(0, o.votes - 1) } : o,
+                              ),
+                            },
+                          };
+                        }
+                        return {
+                          ...p,
+                          poll: {
+                            ...p.poll,
+                            userVotedId: optionId,
+                            totalVotes: prevId ? p.poll.totalVotes : p.poll.totalVotes + 1,
+                            options: p.poll.options.map((o) => {
+                              if (o.id === optionId) return { ...o, votes: o.votes + 1 };
+                              if (o.id === prevId) return { ...o, votes: Math.max(0, o.votes - 1) };
+                              return o;
+                            }),
+                          },
+                        };
+                      }),
+                    );
+                  }}
+                  onAddReply={(postId, body, parentReplyId, imageUrl) => {
+                    if (authUserId && isUuid(postId)) {
+                      void supabase.from('post_comments').insert({
+                        post_id: postId,
+                        author_id: authUserId,
+                        parent_comment_id: parentReplyId && isUuid(parentReplyId) ? parentReplyId : null,
+                        body,
+                      });
+                    }
+                    const newEntry: PostReply = {
+                      id: `r-${Date.now()}`,
+                      author: {
+                        name: user.name,
+                        handle: user.handle,
+                        campus,
+                        initials: user.initials,
+                        avatarUrl: user.avatarUrl,
+                        accentColor: user.accentColor,
+                        avatarShape: user.avatarShape,
+                        verified: user.verified,
+                      },
+                      body,
+                      imageUrl,
+                      timeAgo: 'now',
+                      likes: 0,
+                      reposts: 0,
+                      views: 1,
+                      replies: [],
+                    };
+                    setPosts((prev) =>
+                      prev.map((p) =>
+                        p.id === postId
+                          ? {
+                              ...p,
+                              replies: parentReplyId
+                                ? appendReplyTree(p.replies, parentReplyId, newEntry)
+                                : [...p.replies, newEntry],
+                            }
+                          : p,
+                      ),
+                    );
+                    showToast('Reply posted');
+                  }}
+                  onToast={showToast}
+                />
+                </KruzPullToRefresh>
+              )}
+
+              {activeTab === 'squads' && (
+                <SquadsView
+                  posts={squadPosts}
+                  communities={communities}
+                  showSearch={squadSearchOpen}
+                  openPostId={openSquadPostId}
+                  onOpenPost={setOpenSquadPostId}
+                  onCreateCommunity={async (form) => {
+                    if (!authUserId) { showToast('Sign in to create a community'); return; }
+                    const iconUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'communities') : null;
+                    const bannerUrl = form.bannerFile ? await uploadKruzMedia(authUserId, form.bannerFile, 'communities') : null;
+                    const { error } = await supabase.rpc('create_community', {
+                      p_slug: form.slug,
+                      p_name: form.name,
+                      p_description: form.description,
+                      p_campus: form.campus,
+                      p_accent_color: '#FF4F04',
+                      p_icon_url: iconUrl,
+                      p_banner_url: bannerUrl,
+                      p_rules: form.rules,
+                      p_is_private: form.toggleValue,
+                    });
+                    if (error) { showToast(error.message); return; }
+                    setCommunities((prev) => [{
+                      slug: form.slug,
+                      name: form.name,
+                      description: form.description,
+                      rules: form.rules,
+                      campus: form.campus,
+                      accentColor: '#FF4F04',
+                      avatarUrl: iconUrl || form.avatarDataUrl,
+                      bannerUrl: bannerUrl || form.bannerDataUrl,
+                      creatorId: authUserId,
+                      membersCount: 1,
+                      joined: true,
+                      isAdmin: true,
+                      isPrivate: form.toggleValue,
+                    }, ...prev]);
+                    showToast(`Created ${form.slug}`);
+                  }}
+                  onUpdateCommunity={async (slug, form) => {
+                    if (!authUserId) return;
+                    const iconUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'communities') : null;
+                    const bannerUrl = form.bannerFile ? await uploadKruzMedia(authUserId, form.bannerFile, 'communities') : null;
+                    const { error } = await supabase.rpc('update_community', {
+                      p_slug: slug,
+                      p_name: form.name,
+                      p_description: form.description,
+                      p_icon_url: iconUrl,
+                      p_banner_url: bannerUrl,
+                      p_rules: form.rules,
+                      p_is_private: form.toggleValue,
+                    });
+                    if (error) { showToast(error.message); return; }
+                    setCommunities((prev) => prev.map((c) => c.slug !== slug ? c : {
+                      ...c,
+                      name: form.name,
+                      description: form.description,
+                      rules: form.rules,
+                      isPrivate: form.toggleValue,
+                      avatarUrl: iconUrl || form.avatarDataUrl || c.avatarUrl,
+                      bannerUrl: bannerUrl || form.bannerDataUrl || c.bannerUrl,
+                    }));
+                    showToast(`Updated ${slug}`);
+                  }}
+                  onToggleJoinCommunity={async (slug) => {
+                    const target = communities.find((c) => c.slug === slug);
+                    if (!target) return;
+                    const nextJoined = !target.joined;
+                    setCommunities((prev) => prev.map((c) => c.slug !== slug ? c : { ...c, joined: nextJoined, membersCount: Math.max(0, c.membersCount + (nextJoined ? 1 : -1)) }));
+                    if (authUserId) {
+                      await supabase.rpc(nextJoined ? 'join_community' : 'leave_community', { p_slug: slug });
+                    }
+                    showToast(nextJoined ? `Joined ${slug}` : `Left ${slug}`);
+                  }}
+                  onVote={(id, dir) => {
+                    if (authUserId && isUuid(id)) {
+                      const target = squadPosts.find((p) => p.id === id);
+                      const next = (target?.userVote || 0) === dir ? 0 : dir;
+                      if (next === 0) {
+                        void supabase.from('squad_votes').delete().eq('post_id', id).eq('user_id', authUserId);
+                      } else {
+                        void supabase.from('squad_votes').upsert({ post_id: id, user_id: authUserId, direction: next });
+                      }
+                    }
+                    setSquadPosts((prev) =>
+                      prev.map((p) => {
+                        if (p.id !== id) return p;
+                        const cur = p.userVote || 0;
+                        const next = cur === dir ? 0 : dir;
+                        return { ...p, userVote: next, score: p.score + (next - cur) };
+                      }),
+                    );
+                  }}
+                  onToggleJoin={(id) =>
+                    setSquadPosts((prev) => prev.map((p) => (p.id === id ? { ...p, joined: !p.joined } : p)))
+                  }
+                  onAddComment={(id, body, mask, parentCommentId) => {
+                    const newComment: SquadComment = {
+                      id: `sc-${Date.now()}`,
+                      author: mask ? 'Anonymous' : user.handle,
+                      campus,
+                      timeAgo: 'now',
+                      body,
+                      score: 1,
+                      anonymousMask: mask,
+                    };
+                    const insertNested = (list: SquadComment[]): SquadComment[] =>
+                      list.map((c) => {
+                        if (c.id === parentCommentId) {
+                          return { ...c, children: [...(c.children ?? []), newComment] };
+                        }
+                        if (c.children?.length) {
+                          return { ...c, children: insertNested(c.children) };
+                        }
+                        return c;
+                      });
+                    setSquadPosts((prev) =>
+                      prev.map((p) =>
+                        p.id === id
+                          ? {
+                              ...p,
+                              comments: parentCommentId
+                                ? insertNested(p.comments)
+                                : [...p.comments, newComment],
+                            }
+                          : p,
+                      ),
+                    );
+                    showToast(mask ? 'Posted anonymously' : 'Comment posted');
+                  }}
+                  onToggleBookmarkSquad={(id) => {
+                    const target = squadPosts.find((s) => s.id === id);
+                    setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: !s.bookmarked } : s)));
+                    showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+                  }}
+                  onOpenPostMarket={openMarketForSquadPost}
+                  onOpenRepostMenu={(sq) => setRepostSheetSquad(sq)}
+                  onOpenShareSheet={(sq) => setShareSheetSquadId(sq.id)}
+                  onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
+                  onOpenUrl={(url) => setBrowserUrl(url)}
+                  onUncrosspost={handleUncrosspostSquad}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'vibe' && (
+                <VibeMatchView
+                  campus={campus}
+                  dataSaver={dataSaver}
+                  onAddFriend={(peer: VibePeer) => {
+                    setThreads((prev) => {
+                      if (prev.some((t) => t.name === peer.name)) return prev;
+                      return [
+                        {
+                          id: `ch-vibe-${peer.id}`,
+                          type: 'dm',
+                          name: peer.name,
+                          subtitle: `Matched on VibeMatch · ${peer.campus}`,
+                          initials: peer.initials,
+                          avatarUrl: peer.avatarUrl,
+                          accentColor: peer.accentColor,
+                          avatarShape: 'circle',
+                          verified: peer.verifiedEdu,
+                          unread: 1,
+                          lastTime: 'now',
+                          encrypted: true,
+                          online: true,
+                          messages: [{ id: `sys-${Date.now()}`, sender: 'system', text: `Added ${peer.name} from VibeMatch.`, time: 'now' }],
+                        },
+                        ...prev,
+                      ];
+                    });
+                    showToast(`Added ${peer.name} to DMs`);
+                  }}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'reels' && (
+                <ReelsView
+                  reels={reels}
+                  currentUser={user}
+                  dataSaver={dataSaver}
+                  initialCommentReelId={initialThread === 'reel-comments' ? 'rl-1' : null}
+                  repostedReelNotes={repostedReelNotes}
+                  onToggleLike={(id) =>
+                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, liked: !r.liked, likes: r.likes + (r.liked ? -1 : 1) } : r)))
+                  }
+                  onToggleBookmark={(id) => {
+                    const target = reels.find((r) => r.id === id);
+                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: !r.bookmarked } : r)));
+                    showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+                  }}
+                  onToggleFollow={(id) =>
+                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, followingCreator: !r.followingCreator } : r)))
+                  }
+                  onAddComment={(id, text, parentCommentId) =>
+                    setReels((prev) =>
+                      prev.map((r) => {
+                        if (r.id !== id) return r;
+                        const entry = {
+                          id: `rc-${Date.now()}`,
+                          user: user.handle,
+                          avatarUrl: user.avatarUrl,
+                          initials: user.initials,
+                          color: user.accentColor,
+                          text,
+                          timeAgo: 'now',
+                          likes: 0,
+                          isCreator: r.creator.handle === user.handle,
+                        };
+                        return {
+                          ...r,
+                          commentCount: (r.commentCount ?? r.comments.length) + 1,
+                          comments: parentCommentId
+                            ? r.comments.map((c) =>
+                                c.id === parentCommentId ? { ...c, replies: [...(c.replies ?? []), entry] } : c,
+                              )
+                            : [...r.comments, entry],
+                        };
+                      }),
+                    )
+                  }
+                  onOpenPostMarket={openMarketForReel}
+                  onOpenShareSheet={(r) => setShareSheetReelId(r.id)}
+                  onOpenRepostNote={(r) => setRepostNoteReelId(r.id)}
+                  onToast={showToast}
+                />
+              )}
+
+              {activeTab === 'chat' && (
+                <ChatHubView
+                  threads={threads}
+                  servers={servers}
+                  initialThreadId={initialView === 'chat-room' ? 'ch-1' : null}
+                  onCreateGroup={async (form) => {
+                    if (!authUserId) { showToast('Sign in to create a group chat'); return; }
+                    const avatarUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'groups') : null;
+                    const bannerUrl = form.bannerFile ? await uploadKruzMedia(authUserId, form.bannerFile, 'groups') : null;
+                    const { data, error } = await supabase.rpc('create_group_chat', {
+                      p_title: form.name,
+                      p_description: form.description,
+                      p_rules: form.rules,
+                      p_avatar_url: avatarUrl,
+                      p_banner_url: bannerUrl,
+                      p_accent_color: '#FF4F04',
+                      p_is_public: form.toggleValue,
+                    });
+                    if (error || !data) { showToast(error?.message || 'Could not create group'); return; }
+                    setThreads((prev) => [{
+                      id: String(data.id),
+                      type: 'group',
+                      name: form.name,
+                      subtitle: form.description || 'Group created',
+                      initials: form.name.slice(0, 2).toUpperCase(),
+                      avatarUrl: avatarUrl || form.avatarDataUrl,
+                      bannerUrl: bannerUrl || form.bannerDataUrl,
+                      description: form.description,
+                      rules: form.rules,
+                      inviteCode: data.invite_code || undefined,
+                      isPublic: form.toggleValue,
+                      isAdmin: true,
+                      creatorId: authUserId,
+                      accentColor: '#FF4F04',
+                      avatarShape: 'square',
+                      unread: 0,
+                      lastTime: 'now',
+                      encrypted: false,
+                      memberCount: 1,
+                      messages: [{ id: `sys-${Date.now()}`, sender: 'system', text: `Created group ${form.name}.`, time: 'now' }],
+                    }, ...prev]);
+                    showToast(`Group created${data.invite_code ? ` (${data.invite_code})` : ''}`);
+                  }}
+                  onUpdateGroup={async (groupId, form) => {
+                    if (!authUserId) return;
+                    const avatarUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'groups') : null;
+                    const bannerUrl = form.bannerFile ? await uploadKruzMedia(authUserId, form.bannerFile, 'groups') : null;
+                    const { error } = await supabase.rpc('update_group_chat', {
+                      p_conversation_id: groupId,
+                      p_title: form.name,
+                      p_description: form.description,
+                      p_rules: form.rules,
+                      p_avatar_url: avatarUrl,
+                      p_banner_url: bannerUrl,
+                      p_is_public: form.toggleValue,
+                    });
+                    if (error) { showToast(error.message); return; }
+                    setThreads((prev) => prev.map((t) => t.id !== groupId ? t : {
+                      ...t,
+                      name: form.name,
+                      description: form.description,
+                      rules: form.rules,
+                      isPublic: form.toggleValue,
+                      avatarUrl: avatarUrl || form.avatarDataUrl || t.avatarUrl,
+                      bannerUrl: bannerUrl || form.bannerDataUrl || t.bannerUrl,
+                    }));
+                    showToast('Group updated');
+                  }}
+                  onJoinGroupByCode={async (code) => {
+                    if (!authUserId) { showToast('Sign in to join groups'); return; }
+                    const { data, error } = await supabase.rpc('join_group_chat', { p_conversation_id: null, p_invite_code: code });
+                    if (error || !data) { showToast(error?.message || 'Invalid invite code'); return; }
+                    setThreads((prev) => prev.some((t) => t.id === data.id) ? prev : [{
+                      id: String(data.id),
+                      type: 'group',
+                      name: String(data.title || 'Group'),
+                      subtitle: String(data.description || 'Joined group'),
+                      initials: String(data.title || 'GC').slice(0, 2).toUpperCase(),
+                      avatarUrl: data.avatar_url || undefined,
+                      bannerUrl: data.banner_url || undefined,
+                      description: String(data.description || ''),
+                      rules: Array.isArray(data.rules) ? data.rules : [],
+                      inviteCode: data.invite_code || undefined,
+                      isPublic: Boolean(data.is_public),
+                      isAdmin: Boolean(data.is_admin),
+                      accentColor: String(data.accent_color || '#FF4F04'),
+                      avatarShape: 'square',
+                      unread: 0,
+                      lastTime: 'now',
+                      encrypted: false,
+                      memberCount: Number(data.members_count || 1),
+                      messages: [],
+                    }, ...prev]);
+                    showToast(`Joined ${data.title}`);
+                  }}
+                  onJoinPublicGroup={async (grp) => {
+                    if (!authUserId) { showToast('Sign in to join groups'); return; }
+                    const { error } = await supabase.rpc('join_group_chat', { p_conversation_id: grp.id, p_invite_code: null });
+                    if (error) { showToast(error.message); return; }
+                    setThreads((prev) => prev.some((t) => t.id === grp.id) ? prev : [{ ...grp, memberCount: (grp.memberCount || 1) + 1, lastTime: 'now' }, ...prev]);
+                    showToast(`Joined ${grp.name}`);
+                  }}
+                  onLeaveGroup={async (groupId) => {
+                    setThreads((prev) => prev.filter((t) => t.id !== groupId));
+                    if (authUserId) await supabase.rpc('leave_group_chat', { p_conversation_id: groupId });
+                    showToast('Left group');
+                  }}
+                  onStartDmWithUser={async (otherId, dName, dHandle) => {
+                    if (!authUserId) { showToast('Sign in to start a chat'); return; }
+                    const { data, error } = await supabase.rpc('start_or_get_dm', { p_other_user_id: otherId });
+                    if (error || !data) { showToast(error?.message || 'Could not start chat'); return; }
+                    const convId = String(data);
+                    setThreads((prev) => prev.some((t) => t.id === convId) ? prev : [{
+                      id: convId,
+                      type: 'dm',
+                      name: dName,
+                      subtitle: `@${dHandle}`,
+                      initials: dName.slice(0, 2).toUpperCase(),
+                      accentColor: '#2E323B',
+                      avatarShape: 'circle',
+                      unread: 0,
+                      lastTime: 'now',
+                      encrypted: true,
+                      messages: [],
+                    }, ...prev]);
+                    showToast(`Started chat with ${dName}`);
+                  }}
+                  onSendMessage={(threadId, text, replyTo) => {
+                    const msgId = `m-${Date.now()}`;
+                    if (authUserId && isUuid(threadId)) {
+                      void supabase.from('messages').insert({
+                        conversation_id: threadId,
+                        sender_id: authUserId,
+                        body: text,
+                        reply_to_preview: replyTo ? `${replyTo.author}: ${replyTo.text}` : null,
+                      });
+                    }
+                    const targetThread = threads.find((t) => t.id === threadId);
+                    setThreads((prev) =>
+                      prev.map((t) =>
+                        t.id === threadId
+                          ? {
+                              ...t,
+                              subtitle: text,
+                              lastTime: 'now',
+                              messages: [
+                                ...t.messages,
+                                {
+                                  id: msgId,
+                                  sender: 'me',
+                                  senderName: user.name,
+                                  text,
+                                  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                  replyTo,
+                                  status: 'sent',
+                                },
+                              ],
+                            }
+                          : t,
+                      ),
+                    );
+                    if (targetThread?.online) {
+                      const t1 = window.setTimeout(() => {
+                        setThreads((prev) =>
+                          prev.map((t) =>
+                            t.id !== threadId
+                              ? t
+                              : {
+                                  ...t,
+                                  messages: t.messages.map((m) => (m.id === msgId && !m.unsent ? { ...m, status: 'delivered' } : m)),
+                                },
+                          ),
+                        );
+                      }, 850);
+                      const t2 = window.setTimeout(() => {
+                        setThreads((prev) =>
+                          prev.map((t) =>
+                            t.id !== threadId
+                              ? t
+                              : {
+                                  ...t,
+                                  messages: t.messages.map((m) => (m.id === msgId && !m.unsent ? { ...m, status: 'seen' } : m)),
+                                },
+                          ),
+                        );
+                      }, 2600);
+                      statusTimersRef.current.push(t1, t2);
+                    }
+                  }}
+                  onToggleReaction={(threadId, msgId, emoji) => {
+                    if (authUserId && isUuid(msgId)) {
+                      void supabase.from('message_reactions').upsert({ message_id: msgId, user_id: authUserId, emoji });
+                    }
+                    setThreads((prev) =>
+                      prev.map((t) =>
+                        t.id !== threadId
+                          ? t
+                          : {
+                              ...t,
+                              messages: t.messages.map((m) => {
+                                if (m.id !== msgId) return m;
+                                const list = m.reactions ?? [];
+                                const next = list.includes(emoji) ? list.filter((e) => e !== emoji) : [...list, emoji];
+                                return { ...m, reactions: next };
+                              }),
+                            },
+                      ),
+                    );
+                  }}
+                  onEditMessage={(threadId, msgId, newText) => {
+                    if (authUserId && isUuid(msgId)) {
+                      void supabase.from('messages').update({ body: newText, edited_at: new Date().toISOString() }).eq('id', msgId).eq('sender_id', authUserId);
+                    }
+                    setThreads((prev) =>
+                      prev.map((t) => {
+                        if (t.id !== threadId) return t;
+                        const updated = t.messages.map((m) =>
+                          m.id === msgId ? { ...m, text: newText, edited: true } : m,
+                        );
+                        const last = updated[updated.length - 1];
+                        return { ...t, messages: updated, subtitle: last?.id === msgId ? newText : t.subtitle };
+                      }),
+                    );
+                    showToast('Message edited');
+                  }}
+                  onUnsendMessage={(threadId, msgId) => {
+                    if (authUserId && isUuid(msgId)) {
+                      void supabase.from('messages').update({ unsent_at: new Date().toISOString(), body: '' }).eq('id', msgId).eq('sender_id', authUserId);
+                    }
+                    setThreads((prev) =>
+                      prev.map((t) => {
+                        if (t.id !== threadId) return t;
+                        const updated = t.messages.map((m) =>
+                          m.id === msgId ? { ...m, unsent: true, text: '', reactions: [], discordReactions: [] } : m,
+                        );
+                        const last = updated[updated.length - 1];
+                        return { ...t, messages: updated, subtitle: last?.id === msgId ? 'Message unsent' : t.subtitle };
+                      }),
+                    );
+                    showToast('Message unsent');
+                  }}
+                  onToast={showToast}
+                  onSendServerMessage={(serverId, channelId, text, replyTo) =>
+                    setServers((prev) =>
+                      prev.map((srv) =>
+                        srv.id !== serverId
+                          ? srv
+                          : {
+                              ...srv,
+                              channels: srv.channels.map((ch) =>
+                                ch.id !== channelId
+                                  ? ch
+                                  : {
+                                      ...ch,
+                                      messages: [
+                                        ...ch.messages,
+                                        {
+                                          id: `sm-${Date.now()}`,
+                                          sender: 'me',
+                                          senderName: user.name,
+                                          text,
+                                          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                          replyTo,
+                                        },
+                                      ],
+                                    },
+                              ),
+                            },
+                      ),
+                    )
+                  }
+                  onMarkRead={(threadId) => setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)))}
+                  onMarkUnread={(threadId) => setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: Math.max(t.unread, 1) } : t)))}
+                  onDeleteThread={(threadId) => setThreads((prev) => prev.filter((t) => t.id !== threadId))}
+                  onOpenProfile={(handle, name, avatarUrl) => {
+                    const postAuthor = posts.find((p) => p.author.handle === handle)?.author;
+                    if (postAuthor) {
+                      setProfileViewUser(postAuthor);
+                    } else {
+                      setProfileViewUser({
+                        ...user,
+                        id: `u-${handle}`,
+                        name,
+                        handle,
+                        initials: name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+                        avatarUrl,
+                        bio: `Creator on Kruz · ${campus}.`,
+                      });
+                    }
+                    setProfileInitialEdit(false);
+                    setProfileInitialTab('posts');
+                  }}
+                  onThreadOpenChange={setChatRoomOpen}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        {activeSpace && !isFullBleed && !isThreadOpen && !isChatRoomOpen && (
+          <SpaceMiniPlayer
+            space={activeSpace}
+            initialExpanded={spaceInitialExpanded}
+            onLeave={() => { setActiveSpace(null); setSpaceInitialExpanded(false); }}
+            onToast={showToast}
+          />
+        )}
+
+        {showBottomBar && (
+          <BottomTabBar
+            activeTab={activeTab}
+            unreadMessages={unreadMessages}
+            autoHide={autoHideBottomBar}
+            hidden={chromeHidden}
+            hideFraction={autoHideBottomBar && autoHideChrome ? headerOffsetPx / 56 : undefined}
+            onSelectTab={(tab) => {
+              setProfileViewUser(null);
+              setOpenPulsePostId(null);
+              setOpenSquadPostId(null);
+              setChatRoomOpen(false);
+              headerOffsetRef.current = 0;
+              setHeaderOffsetPx(0);
+              setChromeHidden(false);
+              setFeedScrolled(false);
+              lastScrollTopRef.current = 0;
+              setActiveTab(tab);
+            }}
+          />
+        )}
+
+        {drawerOpen && (
+          <SideDrawer
+            user={user}
+            campus={campus}
+            bookmarkedCount={bookmarkedCount}
+            theme={theme}
+            dataSaver={dataSaver}
+            onClose={() => setDrawerOpen(false)}
+            onOpenProfile={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); }}
+            onOpenBookmarks={() => setSheet('bookmarks')}
+            onOpenSquads={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('squads'); }}
+            onOpenSpaces={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); }}
+            onOpenPremium={() => setSheet('premium')}
+            onOpenCreatorStudio={() => setSheet('creator-studio')}
+            onOpenPostMarket={() => setSheet('post-market')}
+            onOpenWallet={() => setSheet('wallet')}
+            onOpenSettings={() => setSheet('settings')}
+            onCycleCampus={cycleCampus}
+            onCycleTheme={cycleTheme}
+            onToggleDataSaver={() => setDataSaver((v) => !v)}
+          />
+        )}
+
+        {(sheet === 'premium' || sheet === 'premium-org') && (
+          <PremiumPage
+            currentTier={user.subscriptionTier || 'free'}
+            initialTab={sheet === 'premium-org' ? 'organizations' : 'individual'}
+            onSelectTier={(tier: SubscriptionTier) =>
+              setUser((u) => ({
+                ...u,
+                subscriptionTier: tier,
+                verified: tier !== 'free',
+                avatarShape: tier.startsWith('org_') ? 'square' : 'circle',
+              }))
+            }
+            onClose={() => setSheet(null)}
+            onToast={showToast}
+          />
+        )}
+
+        {(sheet === 'creator-studio' || sheet === 'post-market' || sheet === 'analytics') && (
+          <CreatorStudioPage
+            initialView={sheet === 'post-market' ? 'market' : sheet === 'analytics' ? 'analytics' : 'home'}
+            currentTier={user.subscriptionTier || 'free'}
+            marketAssets={marketAssets}
+            inspiration={[]}
+            kzBalance={kzBalance}
+            onTradeMarket={handleTradeMarket}
+            onSendTraderChat={handleSendTraderChat}
+            onOpenWallet={() => setSheet('wallet')}
+            onOpenPremium={() => setSheet('premium')}
+            onUseIdea={(prompt) => {
+              showToast(`Loaded hook: ${prompt.slice(0, 26)}…`);
+              setComposeMode('post');
+              setSheet('compose');
+            }}
+            onClose={() => setSheet(null)}
+            onToast={showToast}
+          />
+        )}
+
+        {sheet === 'wallet' && (
+          <WalletPage
+            kzBalance={kzBalance}
+            lifetimeEarnedKz={lifetimeEarnedKz}
+            streakCount={streakCount}
+            claimedToday={claimedToday}
+            positions={marketAssets}
+            transactions={walletTxs}
+            onClaimDaily={(reward) => {
+              if (authUserId) {
+                void supabase.rpc('claim_daily_kz_reward').then(({ data, error }) => {
+                  if (error) showToast(error.message || 'Claim failed');
+                  else if (data) void hydrateLiveData(authUserId);
+                });
+              }
+              setKzBalance((b) => b + reward);
+              setLifetimeEarnedKz((e) => e + reward);
+              setStreakCount((s) => s + 1);
+              setClaimedToday(true);
+              setWalletTxs((prev) => [
+                {
+                  id: `wt-${Date.now()}`,
+                  title: `Daily Streak Reward (Day ${streakCount + 1})`,
+                  subtitle: 'Non-cash Kruz Points bonus',
+                  amountKz: reward,
+                  category: 'claims',
+                  timeAgo: 'now',
+                  status: 'completed',
+                },
+                ...prev,
+              ]);
+            }}
+            onOpenPostMarket={() => setSheet('post-market')}
+            onOpenAsset={(assetId) => setOpenMarketAssetId(assetId)}
+            onClose={() => setSheet(null)}
+            onToast={showToast}
+          />
+        )}
+
+        {sheet === 'bookmarks' && (
+          <BookmarksPage
+            posts={posts}
+            squads={squadPosts}
+            reels={reels}
+            onOpenPulsePost={(postId) => {
+              setSheet(null);
+              setProfileViewUser(null);
+              setActiveTab('pulse');
+              setOpenPulsePostId(postId);
+            }}
+            onOpenSquadPost={(postId) => {
+              setSheet(null);
+              setProfileViewUser(null);
+              setActiveTab('squads');
+              setOpenSquadPostId(postId);
+            }}
+            onOpenReels={() => {
+              setSheet(null);
+              setProfileViewUser(null);
+              setActiveTab('reels');
+            }}
+            onToggleBookmarkPulse={(id) => {
+              setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, bookmarked: !p.bookmarked } : p)));
+              showToast('Removed from Bookmarks');
+            }}
+            onToggleBookmarkSquad={(id) => {
+              setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: !s.bookmarked } : s)));
+              showToast('Removed from Bookmarks');
+            }}
+            onToggleBookmarkReel={(id) => {
+              setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: !r.bookmarked } : r)));
+              showToast('Removed from Bookmarks');
+            }}
+            onClearAll={() => {
+              setPosts((prev) => prev.map((p) => ({ ...p, bookmarked: false })));
+              setSquadPosts((prev) => prev.map((s) => ({ ...s, bookmarked: false })));
+              setReels((prev) => prev.map((r) => ({ ...r, bookmarked: false })));
+              showToast('Cleared all bookmarks');
+            }}
+            onBack={() => setSheet(null)}
+          />
+        )}
+
+        {repostSheetPost && (
+          <RepostSheetWeb
+            reposted={Boolean(repostSheetPost.reposted)}
+            onRepost={() => {
+              const target = repostSheetPost;
+              setPosts((prev) => prev.map((p) => (p.id === target.id ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+              showToast(target.reposted ? 'Removed repost' : 'Reposted');
+              setRepostSheetPost(null);
+            }}
+            onQuote={() => {
+              const target = repostSheetPost;
+              setRepostSheetPost(null);
+              setQuotedPostForCompose(target);
+              setComposeMode('post');
+              setSheet('compose');
+            }}
+            onClose={() => setRepostSheetPost(null)}
+          />
+        )}
+
+        {repostSheetSquad && (
+          <RepostSheetWeb
+            reposted={Boolean(repostSheetSquad.reposted)}
+            onRepost={() => {
+              const target = repostSheetSquad;
+              setSquadPosts((prev) => prev.map((s) => (s.id === target.id ? { ...s, reposted: !s.reposted, reposts: (s.reposts ?? 0) + (s.reposted ? -1 : 1) } : s)));
+              showToast(target.reposted ? 'Removed repost' : `Reposted ${target.community}`);
+              setRepostSheetSquad(null);
+            }}
+            onQuote={() => {
+              const target = repostSheetSquad;
+              setRepostSheetSquad(null);
+              setQuotedPostForCompose({
+                id: target.id,
+                author: {
+                  ...user,
+                  id: `sq-auth-${target.id}`,
+                  name: target.community,
+                  handle: target.author.replace(/\s+/g, '_').toLowerCase(),
+                  campus: target.campus,
+                  initials: target.community.slice(2, 4).toUpperCase(),
+                  avatarUrl: undefined,
+                  accentColor: target.communityColor,
+                  avatarShape: 'circle',
+                  verified: false,
+                },
+                timeAgo: target.timeAgo,
+                category: 'for-you',
+                tags: [],
+                body: `${target.title}\n${target.body}`,
+                imageUrl: target.imageUrl,
+                views: target.score * 14,
+                likes: target.score,
+                reposts: target.reposts ?? 0,
+                replies: [],
+              });
+              setComposeMode('post');
+              setSheet('compose');
+            }}
+            onClose={() => setRepostSheetSquad(null)}
+          />
+        )}
+
+        {shareSheetPulseId && (() => {
+          const sp = posts.find((p) => p.id === shareSheetPulseId);
+          if (!sp) return null;
+          return (
+            <ShareSheet
+              mode="x"
+              title="Share post"
+              reposted={Boolean(sp.reposted)}
+              bookmarked={Boolean(sp.bookmarked)}
+              onToggleRepost={() => {
+                setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+                showToast(sp.reposted ? 'Removed repost' : 'Reposted');
+              }}
+              onToggleBookmark={() => {
+                setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, bookmarked: !p.bookmarked } : p)));
+                showToast(sp.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+              }}
+              onSecondaryAction={() => {
+                setQuotedPostForCompose(sp);
+                setComposeMode('post');
+                setSheet('compose');
+              }}
+              onSendToFriend={(name) => showToast(`Sent post to ${name}`)}
+              onToast={showToast}
+              onDismiss={() => setShareSheetPulseId(null)}
+            />
+          );
+        })()}
+
+        {shareSheetSquadId && (() => {
+          const sp = squadPosts.find((s) => s.id === shareSheetSquadId);
+          if (!sp) return null;
+          const isCrossposted = Boolean(sp.crosspostedTo || sp.crosspostSourceId);
+          return (
+            <ShareSheet
+              mode="reddit"
+              title="Share thread"
+              reposted={Boolean(sp.reposted)}
+              bookmarked={Boolean(sp.bookmarked)}
+              crossposted={isCrossposted}
+              onToggleRepost={() => {
+                setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, reposted: !s.reposted, reposts: (s.reposts ?? 0) + (s.reposted ? -1 : 1) } : s)));
+                showToast(sp.reposted ? 'Removed repost' : 'Reposted thread');
+              }}
+              onToggleBookmark={() => {
+                setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, bookmarked: !s.bookmarked } : s)));
+                showToast(sp.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+              }}
+              onToggleCrosspost={() => {
+                if (isCrossposted) {
+                  handleUncrosspostSquad(sp);
+                } else {
+                  setCrosspostPickerSquad(sp);
+                }
+              }}
+              onSendToFriend={(name) => showToast(`Sent thread to ${name}`)}
+              onToast={showToast}
+              onDismiss={() => setShareSheetSquadId(null)}
+            />
+          );
+        })()}
+
+        {crosspostPickerSquad && (
+          <CrosspostPickerSheet
+            sourceCommunity={crosspostPickerSquad.community}
+            postTitle={crosspostPickerSquad.title}
+            communities={communities}
+            onSelectCommunity={(targetComm, targetColor) => handleCrosspostSquad(crosspostPickerSquad, targetComm, targetColor)}
+            onDismiss={() => setCrosspostPickerSquad(null)}
+          />
+        )}
+
+        {shareSheetReelId && (() => {
+          const sr = reels.find((r) => r.id === shareSheetReelId);
+          if (!sr) return null;
+          const isRep = Object.prototype.hasOwnProperty.call(repostedReelNotes, sr.id);
+          return (
+            <ShareSheet
+              mode="tiktok"
+              title="Send to"
+              reposted={isRep}
+              bookmarked={Boolean(sr.bookmarked)}
+              onToggleRepost={() => {
+                if (isRep) {
+                  setRepostedReelNotes((prev) => {
+                    const next = { ...prev };
+                    delete next[sr.id];
+                    return next;
+                  });
+                  showToast('Removed repost');
+                } else {
+                  setRepostedReelNotes((prev) => ({ ...prev, [sr.id]: '' }));
+                  setRepostNoteReelId(sr.id);
+                }
+              }}
+              onToggleBookmark={() => {
+                setReels((prev) => prev.map((r) => (r.id === sr.id ? { ...r, bookmarked: !r.bookmarked } : r)));
+                showToast(sr.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+              }}
+              onSendToFriend={(name) => showToast(`Sent reel to ${name}`)}
+              onToast={showToast}
+              onDismiss={() => setShareSheetReelId(null)}
+            />
+          );
+        })()}
+
+        {repostNoteReelId && (() => {
+          const nr = reels.find((r) => r.id === repostNoteReelId);
+          if (!nr) return null;
+          return (
+            <ReelRepostNoteSheet
+              creatorHandle={nr.creator.handle}
+              initialNote={repostedReelNotes[nr.id] ?? ''}
+              userInitials={user.initials}
+              userColor={user.accentColor}
+              userAvatarUrl={user.avatarUrl}
+              onSaveNote={(text) => {
+                setRepostedReelNotes((prev) => ({ ...prev, [nr.id]: text }));
+                setRepostNoteReelId(null);
+                showToast(text ? 'Repost note saved' : 'Reposted to followers');
+              }}
+              onRemoveRepost={() => {
+                setRepostedReelNotes((prev) => {
+                  const next = { ...prev };
+                  delete next[nr.id];
+                  return next;
+                });
+                setRepostNoteReelId(null);
+                showToast('Removed repost');
+              }}
+              onDismiss={() => setRepostNoteReelId(null)}
+            />
+          );
+        })()}
+
+        {openMarketAssetId && (() => {
+          const mAsset = marketAssets.find((a) => a.id === openMarketAssetId);
+          return mAsset ? (
+            <PostMarketSheet
+              asset={mAsset}
+              kzBalance={kzBalance}
+              onTradeMarket={handleTradeMarket}
+              onSendTraderChat={handleSendTraderChat}
+              onClose={() => setOpenMarketAssetId(null)}
+              onToast={showToast}
+            />
+          ) : null;
+        })()}
+
+        {showCampusPicker && (
+          <CampusPickerSheet
+            campuses={CAMPUS_DIRECTORY}
+            activeCampus={campus}
+            onSelect={(code) => {
+              setCampus(code);
+              showToast(`Switched campus to ${code}`);
+            }}
+            onClose={() => setShowCampusPicker(false)}
+          />
+        )}
+
+        {sheet === 'settings' && (
+          <ProfileAndHubSheet
+            user={user}
+            theme={theme}
+            dataSaver={dataSaver}
+            aiSwitches={aiSwitches}
+            bookmarkedCount={bookmarkedCount}
+            onChangeTheme={(mode) => { setTheme(mode); showToast(`Theme: ${mode === 'dark' ? 'Black' : mode === 'oled' ? 'Dim' : 'Light'}`); }}
+            onToggleDataSaver={() => setDataSaver((v) => !v)}
+            onChangeAvatarShape={(shape: AvatarShape) => setUser((u) => ({ ...u, avatarShape: shape }))}
+            onToggleAiSwitch={(key) => setAiSwitches((prev) => prev.map((s) => (s.key === key ? { ...s, enabled: !s.enabled } : s)))}
+            onLogout={() => {
+              void supabase.auth.signOut();
+              setAuthUserId(null);
+              setUser(EMPTY_PROFILE);
+              setPosts([]);
+              setSquadPosts([]);
+              setReels([]);
+              setStories([]);
+              setThreads([]);
+              setMarketAssets([]);
+              setWalletTxs([]);
+              setNotifications([]);
+              setKzBalance(0);
+              setSheet(null);
+              setProfileViewUser(null);
+              setDrawerOpen(false);
+              setAuthStage('welcome');
+            }}
+            onClose={() => setSheet(null)}
+          />
+        )}
+
+        {sheet === 'notifications' && (
+          <NotificationsPage
+            notifications={notifications}
+            onMarkAllRead={() => {
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+              showToast('All caught up');
+            }}
+            onSelectNotification={(n) => {
+              setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
+              setSheet(null);
+              if (n.type === 'space' && spaces[0]) {
+                setSpaceInitialExpanded(true);
+                setActiveSpace(spaces[0]);
+              } else if (n.targetTab === 'squads') {
+                setActiveTab('squads');
+                if (n.targetPostId) setOpenSquadPostId(n.targetPostId);
+              } else if (n.targetTab === 'chat') {
+                setActiveTab('chat');
+              } else {
+                setActiveTab('pulse');
+                if (n.targetPostId) setOpenPulsePostId(n.targetPostId);
+              }
+            }}
+            onBack={() => setSheet(null)}
+          />
+        )}
+
+        {sheet === 'compose' && (
+          <ComposeModal
+            initialMode={composeMode}
+            quotedPost={quotedPostForCompose}
+            communities={communities}
+            user={user}
+            campus={campus}
+            onCreatePulse={(body, opts) => {
+              const tempId = `p-${Date.now()}`;
+              void handlePost('pulse', {
+                body,
+                topic: opts?.topic || null,
+                media_json: opts?.mediaItems ?? (opts?.imageUrl ? [{ url: opts.imageUrl, type: 'image' }] : []),
+                poll_json: opts?.pollOptions
+                  ? {
+                      totalVotes: 0,
+                      endsIn: '24h left',
+                      options: opts.pollOptions.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })),
+                    }
+                  : null,
+              }).then((realId) => {
+                if (realId) setPosts((prev) => prev.map((p) => (p.id === tempId ? { ...p, id: realId } : p)));
+              });
+              const extraReplies: PostReply[] = (opts?.extraThreadReplies ?? []).map((entry, idx) => ({
+                id: `r-thr-${Date.now()}-${idx}`,
+                author: {
+                  name: user.name,
+                  handle: user.handle,
+                  campus,
+                  initials: user.initials,
+                  avatarUrl: user.avatarUrl,
+                  accentColor: user.accentColor,
+                  avatarShape: user.avatarShape,
+                  verified: user.verified,
+                },
+                body: entry.text || 'Shared a photo.',
+                imageUrl: entry.imageUrl,
+                timeAgo: 'now',
+                likes: 0,
+                views: 1,
+                replies: [],
+              }));
+              setPosts((prev) => [
+                {
+                  id: tempId,
+                  author: { ...user, campus },
+                  timeAgo: 'now',
+                  category: 'for-you',
+                  topic: opts?.topic,
+                  tags: [],
+                  body,
+                  imageUrl: opts?.imageUrl,
+                  mediaItems: opts?.mediaItems,
+                  quotedPost: opts?.quotedPost,
+                  views: 1,
+                  likes: 0,
+                  reposts: 0,
+                  replies: extraReplies,
+                  poll: opts?.pollOptions
+                    ? {
+                        totalVotes: 0,
+                        endsIn: '24h left',
+                        options: opts.pollOptions.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })),
+                      }
+                    : undefined,
+                },
+                ...prev,
+              ]);
+              setQuotedPostForCompose(null);
+              setProfileViewUser(null);
+              setActiveTab('pulse');
+              showToast(opts?.quotedPost ? 'Quote posted' : 'Posted');
+            }}
+            onCreateReel={(caption, soundTitle, posterUrl, isLivePk) => {
+              const tempId = `rl-${Date.now()}`;
+              void handlePost('reel', {
+                body: caption,
+                sound_title: soundTitle,
+                media_json: posterUrl ? [{ url: posterUrl, type: 'video' }] : [],
+                is_live_pk: Boolean(isLivePk),
+              }).then((realId) => {
+                if (realId) setReels((prev) => prev.map((r) => (r.id === tempId ? { ...r, id: realId } : r)));
+              });
+              setReels((prev) => [
+                {
+                  id: tempId,
+                  creator: user,
+                  caption,
+                  soundTitle,
+                  videoPosterUrl: posterUrl,
+                  badgeText: isLivePk ? 'LIVE PK' : 'NEW',
+                  category: isLivePk ? 'live' : 'for-you',
+                  durationSec: 15,
+                  likes: 1,
+                  comments: [],
+                  reposts: 0,
+                  shares: 0,
+                  isLivePk,
+                },
+                ...prev,
+              ]);
+              setProfileViewUser(null);
+              setActiveTab('reels');
+              showToast('Reel published');
+            }}
+            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[]) => {
+              const tempId = `sq-${Date.now()}`;
+              void handlePost('squad', {
+                community_slug: community,
+                title,
+                body,
+                flair,
+                anonymous_mask: maskMode,
+                media_json: mediaItems ?? (imageUrl ? [{ url: imageUrl, type: 'image' }] : []),
+              }).then((realId) => {
+                if (realId) setSquadPosts((prev) => prev.map((s) => (s.id === tempId ? { ...s, id: realId } : s)));
+              });
+              setSquadPosts((prev) => [
+                {
+                  id: tempId,
+                  community,
+                  communityColor: color,
+                  author: maskMode ? 'Anonymous' : user.handle,
+                  campus,
+                  timeAgo: 'now',
+                  flair,
+                  title,
+                  body,
+                  imageUrl,
+                  mediaItems,
+                  score: 1,
+                  replyCount: 0,
+                  userVote: 1,
+                  joined: true,
+                  anonymousMask: maskMode,
+                  comments: [],
+                },
+                ...prev,
+              ]);
+              setProfileViewUser(null);
+              setActiveTab('squads');
+              showToast(`Posted in ${community}`);
+            }}
+            onClose={() => { setQuotedPostForCompose(null); setSheet(null); }}
+            onToast={showToast}
+          />
+        )}
+
+        {openStoryIdx !== null && (() => {
+          const allGroups = selfStory && selfStory.slides.length > 0 ? [selfStory, ...stories] : stories;
+          const mappedIdx = openStoryIdx === -1 ? 0 : (selfStory && selfStory.slides.length > 0 ? openStoryIdx + 1 : openStoryIdx);
+          return (
+            <StoryViewerModal
+              groups={allGroups}
+              initialGroupIdx={mappedIdx}
+              onMarkSeen={(gid) => {
+                if (selfStory && gid === selfStory.id) return;
+                setStories((prev) => prev.map((g) => (g.id === gid ? { ...g, seen: true } : g)));
+              }}
+              onToggleSlideLike={(gid, sid) => {
+                setStories((prev) =>
+                  prev.map((g) =>
+                    g.id === gid
+                      ? { ...g, slides: g.slides.map((s) => (s.id === sid ? { ...s, liked: !s.liked } : s)) }
+                      : g,
+                  ),
+                );
+              }}
+              onSendReply={(group, text) => {
+                setThreads((prev) => {
+                  const idx = prev.findIndex((t) => t.name.toLowerCase().includes(group.authorName.split(' ')[0].toLowerCase()));
+                  if (idx >= 0) {
+                    const msg = { id: `m-st-${Date.now()}`, sender: 'me' as const, senderName: user.name, text: `Replied to story: ${text}`, time: 'now' };
+                    return prev.map((t, i) => (i === idx ? { ...t, subtitle: msg.text, lastTime: 'now', messages: [...t.messages, msg] } : t));
+                  }
+                  return prev;
+                });
+                showToast(`Sent reply to ${group.authorName.split(' ')[0]}`);
+              }}
+              onOpenComposer={() => {
+                setOpenStoryIdx(null);
+                setShowStoryComposer(true);
+              }}
+              onDeleteSlide={(gid, sid) => {
+                if (selfStory && gid === selfStory.id) {
+                  const rem = selfStory.slides.filter((s) => s.id !== sid);
+                  setSelfStory(rem.length ? { ...selfStory, slides: rem } : null);
+                  if (!rem.length) setOpenStoryIdx(null);
+                }
+              }}
+              onToast={showToast}
+              onClose={() => setOpenStoryIdx(null)}
+            />
+          );
+        })()}
+
+        {showStoryComposer && (
+          <StoryComposerModal
+            campus={campus}
+            onPublish={(slide: StorySlide, closeFriends: boolean) => {
+              if (authUserId) {
+                void supabase.from('stories').insert({
+                  author_id: authUserId,
+                  slide_type: slide.type,
+                  media_url: slide.mediaUrl || null,
+                  caption: slide.caption || '',
+                  text_overlay: slide.textOverlay || '',
+                  text_style: slide.textStyle || 0,
+                  location_label: slide.campusSticker || null,
+                  music_tag: slide.musicTag || null,
+                  is_close_friends: closeFriends,
+                });
+              }
+              setSelfStory((prev) =>
+                prev
+                  ? { ...prev, isCloseFriends: closeFriends, slides: [...prev.slides, slide] }
+                  : {
+                      id: 'st-self',
+                      authorName: user.name,
+                      handle: user.handle,
+                      campus,
+                      initials: user.initials,
+                      accentColor: user.accentColor,
+                      avatarUrl: user.avatarUrl,
+                      verified: user.verified,
+                      affiliatedOrg: user.affiliatedOrg,
+                      isCloseFriends: closeFriends,
+                      isSelf: true,
+                      seen: false,
+                      slides: [slide],
+                    },
+              );
+              setShowStoryComposer(false);
+              showToast(closeFriends ? 'Shared to Close Friends' : 'Story published');
+            }}
+            onClose={() => setShowStoryComposer(false)}
+          />
+        )}
+
+        {showSearch && (
+          <SearchPage
+            posts={posts}
+            reels={reels}
+            squads={squadPosts}
+            initialTab={searchInitialTab}
+            onOpenPost={(id) => {
+              setShowSearch(false);
+              setProfileViewUser(null);
+              setActiveTab('pulse');
+              setOpenPulsePostId(id);
+            }}
+            onOpenReel={() => {
+              setShowSearch(false);
+              setProfileViewUser(null);
+              setActiveTab('reels');
+            }}
+            onOpenSquad={(id) => {
+              setShowSearch(false);
+              setProfileViewUser(null);
+              setActiveTab('squads');
+              setOpenSquadPostId(id);
+            }}
+            onOpenProfile={(handle) => {
+              setShowSearch(false);
+              const found = posts.find((p) => p.author.handle === handle)?.author;
+              setProfileViewUser(found || { ...user, handle, name: handle });
+            }}
+            onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
+            onClose={() => setShowSearch(false)}
+            onToast={showToast}
+          />
+        )}
+
+        {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
+        {lightbox && (
+          <MediaLightbox payload={lightbox} onClose={() => setLightbox(null)} onToast={showToast} />
+        )}
+        {browserUrl && (
+          <InAppBrowserSheet url={browserUrl} onClose={() => setBrowserUrl(null)} onToast={showToast} />
+        )}
+        </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RepostSheetWeb({
+  reposted,
+  onRepost,
+  onQuote,
+  onClose,
+}: {
+  reposted: boolean;
+  onRepost: () => void;
+  onQuote: () => void;
+  onClose: () => void;
+}) {
+  const sheet = useDraggableSheet({ allowExpand: false, onDismiss: onClose });
+  return (
+    <div className="sheet-backdrop" style={{ ...sheet.backdropStyle, zIndex: 98, transition: 'opacity 140ms ease' }} onClick={onClose}>
+      <div
+        className="sheet-panel"
+        style={{ ...sheet.panelStyle, paddingBottom: 'calc(18px + var(--safe-bottom))', willChange: 'transform' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div {...sheet.handleProps}>
+          <div className="sheet-handle" />
+        </div>
+        <div style={{ padding: '10px 8px 0', display: 'flex', flexDirection: 'column' }}>
+          <button
+            onClick={onRepost}
+            style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', fontSize: 15.5, fontWeight: 600, color: reposted ? 'var(--emerald)' : 'var(--ink-primary)', textAlign: 'left' }}
+          >
+            <Repeat size={21} weight={reposted ? 'bold' : 'regular'} />
+            {reposted ? 'Undo repost' : 'Repost'}
+          </button>
+          <button
+            onClick={onQuote}
+            style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', fontSize: 15.5, fontWeight: 600, color: 'var(--ink-primary)', textAlign: 'left' }}
+          >
+            <PencilSimpleLine size={21} />
+            Quote
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

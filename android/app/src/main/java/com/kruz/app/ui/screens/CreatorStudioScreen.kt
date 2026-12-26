@@ -1,0 +1,1016 @@
+package com.kruz.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kruz.app.core.KruzRustEngine
+import com.kruz.app.model.InspirationTrendItem
+import com.kruz.app.model.PostMarketAssetItem
+import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.SubscriptionTier
+import com.kruz.app.ui.components.KruzAreaLineChart
+import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KzCoinMark
+import com.kruz.app.ui.components.PostMarketSheet
+import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.theme.LocalKruzPalette
+
+private val ACADEMY_LESSONS = listOf(
+    Triple(
+        "hook",
+        "Growth · 3 min",
+        "Hook, Story & Payoff: Writing posts people bookmark" to
+            "Strong first lines stop the scroll on mobile. Lead with one sharp claim or metric, keep spacing airy, and close with a takeaway.",
+    ),
+    Triple(
+        "kz-market",
+        "Post Market · 3 min",
+        "How Kruz Points (KZ) Post Market pricing works" to
+            "Every post runs on an Exes-style bonding curve with a 0.10 KZ strict floor. Demand and live engagement heat raise the spot price deterministically in Rust.",
+    ),
+    Triple(
+        "analytics",
+        "Analytics · 2 min",
+        "Reading impressions vs. engagement rate" to
+            "Reach tells you how far a post traveled; engagement rate and profile visits show whether readers actually trust your voice.",
+    ),
+)
+
+@Composable
+private fun MiniSparkline(points: List<Float>, positive: Boolean, modifier: Modifier = Modifier) {
+    val p = LocalKruzPalette.current
+    val strokeColor = if (positive) p.emerald else p.crimson
+    Canvas(modifier = modifier.size(width = 56.dp, height = 22.dp)) {
+        if (points.size < 2) return@Canvas
+        val min = points.minOrNull() ?: 0f
+        val max = points.maxOrNull() ?: 1f
+        val span = (max - min).coerceAtLeast(0.05f)
+        val path = Path()
+        points.forEachIndexed { idx, v ->
+            val x = (idx.toFloat() / (points.size - 1)) * size.width
+            val y = size.height - ((v - min) / span) * (size.height - 4f) - 2f
+            if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path,
+            color = strokeColor,
+            style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+@Composable
+private fun KruzBarChart(points: List<Float>, modifier: Modifier = Modifier) {
+    val p = LocalKruzPalette.current
+    Canvas(modifier = modifier.fillMaxWidth()) {
+        if (points.isEmpty()) return@Canvas
+        val max = (points.maxOrNull() ?: 1f).coerceAtLeast(1f)
+        val guideColor = p.borderHairline
+        drawLine(guideColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1f)
+        drawLine(guideColor, Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), strokeWidth = 1f)
+        drawLine(guideColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+        val slot = size.width / points.size
+        val barW = (slot * 0.58f).coerceAtLeast(6f)
+        points.forEachIndexed { idx, v ->
+            val h = ((v / max) * (size.height - 8f)).coerceAtLeast(4f)
+            val left = idx * slot + (slot - barW) / 2f
+            val top = size.height - h
+            val isPeak = v == max
+            drawRoundRect(
+                color = if (isPeak) p.brand else p.emerald.copy(alpha = 0.78f),
+                topLeft = Offset(left, top),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(barW / 3f, barW / 3f),
+            )
+        }
+    }
+}
+
+/**
+ * Airy X × Exes × Kruz Breathe Creator Studio, Account Analytics & Non-Cash KZ Post Market.
+ */
+@Composable
+fun CreatorStudioScreen(
+    initialView: String = "home",
+    currentTier: SubscriptionTier,
+    posts: List<PulsePostItem> = emptyList(),
+    followersCount: Int = 0,
+    marketAssets: List<PostMarketAssetItem>,
+    inspiration: List<InspirationTrendItem>,
+    kzBalance: Double,
+    onTradeMarket: (String, String, Double, Double, Double) -> Unit,
+    onSendTraderChat: (String, String) -> Unit,
+    onOpenWallet: () -> Unit,
+    onOpenPremium: () -> Unit,
+    onUseIdea: (String) -> Unit,
+    onClose: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    var view by remember { mutableStateOf(initialView) }
+    var range by remember { mutableStateOf("28D") }
+    var analyticsMetric by remember { mutableStateOf("impressions") }
+    var chartMode by remember { mutableStateOf("line") }
+    var marketFilter by remember { mutableStateOf("all") }
+    var marketQuery by remember { mutableStateOf("") }
+    var selectedAssetId by remember { mutableStateOf<String?>(null) }
+    var completedLessons by remember { mutableStateOf(setOf<String>()) }
+
+    BackHandler(enabled = view != "home" || selectedAssetId != null) {
+        if (selectedAssetId != null) selectedAssetId = null else view = "home"
+    }
+
+    val views = remember(posts) { posts.sumOf { it.views } }
+    val likes = remember(posts) { posts.sumOf { it.likes } }
+    val replies = remember(posts) { posts.sumOf { it.replies.size } }
+    val reposts = remember(posts) { posts.sumOf { it.reposts } }
+    val visits = 0
+    val followers = followersCount
+    val bookmarks = remember(posts) { posts.count { it.bookmarked } }
+    val engTotal = likes + replies + reposts
+    val engPct = if (views > 0) KruzRustEngine.engagementRatePct(likes, replies, reposts, views) else 0.0
+    val verified = currentTier != SubscriptionTier.FREE
+
+    val reachCurve = remember(posts) {
+        if (posts.isEmpty()) listOf(0f, 0f, 0f, 0f, 0f, 0f)
+        else posts.take(10).reversed().map { it.views.toFloat().coerceAtLeast(0f) }.let {
+            if (it.size >= 2) it else listOf(0f, it.first())
+        }
+    }
+
+    val activeSeries = when (analyticsMetric) {
+        "engagements" -> if (posts.isEmpty()) listOf(0f, 0f) else posts.take(10).reversed().map { (it.likes + it.reposts + it.replies.size).toFloat() }
+        "visits" -> List(reachCurve.size) { 0f }
+        "followers" -> List(reachCurve.size) { followers.toFloat() }
+        else -> reachCurve
+    }
+    val activeHeadline = when (analyticsMetric) {
+        "engagements" -> String.format("%,d", engTotal)
+        "visits" -> String.format("%,d", visits)
+        "followers" -> String.format("%,d", followers)
+        else -> when {
+            views >= 1_000_000 -> String.format("%.2fM", views / 1_000_000.0)
+            views >= 1_000 -> String.format("%.1fK", views / 1000.0)
+            else -> String.format("%,d", views)
+        }
+    }
+    val activeDelta = if (views > 0 || engTotal > 0) "Live" else "No data yet"
+    val xLabels = when (range) {
+        "7D" -> Triple("7d ago", "4d ago", "Today")
+        "28D" -> Triple("Day 1", "Day 14", "Today")
+        "90D" -> Triple("90d ago", "45d ago", "Today")
+        else -> Triple("1y ago", "6m ago", "Today")
+    }
+
+    val title = when (view) {
+        "analytics" -> "Account Analytics"
+        "market" -> "Post Market"
+        "inspiration" -> "Inspiration"
+        "academy" -> "Creator Academy"
+        "payouts" -> "Content Rewards"
+        "subscriptions" -> "Subscriptions"
+        else -> "Creator Studio"
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+            // Clean borderless header
+            Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(
+                            modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard).clickable { if (view == "home") onClose() else view = "home" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                        }
+                        Text(title, color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(p.bgSubtle)
+                            .border(1.dp, p.borderHairline, CircleShape)
+                            .clickable(onClick = onOpenWallet)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        KzCoinMark(size = 15.dp)
+                        Text(KruzRustEngine.formatKz(kzBalance), color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (view) {
+                    "home" -> {
+                        // Airy Hero Impressions Overview Card
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                                    .clickable { view = "analytics" }
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("28-day reach", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Analytics →", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                val reachLabel = when {
+                                    views >= 1_000_000 -> String.format("%.2fM", views / 1_000_000.0)
+                                    views >= 1_000 -> String.format("%.1fK", views / 1000.0)
+                                    else -> String.format("%,d", views)
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(reachLabel, color = p.inkPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp)
+                                    if (views > 0) {
+                                        Text(
+                                            "${posts.size} posts",
+                                            color = p.emerald,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0x1F10B981))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                                KruzAreaLineChart(reachCurve, positive = views >= 0, modifier = Modifier.height(64.dp))
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Eng. rate", color = p.inkMuted, fontSize = 12.sp)
+                                        Text(String.format("%.1f%%", engPct), color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Followers", color = p.inkMuted, fontSize = 12.sp)
+                                        Text(String.format("%,d", followers), color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Spacious 2x2 Primary Hub Tiles
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    StudioHubTile(
+                                        title = "Analytics",
+                                        caption = "Reach & posts",
+                                        icon = KruzIcons.ChartLineUp,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { view = "analytics" },
+                                    )
+                                    StudioKzHubTile(
+                                        title = "Post Market",
+                                        caption = "${marketAssets.size} active",
+                                        badge = "Live",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { view = "market" },
+                                    )
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    StudioHubTile(
+                                        title = "KZ Wallet",
+                                        caption = "${KruzRustEngine.formatKz(kzBalance)} KZ",
+                                        icon = KruzIcons.Wallet,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = onOpenWallet,
+                                    )
+                                    StudioHubTile(
+                                        title = "Inspiration",
+                                        caption = "${inspiration.size} viral hooks",
+                                        icon = KruzIcons.Lightbulb,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { view = "inspiration" },
+                                    )
+                                }
+                            }
+                        }
+
+                        // Single Grouped Tools & Programs Card
+                        item {
+                            Text(
+                                "TOOLS & PROGRAMS",
+                                color = p.inkMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp)),
+                            ) {
+                                StudioCompactRow(
+                                    icon = KruzIcons.BookOpen,
+                                    title = "Creator Academy",
+                                    badge = "${completedLessons.size}/${ACADEMY_LESSONS.size}",
+                                    onClick = { view = "academy" },
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline, modifier = Modifier.padding(horizontal = 14.dp))
+                                StudioCompactRow(
+                                    icon = KruzIcons.Coins,
+                                    title = "Content Rewards",
+                                    badge = "Soon",
+                                    onClick = { view = "payouts" },
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline, modifier = Modifier.padding(horizontal = 14.dp))
+                                StudioCompactRow(
+                                    icon = KruzIcons.Crown,
+                                    title = "Subscriptions",
+                                    badge = if (verified) "Soon" else "Premium",
+                                    onClick = { view = "subscriptions" },
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline, modifier = Modifier.padding(horizontal = 14.dp))
+                                StudioCompactRow(
+                                    icon = KruzIcons.Headset,
+                                    title = "Creator Support",
+                                    onClick = { onToast("Creator Support opens in next release") },
+                                )
+                            }
+                        }
+                    }
+
+                    "analytics" -> {
+                        // Segmented Range Pill Bar
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, CircleShape)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf("7D", "28D", "90D", "1Y").forEach { r ->
+                                    val active = range == r
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) p.btnSolidBg else Color.Transparent)
+                                            .clickable { range = r },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            r,
+                                            color = if (active) p.btnSolidInk else p.inkMuted,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Interactive Metric & Line/Bar Chart Card
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        listOf(
+                                            "impressions" to "Impressions",
+                                            "engagements" to "Engagements",
+                                            "visits" to "Visits",
+                                            "followers" to "Followers",
+                                        ).forEach { (id, lbl) ->
+                                            val active = analyticsMetric == id
+                                            Text(
+                                                lbl,
+                                                color = if (active) p.inkPrimary else p.inkMuted,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (active) p.bgCard else Color.Transparent)
+                                                    .clickable { analyticsMetric = id }
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .padding(start = 8.dp)
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .padding(2.dp),
+                                    ) {
+                                        listOf("line" to "Line", "bar" to "Bar").forEach { (m, lbl) ->
+                                            val active = chartMode == m
+                                            Text(
+                                                lbl,
+                                                color = if (active) p.inkPrimary else p.inkMuted,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (active) p.bgSubtle else Color.Transparent)
+                                                    .clickable { chartMode = m }
+                                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(activeHeadline, color = p.inkPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
+                                    Text(
+                                        activeDelta,
+                                        color = p.emerald,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clip(CircleShape).background(Color(0x1F10B981)).padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+
+                                if (chartMode == "bar") {
+                                    KruzBarChart(activeSeries, modifier = Modifier.height(124.dp))
+                                } else {
+                                    KruzAreaLineChart(activeSeries, positive = true, modifier = Modifier.height(124.dp))
+                                }
+
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(xLabels.first, color = p.inkMuted, fontSize = 11.sp)
+                                    Text(xLabels.second, color = p.inkMuted, fontSize = 11.sp)
+                                    Text(xLabels.third, color = p.inkMuted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+
+                        // Airy 2x2 Bento Metric Cards (zero spreadsheet borders)
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    BentoMetricCard("Engagement rate", String.format("%.1f%%", engPct), "+3.1%", Modifier.weight(1f))
+                                    BentoMetricCard("Engagements", String.format("%,d", engTotal), "+19.4%", Modifier.weight(1f))
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    BentoMetricCard("Profile visits", String.format("%,d", visits), "+16.2%", Modifier.weight(1f))
+                                    BentoMetricCard("New followers", "+${String.format("%,d", followers)}", "+11.8%", Modifier.weight(1f))
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Bookmarks", color = p.inkMuted, fontSize = 12.sp)
+                                        Text(String.format("%,d", bookmarks), color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 13.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Replies", color = p.inkMuted, fontSize = 12.sp)
+                                        Text(String.format("%,d", replies), color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Top Performing Posts Cards
+                        item {
+                            Text(
+                                "Top performing posts",
+                                color = p.inkPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(start = 2.dp, top = 4.dp),
+                            )
+                        }
+                        items(marketAssets.take(3), key = { "top-${it.id}" }) { a ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                    .clickable { selectedAssetId = a.id; view = "market" }
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(a.postSnippet, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("${String.format("%.1fK", a.views / 1000.0)} views · ${a.holders} holders", color = p.inkMuted, fontSize = 11.5.sp)
+                                }
+                                Text(
+                                    a.ticker.removePrefix("$"),
+                                    color = p.brand,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.brand.copy(alpha = 0.14f))
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    "market" -> {
+                        val ownedAssets = marketAssets.filter { it.ownedShares > 0.0 }
+                        val portfolioValKz = ownedAssets.sumOf {
+                            KruzRustEngine.kzSpotPrice(it.sharesSupply, it.heatScore, it.ageHours) * it.ownedShares
+                        }
+                        val portfolioPnlKz = ownedAssets.sumOf {
+                            (KruzRustEngine.kzSpotPrice(it.sharesSupply, it.heatScore, it.ageHours) - it.avgEntryKz) * it.ownedShares
+                        }
+                        val filtered = marketAssets.filter { a ->
+                            val matchesCat = when (marketFilter) {
+                                "all" -> true
+                                "owned" -> a.ownedShares > 0.0
+                                else -> a.category == marketFilter
+                            }
+                            val matchesQ = marketQuery.isBlank() ||
+                                a.ticker.contains(marketQuery, ignoreCase = true) ||
+                                a.authorHandle.contains(marketQuery, ignoreCase = true) ||
+                                a.postSnippet.contains(marketQuery, ignoreCase = true)
+                            matchesCat && matchesQ
+                        }
+
+                        // Single Unified Portfolio Banner Card
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Your portfolio", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("${KruzRustEngine.formatKz(portfolioValKz)} KZ", color = p.inkPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
+                                        Text(
+                                            "${if (portfolioPnlKz >= 0.0) "+" else ""}${KruzRustEngine.formatKz(portfolioPnlKz)}",
+                                            color = if (portfolioPnlKz >= 0.0) p.emerald else p.crimson,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (portfolioPnlKz >= 0.0) Color(0x1F10B981) else Color(0x1FEF4444))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("${ownedAssets.size} held", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("${marketAssets.size} listed", color = p.inkMuted, fontSize = 11.5.sp)
+                                    Text(
+                                        "Non-cash KZ",
+                                        color = p.inkMuted,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Clean Search Pill
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, CircleShape)
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                                BasicTextField(
+                                    value = marketQuery,
+                                    onValueChange = { marketQuery = it },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(p.brand),
+                                    textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                                    modifier = Modifier.weight(1f),
+                                    decorationBox = { inner ->
+                                        if (marketQuery.isEmpty()) Text("Search posts, creators, or codes...", color = p.inkMuted, fontSize = 13.5.sp)
+                                        inner()
+                                    },
+                                )
+                                if (marketQuery.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier.size(20.dp).clip(CircleShape).background(p.bgCard).clickable { marketQuery = "" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(KruzIcons.XBold, contentDescription = "Clear", tint = p.inkSecondary, modifier = Modifier.size(10.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pill Filter Chips
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                    "all" to "All",
+                                    "trending" to "Trending",
+                                    "early" to "Early",
+                                    "campus" to "Campus",
+                                    "owned" to "Owned (${ownedAssets.size})",
+                                ).forEach { (id, label) ->
+                                    val active = marketFilter == id
+                                    Text(
+                                        label,
+                                        color = if (active) p.btnSolidInk else p.inkSecondary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (active) p.btnSolidBg else p.bgSubtle)
+                                            .border(1.dp, if (active) Color.Transparent else p.borderHairline, CircleShape)
+                                            .clickable { marketFilter = id }
+                                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Spacious Post Market Cards
+                        items(filtered, key = { it.id }) { asset ->
+                            val spot = KruzRustEngine.kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours)
+                            val up = asset.change24hPct >= 0
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                    .clickable { selectedAssetId = asset.id }
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                ) {
+                                    KruzAvatar(asset.authorInitials, asset.authorColorHex, asset.authorAvatarRes, size = 38.dp, isSquare = asset.authorTier.isOrg)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            asset.postSnippet,
+                                            color = p.inkPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 19.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("@${asset.authorHandle} · ${asset.campus}", color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            VerifiedBadge(size = 11.5.dp, isOrg = asset.authorTier.isOrg)
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("${KruzRustEngine.formatKz(spot)} KZ", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            "${if (up) "+" else ""}${String.format("%.1f%%", asset.change24hPct)}",
+                                            color = if (up) p.emerald else p.crimson,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (up) Color(0x1F10B981) else Color(0x1FEF4444))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            asset.ticker.removePrefix("$"),
+                                            color = p.brand,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(p.brand.copy(alpha = 0.14f))
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                        Text("${asset.holders} holders", color = p.inkMuted, fontSize = 11.5.sp)
+                                        if (asset.ownedShares > 0) {
+                                            Text("· ${String.format("%.1f", asset.ownedShares)} sh", color = p.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    MiniSparkline(asset.sparkline, up, modifier = Modifier.size(width = 52.dp, height = 20.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    "inspiration" -> {
+                        items(inspiration, key = { it.id }) { ins ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Row(modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(KruzIcons.LightbulbFill, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(12.dp))
+                                        Text(ins.tag, color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Text(ins.growthLabel, color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(ins.title, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text(ins.hook, color = p.inkSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${ins.sound} · ${ins.postsCount}", color = p.inkMuted, fontSize = 11.5.sp)
+                                    Text("Use hook", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).border(1.dp, p.borderStrong, CircleShape).clickable { onUseIdea(ins.title) }.padding(horizontal = 12.dp, vertical = 5.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    "academy" -> {
+                        items(ACADEMY_LESSONS, key = { it.first }) { (id, tag, copy) ->
+                            val done = completedLessons.contains(id)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(tag, color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 9.dp, vertical = 3.dp))
+                                    Text(
+                                        if (done) "Done" else "Mark read",
+                                        color = if (done) p.emerald else p.inkSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clip(CircleShape).border(1.dp, p.borderHairline, CircleShape).clickable { completedLessons = if (done) completedLessons - id else completedLessons + id }.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                                Text(copy.first, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(copy.second, color = p.inkSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+
+                    else -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text("Coming soon", color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 10.dp, vertical = 4.dp))
+                                Text(if (view == "payouts") "Content Rewards" else "Creator Subscriptions", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    if (view == "payouts") "Real-currency creator payouts launch in a future phase once monetization eligibility gates finalize. Until then, Post Market trades run strictly in non-cash Kruz Points (KZ)."
+                                    else "Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside cash payouts.",
+                                    color = p.inkSecondary,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 20.sp,
+                                )
+                                Text("View Premium Plans", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).border(1.dp, p.borderStrong, CircleShape).clickable(onClick = onOpenPremium).padding(horizontal = 14.dp, vertical = 8.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val asset = marketAssets.find { it.id == selectedAssetId }
+        if (asset != null) {
+            PostMarketSheet(
+                asset = asset,
+                kzBalance = kzBalance,
+                onTradeMarket = onTradeMarket,
+                onSendTraderChat = onSendTraderChat,
+                onClose = { selectedAssetId = null },
+                onToast = onToast,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioHubTile(
+    title: String,
+    caption: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(36.dp).clip(CircleShape).background(p.bgCard),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(19.dp))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            Text(caption, color = p.inkMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun StudioKzHubTile(
+    title: String,
+    caption: String,
+    badge: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            Box(
+                modifier = Modifier.size(36.dp).clip(CircleShape).background(p.bgCard),
+                contentAlignment = Alignment.Center,
+            ) {
+                KzCoinMark(size = 20.dp)
+            }
+            Text(
+                badge,
+                color = p.emerald,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(CircleShape).background(Color(0x1F10B981)).padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            Text(caption, color = p.inkMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun BentoMetricCard(label: String, value: String, delta: String, modifier: Modifier = Modifier) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, color = p.inkMuted, fontSize = 12.sp)
+        Text(value, color = p.inkPrimary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+        Text(delta, color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun StudioCompactRow(
+    icon: ImageVector,
+    title: String,
+    badge: String? = null,
+    onClick: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(19.dp))
+            Text(title, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (badge != null) {
+                Text(
+                    badge,
+                    color = p.inkSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
+            Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+        }
+    }
+}

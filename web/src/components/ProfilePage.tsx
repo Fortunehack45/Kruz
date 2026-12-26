@@ -1,0 +1,1065 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowUp,
+  CalendarBlank,
+  Camera,
+  CaretRight,
+  ChatCircle,
+  Clock,
+  DeviceMobile,
+  Export,
+  EyeSlash,
+  Flag,
+  Globe,
+  GraduationCap,
+  LinkSimple,
+  MapPin,
+  ShieldCheck,
+  Sparkle,
+  SpeakerSimpleHigh,
+  X,
+} from '@phosphor-icons/react';
+import { CAMPUS_DIRECTORY } from '../data/constants';
+import { kzSpotPrice } from '../engine/rustCore';
+import { checkHandleAvailableWeb, uploadKruzMedia } from '../services/kruzApi';
+import type { AvatarShape, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, UserProfile } from '../types';
+import { Avatar } from './Avatar';
+import { CampusPickerSheet } from './CampusPickerSheet';
+import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, RepostGlyph, ShareUpGlyph, VerifiedSeal } from './Icons';
+import { ImageCropModal, type CropAspect } from './ImageCropModal';
+import { KruzMoreMenu } from './KruzMoreMenu';
+import { MediaGrid } from './MediaGrid';
+import { RichText } from './RichText';
+import { VerifiedAccountSheet } from './VerifiedAccountSheet';
+
+const LEVELS = ['100L', '200L', '300L', '400L', '500L'];
+
+interface ProfilePageProps {
+  profile: UserProfile;
+  isSelf: boolean;
+  posts: PulsePost[];
+  reels: ReelItem[];
+  marketAssets?: PostMarketAsset[];
+  kzBalance?: number;
+  initialTab?: 'posts' | 'replies' | 'kz' | 'saved';
+  initialEditOpen?: boolean;
+  pinnedPostId?: string | null;
+  onTogglePinPost?: (postId: string) => void;
+  onDeletePost?: (postId: string) => void;
+  onBack: () => void;
+  onUpdateProfile: (patch: Partial<UserProfile>) => void;
+  onMessageUser: () => void;
+  onOpenPremium?: () => void;
+  onOpenMarketAsset?: (assetId: string) => void;
+  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
+  onOpenUrl?: (url: string) => void;
+  onNavScroll?: (hidden: boolean) => void;
+  onToast: (msg: string) => void;
+}
+
+export function ProfilePage({
+  profile,
+  isSelf,
+  posts,
+  reels,
+  marketAssets = [],
+  kzBalance = 0,
+  initialTab = 'posts',
+  initialEditOpen = false,
+  pinnedPostId = null,
+  onTogglePinPost,
+  onDeletePost,
+  onBack,
+  onUpdateProfile,
+  onMessageUser,
+  onOpenPremium,
+  onOpenMarketAsset,
+  onOpenMedia,
+  onOpenUrl,
+  onNavScroll,
+  onToast,
+}: ProfilePageProps) {
+  const [tab, setTab] = useState<'posts' | 'replies' | 'kz' | 'saved'>(initialTab);
+  const [following, setFollowing] = useState(false);
+  const [editOpen, setEditOpen] = useState(initialEditOpen);
+  const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
+  const [showAboutAccount, setShowAboutAccount] = useState(false);
+  const [connectionsTab, setConnectionsTab] = useState<'Followers' | 'Following' | 'Verified' | 'Karma' | null>(null);
+  const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+  const [scrollY, setScrollY] = useState(0);
+  const [tabsPinned, setTabsPinned] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const lastScrollTopRef = useRef(0);
+  const collapseProgress = Math.min(1, Math.max(0, scrollY / 100));
+  const headerAlpha = Math.min(1, Math.max(0, (collapseProgress - 0.15) / 0.7));
+  const titleAlpha = Math.min(1, Math.max(0, (collapseProgress - 0.45) / 0.45));
+  const avatarScale = 1 - 0.42 * collapseProgress;
+  const avatarAlpha = Math.max(0, 1 - Math.max(0, collapseProgress - 0.72) / 0.28);
+  const isOrg = Boolean(profile.subscriptionTier?.startsWith('org_'));
+  const isGov = Boolean(profile.subscriptionTier === 'gov_school' || profile.isGov);
+  const sealVariant: 'premium' | 'org' | 'gov' = isOrg ? 'org' : isGov ? 'gov' : 'premium';
+
+  const [editName, setEditName] = useState(profile.name);
+  const [editHandle, setEditHandle] = useState(profile.handle);
+  const [handleState, setHandleState] = useState<'current' | 'checking' | 'available' | 'taken' | 'invalid'>('current');
+  const [editBio, setEditBio] = useState(profile.bio);
+  const [editCampus, setEditCampus] = useState(profile.campus);
+  const [showEditCampusPicker, setShowEditCampusPicker] = useState(false);
+  const [editDept, setEditDept] = useState(profile.department);
+  const [editLevel, setEditLevel] = useState(profile.level);
+  const [editLocation, setEditLocation] = useState(profile.location || '');
+  const [editWebsite, setEditWebsite] = useState(profile.website || '');
+  const [editBanner, setEditBanner] = useState(profile.bannerUrl || '');
+  const [editBannerFile, setEditBannerFile] = useState<File | undefined>();
+  const [editAvatar, setEditAvatar] = useState(profile.avatarUrl || '');
+  const [editAvatarFile, setEditAvatarFile] = useState<File | undefined>();
+  const [editShape, setEditShape] = useState<AvatarShape>(profile.avatarShape);
+  const [cropReq, setCropReq] = useState<{ src: string; aspect: CropAspect; kind: 'avatar' | 'banner' } | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (editOpen) {
+      setEditName(profile.name);
+      setEditHandle(profile.handle);
+      setHandleState('current');
+      setEditBio(profile.bio);
+      setEditCampus(profile.campus);
+      setEditDept(profile.department);
+      setEditLevel(profile.level);
+      setEditLocation(profile.location || '');
+      setEditWebsite(profile.website || '');
+      setEditBanner(profile.bannerUrl || '');
+      setEditBannerFile(undefined);
+      setEditAvatar(profile.avatarUrl || '');
+      setEditAvatarFile(undefined);
+      setEditShape(profile.avatarShape);
+    }
+  }, [editOpen, profile]);
+
+  useEffect(() => {
+    if (!editOpen) return;
+    const clean = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+    if (clean === profile.handle.toLowerCase()) {
+      setHandleState('current');
+      return;
+    }
+    if (clean.length < 3) {
+      setHandleState('invalid');
+      return;
+    }
+    setHandleState('checking');
+    const timer = window.setTimeout(async () => {
+      const ok = await checkHandleAvailableWeb(clean);
+      setHandleState(ok === 'error' ? 'current' : ok ? 'available' : 'taken');
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [editHandle, editOpen, profile.handle]);
+
+  const userPosts = posts.filter((p) => p.author.handle === profile.handle);
+  const userMedia = [
+    ...userPosts.filter((p) => p.imageUrl).map((p) => ({ id: p.id, url: p.imageUrl! })),
+    ...reels.filter((r) => r.creator.handle === profile.handle).map((r) => ({ id: r.id, url: r.videoPosterUrl })),
+  ];
+  const savedPosts = posts.filter((p) => p.bookmarked);
+
+  const avatarFileRef = useRef<HTMLInputElement | null>(null);
+  const bannerFileRef = useRef<HTMLInputElement | null>(null);
+  const handlePickCropSource = (e: React.ChangeEvent<HTMLInputElement>, kind: 'avatar' | 'banner') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCropReq({
+          src: reader.result,
+          aspect: kind === 'banner' ? 'banner' : editShape === 'square' ? 'avatar-square' : 'avatar-circle',
+          kind,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const saveEdit = async () => {
+    let nextAvatarUrl = editAvatar || undefined;
+    let nextBannerUrl = editBanner || undefined;
+    if (profile.id && editAvatarFile) {
+      const uploaded = await uploadKruzMedia(profile.id, editAvatarFile, 'avatars');
+      if (uploaded) nextAvatarUrl = uploaded;
+    }
+    if (profile.id && editBannerFile) {
+      const uploaded = await uploadKruzMedia(profile.id, editBannerFile, 'banners');
+      if (uploaded) nextBannerUrl = uploaded;
+    }
+    const cleanHandle = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+    onUpdateProfile({
+      name: editName.trim() || profile.name,
+      handle: cleanHandle.length >= 3 ? cleanHandle : profile.handle,
+      bio: editBio.trim(),
+      campus: editCampus,
+      department: editDept.trim() || profile.department,
+      level: editLevel,
+      location: editLocation.trim(),
+      website: editWebsite.trim(),
+      bannerUrl: nextBannerUrl,
+      avatarUrl: nextAvatarUrl,
+      avatarShape: editShape,
+    });
+    setEditOpen(false);
+    onToast('Profile updated');
+  };
+
+  // Full-Screen X-Style Edit Profile Page (NOT floating modal)
+  if (editOpen) {
+    const canSave = handleState !== 'taken' && handleState !== 'invalid' && handleState !== 'checking';
+    return (
+      <div className="edit-profile-page">
+        {cropReq && (
+          <ImageCropModal
+            src={cropReq.src}
+            aspect={cropReq.aspect}
+            title={cropReq.kind === 'banner' ? 'Adjust banner' : 'Adjust photo'}
+            onCancel={() => setCropReq(null)}
+            onApply={({ dataUrl, file }) => {
+              if (cropReq.kind === 'banner') {
+                setEditBanner(dataUrl);
+                setEditBannerFile(file);
+              } else {
+                setEditAvatar(dataUrl);
+                setEditAvatarFile(file);
+              }
+              setCropReq(null);
+            }}
+          />
+        )}
+        <header className="edit-profile-header">
+          <button
+            onClick={() => setEditOpen(false)}
+            style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink-secondary)' }}
+          >
+            Cancel
+          </button>
+          <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink-primary)' }}>
+            Edit profile
+          </span>
+          <button className="composer-cta" disabled={!canSave} onClick={saveEdit}>
+            Save
+          </button>
+        </header>
+
+        <div className="edit-profile-scroll">
+          <input ref={bannerFileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => handlePickCropSource(e, 'banner')} />
+          {/* Editable 3:1 cover banner with X-style crop/adjust */}
+          <div className="edit-banner-box" onClick={() => bannerFileRef.current?.click()} role="button" aria-label="Change cover photo">
+            {editBanner && <img src={editBanner} alt="" />}
+            <div className="edit-media-overlay">
+              <span className="edit-cam-btn">
+                <Camera size={20} weight="bold" />
+              </span>
+            </div>
+          </div>
+
+          {/* Editable overlapping avatar (real device photo picker + crop/adjust) */}
+          <div className="edit-avatar-row">
+            <input
+              ref={avatarFileRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => handlePickCropSource(e, 'avatar')}
+            />
+            <div
+              className={`edit-avatar-box ${editShape}`}
+              onClick={() => avatarFileRef.current?.click()}
+              role="button"
+              aria-label="Change profile photo"
+            >
+              {editAvatar ? (
+                <img src={editAvatar} alt="" />
+              ) : (
+                <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-card)', fontSize: 22, fontWeight: 800 }}>
+                  {profile.initials}
+                </div>
+              )}
+              <div className="edit-media-overlay">
+                <span className="edit-cam-btn" style={{ width: 34, height: 34 }}>
+                  <Camera size={16} weight="bold" />
+                </span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, paddingBottom: 6 }}>
+              {(['circle', 'square'] as const).map((s) => (
+                <button
+                  key={s}
+                  className={`r-chip ${editShape === s ? 'active' : ''}`}
+                  style={{ height: 30, padding: '0 13px', textTransform: 'capitalize' }}
+                  onClick={() => setEditShape(s)}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="edit-fields-wrap">
+            <label className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Name</span>
+                <span>{editName.length}/16</span>
+              </div>
+              <input
+                className="edit-field-input"
+                maxLength={16}
+                placeholder="Add your name"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+              />
+            </label>
+
+            <label className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Username</span>
+                <span style={{ color: handleState === 'available' ? 'var(--emerald)' : handleState === 'taken' || handleState === 'invalid' ? 'var(--crimson)' : 'var(--ink-muted)' }}>
+                  {handleState === 'checking' ? 'Checking...' : handleState === 'available' ? 'Available' : handleState === 'taken' ? 'Already taken' : handleState === 'invalid' ? 'Min 3 chars' : 'Current'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                <span style={{ color: 'var(--brand)', fontWeight: 800, fontSize: 15 }}>@</span>
+                <input
+                  className="edit-field-input"
+                  maxLength={24}
+                  placeholder="username"
+                  value={editHandle}
+                  onChange={(e) => setEditHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24))}
+                />
+              </div>
+            </label>
+
+            <label className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Bio</span>
+                <span>{editBio.length}/160</span>
+              </div>
+              <textarea
+                className="edit-field-input"
+                rows={3}
+                maxLength={160}
+                placeholder="Add a bio to your profile"
+                value={editBio}
+                onChange={(e) => setEditBio(e.target.value)}
+              />
+            </label>
+
+            <button
+              type="button"
+              className="edit-field-group"
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', textAlign: 'left', width: '100%' }}
+              onClick={() => setShowEditCampusPicker(true)}
+            >
+              <div>
+                <div className="edit-field-head"><span>Campus</span></div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)', paddingTop: 2 }}>
+                  {editCampus || 'Choose your university'}
+                </div>
+              </div>
+              <CaretRight size={14} weight="bold" color="var(--ink-muted)" />
+            </button>
+
+            <label className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Department</span>
+              </div>
+              <input
+                className="edit-field-input"
+                placeholder="e.g. Computer Science"
+                value={editDept}
+                onChange={(e) => setEditDept(e.target.value)}
+              />
+            </label>
+
+            <div className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Level</span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 2 }}>
+                {LEVELS.map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`r-chip ${editLevel === lvl ? 'active' : ''}`}
+                    style={{ height: 30, padding: '0 13px', fontSize: 12.5 }}
+                    onClick={() => setEditLevel(lvl)}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Location</span>
+              </div>
+              <input
+                className="edit-field-input"
+                placeholder="e.g. Lagos, Nigeria"
+                value={editLocation}
+                onChange={(e) => setEditLocation(e.target.value)}
+              />
+            </label>
+
+            <label className="edit-field-group">
+              <div className="edit-field-head">
+                <span>Website</span>
+              </div>
+              <input
+                className="edit-field-input"
+                placeholder="Add your link"
+                value={editWebsite}
+                onChange={(e) => setEditWebsite(e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+        {showEditCampusPicker && (
+          <CampusPickerSheet
+            campuses={CAMPUS_DIRECTORY}
+            activeCampus={editCampus}
+            onSelect={(c) => { setEditCampus(c); setShowEditCampusPicker(false); }}
+            onClose={() => setShowEditCampusPicker(false)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // Full-Screen X-Style "About this account" Page (Kruz style)
+  if (showAboutAccount) {
+    const tierLabel =
+      profile.subscriptionTier === 'org_custom'
+        ? 'Organization Custom'
+        : profile.subscriptionTier === 'org_scale'
+          ? 'Organization Scale'
+          : profile.subscriptionTier === 'org_growth'
+            ? 'Organization Growth'
+            : profile.subscriptionTier === 'org_starter'
+              ? 'Organization Starter'
+              : profile.subscriptionTier === 'premium_pro'
+                ? 'Premium Pro'
+                : profile.subscriptionTier === 'premium'
+                  ? 'Premium'
+                  : 'Free';
+    return (
+      <div className="edit-profile-page">
+        <header className="edit-profile-header" style={{ justifyContent: 'flex-start', gap: 12 }}>
+          <button className="top-circle-btn" onClick={() => setShowAboutAccount(false)} aria-label="Back">
+            <ArrowLeft size={18} weight="bold" />
+          </button>
+          <span style={{ fontSize: 17, fontWeight: 800, color: 'var(--ink-primary)' }}>
+            About this account
+          </span>
+        </header>
+
+        <div className="edit-profile-scroll" style={{ padding: '12px 16px 32px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 16, borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+            <Avatar initials={profile.initials} color={profile.accentColor} src={profile.avatarUrl} shape={profile.avatarShape} size={52} />
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <strong style={{ fontSize: 16.5, fontWeight: 800, color: 'var(--ink-primary)' }}>{profile.name}</strong>
+                {profile.verified && <VerifiedSeal size={15} variant={sealVariant} />}
+              </div>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
+            </div>
+          </div>
+
+          <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '6px 16px' }}>
+            {[
+              { icon: <CalendarBlank size={18} />, label: 'Date joined', value: 'March 2026' },
+              { icon: <MapPin size={18} />, label: 'Account based in', value: profile.location || 'Lagos, Nigeria' },
+              { icon: <DeviceMobile size={18} />, label: 'Connected via', value: 'Kruz for Web' },
+              { icon: <Clock size={18} />, label: 'Username changes', value: '0 changes · Never renamed' },
+              { icon: <GraduationCap size={18} />, label: 'Campus verification', value: `${profile.campus} · ${profile.department} · ${profile.level}` },
+            ].map((row, idx) => (
+              <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0', borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)' }}>
+                <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {row.icon}
+                </span>
+                <div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>{row.label}</div>
+                  <div style={{ fontSize: 14.5, color: 'var(--ink-primary)', fontWeight: 700 }}>{row.value}</div>
+                </div>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => { setShowAboutAccount(false); onOpenPremium?.(); }}
+              style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0', borderTop: '1px solid var(--border-hairline)' }}
+            >
+              <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--brand)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <ShieldCheck size={18} weight="fill" />
+              </span>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>Subscription & Verification</div>
+                <div style={{ fontSize: 14.5, color: 'var(--ink-primary)', fontWeight: 700 }}>{tierLabel}</div>
+              </div>
+              <CaretRight size={14} weight="bold" color="var(--ink-muted)" />
+            </button>
+          </div>
+
+          <p style={{ margin: 0, padding: '0 4px', fontSize: 12.5, lineHeight: 1.48, color: 'var(--ink-muted)' }}>
+            To help keep Kruz transparent, account details such as join date, region, and app platform are shown based on recent verified campus activity and account settings.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Full-Screen X-Style Connections Page (Followers / Following / Verified / Karma)
+  if (connectionsTab) {
+    const connDirectory: { name: string; handle: string; initials: string; color: string; avatar?: string; bio: string; verified: boolean; isOrg: boolean; isGov: boolean }[] = [];
+    const filteredPeople =
+      connectionsTab === 'Following'
+        ? connDirectory.filter((u) => followedHandles.includes(u.handle))
+        : connectionsTab === 'Verified'
+          ? connDirectory.filter((u) => u.verified)
+          : connDirectory;
+
+    return (
+      <div className="edit-profile-page">
+        <header className="edit-profile-header" style={{ justifyContent: 'flex-start', gap: 12 }}>
+          <button className="top-circle-btn" onClick={() => setConnectionsTab(null)} aria-label="Back">
+            <ArrowLeft size={18} weight="bold" />
+          </button>
+          <div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)' }}>{profile.name}</div>
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
+          </div>
+        </header>
+
+        <div style={{ display: 'flex', gap: 8, padding: '6px 14px 10px', background: 'var(--bg-canvas)' }}>
+          {(['Followers', 'Following', 'Verified', 'Karma'] as const).map((tLabel) => (
+            <button
+              key={tLabel}
+              type="button"
+              className={`profile-pill-tab ${connectionsTab === tLabel ? 'active' : ''}`}
+              onClick={() => setConnectionsTab(tLabel)}
+            >
+              {tLabel}
+            </button>
+          ))}
+        </div>
+
+        <div className="edit-profile-scroll" style={{ padding: '6px 14px 32px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {connectionsTab === 'Karma' ? (
+            <>
+              <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 18 }}>
+                <div style={{ fontSize: 13, color: 'var(--ink-muted)', fontWeight: 500 }}>Total Karma</div>
+                <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', margin: '4px 0', color: 'var(--ink-primary)' }}>1,920</div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--brand)' }}>Top 6% of contributors at {profile.campus}</div>
+              </div>
+              <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '6px 16px' }}>
+                {[
+                  { icon: <ChatCircle size={18} />, label: 'Pulse & Squads Posts', value: '1,180 karma' },
+                  { icon: <ArrowUp size={18} weight="bold" />, label: 'Upvoted Replies & Threads', value: '540 karma' },
+                  { icon: <Sparkle size={18} weight="fill" />, label: 'Helpful Campus Answers', value: '200 karma' },
+                ].map((row, idx) => (
+                  <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0', borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)' }}>
+                    <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {row.icon}
+                    </span>
+                    <div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>{row.label}</div>
+                      <div style={{ fontSize: 14.5, color: 'var(--ink-primary)', fontWeight: 700 }}>{row.value}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            filteredPeople.map((person) => {
+              const isFol = followedHandles.includes(person.handle);
+              return (
+                <div key={person.handle} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: 14, borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                  <Avatar initials={person.initials} color={person.color} src={person.avatar} shape={person.isOrg ? 'square' : 'circle'} size={44} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{person.name}</strong>
+                      {person.verified && <VerifiedSeal size={13.5} variant={person.isOrg ? 'org' : person.isGov ? 'gov' : 'premium'} />}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{person.handle}</div>
+                    <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 3, lineHeight: 1.38 }}>{person.bio}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className={isFol ? 'r-chip' : 'btn-primary'}
+                    style={{ height: 32, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
+                    onClick={() => {
+                      setFollowedHandles((prev) => (isFol ? prev.filter((x) => x !== person.handle) : [...prev, person.handle]));
+                      onToast(isFol ? `Unfollowed @${person.handle}` : `Following @${person.handle}`);
+                    }}
+                  >
+                    {isFol ? 'Following' : 'Follow'}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={scrollRef}
+      onScroll={() => {
+        const st = scrollRef.current?.scrollTop ?? 0;
+        const delta = st - lastScrollTopRef.current;
+        setScrollY(st);
+        const tabsEl = tabsRef.current;
+        const scrollEl = scrollRef.current;
+        if (tabsEl && scrollEl) {
+          const deltaTop = tabsEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
+          setTabsPinned(deltaTop <= 58);
+        }
+        if (onNavScroll) {
+          if (st <= 28) {
+            onNavScroll(false);
+          } else if (delta > 14 && st > 56) {
+            onNavScroll(true);
+          } else if (delta < -10) {
+            onNavScroll(false);
+          }
+        }
+        lastScrollTopRef.current = st;
+      }}
+      style={{ display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto', background: 'var(--bg-canvas)', scrollbarWidth: 'none', position: 'relative' }}
+    >
+      {/* Sticky X-style collapsing top header (borderless, fades softly beneath pill tabs) */}
+      <div
+        className="profile-sticky-header"
+        style={{
+          background: headerAlpha > 0.02 ? `color-mix(in srgb, var(--bg-canvas) ${Math.round(headerAlpha * 100)}%, transparent)` : 'transparent',
+        }}
+      >
+        <button
+          className="profile-overlay-btn"
+          style={{
+            background: headerAlpha > 0.55 ? 'var(--bg-input)' : 'rgba(0,0,0,0.54)',
+            color: headerAlpha > 0.55 ? 'var(--ink-primary)' : '#FFFFFF',
+          }}
+          onClick={onBack}
+          aria-label="Back"
+        >
+          <ArrowLeft size={19} weight="bold" />
+        </button>
+
+        <div
+          className="profile-sticky-title"
+          style={{ opacity: titleAlpha, transform: `translateY(${(1 - titleAlpha) * 14}px)` }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <strong style={{ fontSize: 16, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {profile.name}
+            </strong>
+            {profile.verified && (
+              <button
+                type="button"
+                className="verified-badge-btn"
+                onClick={() => setShowVerifiedSheet(true)}
+                aria-label="About this verified account"
+                disabled={titleAlpha < 0.5}
+              >
+                <VerifiedSeal size={14} variant={isOrg ? 'org' : 'premium'} />
+              </button>
+            )}
+          </div>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{userPosts.length} posts</span>
+        </div>
+
+        <button
+          className="profile-overlay-btn"
+          style={{
+            background: headerAlpha > 0.55 ? 'var(--bg-input)' : 'rgba(0,0,0,0.54)',
+            color: headerAlpha > 0.55 ? 'var(--ink-primary)' : '#FFFFFF',
+          }}
+          onClick={() => onToast('Profile link copied')}
+          aria-label="Share profile"
+        >
+          <Export size={18} weight="bold" />
+        </button>
+      </div>
+
+      {/* Parallax cover banner (pulled behind sticky 56px header) */}
+      <div style={{ height: 156, width: '100%', marginTop: -56, flexShrink: 0, background: '#151518', overflow: 'hidden', position: 'relative' }}>
+        {profile.bannerUrl && (
+          <img
+            src={profile.bannerUrl}
+            alt=""
+            style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.94, transform: `translateY(${scrollY * 0.42}px)` }}
+          />
+        )}
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: `rgba(0, 0, 0, ${0.14 + collapseProgress * 0.46})`,
+            pointerEvents: 'none',
+          }}
+        />
+      </div>
+
+      {/* Decoupled avatar + action buttons (clean 12px gap below banner) */}
+      <div style={{ position: 'relative', height: 56, padding: '0 16px', flexShrink: 0 }}>
+        <div
+          style={{
+            position: 'absolute',
+            left: 16,
+            top: -40,
+            zIndex: 2,
+            borderRadius: profile.avatarShape === 'square' ? '24%' : '50%',
+            border: '4px solid var(--bg-canvas)',
+            background: 'var(--bg-canvas)',
+            transform: `scale(${avatarScale})`,
+            transformOrigin: 'left bottom',
+            opacity: avatarAlpha,
+          }}
+        >
+          <Avatar
+            initials={profile.initials}
+            color={profile.accentColor}
+            src={profile.avatarUrl}
+            shape={profile.avatarShape}
+            size={80}
+          />
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 12 }}>
+          {isSelf ? (
+            <button
+              className="r-chip"
+              style={{ height: 34, padding: '0 16px', fontSize: 13, fontWeight: 700 }}
+              onClick={() => setEditOpen(true)}
+            >
+              Edit profile
+            </button>
+          ) : (
+            <>
+              <button className="top-circle-btn" onClick={onMessageUser} aria-label="Message">
+                <ChatCircle size={18} />
+              </button>
+              <button
+                className={following ? 'r-chip' : 'btn-primary'}
+                style={{ padding: '6px 16px', fontSize: 13 }}
+                onClick={() => setFollowing((v) => !v)}
+              >
+                {following ? 'Following' : 'Follow'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div style={{ padding: '2px 16px 12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <h1 style={{ margin: 0, fontSize: 21, fontWeight: 800, letterSpacing: '-0.025em' }}>
+            {profile.name}
+          </h1>
+          {profile.verified && (
+            <button
+              type="button"
+              className="verified-badge-btn"
+              onClick={() => setShowVerifiedSheet(true)}
+              aria-label="About this verified account"
+            >
+              <VerifiedSeal size={17} variant={sealVariant} />
+            </button>
+          )}
+          {profile.affiliatedOrg && (
+            <AffiliateBadge
+              orgName={profile.affiliatedOrg}
+              size={16}
+              onClick={() => setShowVerifiedSheet(true)}
+            />
+          )}
+        </div>
+        <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
+
+        <p style={{ margin: '10px 0', fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)' }}>
+          {profile.bio}
+        </p>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <MapPin size={14} /> {profile.location || profile.campus}
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <GraduationCap size={14} /> {profile.department} · {profile.level}
+          </span>
+          {profile.website && (
+            <button
+              type="button"
+              onClick={() => onOpenUrl?.(profile.website!.startsWith('http') ? profile.website! : `https://${profile.website}`)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand)', fontSize: 12.5, padding: 0 }}
+            >
+              <LinkSimple size={14} /> {profile.website}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAboutAccount(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)', fontSize: 12.5, padding: 0 }}
+          >
+            <CalendarBlank size={14} /> Joined 2026
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 16, fontSize: 13.5 }}>
+          <button type="button" onClick={() => setConnectionsTab('Following')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
+            <strong>{profile.following.toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Following</span>
+          </button>
+          <button type="button" onClick={() => setConnectionsTab('Followers')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
+            <strong>{(profile.followers + (following ? 1 : 0)).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Followers</span>
+          </button>
+          <button type="button" onClick={() => setConnectionsTab('Karma')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
+            <strong>0</strong> <span style={{ color: 'var(--ink-muted)' }}>Karma</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Sticky Kruz rounded pill tabs with soft borderless top edge fade */}
+      <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`}>
+        {(['posts', 'replies', 'kz', ...(isSelf ? ['saved'] : [])] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            className={`profile-pill-tab ${tab === t ? 'active' : ''}`}
+            onClick={() => setTab(t as typeof tab)}
+          >
+            {t === 'kz' ? 'KZ' : t.charAt(0).toUpperCase() + t.slice(1)}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ flex: 1, paddingTop: 6, paddingBottom: 88 }}>
+        {tab === 'posts' && (
+          userPosts.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No posts yet.</div>
+          ) : (
+            userPosts
+              .slice()
+              .sort((a, b) => (a.id === pinnedPostId ? -1 : b.id === pinnedPostId ? 1 : 0))
+              .map((post) => (
+              <div key={post.id} className="k-card">
+                {post.id === pinnedPostId && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 8 }}>
+                    <MapPin size={12} weight="fill" /> Pinned
+                  </div>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Avatar initials={post.author.initials} color={post.author.accentColor} src={post.author.avatarUrl} shape={post.author.avatarShape} size={36} />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <span className="t-author" style={{ fontSize: 14 }}>{post.author.name}</span>
+                      {post.author.verified && <VerifiedSeal size={12.5} />}
+                      {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} size={13} />}
+                      <span className="t-time">· {post.timeAgo}</span>
+                    </div>
+                  </div>
+                  <KruzMoreMenu
+                    iconSize={18}
+                    items={
+                      isSelf
+                        ? [
+                            { label: post.id === pinnedPostId ? 'Unpin from profile' : 'Pin to profile', icon: <MapPin size={17} />, onClick: () => { onTogglePinPost?.(post.id); onToast(post.id === pinnedPostId ? 'Unpinned' : 'Pinned to profile'); } },
+                            { label: 'Change who can reply', icon: <Globe size={17} />, onClick: () => onToast('Reply permission updated') },
+                            { label: 'Delete post', icon: <X size={17} weight="bold" />, destructive: true, onClick: () => { onDeletePost?.(post.id); onToast('Post deleted'); } },
+                          ]
+                        : [
+                            { label: 'Not interested', icon: <EyeSlash size={17} />, onClick: () => onToast('Showing less like this') },
+                            { label: `Mute @${post.author.handle}`, icon: <SpeakerSimpleHigh size={17} />, onClick: () => onToast(`Muted @${post.author.handle}`) },
+                            { label: 'Report post', icon: <Flag size={17} weight="fill" />, destructive: true, onClick: () => onToast('Report submitted') },
+                          ]
+                    }
+                  />
+                </div>
+                <p className="t-body">
+                  <RichText text={post.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+                </p>
+                {post.mediaItems?.length ? (
+                  <div style={{ marginTop: 6 }}>
+                    <MediaGrid
+                      media={post.mediaItems}
+                      maxHeight={220}
+                      onOpenMedia={(items, idx) =>
+                        onOpenMedia?.(items, idx, { authorName: post.author.name, authorHandle: post.author.handle, caption: post.body })
+                      }
+                    />
+                  </div>
+                ) : post.imageUrl ? (
+                  <div
+                    className="x-media-frame"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() =>
+                      onOpenMedia?.([{ url: post.imageUrl!, type: 'image' }], 0, { authorName: post.author.name, authorHandle: post.author.handle, caption: post.body })
+                    }
+                  >
+                    <img src={post.imageUrl} alt="" />
+                  </div>
+                ) : null}
+                <div className="k-card-footer">
+                  <div className="k-footer-left">
+                    <span className="x-action"><ReplyGlyph size={17} />{post.replies.length || ''}</span>
+                    <span className="x-action"><HeartGlyph size={17} />{post.likes}</span>
+                    <span className="x-action"><RepostGlyph size={17} />{post.reposts}</span>
+                  </div>
+                  <div className="k-footer-right">
+                    <BookmarkGlyph active={Boolean(post.bookmarked)} size={16} />
+                    <ShareUpGlyph size={16} />
+                  </div>
+                </div>
+              </div>
+            ))
+          )
+        )}
+
+        {tab === 'replies' && (
+          <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+            Replies appear here as you join threads.
+          </div>
+        )}
+
+        {tab === 'kz' && (() => {
+          const invested = marketAssets.filter((a) => a.ownedShares > 0);
+          const entries = invested.map((asset) => {
+            const spot = kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
+            const value = asset.ownedShares * spot;
+            const cost = asset.ownedShares * asset.avgEntryKz;
+            const pnl = value - cost;
+            const pnlPct = cost > 0 ? (pnl / cost) * 100 : 0;
+            return { asset, value, cost, pnl, pnlPct };
+          });
+          const totalInvested = entries.reduce((acc, e) => acc + e.cost, 0);
+          const totalPnl = entries.reduce((acc, e) => acc + e.pnl, 0);
+          const pnlPos = totalPnl >= 0;
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '10px 14px 0' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr auto 1fr', alignItems: 'center', padding: '14px 8px', borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Balance</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13.5, fontWeight: 800, color: 'var(--ink-primary)' }}>
+                    <KzCoinMark size={13} /> {kzBalance.toFixed(1)} KZ
+                  </span>
+                </div>
+                <span style={{ width: 1, height: 32, background: 'var(--border-hairline)' }} />
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Invested</span>
+                  <span style={{ fontSize: 13.5, fontWeight: 800, color: 'var(--ink-primary)' }}>{totalInvested.toFixed(1)} KZ</span>
+                </div>
+                <span style={{ width: 1, height: 32, background: 'var(--border-hairline)' }} />
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Profit / Loss</span>
+                  <span style={{ fontSize: 13.5, fontWeight: 800, color: pnlPos ? 'var(--emerald)' : 'var(--crimson)' }}>
+                    {pnlPos ? '+' : ''}{totalPnl.toFixed(1)} KZ
+                  </span>
+                </div>
+              </div>
+
+              {entries.length === 0 ? (
+                <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+                  Posts you back with KZ appear here.
+                </div>
+              ) : (
+                entries.map(({ asset, value, pnlPct }) => {
+                  const up = pnlPct >= 0;
+                  const thumb = posts.find((p) => p.body === asset.postSnippet)?.imageUrl;
+                  const authorVariant: 'premium' | 'org' | 'gov' = asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium';
+                  return (
+                    <button
+                      key={asset.id}
+                      type="button"
+                      onClick={() => onOpenMarketAsset?.(asset.id)}
+                      style={{ textAlign: 'left', width: '100%', padding: 14, borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 10 }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <Avatar initials={asset.authorInitials} color={asset.authorColor} src={asset.authorAvatarUrl} shape={asset.authorTier.startsWith('org_') ? 'square' : 'circle'} size={32} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{asset.authorName}</strong>
+                              {asset.authorTier !== 'free' && <VerifiedSeal size={13} variant={authorVariant} />}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{asset.authorHandle}</div>
+                          </div>
+                        </div>
+                        <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', borderRadius: 99, padding: '3px 9px' }}>
+                          {asset.ticker}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div style={{ flex: 1, fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                          {asset.postSnippet}
+                        </div>
+                        {thumb && (
+                          <img src={thumb} alt="" style={{ width: 54, height: 54, borderRadius: 12, objectFit: 'cover', flexShrink: 0 }} />
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>
+                          <KzCoinMark size={14} /> {asset.ownedShares.toFixed(1)} sh · Avg {asset.avgEntryKz.toFixed(2)} KZ
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{value.toFixed(1)} KZ</strong>
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: up ? 'var(--emerald)' : 'var(--crimson)', background: up ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)', borderRadius: 99, padding: '2px 7px' }}>
+                            {up ? '+' : ''}{pnlPct.toFixed(1)}%
+                          </span>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          );
+        })()}
+
+        {tab === 'saved' && isSelf && (
+          savedPosts.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+              No saved posts yet.
+            </div>
+          ) : (
+            savedPosts.map((p) => (
+              <div key={p.id} className="k-card">
+                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>{p.author.name}</div>
+                <div style={{ fontSize: 14, color: 'var(--ink-secondary)' }}>{p.body}</div>
+              </div>
+            ))
+          )
+        )}
+      </div>
+
+      {showVerifiedSheet && (
+        <VerifiedAccountSheet
+          accountName={profile.name}
+          handle={profile.handle}
+          tier={profile.subscriptionTier || (isOrg ? 'org_starter' : 'premium_pro')}
+          isSelf={isSelf}
+          affiliatedOrg={profile.affiliatedOrg || undefined}
+          onOpenPremium={() => onOpenPremium?.()}
+          onDismiss={() => setShowVerifiedSheet(false)}
+        />
+      )}
+    </div>
+  );
+}

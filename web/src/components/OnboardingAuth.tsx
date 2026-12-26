@@ -1,0 +1,1111 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Camera,
+  ChartLineUp,
+  Check,
+  Eye,
+  EyeSlash,
+  Flame,
+  GraduationCap,
+  Lightbulb,
+  Lightning,
+  MagnifyingGlass,
+  MapPin,
+  Moon,
+  MusicNotes,
+  PaintBrush,
+  PlayCircle,
+  Smiley,
+  Sparkle,
+  TrendUp,
+} from '@phosphor-icons/react';
+import { Avatar } from './Avatar';
+import { VerifiedSeal } from './Icons';
+import { KruzLogoMark } from './KruzBrandMotion';
+import { supabase, uploadKruzMedia } from '../services/supabase';
+
+interface HubItem {
+  id: string;
+  name: string;
+  subtitle: string;
+  kind: 'city' | 'community' | 'campus';
+  mono: string;
+  bg: string;
+}
+
+const HOME_HUBS: HubItem[] = [
+  { id: 'Lagos', name: 'Lagos', subtitle: 'City', kind: 'city', mono: 'LG', bg: '#FF4F04' },
+  { id: 'Abuja', name: 'Abuja', subtitle: 'City', kind: 'city', mono: 'AB', bg: '#0F766E' },
+  { id: 'Port Harcourt', name: 'Port Harcourt', subtitle: 'City', kind: 'city', mono: 'PH', bg: '#0369A1' },
+  { id: 'Ibadan', name: 'Ibadan', subtitle: 'City', kind: 'city', mono: 'IB', bg: '#B45309' },
+  { id: 'Diaspora', name: 'Diaspora', subtitle: 'Community', kind: 'community', mono: 'NG', bg: '#4338CA' },
+  { id: 'Enugu', name: 'Enugu', subtitle: 'Enugu State', kind: 'city', mono: 'EN', bg: '#1D4ED8' },
+  { id: 'UNILAG', name: 'UNILAG', subtitle: 'Campus · Akoka', kind: 'campus', mono: 'UL', bg: '#B45309' },
+  { id: 'OAU', name: 'OAU', subtitle: 'Campus · Ife', kind: 'campus', mono: 'OA', bg: '#7C3AED' },
+  { id: 'UI', name: 'UI', subtitle: 'Campus · Ibadan', kind: 'campus', mono: 'UI', bg: '#0F766E' },
+  { id: 'ABU', name: 'ABU', subtitle: 'Campus · Zaria', kind: 'campus', mono: 'AZ', bg: '#0369A1' },
+  { id: 'UNN', name: 'UNN', subtitle: 'Campus · Nsukka', kind: 'campus', mono: 'UN', bg: '#15803D' },
+  { id: 'FUTA', name: 'FUTA', subtitle: 'Campus · Akure', kind: 'campus', mono: 'FT', bg: '#C2410C' },
+  { id: 'LASU', name: 'LASU', subtitle: 'Campus · Ojo', kind: 'campus', mono: 'LS', bg: '#BE123C' },
+  { id: 'Covenant', name: 'Covenant', subtitle: 'Campus · Ota', kind: 'campus', mono: 'CU', bg: '#334155' },
+];
+
+const INTEREST_CATEGORIES = [
+  {
+    title: 'Trending & Local',
+    items: [
+      { id: 'Trending NG', sub: 'Top talk right now', icon: TrendUp },
+      { id: 'Campus Life', sub: 'Schools & gists', icon: GraduationCap },
+    ],
+  },
+  {
+    title: 'Culture & Vibes',
+    items: [
+      { id: 'Afrobeats', sub: 'Music & live sets', icon: MusicNotes },
+      { id: 'Memes', sub: 'Daily laughs', icon: Smiley },
+      { id: 'Nightlife', sub: 'Events & spots', icon: Moon },
+      { id: 'Film & TV', sub: 'Reviews & clips', icon: PlayCircle },
+    ],
+  },
+  {
+    title: 'Tech & Money',
+    items: [
+      { id: 'Tech & AI', sub: 'Apps & gadgets', icon: Sparkle },
+      { id: 'Startups', sub: 'Founders & builds', icon: Lightbulb },
+      { id: 'Business', sub: 'Markets & deals', icon: ChartLineUp },
+      { id: 'Gaming', sub: 'Clips & streams', icon: Lightning },
+    ],
+  },
+  {
+    title: 'Lifestyle & Sports',
+    items: [
+      { id: 'Sports', sub: 'Match talk & clips', icon: Flame },
+      { id: 'Style', sub: 'Fits & drops', icon: PaintBrush },
+      { id: 'Photography', sub: 'Frames & edits', icon: Camera },
+      { id: 'Food', sub: 'Spots & recipes', icon: MapPin },
+    ],
+  },
+];
+
+const SQUADS: { id: string; desc: string; mono: string; bg: string }[] = [];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const CREATORS: { name: string; handle: string; hub: string; avatar: string; initials: string; color: string; verified: boolean }[] = [];
+
+const AVATAR_PLACEHOLDER_COLORS = ['#2E323B'];
+void AVATAR_PLACEHOLDER_COLORS;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+const YEARS = Array.from({ length: 43 }, (_, i) => 2012 - i);
+
+function smoothStep(t: number) {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function blinkCurve(t: number) {
+  const u = Math.max(0, Math.min(1, t));
+  return Math.max(0.06, 1 - 0.94 * Math.sin(u * Math.PI));
+}
+
+function useMascotAnimation(enabled: boolean, cycleMs = 4600) {
+  const [phase, setPhase] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      setPhase(((now - start) % cycleMs) / cycleMs);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [enabled, cycleMs]);
+
+  const lookX =
+    phase < 0.16 ? -4.2 * smoothStep(phase / 0.16)
+      : phase < 0.34 ? -4.2
+        : phase < 0.46 ? -4.2 * (1 - smoothStep((phase - 0.34) / 0.12))
+          : phase < 0.56 ? 4.2 * smoothStep((phase - 0.46) / 0.10)
+            : phase < 0.74 ? 4.2
+              : phase < 0.86 ? 4.2 * (1 - smoothStep((phase - 0.74) / 0.12))
+                : 0;
+  const lookY = -1.5 * (0.5 + 0.5 * Math.sin(phase * 2 * Math.PI));
+  const blinkY =
+    phase >= 0.42 && phase <= 0.48 ? blinkCurve((phase - 0.42) / 0.06)
+      : phase >= 0.83 && phase <= 0.88 ? blinkCurve((phase - 0.83) / 0.05)
+        : phase >= 0.90 && phase <= 0.95 ? blinkCurve((phase - 0.90) / 0.05)
+          : 1;
+  return { lookX, lookY, blinkY, phase };
+}
+
+function GoogleLogoMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+      <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.76 2.91c2.2-2.02 3.66-5 3.66-8.73z" />
+      <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
+      <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.76-2.91c-.98.66-2.23 1.06-3.52 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+    </svg>
+  );
+}
+
+function AppleLogoMark() {
+  return (
+    <svg width="17" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+    </svg>
+  );
+}
+
+export type AuthStage =
+  | 'welcome'
+  | 'login'
+  | 'signup_1'
+  | 'signup_2'
+  | 'signup_3'
+  | 'signup_4'
+  | 'signup_5'
+  | 'signup_6';
+
+/**
+ * Welcome + Auth + X/Reddit-Style 6-Step Sign-Up Onboarding (1:1 with Android OnboardingAuthScreen).
+ * Broad community framing — NOT university-only.
+ */
+export function OnboardingAuth({
+  initialStage = 'welcome',
+  initialCampus = 'Lagos',
+  onComplete,
+  onOpenUrl,
+}: {
+  initialStage?: AuthStage;
+  initialCampus?: string;
+  onComplete: (name: string, handle: string, campus: string, avatarUrl: string, isNewSignup: boolean) => void;
+  onOpenUrl?: (url: string) => void;
+}) {
+  const [stage, setStage] = useState<AuthStage>(initialStage);
+  const [introP, setIntroP] = useState(0);
+  useEffect(() => {
+    setStage(initialStage);
+  }, [initialStage]);
+
+  useEffect(() => {
+    if (stage !== 'welcome') return;
+    let raf = 0;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / 650);
+      setIntroP(1 - Math.pow(1 - t, 3));
+      if (t < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [stage]);
+
+  const { lookX, lookY, blinkY, phase } = useMascotAnimation(stage === 'welcome' || stage === 'login', stage === 'welcome' ? 4600 : 4400);
+  const bobPx = Math.sin(phase * 2 * Math.PI) * 4;
+  const microTilt = Math.sin(phase * 2 * Math.PI + 0.6) * 1.1;
+
+  // Login state
+  const [loginId, setLoginId] = useState('');
+  const [loginPw, setLoginPw] = useState('');
+  const [loginShowPw, setLoginShowPw] = useState(false);
+  const [loginErr, setLoginErr] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
+  const [signupErr, setSignupErr] = useState<string | null>(null);
+  const [signupBusy, setSignupBusy] = useState(false);
+  const [handleStatus, setHandleStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
+  const avatarFileRef = useRef<File | null>(null);
+
+  // Signup state
+  const [fullName, setFullName] = useState('');
+  const [usePhone, setUsePhone] = useState(false);
+  const [emailOrPhone, setEmailOrPhone] = useState('');
+  const [dobMonthIdx, setDobMonthIdx] = useState(2); // Mar
+  const [dobDay, setDobDay] = useState(14);
+  const [dobYear, setDobYear] = useState(2004);
+  const [dobPicker, setDobPicker] = useState<null | 'month' | 'day' | 'year'>(null);
+  const [pw, setPw] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [handle, setHandle] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const handlePickAvatarFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    avatarFileRef.current = file;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setAvatarUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+  const [hub, setHub] = useState(HOME_HUBS.some((h) => h.id.toLowerCase() === initialCampus.toLowerCase()) ? initialCampus : 'Lagos');
+  const [hubQ, setHubQ] = useState('');
+  const [hubFilter, setHubFilter] = useState<'All' | 'Cities' | 'Campuses'>('All');
+  const [interests, setInterests] = useState<string[]>([]);
+  const [squads, setSquads] = useState<string[]>([]);
+  const [creators, setCreators] = useState<string[]>([]);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (stage !== 'signup_3') return;
+    const clean = handle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (clean.length < 3) {
+      setHandleStatus('idle');
+      return;
+    }
+    setHandleStatus('checking');
+    const timer = window.setTimeout(async () => {
+      try {
+        const { data, error } = await supabase.from('profiles').select('id').eq('handle', clean).maybeSingle();
+        if (error) setHandleStatus('error');
+        else setHandleStatus(data ? 'taken' : 'available');
+      } catch {
+        setHandleStatus('error');
+      }
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [handle, stage]);
+
+  const filteredHubs = useMemo(
+    () =>
+      HOME_HUBS.filter((h) => {
+        const kindOk =
+          hubFilter === 'Cities' ? h.kind === 'city' || h.kind === 'community'
+            : hubFilter === 'Campuses' ? h.kind === 'campus'
+              : true;
+        const qOk =
+          !hubQ.trim() ||
+          h.name.toLowerCase().includes(hubQ.toLowerCase()) ||
+          h.subtitle.toLowerCase().includes(hubQ.toLowerCase());
+        return kindOk && qOk;
+      }),
+    [hubQ, hubFilter],
+  );
+
+  const fieldStyle = (id: string): React.CSSProperties => ({
+    height: 52,
+    borderRadius: 14,
+    background: 'var(--bg-subtle)',
+    border: `${focusedField === id ? '1.5px' : '1px'} solid ${focusedField === id ? '#FF4F04' : 'var(--border-hairline)'}`,
+    padding: '0 15px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    transition: 'border-color 0.14s',
+  });
+
+  const primaryBtn = (label: string, onClick: () => void, enabled = true) => (
+    <button
+      onClick={onClick}
+      disabled={!enabled}
+      style={{
+        width: '100%',
+        height: 52,
+        borderRadius: 999,
+        background: 'var(--ink-primary)',
+        color: 'var(--bg-canvas)',
+        fontWeight: 800,
+        fontSize: 15.5,
+        opacity: enabled ? 1 : 0.38,
+        cursor: enabled ? 'pointer' : 'default',
+        border: 'none',
+        flexShrink: 0,
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  const finishSignup = async () => {
+    if (signupBusy) return;
+    const cleanName = fullName.trim().slice(0, 16) || 'Kruz User';
+    const cleanHandle = handle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'kruz_user';
+    const email = emailOrPhone.trim();
+    if (!email || !email.includes('@')) {
+      setSignupErr('Please enter a valid email address in step 1 to create your account.');
+      setStage('signup_1');
+      return;
+    }
+    if (pw.length < 8) {
+      setSignupErr('Password must be at least 8 characters.');
+      setStage('signup_2');
+      return;
+    }
+    setSignupBusy(true);
+    setSignupErr(null);
+    try {
+      const { data, error } = await supabase.auth.signUp({ email, password: pw });
+      if (error) {
+        setSignupErr(error.message);
+        setSignupBusy(false);
+        return;
+      }
+      const uid = data.user?.id;
+      let uploadedAvatar = '';
+      if (uid && avatarFileRef.current) {
+        uploadedAvatar = (await uploadKruzMedia(uid, avatarFileRef.current, 'avatars')) || '';
+      }
+      if (uid && data.session) {
+        const month = String(dobMonthIdx + 1).padStart(2, '0');
+        const day = String(safeDay).padStart(2, '0');
+        await supabase.from('profiles').upsert({
+          id: uid,
+          handle: cleanHandle,
+          display_name: cleanName,
+          campus: hub,
+          home_hub: hub,
+          dob: `${dobYear}-${month}-${day}`,
+          interests,
+          avatar_url: uploadedAvatar || null,
+        });
+        for (const sq of squads) {
+          await supabase.from('community_members').upsert({ community_slug: sq, user_id: uid }).then(() => {}, () => {});
+        }
+        onComplete(cleanName, cleanHandle, hub, uploadedAvatar || avatarUrl, true);
+      } else {
+        setLoginErr('Check your email to confirm your account, then log in.');
+        setStage('login');
+      }
+    } catch (err) {
+      setSignupErr(err instanceof Error ? err.message : 'Could not create account.');
+    } finally {
+      setSignupBusy(false);
+    }
+  };
+
+  // --- WELCOME ---
+  if (stage === 'welcome') {
+    const stripLeftX = (1 - introP) * -18;
+    const stripRightX = (1 - introP) * 18;
+    const mascotIntroY = (1 - introP) * 26;
+    const ctaAlpha = Math.max(0, Math.min(1, (introP - 0.12) / 0.88));
+    return (
+      <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: '#000000', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ padding: '44px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', zIndex: 2 }}>
+          <div style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-0.9px', color: '#FFFFFF' }}>
+            kruz<span style={{ color: '#FF4F04' }}>.</span>
+          </div>
+        </div>
+
+        <div style={{ marginTop: 48, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 24px', zIndex: 2 }}>
+          <div style={{ background: '#F5F5F7', color: '#000000', fontWeight: 800, fontSize: 31, letterSpacing: '-1.1px', padding: '8px 20px', borderRadius: 10, transform: `translateX(${stripLeftX.toFixed(1)}px) rotate(-3deg)`, opacity: Math.min(1, introP * 1.4) }}>
+            Your crowd
+          </div>
+          <div style={{ background: '#FF4F04', color: '#FFFFFF', fontWeight: 800, fontSize: 31, letterSpacing: '-1.1px', padding: '8px 20px', borderRadius: 10, transform: `translate(${(8 + stripRightX).toFixed(1)}px, -6px) rotate(2.2deg)`, opacity: Math.min(1, introP * 1.4) }}>
+            all right here
+          </div>
+          <div style={{ marginTop: 18, fontSize: 14.5, lineHeight: '21px', color: 'rgba(255,255,255,0.68)', textAlign: 'center', maxWidth: 260, opacity: ctaAlpha }}>
+            Hang out, share moments, stay close.
+          </div>
+        </div>
+
+        {/* Pure single triangle (NO bottom rectangle!) — wide straight diagonal edges bleed seamlessly past both sides and bottom */}
+        <div
+          style={{
+            position: 'absolute',
+            left: '-10%',
+            right: '-10%',
+            top: '44%',
+            bottom: -42,
+            transform: `translateY(${(mascotIntroY + bobPx * 0.7).toFixed(2)}px) rotate(${(microTilt * 0.75).toFixed(2)}deg)`,
+            transformOrigin: '50% 100%',
+            pointerEvents: 'none',
+            zIndex: 1,
+          }}
+        >
+          <svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMin slice" style={{ width: '100%', height: '100%', display: 'block', overflow: 'visible' }}>
+            <path fill="#FF4F04" d="M 44.5 14.0 Q 50 5.0 55.5 14.0 L 132 146 L -32 146 Z" />
+            <g transform={`translate(${lookX.toFixed(2)}, ${lookY.toFixed(2)})`}>
+              <g transform={`translate(42.5, 42.5) rotate(23) scale(1, ${blinkY.toFixed(2)})`}>
+                <rect x="-2.8" y="-6.4" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" />
+              </g>
+              <g transform={`translate(57.5, 42.5) rotate(-23) scale(1, ${blinkY.toFixed(2)})`}>
+                <rect x="-2.8" y="-6.4" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" />
+              </g>
+            </g>
+          </svg>
+        </div>
+
+        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 24px 32px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center', opacity: ctaAlpha }}>
+          <button
+            onClick={() => setStage('signup_1')}
+            style={{ width: '100%', height: 54, borderRadius: 999, background: '#FFFFFF', color: '#000000', fontWeight: 800, fontSize: 16, border: 'none', cursor: 'pointer' }}
+          >
+            Get Started
+          </button>
+          <button onClick={() => setStage('login')} style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.9)', background: 'none', border: 'none', cursor: 'pointer' }}>
+            Already have an account? <strong style={{ color: '#FFFFFF', textDecoration: 'underline' }}>Log in</strong>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // --- LOGIN ---
+  if (stage === 'login') {
+    const canLogin = loginId.trim().length >= 2 && loginPw.length >= 4;
+    return (
+      <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '44px 24px 24px' }}>
+        <div style={{ height: 48, position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <button className="top-circle-btn" onClick={() => setStage('welcome')} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
+          <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)' }}>
+            <KruzLogoMark size={34} eyeBlinkY={blinkY} />
+          </div>
+        </div>
+
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          <h1 style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.9px', margin: '26px 0 5px', color: 'var(--ink-primary)' }}>Welcome back</h1>
+          <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 28px' }}>Pick up right where you left off.</p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={fieldStyle('loginId')}>
+              <input
+                value={loginId}
+                onChange={(e) => { setLoginId(e.target.value); setLoginErr(null); setForgotSent(false); }}
+                onFocus={() => setFocusedField('loginId')}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Email, phone, or @username"
+                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+              />
+            </div>
+            <div style={fieldStyle('loginPw')}>
+              <input
+                type={loginShowPw ? 'text' : 'password'}
+                value={loginPw}
+                onChange={(e) => { setLoginPw(e.target.value); setLoginErr(null); }}
+                onFocus={() => setFocusedField('loginPw')}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Password"
+                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+              />
+              <button
+                onClick={() => setLoginShowPw((v) => !v)}
+                aria-label={loginShowPw ? 'Hide password' : 'Show password'}
+                style={{ color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}
+              >
+                {loginShowPw ? <EyeSlash size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+          </div>
+
+          {loginErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>{loginErr}</div>}
+
+          <div style={{ textAlign: 'right', margin: '12px 0 20px' }}>
+            <button
+              onClick={async () => {
+                const email = loginId.trim();
+                if (!email.includes('@')) {
+                  setLoginErr('Enter your account email to receive a reset link.');
+                  return;
+                }
+                const { error } = await supabase.auth.resetPasswordForEmail(email);
+                if (error) setLoginErr(error.message);
+                else setForgotSent(true);
+              }}
+              style={{ color: forgotSent ? '#10B981' : '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
+            >
+              {forgotSent ? 'Reset link sent' : 'Forgot password?'}
+            </button>
+          </div>
+
+          {primaryBtn(loginBusy ? 'Signing in...' : 'Log in', async () => {
+            if (loginBusy) return;
+            const email = loginId.trim();
+            if (!email.includes('@')) {
+              setLoginErr('Enter the email address registered with your account.');
+              return;
+            }
+            if (loginPw.length < 6) {
+              setLoginErr('Password must be at least 6 characters.');
+              return;
+            }
+            setLoginBusy(true);
+            setLoginErr(null);
+            try {
+              const { data, error } = await supabase.auth.signInWithPassword({ email, password: loginPw });
+              if (error) {
+                setLoginErr(error.message);
+                return;
+              }
+              const uid = data.user?.id;
+              const { data: prof } = uid
+                ? await supabase.from('profiles').select('display_name, handle, campus, avatar_url').eq('id', uid).maybeSingle()
+                : { data: null };
+              onComplete(
+                String(prof?.display_name || 'Kruz User').slice(0, 16),
+                String(prof?.handle || email.split('@')[0] || 'kruz_user'),
+                String(prof?.campus || hub),
+                String(prof?.avatar_url || ''),
+                false,
+              );
+            } catch (err) {
+              setLoginErr(err instanceof Error ? err.message : 'Unable to log in right now.');
+            } finally {
+              setLoginBusy(false);
+            }
+          }, canLogin && !loginBusy)}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '24px 0 16px', color: 'var(--ink-muted)', fontSize: 12, fontWeight: 500 }}>
+            <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
+            or continue with
+            <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <button
+              onClick={() => setLoginErr('Google sign-in is not enabled yet. Sign in with email.')}
+              style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
+            >
+              <GoogleLogoMark />
+              Google
+            </button>
+            <button
+              onClick={() => setLoginErr('Apple sign-in is not enabled yet. Sign in with email.')}
+              style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
+            >
+              <AppleLogoMark />
+              Apple
+            </button>
+          </div>
+        </div>
+
+        <div style={{ textAlign: 'center', paddingTop: 14, fontSize: 13.5, color: 'var(--ink-muted)' }}>
+          Don&apos;t have an account?{' '}
+          <button onClick={() => setStage('signup_1')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Sign up</button>
+        </div>
+      </div>
+    );
+  }
+
+  // --- SIGN-UP ONBOARDING (6 STEPS) ---
+  const step = Number(stage.replace('signup_', '')) || 1;
+  const goBack = () => setStage(step <= 1 ? 'welcome' : (`signup_${step - 1}` as AuthStage));
+  const skip = () => (step < 6 ? setStage(`signup_${step + 1}` as AuthStage) : finishSignup());
+  const isLeapYear = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const daysInMonth = (mIdx: number, y: number) =>
+    mIdx === 1 ? (isLeapYear(y) ? 29 : 28) : [3, 5, 8, 10].includes(mIdx) ? 30 : 31;
+  const maxDay = daysInMonth(dobMonthIdx, dobYear);
+  const safeDay = Math.min(dobDay, maxDay);
+  const now = new Date();
+  let rawAge = now.getFullYear() - dobYear;
+  if (now.getMonth() < dobMonthIdx || (now.getMonth() === dobMonthIdx && now.getDate() < safeDay)) rawAge -= 1;
+  const age = Math.max(13, Math.min(99, rawAge));
+  const validDays = Array.from({ length: maxDay }, (_, i) => i + 1);
+
+  const pwLen = pw.length >= 8;
+  const pwSym = /\d|[^a-zA-Z0-9]/.test(pw);
+  const pwScore = [pwLen, pwSym, pw.length >= 11 && /[A-Z]/.test(pw)].filter(Boolean).length;
+  const pwColor = pwScore <= 1 ? '#FF4F04' : pwScore === 2 ? '#F59E0B' : '#10B981';
+  const pwLabel = !pw ? '' : pwScore <= 1 ? 'Weak' : pwScore === 2 ? 'Good' : 'Strong';
+
+  const baseHandle = (fullName || 'kruz').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'kruz';
+  const handleSuggestions = [`${baseHandle}_ng`, `${baseHandle}_live`, `${baseHandle}_hq`];
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '44px 22px 20px' }}>
+      {/* Header: back button + 6-segment thin 3px progress bar + optional Skip */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 46, marginBottom: 14, flexShrink: 0 }}>
+        <button className="top-circle-btn" onClick={goBack} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
+        <div style={{ flex: 1, display: 'flex', gap: 5 }}>
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div key={i} style={{ flex: 1, height: 3, borderRadius: 99, background: i <= step ? '#FF4F04' : 'var(--border-hairline)' }} />
+          ))}
+        </div>
+        {step >= 4 && step <= 5 ? (
+          <button onClick={skip} style={{ color: 'var(--ink-muted)', fontSize: 13.5, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', width: 38, textAlign: 'right' }}>Skip</button>
+        ) : (
+          <span style={{ width: 38 }} />
+        )}
+      </div>
+
+      {/* Step 1: Account & Age */}
+      {step === 1 && (
+        <>
+          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingBottom: 8 }}>
+            <h1 style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>Create your account</h1>
+            <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 24px' }}>Tell us a few basics to get started.</p>
+
+            <div style={fieldStyle('fullName')}>
+              <input
+                value={fullName}
+                maxLength={16}
+                onChange={(e) => e.target.value.length <= 16 && setFullName(e.target.value)}
+                onFocus={() => setFocusedField('fullName')}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Full name"
+                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+              />
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>{fullName.length}/16</span>
+            </div>
+
+            <div style={{ ...fieldStyle('contact'), marginTop: 14 }}>
+              <input
+                value={emailOrPhone}
+                onChange={(e) => setEmailOrPhone(e.target.value)}
+                onFocus={() => setFocusedField('contact')}
+                onBlur={() => setFocusedField(null)}
+                placeholder={usePhone ? 'Phone number' : 'Email address'}
+                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+              />
+            </div>
+
+            <div style={{ textAlign: 'right', margin: '8px 0 22px' }}>
+              <button
+                onClick={() => { setUsePhone((v) => !v); setEmailOrPhone(''); }}
+                style={{ color: '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
+              >
+                {usePhone ? 'Use email instead' : 'Use phone instead'}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+              <span style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Date of birth</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#FF4F04', background: 'rgba(255,79,4,0.14)', borderRadius: 999, padding: '4px 10px' }}>
+                {age} years old
+              </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.9fr 1.1fr', gap: 8 }}>
+              {([
+                { key: 'month' as const, label: 'Month', val: MONTHS[dobMonthIdx] },
+                { key: 'day' as const, label: 'Day', val: String(safeDay) },
+                { key: 'year' as const, label: 'Year', val: String(dobYear) },
+              ]).map((item) => (
+                <button
+                  key={item.key}
+                  onClick={() => setDobPicker((cur) => (cur === item.key ? null : item.key))}
+                  style={{
+                    height: 56,
+                    borderRadius: 14,
+                    background: 'var(--bg-subtle)',
+                    border: `${dobPicker === item.key ? '1.5px' : '1px'} solid ${dobPicker === item.key ? '#FF4F04' : 'var(--border-hairline)'}`,
+                    padding: '7px 13px',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <span style={{ fontSize: 10.5, fontWeight: 500, color: dobPicker === item.key ? '#FF4F04' : 'var(--ink-muted)' }}>{item.label}</span>
+                  <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>{item.val}</span>
+                </button>
+              ))}
+            </div>
+
+            {dobPicker && (
+              <div style={{ display: 'flex', gap: 7, overflowX: 'auto', padding: '12px 0 4px', scrollbarWidth: 'none' }}>
+                {dobPicker === 'month' && MONTHS.map((m, i) => (
+                  <button key={m} onClick={() => { setDobMonthIdx(i); setDobDay((d) => Math.min(d, daysInMonth(i, dobYear))); setDobPicker(null); }} style={{ padding: '7px 13px', borderRadius: 999, flexShrink: 0, fontSize: 13, fontWeight: 600, background: i === dobMonthIdx ? '#FF4F04' : 'var(--bg-subtle)', color: i === dobMonthIdx ? '#fff' : 'var(--ink-primary)', border: '1px solid var(--border-hairline)', cursor: 'pointer' }}>{m}</button>
+                ))}
+                {dobPicker === 'day' && validDays.map((d) => (
+                  <button key={d} onClick={() => { setDobDay(d); setDobPicker(null); }} style={{ padding: '7px 13px', borderRadius: 999, flexShrink: 0, fontSize: 13, fontWeight: 600, background: d === safeDay ? '#FF4F04' : 'var(--bg-subtle)', color: d === safeDay ? '#fff' : 'var(--ink-primary)', border: '1px solid var(--border-hairline)', cursor: 'pointer' }}>{d}</button>
+                ))}
+                {dobPicker === 'year' && YEARS.map((y) => (
+                  <button key={y} onClick={() => { setDobYear(y); setDobDay((d) => Math.min(d, daysInMonth(dobMonthIdx, y))); setDobPicker(null); }} style={{ padding: '7px 13px', borderRadius: 999, flexShrink: 0, fontSize: 13, fontWeight: 600, background: y === dobYear ? '#FF4F04' : 'var(--bg-subtle)', color: y === dobYear ? '#fff' : 'var(--ink-primary)', border: '1px solid var(--border-hairline)', cursor: 'pointer' }}>{y}</button>
+                ))}
+              </div>
+            )}
+
+            {usePhone && (
+              <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>Phone SMS verification is not enabled yet. Use email to create an account.</div>
+            )}
+            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 12 }}>This won&apos;t be shown publicly.</p>
+            {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>{signupErr}</div>}
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 12px', lineHeight: '17px' }}>
+            By continuing, you agree to Kruz&apos;s{' '}
+            <button type="button" onClick={() => onOpenUrl?.('https://kruz.ng/terms')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Terms</button>
+            {' '}and{' '}
+            <button type="button" onClick={() => onOpenUrl?.('https://kruz.ng/privacy')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Privacy Policy</button>.
+          </p>
+          {primaryBtn('Next', () => {
+            setSignupErr(null);
+            if (fullName.trim()) {
+              setHandle(fullName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 14) || 'kruz_user');
+            }
+            setStage('signup_2');
+          }, Boolean(fullName.trim()) && !usePhone && EMAIL_RE.test(emailOrPhone.trim()))}
+          <div style={{ textAlign: 'center', paddingTop: 14, fontSize: 13.5, color: 'var(--ink-muted)' }}>
+            Already have an account?{' '}
+            <button onClick={() => setStage('login')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Log in</button>
+          </div>
+        </>
+      )}
+
+      {/* Step 2: Password */}
+      {step === 2 && (
+        <>
+          <div style={{ flex: 1 }}>
+            <h1 style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>You&apos;ll need a password</h1>
+            <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 24px' }}>Make sure it&apos;s 8 characters or more.</p>
+
+            <div style={fieldStyle('signupPw')}>
+              <input
+                type={showPw ? 'text' : 'password'}
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                onFocus={() => setFocusedField('signupPw')}
+                onBlur={() => setFocusedField(null)}
+                placeholder="Create password"
+                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+              />
+              <button
+                onClick={() => setShowPw((v) => !v)}
+                aria-label={showPw ? 'Hide password' : 'Show password'}
+                style={{ color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}
+              >
+                {showPw ? <EyeSlash size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14 }}>
+              <div style={{ flex: 1, display: 'flex', gap: 6 }}>
+                {[1, 2, 3].map((i) => (
+                  <div key={i} style={{ flex: 1, height: 4, borderRadius: 99, background: pw && i <= Math.max(1, pwScore) ? pwColor : 'var(--bg-card)' }} />
+                ))}
+              </div>
+              {pwLabel && <span style={{ fontSize: 12, fontWeight: 700, color: pwColor }}>{pwLabel}</span>}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 18 }}>
+              {([
+                { label: 'At least 8 characters', met: pwLen },
+                { label: 'Contains a number or symbol', met: pwSym },
+                { label: '11+ characters with uppercase', met: pw.length >= 11 && /[A-Z]/.test(pw) },
+              ]).map((chk) => (
+                <div key={chk.label} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13.5, fontWeight: 500, color: chk.met ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                  <span style={{ width: 20, height: 20, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: chk.met ? 'rgba(16,185,129,0.16)' : 'var(--bg-subtle)', border: `1px solid ${chk.met ? '#10B981' : 'var(--border-hairline)'}` }}>
+                    {chk.met && <Check size={11} weight="bold" color="#10B981" />}
+                  </span>
+                  {chk.label}
+                </div>
+              ))}
+            </div>
+          </div>
+          <p style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 12px' }}>
+            Use a password you don&apos;t use anywhere else.
+          </p>
+          {primaryBtn('Next', () => setStage('signup_3'), pwLen)}
+        </>
+      )}
+
+      {/* Step 3: @Username & Photo */}
+      {step === 3 && (
+        <>
+          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingBottom: 8 }}>
+            <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>What should we call you?</h1>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 18px' }}>Your @username is unique. You can change it anytime.</p>
+
+            {/* Hidden real device image picker */}
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={handlePickAvatarFile}
+            />
+
+            {/* Live Kruz mini profile preview card with real device photo picker */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', marginBottom: 22 }}>
+              <button
+                type="button"
+                onClick={() => avatarInputRef.current?.click()}
+                aria-label="Pick profile picture"
+                style={{ position: 'relative', flexShrink: 0, background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+              >
+                <Avatar initials={(fullName || 'K').slice(0, 2).toUpperCase()} color="#2E323B" src={avatarUrl || undefined} size={64} />
+                <span style={{ position: 'absolute', right: -2, bottom: -2, width: 24, height: 24, borderRadius: '50%', background: '#FF4F04', border: '2px solid var(--bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Camera size={12} weight="bold" color="#FFFFFF" />
+                </span>
+              </button>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {fullName.trim() || 'Your name'}
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 1 }}>@{handle || 'username'}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: '#FF4F04', background: 'rgba(255,79,4,0.14)', borderRadius: 999, padding: '5px 11px', border: 'none', cursor: 'pointer' }}
+                  >
+                    <Camera size={12} weight="bold" />
+                    {avatarUrl ? 'Change' : 'Add photo'}
+                  </button>
+                  {avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setAvatarUrl('')}
+                      style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div style={fieldStyle('handle')}>
+              <span style={{ color: '#FF4F04', fontSize: 17, fontWeight: 800 }}>@</span>
+              <input
+                value={handle}
+                onChange={(e) => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20))}
+                onFocus={() => setFocusedField('handle')}
+                onBlur={() => setFocusedField(null)}
+                placeholder="username"
+                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+              />
+              {handle.length >= 3 && (
+                <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#10B981', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Check size={11} weight="bold" color="#FFFFFF" />
+                </span>
+              )}
+            </div>
+            {handle.length >= 3 && (
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: handleStatus === 'taken' ? '#EF4444' : handleStatus === 'error' ? '#FF4F04' : handleStatus === 'checking' ? 'var(--ink-muted)' : '#10B981', marginTop: 8, paddingLeft: 4 }}>
+                {handleStatus === 'checking' ? `Checking @${handle}...` : handleStatus === 'taken' ? `@${handle} is already taken` : handleStatus === 'error' ? "Couldn't reach server to check username" : `@${handle} is available`}
+              </div>
+            )}
+
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)', marginTop: 16, marginBottom: 8 }}>Suggestions</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {handleSuggestions.map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setHandle(s)}
+                  style={{ padding: '7px 13px', borderRadius: 999, fontSize: 12.5, fontWeight: 600, background: handle === s ? 'var(--ink-primary)' : 'var(--bg-subtle)', color: handle === s ? 'var(--bg-canvas)' : 'var(--ink-primary)', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                >
+                  @{s}
+                </button>
+              ))}
+            </div>
+          </div>
+          {primaryBtn('Next', () => setStage('signup_4'), handle.length >= 3 && handleStatus === 'available')}
+        </>
+      )}
+
+      {/* Step 4: Home Hub (editorial hairline list — NOT university-only) */}
+      {step === 4 && (
+        <>
+          <h1 style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>Pick your home hub</h1>
+          <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Follow local trends in your city, campus, or community.</p>
+
+          <div className="search-pill" style={{ marginBottom: 10, height: 44 }}>
+            <MagnifyingGlass size={16} />
+            <input value={hubQ} onChange={(e) => setHubQ(e.target.value)} placeholder="Search cities, campuses, or hubs..." />
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+            {(['All', 'Cities', 'Campuses'] as const).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setHubFilter(tab)}
+                style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, border: 'none', cursor: 'pointer', background: hubFilter === tab ? 'var(--ink-primary)' : 'var(--bg-subtle)', color: hubFilter === tab ? 'var(--bg-canvas)' : 'var(--ink-secondary)' }}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ flex: 1, overflowY: 'auto', marginBottom: 12 }}>
+            {filteredHubs.map((h) => {
+              const sel = hub.toLowerCase() === h.id.toLowerCase();
+              return (
+                <button
+                  key={h.id}
+                  onClick={() => setHub(h.id)}
+                  style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)', textAlign: 'left', background: 'none', borderLeft: 'none', borderRight: 'none', borderTop: 'none', cursor: 'pointer' }}
+                >
+                  <span style={{ width: 38, height: 38, borderRadius: 11, background: h.bg, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12.5, fontWeight: 800, flexShrink: 0 }}>{h.mono}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>{h.name}</div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{h.subtitle}</div>
+                  </div>
+                  <span style={{ width: 22, height: 22, borderRadius: '50%', background: sel ? '#FF4F04' : 'transparent', border: sel ? 'none' : '1.5px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {sel && <Check size={12} weight="bold" color="#fff" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          {primaryBtn(`Continue with ${hub}`, () => setStage('signup_5'))}
+        </>
+      )}
+
+      {/* Step 5: Interests — Kruz 2-column categorized editorial bento grid */}
+      {step === 5 && (() => {
+        const ready = interests.length >= 3;
+        return (
+          <>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, marginBottom: 14, flexShrink: 0 }}>
+              <div style={{ minWidth: 0 }}>
+                <h1 style={{ fontSize: 25, fontWeight: 800, letterSpacing: '-0.7px', lineHeight: '30px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>
+                  What do you want to see?
+                </h1>
+                <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: 0 }}>
+                  Pick at least 3 to shape your feed.
+                </p>
+              </div>
+              <span
+                style={{
+                  marginTop: 4,
+                  flexShrink: 0,
+                  borderRadius: 999,
+                  padding: '5px 10px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  background: ready ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)',
+                  color: ready ? '#FF4F04' : 'var(--ink-muted)',
+                }}
+              >
+                {ready ? `${interests.length} picked` : `${interests.length}/3`}
+              </span>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14, paddingBottom: 12 }}>
+              {INTEREST_CATEGORIES.map((cat) => (
+                <div key={cat.title} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)', letterSpacing: '0.2px', paddingLeft: 2 }}>
+                    {cat.title}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9 }}>
+                    {cat.items.map((tile) => {
+                      const sel = interests.includes(tile.id);
+                      const Icon = tile.icon;
+                      return (
+                        <button
+                          key={tile.id}
+                          onClick={() => setInterests((prev) => (sel ? prev.filter((x) => x !== tile.id) : [...prev, tile.id]))}
+                          style={{
+                            position: 'relative',
+                            textAlign: 'left',
+                            borderRadius: 16,
+                            padding: '12px 12px',
+                            background: sel ? 'rgba(255,79,4,0.08)' : 'var(--bg-subtle)',
+                            border: `${sel ? '1.5px' : '1px'} solid ${sel ? '#FF4F04' : 'var(--border-hairline)'}`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 8,
+                            cursor: 'pointer',
+                            transition: 'background 0.12s, border-color 0.12s',
+                          }}
+                        >
+                          <span
+                            style={{
+                              position: 'absolute',
+                              top: 10,
+                              right: 10,
+                              width: 18,
+                              height: 18,
+                              borderRadius: '50%',
+                              background: sel ? '#FF4F04' : 'transparent',
+                              border: sel ? 'none' : '1.3px solid var(--border-hairline)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            {sel && <Check size={10} weight="bold" color="#FFFFFF" />}
+                          </span>
+
+                          <span
+                            style={{
+                              width: 30,
+                              height: 30,
+                              borderRadius: 9,
+                              background: sel ? 'rgba(255,79,4,0.16)' : 'var(--bg-card)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <Icon size={16} weight={sel ? 'fill' : 'regular'} color={sel ? '#FF4F04' : 'var(--ink-secondary)'} />
+                          </span>
+
+                          <div style={{ minWidth: 0, paddingRight: 16 }}>
+                            <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {tile.id}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {tile.sub}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', paddingTop: 2 }}>
+                You can change these anytime in Settings.
+              </div>
+            </div>
+            <div style={{ paddingTop: 8, flexShrink: 0 }}>
+              {primaryBtn('Continue', () => setStage('signup_6'), ready)}
+            </div>
+          </>
+        );
+      })()}
+
+      {/* Step 6: Starter Pack (clean hairline list rows) */}
+      {step === 6 && (
+        <>
+          <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>Start with a few favorites</h1>
+          <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Join active Squads and follow creators so your feed feels alive.</p>
+
+          <div style={{ flex: 1, overflowY: 'auto', marginBottom: 12 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 6 }}>Popular Squads</div>
+            {SQUADS.map((sq) => {
+              const joined = squads.includes(sq.id);
+              return (
+                <div key={sq.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)' }}>
+                  <span style={{ width: 40, height: 40, borderRadius: 12, background: sq.bg, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 }}>{sq.mono}</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>{sq.id}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sq.desc}</div>
+                  </div>
+                  <button
+                    onClick={() => setSquads((prev) => (joined ? prev.filter((x) => x !== sq.id) : [...prev, sq.id]))}
+                    style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: joined ? 'var(--bg-card)' : 'var(--ink-primary)', color: joined ? 'var(--ink-primary)' : 'var(--bg-canvas)', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    {joined ? 'Joined' : 'Join'}
+                  </button>
+                </div>
+              );
+            })}
+
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', margin: '18px 0 6px' }}>Creators to follow</div>
+            {CREATORS.map((cr) => {
+              const fol = creators.includes(cr.handle);
+              return (
+                <div key={cr.handle} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)' }}>
+                  <Avatar initials={cr.initials} color={cr.color} src={cr.avatar} size={40} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)' }}>{cr.name}{cr.verified && <VerifiedSeal size={13} />}</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>@{cr.handle} · {cr.hub}</div>
+                  </div>
+                  <button
+                    onClick={() => setCreators((prev) => (fol ? prev.filter((x) => x !== cr.handle) : [...prev, cr.handle]))}
+                    style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: fol ? 'var(--bg-card)' : 'var(--ink-primary)', color: fol ? 'var(--ink-primary)' : 'var(--bg-canvas)', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    {fol ? 'Following' : 'Follow'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginBottom: 8 }}>{signupErr}</div>}
+          {primaryBtn(signupBusy ? 'Creating account...' : 'Enter Kruz', () => { void finishSignup(); }, !signupBusy)}
+        </>
+      )}
+    </div>
+  );
+}

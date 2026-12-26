@@ -1,0 +1,712 @@
+package com.kruz.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import com.kruz.app.R
+import com.kruz.app.model.ReelCardItem
+import com.kruz.app.model.ReelCommentItem
+import com.kruz.app.ui.components.KruzAffiliateBadge
+import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzDraggableSheet
+import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzMentionSuggestions
+import com.kruz.app.ui.components.KruzRichText
+import com.kruz.app.ui.components.KzCoinMark
+import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.components.activeMentionQuery
+import com.kruz.app.ui.components.insertMentionHandle
+import com.kruz.app.ui.components.kruzImeNavPadding
+import com.kruz.app.ui.theme.LocalKruzPalette
+import java.util.Locale
+
+private fun fmtReel(n: Int): String = if (n >= 1000) {
+    val v = n / 1000.0
+    val s = String.format(Locale.US, "%.1f", v)
+    if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
+} else "$n"
+
+/** Kruz Breathe Reels: containerless top tabs, clean 5-slot rail, sound pill, 24dp comment sheet. */
+@Composable
+fun ReelsScreen(
+    reels: List<ReelCardItem>,
+    dataSaver: Boolean,
+    initialCommentReelIdx: Int? = null,
+    @DrawableRes userAvatarRes: Int? = null,
+    repostedReelNotes: Map<String, String> = emptyMap(),
+    onAddComment: (String, String, String?) -> Unit = { _, _, _ -> },
+    onToggleBookmark: (String) -> Unit = {},
+    onOpenPostMarket: (ReelCardItem) -> Unit = {},
+    onOpenShareSheet: (ReelCardItem) -> Unit = {},
+    onOpenRepostNote: (ReelCardItem) -> Unit = {},
+    onToast: (String) -> Unit = {},
+) {
+    val p = LocalKruzPalette.current
+    var commentReelIdx by remember { mutableStateOf<Int?>(initialCommentReelIdx) }
+    var expandedReplies by remember { mutableStateOf(setOf<String>()) }
+    var likedComments by remember { mutableStateOf(setOf<String>()) }
+    var likedReels by remember { mutableStateOf(setOf<String>()) }
+    var followedReels by remember { mutableStateOf(setOf<String>()) }
+    var pausedReels by remember { mutableStateOf(setOf<String>()) }
+    var commentDraft by remember { mutableStateOf("") }
+    var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var feedTab by remember { mutableIntStateOf(1) }
+    val quickEmojis = listOf("😂", "❤️", "🔥", "😭", "💀", "👏", "😍")
+
+    val visibleReels = remember(reels, feedTab, followedReels) {
+        when (feedTab) {
+            0 -> reels.filter { followedReels.contains(it.id) }.ifEmpty { reels }
+            2 -> reels.filter { it.isLivePk }.ifEmpty { reels }
+            else -> reels
+        }
+    }
+
+    BackHandler(enabled = commentReelIdx != null) {
+        commentReelIdx = null
+        replyTarget = null
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        if (visibleReels.isEmpty()) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(KruzIcons.PlayFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(36.dp))
+                Text("No reels yet", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    "Share the first short clip to light up this feed.",
+                    color = Color.White.copy(alpha = 0.68f),
+                    fontSize = 13.5.sp,
+                )
+            }
+        } else {
+        key(feedTab) {
+            val pagerState = rememberPagerState(pageCount = { visibleReels.size })
+            VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                val reel = visibleReels[page]
+                val rLiked = likedReels.contains(reel.id)
+                val rReposted = repostedReelNotes.containsKey(reel.id)
+                val myRepostNote = repostedReelNotes[reel.id].orEmpty()
+                val rSaved = reel.bookmarked
+                val rFollowed = followedReels.contains(reel.id)
+                val rPaused = pausedReels.contains(reel.id)
+
+                Box(modifier = Modifier.fillMaxSize().clickable {
+                    pausedReels = if (rPaused) pausedReels - reel.id else pausedReels + reel.id
+                }) {
+                if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        com.kruz.app.ui.components.KruzMediaImage(
+                            resId = reel.posterRes,
+                            url = reel.posterUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                        com.kruz.app.ui.components.KruzMediaImage(
+                            resId = reel.opponentPosterRes,
+                            url = reel.opponentPosterUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                } else {
+                    com.kruz.app.ui.components.KruzMediaImage(
+                        resId = reel.posterRes,
+                        url = reel.posterUrl,
+                        contentDescription = reel.caption,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Scrims for legibility over bright daytime photos
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color(0x88000000),
+                            0.18f to Color.Transparent,
+                            0.62f to Color.Transparent,
+                            1f to Color(0xD9000000),
+                        ),
+                    ),
+                )
+
+                // Live PK score bar (no Gift pill)
+                if (reel.isLivePk) {
+                    val total = (reel.hostScore + reel.opponentScore).coerceAtLeast(1)
+                    val hostFrac = reel.hostScore.toFloat() / total
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+                            .fillMaxWidth()
+                            .height(20.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF27272E)),
+                    ) {
+                        Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(hostFrac).background(p.brand))
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${reel.campus} · ${reel.hostScore}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            Text("${reel.opponentScore} · ${reel.opponentCampus}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                if (rPaused) {
+                    Box(
+                        modifier = Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape).background(Color(0x8A000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.PlayFill, contentDescription = "Paused", tint = Color.White, modifier = Modifier.size(34.dp))
+                    }
+                }
+
+                // Creator caption + sound pill bottom-left
+                Column(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    if (rReposted) {
+                        val hasNote = myRepostNote.isNotBlank()
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xD4121216))
+                                .border(
+                                    1.dp,
+                                    if (hasNote) Color(0x52F5B82E) else Color(0x33FFFFFF),
+                                    RoundedCornerShape(18.dp),
+                                )
+                                .clickable { onOpenRepostNote(reel) }
+                                .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box {
+                                KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 20.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF5B82E)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(6.5.dp))
+                                }
+                            }
+                            if (hasNote) {
+                                Text(
+                                    myRepostNote,
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(KruzIcons.PencilSimpleLine, contentDescription = "Edit thought", tint = Color(0xCCF5B82E), modifier = Modifier.size(11.dp))
+                            } else {
+                                Text("You reposted", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("·", color = Color(0x88FFFFFF), fontSize = 11.sp)
+                                Text("Add a thought", color = Color(0xFFF5B82E), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = Color(0xFFF5B82E), modifier = Modifier.size(11.dp))
+                            }
+                        }
+                    } else if (reel.friendRepostAuthor != null) {
+                        val hasFriendNote = !reel.friendRepostNote.isNullOrBlank()
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xD4121216))
+                                .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(18.dp))
+                                .clickable { onToast("${reel.friendRepostAuthor} reposted this reel") }
+                                .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Box {
+                                KruzAvatar(
+                                    reel.friendRepostInitials ?: reel.friendRepostAuthor.take(2),
+                                    reel.friendRepostColor,
+                                    reel.friendRepostAvatarRes,
+                                    size = 20.dp,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF5B82E)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(6.5.dp))
+                                }
+                            }
+                            Text(
+                                if (hasFriendNote) reel.friendRepostNote!! else "${reel.friendRepostAuthor} reposted",
+                                color = Color.White,
+                                fontSize = if (hasFriendNote) 12.5.sp else 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("@${reel.creatorHandle}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        VerifiedBadge(size = 13.5.dp)
+                        if (!reel.affiliatedOrg.isNullOrBlank()) {
+                            KruzAffiliateBadge(orgName = reel.affiliatedOrg, size = 14.dp)
+                        }
+                        Text(
+                            reel.campus,
+                            color = Color.White,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x9E0C0C0E))
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    KruzRichText(
+                        text = reel.caption,
+                        color = Color(0xFFF5F5F7),
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        onHashtagClick = { onToast("#$it") },
+                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x8C0C0C0E))
+                            .clickable { onToast("Sound: ${reel.soundTitle}") }
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        Text(
+                            reel.soundTitle,
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
+                // Spacious 5-slot right rail (no vinyl disc, no gift pill)
+                Column(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 6.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                followedReels = if (rFollowed) followedReels - reel.id else followedReels + reel.id
+                                onToast(if (rFollowed) "Unfollowed @${reel.creatorHandle}" else "Following @${reel.creatorHandle}")
+                            },
+                    ) {
+                        Box(modifier = Modifier.border(2.dp, Color.White, CircleShape)) {
+                            KruzAvatar(reel.creatorInitials, reel.creatorColor, reel.creatorAvatarRes, size = 44.dp)
+                        }
+                        TikTokFollowBadge(
+                            followed = rFollowed,
+                            reelId = reel.id,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .offset(y = 8.dp),
+                        )
+                    }
+
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { likedReels = if (rLiked) likedReels - reel.id else likedReels + reel.id }) {
+                        Icon(KruzIcons.HeartFill, contentDescription = "Like", tint = if (rLiked) p.brand else Color.White, modifier = Modifier.size(30.dp))
+                        Text(fmtReel(reel.likes + if (rLiked) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { commentReelIdx = reels.indexOfFirst { it.id == reel.id }.coerceAtLeast(0) }) {
+                        Icon(KruzIcons.ChatCircleDotsFill, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(28.dp))
+                        Text(fmtReel(if (reel.commentCount > 0) reel.commentCount else reel.comments.size), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleBookmark(reel.id) }) {
+                        Icon(KruzIcons.BookmarkSimpleFill, contentDescription = "Save", tint = if (rSaved) p.brand else Color.White, modifier = Modifier.size(27.dp))
+                        Text(if (rSaved) "Saved" else "Save", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.clickable { onOpenPostMarket(reel) }) {
+                        KzCoinMark(size = 26.dp)
+                        Text("KZ", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenShareSheet(reel) }) {
+                        Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFF5B82E) else Color.White, modifier = Modifier.size(26.dp))
+                        Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                // Thin bottom progress track
+                Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(Color(0x3DFFFFFF))) {
+                    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(0.35f).background(Color.White))
+                }
+            }
+        }
+        }
+        }
+
+        // Containerless TikTok-style top switcher (Following | For You | Live)
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf("Following", "For You", "Live").forEachIndexed { idx, label ->
+                val active = feedTab == idx
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { feedTab = idx },
+                ) {
+                    Text(
+                        label,
+                        style = TextStyle(
+                            color = if (active) Color.White else Color(0xB8FFFFFF),
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            shadow = Shadow(
+                                color = Color(0xA6000000),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 6f,
+                            ),
+                        ),
+                    )
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(24.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(if (active) Color.White else Color.Transparent),
+                    )
+                }
+            }
+        }
+
+        // Solid opaque draggable comment bottom sheet (66% default -> 92% expanded)
+        val rIdx = commentReelIdx
+        val commentReel = rIdx?.let { reels.getOrNull(it) }
+        if (commentReel != null) {
+            val reel = commentReel
+            KruzDraggableSheet(
+                defaultHeightFraction = 0.66f,
+                expandedHeightFraction = 0.92f,
+                allowExpand = true,
+                scrimMaxAlpha = 0.44f,
+                sheetBg = p.sheetBg,
+                topCornerRadius = 24.dp,
+                onDismiss = { commentReelIdx = null },
+                headerContent = {
+                    Box(modifier = Modifier.fillMaxWidth().height(42.dp).padding(horizontal = 14.dp)) {
+                        val formattedComments = java.text.NumberFormat.getNumberInstance(Locale.US).format(maxOf(reel.commentCount, reel.comments.size))
+                        Text(
+                            "$formattedComments comments",
+                            color = p.inkPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                        Icon(
+                            KruzIcons.XBold,
+                            contentDescription = "Close",
+                            tint = p.inkSecondary,
+                            modifier = Modifier.align(Alignment.CenterEnd).size(18.dp).clickable { commentReelIdx = null },
+                        )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                },
+            ) {
+                Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+
+                    LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(reel.comments, key = { it.id }) { c ->
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ReelCommentRow(c, isReply = false, liked = likedComments.contains(c.id), hasReplies = c.replies.isNotEmpty(), expanded = expandedReplies.contains(c.id),
+                                    onLike = { id -> likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id },
+                                    onReply = { target -> replyTarget = c.id to target.user },
+                                    onToggleReplies = { expandedReplies = if (expandedReplies.contains(c.id)) expandedReplies - c.id else expandedReplies + c.id },
+                                )
+                                if (expandedReplies.contains(c.id)) {
+                                    c.replies.forEach { r ->
+                                        Box(modifier = Modifier.padding(start = 44.dp)) {
+                                            ReelCommentRow(r, isReply = true, liked = likedComments.contains(r.id), hasReplies = false, expanded = false,
+                                                onLike = { id -> likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id },
+                                                onReply = { target -> replyTarget = c.id to target.user },
+                                                onToggleReplies = {},
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val rMentionQuery = activeMentionQuery(commentDraft)
+                    if (rMentionQuery != null) {
+                        KruzMentionSuggestions(
+                            query = rMentionQuery,
+                            onSelect = { handle -> commentDraft = insertMentionHandle(commentDraft, handle) },
+                        )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                    Column(modifier = Modifier.fillMaxWidth().background(p.sheetBg).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        replyTarget?.let { (_, user) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Replying to @$user", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(KruzIcons.XBold, contentDescription = "Cancel reply", tint = p.inkMuted, modifier = Modifier.size(13.dp).clickable { replyTarget = null })
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            quickEmojis.forEach { em ->
+                                Text(em, fontSize = 20.sp, modifier = Modifier.clickable { commentDraft += em })
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 30.dp)
+                            Row(
+                                modifier = Modifier.weight(1f).height(38.dp).clip(CircleShape).background(p.bgCard).padding(start = 14.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicTextField(
+                                    value = commentDraft,
+                                    onValueChange = { commentDraft = it },
+                                    textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                                    cursorBrush = SolidColor(p.brand),
+                                    modifier = Modifier.weight(1f),
+                                    decorationBox = { inner -> if (commentDraft.isEmpty()) Text("Add comment...", color = p.inkMuted, fontSize = 13.5.sp); inner() },
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(if (commentDraft.isBlank()) p.borderStrong else p.brand)
+                                        .clickable(enabled = commentDraft.isNotBlank()) {
+                                            onAddComment(reel.id, commentDraft.trim(), replyTarget?.first)
+                                            replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
+                                            commentDraft = ""
+                                            replyTarget = null
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        KruzIcons.ArrowUpBold,
+                                        contentDescription = "Send",
+                                        tint = if (commentDraft.isBlank()) p.inkMuted else Color.White,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class FollowBadgeStage { PLUS, CONFIRMING, GONE }
+
+/**
+ * TikTok-style follow badge on creator avatar (zero green!):
+ * Starts as Kruz Coral '+' -> rotates 360deg & morphs to Coral checkmark on Pure White ->
+ * holds briefly -> scales & fades out cleanly so the followed avatar is uncluttered.
+ */
+@Composable
+private fun TikTokFollowBadge(
+    followed: Boolean,
+    reelId: String,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    var stage by remember(reelId) {
+        mutableStateOf(if (followed) FollowBadgeStage.GONE else FollowBadgeStage.PLUS)
+    }
+    var prevFollowed by remember(reelId) { mutableStateOf(followed) }
+    val rotation = remember(reelId) { Animatable(0f) }
+    val scale = remember(reelId) { Animatable(if (followed) 0f else 1f) }
+    val alpha = remember(reelId) { Animatable(if (followed) 0f else 1f) }
+
+    LaunchedEffect(followed) {
+        if (followed && !prevFollowed) {
+            stage = FollowBadgeStage.CONFIRMING
+            alpha.snapTo(1f)
+            scale.snapTo(0.85f)
+            rotation.snapTo(0f)
+            launch { rotation.animateTo(360f, tween(260, easing = FastOutSlowInEasing)) }
+            scale.animateTo(1.12f, tween(130, easing = FastOutSlowInEasing))
+            scale.animateTo(1.0f, tween(130, easing = FastOutSlowInEasing))
+            delay(620)
+            launch { scale.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
+            alpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing))
+            stage = FollowBadgeStage.GONE
+        } else if (!followed && prevFollowed) {
+            stage = FollowBadgeStage.PLUS
+            rotation.snapTo(0f)
+            launch { scale.animateTo(1f, tween(180, easing = FastOutSlowInEasing)) }
+            alpha.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+        }
+        prevFollowed = followed
+    }
+
+    if (stage == FollowBadgeStage.GONE) return
+
+    val bgColor by animateColorAsState(
+        targetValue = if (stage == FollowBadgeStage.CONFIRMING) Color.White else p.brand,
+        animationSpec = tween(160),
+        label = "followBadgeBg",
+    )
+    val iconColor by animateColorAsState(
+        targetValue = if (stage == FollowBadgeStage.CONFIRMING) p.brand else Color.White,
+        animationSpec = tween(160),
+        label = "followBadgeIcon",
+    )
+
+    Box(
+        modifier = modifier
+            .size(20.dp)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                this.alpha = alpha.value
+                rotationZ = rotation.value
+            }
+            .clip(CircleShape)
+            .background(bgColor)
+            .border(1.5.dp, Color.Black, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (stage == FollowBadgeStage.CONFIRMING) KruzIcons.CheckBold else KruzIcons.PlusBold,
+            contentDescription = if (stage == FollowBadgeStage.CONFIRMING) "Followed" else "Follow",
+            tint = iconColor,
+            modifier = Modifier.size(11.dp),
+        )
+    }
+}
+
+@Composable
+private fun ReelCommentRow(
+    c: ReelCommentItem,
+    isReply: Boolean,
+    liked: Boolean,
+    hasReplies: Boolean,
+    expanded: Boolean,
+    onLike: (String) -> Unit,
+    onReply: (ReelCommentItem) -> Unit,
+    onToggleReplies: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        KruzAvatar(c.initials, c.accentHex, c.avatarRes, size = if (isReply) 26.dp else 34.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(c.user, color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                if (c.isCreator) Text("· Creator", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text(c.text, color = p.inkPrimary, fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(c.timeAgo, color = p.inkMuted, fontSize = 12.sp)
+                Text("Reply", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onReply(c) })
+                if (c.likedByCreator) Text(
+                    "Liked by creator",
+                    color = p.brand,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(p.brand.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+            if (hasReplies) {
+                Row(
+                    modifier = Modifier.padding(top = 4.dp).clickable(onClick = onToggleReplies),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.width(18.dp).height(1.dp).background(p.borderStrong))
+                    Text(
+                        if (expanded) "Hide replies" else "View ${c.replies.size} replies",
+                        color = p.inkSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onLike(c.id) }) {
+            Icon(
+                if (liked) KruzIcons.HeartFill else KruzIcons.Heart,
+                contentDescription = "Like comment",
+                tint = if (liked) p.brand else p.inkMuted,
+                modifier = Modifier.size(if (isReply) 15.dp else 17.dp),
+            )
+            Text(fmtReel(c.likes + if (liked) 1 else 0), color = if (liked) p.brand else p.inkMuted, fontSize = 11.sp)
+        }
+    }
+}
