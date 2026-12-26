@@ -114,4 +114,52 @@ public final class KruzBackendClient {
         accessToken = nil
         currentUserId = nil
     }
+
+    public struct HandleCheckResult {
+        public let handle: String
+        public let valid: Bool
+        public let available: Bool
+        public let reason: String // "available" | "taken" | "reserved" | "invalid" | "error"
+    }
+
+    public func checkHandleAvailability(_ handle: String) async -> HandleCheckResult {
+        let clean = handle
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "^@+", with: "", options: .regularExpression)
+            .filter { $0.isLetter || $0.isNumber || $0 == "_" }
+        guard clean.count >= 3 && clean.count <= 24 else {
+            return HandleCheckResult(handle: clean, valid: false, available: false, reason: "invalid")
+        }
+        guard let obj = await callRPC("check_handle_availability", body: ["p_handle": clean]) else {
+            return HandleCheckResult(handle: clean, valid: true, available: false, reason: "error")
+        }
+        return HandleCheckResult(
+            handle: (obj["handle"] as? String) ?? clean,
+            valid: (obj["valid"] as? Bool) ?? false,
+            available: (obj["available"] as? Bool) ?? false,
+            reason: (obj["reason"] as? String) ?? "error"
+        )
+    }
+
+    public func suggestAvailableHandles(base: String, exclude: String? = nil, limit: Int = 5) async -> [String]? {
+        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/suggest_available_handles") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
+        var payload: [String: Any] = ["p_base": base, "p_limit": max(1, min(8, limit))]
+        if let exclude, !exclude.isEmpty {
+            payload["p_exclude"] = exclude.lowercased()
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
+            return nil
+        }
+        return arr
+    }
 }

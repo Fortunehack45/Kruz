@@ -32,7 +32,7 @@ export async function callSupabaseRpc(fnName, params, userBearerToken) {
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
-  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : SUPABASE_SERVICE_KEY;
+  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
     method: 'POST',
     headers: {
@@ -66,7 +66,7 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
-  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : SUPABASE_SERVICE_KEY;
+  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
   const payload = {
     id,
     handle: String(handle || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24),
@@ -110,7 +110,7 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   if (typeof fields.banner_url === 'string' && /^https?:\/\//i.test(fields.banner_url)) allowed.banner_url = fields.banner_url;
   if (fields.avatar_shape === 'circle' || fields.avatar_shape === 'square') allowed.avatar_shape = fields.avatar_shape;
 
-  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : SUPABASE_SERVICE_KEY;
+  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
   const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: {

@@ -19,11 +19,13 @@ import {
   Smiley,
   Sparkle,
   TrendUp,
+  X,
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
 import { VerifiedSeal } from './Icons';
 import { KruzLogoMark } from './KruzBrandMotion';
 import { supabase, uploadKruzMedia } from '../services/supabase';
+import { checkHandleAvailabilityWeb, suggestAvailableHandlesWeb } from '../services/kruzApi';
 
 interface HubItem {
   id: string;
@@ -218,7 +220,11 @@ export function OnboardingAuth({
   const [forgotSent, setForgotSent] = useState(false);
   const [signupErr, setSignupErr] = useState<string | null>(null);
   const [signupBusy, setSignupBusy] = useState(false);
-  const [handleStatus, setHandleStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
+  const [handleStatus, setHandleStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'reserved' | 'invalid' | 'error'>('idle');
+  const [handleRetryNonce, setHandleRetryNonce] = useState(0);
+  const [verifiedSuggestions, setVerifiedSuggestions] = useState<string[]>([]);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const justPickedHandleRef = useRef<string | null>(null);
   const avatarFileRef = useRef<File | null>(null);
 
   // Signup state
@@ -255,23 +261,49 @@ export function OnboardingAuth({
 
   useEffect(() => {
     if (stage !== 'signup_3') return;
-    const clean = handle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-    if (clean.length < 3) {
+    let cancelled = false;
+    const clean = handle.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (clean.length === 0) {
       setHandleStatus('idle');
+      return;
+    }
+    if (clean.length < 3 || clean.length > 24) {
+      setHandleStatus('invalid');
+      return;
+    }
+    if (justPickedHandleRef.current === clean && handleRetryNonce === 0) {
+      justPickedHandleRef.current = null;
+      setHandleStatus('available');
       return;
     }
     setHandleStatus('checking');
     const timer = window.setTimeout(async () => {
-      try {
-        const { data, error } = await supabase.from('profiles').select('id').eq('handle', clean).maybeSingle();
-        if (error) setHandleStatus('error');
-        else setHandleStatus(data ? 'taken' : 'available');
-      } catch {
-        setHandleStatus('error');
-      }
-    }, 320);
-    return () => window.clearTimeout(timer);
-  }, [handle, stage]);
+      const res = await checkHandleAvailabilityWeb(clean);
+      if (!cancelled) setHandleStatus(res.reason);
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [handle, stage, handleRetryNonce]);
+
+  useEffect(() => {
+    if (stage !== 'signup_3') return;
+    const isUnavailable = handleStatus === 'taken' || handleStatus === 'reserved';
+    const shouldFetch = verifiedSuggestions.length === 0 || isUnavailable || handleRetryNonce > 0;
+    if (!shouldFetch) return;
+    let cancelled = false;
+    const baseSeed = isUnavailable ? handle : (fullName.trim() || handle.trim() || 'kruz');
+    setSuggestionsLoading(true);
+    suggestAvailableHandlesWeb(baseSeed, isUnavailable ? handle : undefined, 5).then((list) => {
+      if (cancelled) return;
+      if (list) setVerifiedSuggestions(list);
+      setSuggestionsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [stage, fullName, handleStatus, handleRetryNonce]);
 
   const filteredHubs = useMemo(
     () =>
@@ -341,6 +373,18 @@ export function OnboardingAuth({
     setSignupBusy(true);
     setSignupErr(null);
     try {
+      const recheck = await checkHandleAvailabilityWeb(cleanHandle);
+      if (!recheck.available && recheck.reason !== 'error') {
+        setHandleStatus(recheck.reason);
+        setSignupErr(
+          recheck.reason === 'reserved'
+            ? `@${cleanHandle} is reserved. Pick another username.`
+            : `@${cleanHandle} was just taken. Pick one of the available suggestions.`,
+        );
+        setSignupBusy(false);
+        setStage('signup_3');
+        return;
+      }
       const { data, error } = await supabase.auth.signUp({ email, password: pw });
       if (error) {
         setSignupErr(error.message);
@@ -605,8 +649,7 @@ export function OnboardingAuth({
   const pwColor = pwScore <= 1 ? '#FF4F04' : pwScore === 2 ? '#F59E0B' : '#10B981';
   const pwLabel = !pw ? '' : pwScore <= 1 ? 'Weak' : pwScore === 2 ? 'Good' : 'Strong';
 
-  const baseHandle = (fullName || 'kruz').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'kruz';
-  const handleSuggestions = [`${baseHandle}_ng`, `${baseHandle}_live`, `${baseHandle}_hq`];
+  const handleSuggestions = verifiedSuggestions;
 
   return (
     <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '44px 22px 20px' }}>
@@ -857,38 +900,86 @@ export function OnboardingAuth({
               <span style={{ color: '#FF4F04', fontSize: 17, fontWeight: 800 }}>@</span>
               <input
                 value={handle}
-                onChange={(e) => setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20))}
+                onChange={(e) => {
+                  justPickedHandleRef.current = null;
+                  setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24));
+                }}
                 onFocus={() => setFocusedField('handle')}
                 onBlur={() => setFocusedField(null)}
                 placeholder="username"
                 style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
               />
-              {handle.length >= 3 && (
+              {handleStatus === 'checking' && (
+                <span className="kruz-spin" style={{ width: 16, height: 16, borderRadius: '50%', border: '2px solid var(--border-strong)', borderTopColor: 'var(--ink-muted)', flexShrink: 0 }} />
+              )}
+              {handleStatus === 'available' && handle.length >= 3 && (
                 <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#10B981', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <Check size={11} weight="bold" color="#FFFFFF" />
                 </span>
               )}
+              {(handleStatus === 'taken' || handleStatus === 'reserved' || handleStatus === 'invalid') && (
+                <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#EF4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <X size={10} weight="bold" color="#FFFFFF" />
+                </span>
+              )}
             </div>
-            {handle.length >= 3 && (
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: handleStatus === 'taken' ? '#EF4444' : handleStatus === 'error' ? '#FF4F04' : handleStatus === 'checking' ? 'var(--ink-muted)' : '#10B981', marginTop: 8, paddingLeft: 4 }}>
-                {handleStatus === 'checking' ? `Checking @${handle}...` : handleStatus === 'taken' ? `@${handle} is already taken` : handleStatus === 'error' ? "Couldn't reach server to check username" : `@${handle} is available`}
+            {handle.length > 0 && handleStatus !== 'idle' && (
+              <div
+                onClick={handleStatus === 'error' ? () => setHandleRetryNonce((n) => n + 1) : undefined}
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: (handleStatus === 'taken' || handleStatus === 'reserved' || handleStatus === 'invalid') ? '#EF4444' : handleStatus === 'error' ? '#FF4F04' : handleStatus === 'checking' ? 'var(--ink-muted)' : '#10B981',
+                  marginTop: 8,
+                  paddingLeft: 4,
+                  cursor: handleStatus === 'error' ? 'pointer' : 'default',
+                }}
+              >
+                {handleStatus === 'checking'
+                  ? `Checking @${handle}...`
+                  : handleStatus === 'taken'
+                    ? `@${handle} is already taken`
+                    : handleStatus === 'reserved'
+                      ? `@${handle} is reserved. Pick another username.`
+                      : handleStatus === 'invalid'
+                        ? 'Use 3 to 24 letters, numbers, or underscores'
+                        : handleStatus === 'error'
+                          ? "Couldn't check username · Tap to retry"
+                          : `@${handle} is available`}
               </div>
             )}
 
-            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)', marginTop: 16, marginBottom: 8 }}>Suggestions</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600, color: 'var(--ink-muted)', marginTop: 16, marginBottom: 8 }}>
+              <span>Available suggestions</span>
+              {suggestionsLoading && <span className="kruz-spin" style={{ width: 11, height: 11, borderRadius: '50%', border: '1.5px solid var(--border-strong)', borderTopColor: 'var(--ink-muted)' }} />}
+            </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {handleSuggestions.map((s) => (
                 <button
                   key={s}
-                  onClick={() => setHandle(s)}
+                  type="button"
+                  onClick={() => {
+                    justPickedHandleRef.current = s;
+                    setHandle(s);
+                    setHandleStatus('available');
+                  }}
                   style={{ padding: '7px 13px', borderRadius: 999, fontSize: 12.5, fontWeight: 600, background: handle === s ? 'var(--ink-primary)' : 'var(--bg-subtle)', color: handle === s ? 'var(--bg-canvas)' : 'var(--ink-primary)', border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                 >
                   @{s}
                 </button>
               ))}
             </div>
+            {!suggestionsLoading && handleSuggestions.length === 0 && (
+              <button
+                type="button"
+                onClick={() => setHandleRetryNonce((n) => n + 1)}
+                style={{ marginTop: 6, background: 'none', border: 'none', color: '#FF4F04', fontSize: 12, fontWeight: 600, padding: 0, cursor: 'pointer' }}
+              >
+                Tap to refresh suggestions
+              </button>
+            )}
           </div>
-          {primaryBtn('Next', () => setStage('signup_4'), handle.length >= 3 && handleStatus === 'available')}
+          {primaryBtn('Next', () => setStage('signup_4'), handle.length >= 3 && handle.length <= 24 && handleStatus === 'available')}
         </>
       )}
 

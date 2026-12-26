@@ -456,12 +456,60 @@ export async function updateUserProfile(userId: string, patch: Record<string, an
   return supabase.from('profiles').update(patch).eq('id', userId);
 }
 
+export interface HandleCheckResult {
+  handle: string;
+  valid: boolean;
+  available: boolean;
+  reason: 'available' | 'taken' | 'reserved' | 'invalid' | 'error';
+}
+
+export async function checkHandleAvailabilityWeb(handle: string): Promise<HandleCheckResult> {
+  const clean = handle.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+  if (!/^[a-z0-9_]{3,24}$/.test(clean)) {
+    return { handle: clean, valid: false, available: false, reason: 'invalid' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('check_handle_availability', { p_handle: clean });
+    if (error || !data) {
+      return { handle: clean, valid: true, available: false, reason: 'error' };
+    }
+    const obj = data as { handle?: string; valid?: boolean; available?: boolean; reason?: string };
+    const reason = (obj.reason === 'available' || obj.reason === 'taken' || obj.reason === 'reserved' || obj.reason === 'invalid')
+      ? obj.reason
+      : 'error';
+    return {
+      handle: obj.handle || clean,
+      valid: Boolean(obj.valid),
+      available: Boolean(obj.available),
+      reason,
+    };
+  } catch {
+    return { handle: clean, valid: true, available: false, reason: 'error' };
+  }
+}
+
+export async function suggestAvailableHandlesWeb(
+  base: string,
+  exclude?: string,
+  limit = 5,
+): Promise<string[] | null> {
+  try {
+    const { data, error } = await supabase.rpc('suggest_available_handles', {
+      p_base: base,
+      p_exclude: exclude ? exclude.trim().replace(/^@+/, '').toLowerCase() : null,
+      p_limit: Math.min(8, Math.max(1, limit)),
+    });
+    if (error || !Array.isArray(data)) return null;
+    return data.filter((x): x is string => typeof x === 'string' && x.length >= 3);
+  } catch {
+    return null;
+  }
+}
+
 export async function checkHandleAvailableWeb(handle: string): Promise<boolean | 'error'> {
-  const clean = handle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-  if (clean.length < 3) return false;
-  const { data, error } = await supabase.from('profiles').select('id').eq('handle', clean).limit(1);
-  if (error) return 'error';
-  return (data || []).length === 0;
+  const res = await checkHandleAvailabilityWeb(handle);
+  if (res.reason === 'error') return 'error';
+  return res.available;
 }
 
 export { uploadKruzMedia };

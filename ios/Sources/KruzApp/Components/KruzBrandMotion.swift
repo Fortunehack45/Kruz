@@ -307,6 +307,11 @@ struct KruzOnboardingAuthView: View {
     @State private var password = ""
     @State private var showPw = false
     @State private var handle = ""
+    @State private var handleStatus = "idle" // idle | checking | available | taken | reserved | invalid | error
+    @State private var verifiedSuggestions: [String] = []
+    @State private var suggestionsLoading = false
+    @State private var justPickedHandle: String? = nil
+    @State private var handleCheckTask: Task<Void, Never>? = nil
     @State private var pickedPhotoItem: PhotosPickerItem? = nil
     @State private var pickedAvatarImage: UIImage? = nil
     @State private var selectedHub = "Lagos"
@@ -594,20 +599,76 @@ struct KruzOnboardingAuthView: View {
                     }
                     .padding(14).background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle).overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1)))
 
-                    HStack {
+                    HStack(spacing: 8) {
                         Text("@").font(.system(size: 17, weight: .heavy)).foregroundColor(brandOrange)
-                        TextField("username", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("username", text: $handle)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .onChange(of: handle) { _, newValue in
+                                let clean = String(newValue.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
+                                if clean != newValue { handle = clean; return }
+                                if justPickedHandle == clean {
+                                    justPickedHandle = nil
+                                    handleStatus = "available"
+                                    return
+                                }
+                                scheduleHandleCheck(clean)
+                            }
+                        if handleStatus == "checking" {
+                            ProgressView().controlSize(.small)
+                        } else if handleStatus == "available" && handle.count >= 3 {
+                            Circle().fill(Color(red: 0.06, green: 0.73, blue: 0.51)).frame(width: 20, height: 20)
+                                .overlay(Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(.white))
+                        } else if ["taken", "reserved", "invalid"].contains(handleStatus) {
+                            Circle().fill(Color.red).frame(width: 20, height: 20)
+                                .overlay(Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(.white))
+                        }
                     }
                     .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
 
-                    let baseHandle = String((fullName.isEmpty ? "kruz" : fullName).lowercased().filter { $0.isLetter || $0.isNumber }.prefix(10))
-                    let suggestions = ["\(baseHandle)_ng", "\(baseHandle)_live", "\(baseHandle)_hq"]
+                    if !handle.isEmpty && handleStatus != "idle" {
+                        let statusColor: Color = {
+                            switch handleStatus {
+                            case "available": return Color(red: 0.06, green: 0.73, blue: 0.51)
+                            case "checking": return palette.inkMuted
+                            case "error": return brandOrange
+                            default: return Color.red
+                            }
+                        }()
+                        let statusText: String = {
+                            switch handleStatus {
+                            case "checking": return "Checking @\(handle)..."
+                            case "taken": return "@\(handle) is already taken"
+                            case "reserved": return "@\(handle) is reserved. Pick another username."
+                            case "invalid": return "Use 3 to 24 letters, numbers, or underscores"
+                            case "error": return "Couldn't check username · Tap to retry"
+                            default: return "@\(handle) is available"
+                            }
+                        }()
+                        Text(statusText)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(statusColor)
+                            .onTapGesture {
+                                if handleStatus == "error" {
+                                    scheduleHandleCheck(handle)
+                                    loadHandleSuggestions(base: handle.isEmpty ? fullName : handle, exclude: nil)
+                                }
+                            }
+                    }
+
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Suggestions").font(.system(size: 12, weight: .semibold)).foregroundColor(palette.inkMuted)
+                        HStack(spacing: 8) {
+                            Text("Available suggestions").font(.system(size: 12, weight: .semibold)).foregroundColor(palette.inkMuted)
+                            if suggestionsLoading { ProgressView().controlSize(.mini) }
+                        }
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(suggestions, id: \.self) { s in
-                                    Button { handle = s } label: {
+                                ForEach(verifiedSuggestions, id: \.self) { s in
+                                    Button {
+                                        justPickedHandle = s
+                                        handle = s
+                                        handleStatus = "available"
+                                    } label: {
                                         Text("@\(s)")
                                             .font(.system(size: 12.5, weight: .semibold))
                                             .lineLimit(1)
@@ -622,8 +683,13 @@ struct KruzOnboardingAuthView: View {
                             }
                         }
                     }
+                    .onAppear {
+                        if verifiedSuggestions.isEmpty {
+                            loadHandleSuggestions(base: fullName.isEmpty ? "kruz" : fullName, exclude: nil)
+                        }
+                    }
                     Spacer()
-                    nextButton("Next") { stage = "signup_4" }
+                    nextButton("Next", enabled: handle.count >= 3 && handle.count <= 24 && handleStatus == "available") { stage = "signup_4" }
                 }
             case 4:
                 VStack(alignment: .leading, spacing: 12) {
@@ -719,16 +785,33 @@ struct KruzOnboardingAuthView: View {
                     if let err = authError {
                         Text(err).font(.system(size: 12.5, weight: .medium)).foregroundColor(brandOrange)
                     }
-                    nextButton(authBusy ? "Creating account..." : "Create account") {
+                    nextButton(authBusy ? "Creating account..." : "Create account", enabled: !authBusy) {
                         guard !authBusy else { return }
                         let email = emailOrPhone.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !fullName.trimmingCharacters(in: .whitespaces).isEmpty, email.contains("@"), password.count >= 8 else {
                             authError = "Enter your name, valid email, and 8+ character password."
                             return
                         }
+                        guard handle.count >= 3, handleStatus == "available" else {
+                            authError = "Choose an available @username first."
+                            stage = "signup_3"
+                            return
+                        }
                         authBusy = true
                         authError = nil
                         Task {
+                            let recheck = await KruzBackendClient.shared.checkHandleAvailability(handle)
+                            if !recheck.available && recheck.reason != "error" {
+                                await MainActor.run {
+                                    handleStatus = recheck.reason
+                                    authError = recheck.reason == "reserved"
+                                        ? "@\(handle) is reserved. Pick another username."
+                                        : "@\(handle) was just taken. Pick one of the available suggestions."
+                                    authBusy = false
+                                    stage = "signup_3"
+                                }
+                                return
+                            }
                             let res = await KruzBackendClient.shared.signUp(email: email, password: password)
                             await MainActor.run {
                                 authBusy = false
@@ -753,10 +836,48 @@ struct KruzOnboardingAuthView: View {
         .padding(.bottom, 16)
     }
 
-    private func nextButton(_ label: String, action: @escaping () -> Void) -> some View {
+    private func scheduleHandleCheck(_ raw: String) {
+        handleCheckTask?.cancel()
+        if raw.isEmpty {
+            handleStatus = "idle"
+            return
+        }
+        if raw.count < 3 || raw.count > 24 {
+            handleStatus = "invalid"
+            return
+        }
+        handleStatus = "checking"
+        handleCheckTask = Task {
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled else { return }
+            let res = await KruzBackendClient.shared.checkHandleAvailability(raw)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                handleStatus = res.reason
+                if res.reason == "taken" || res.reason == "reserved" {
+                    loadHandleSuggestions(base: raw, exclude: raw)
+                }
+            }
+        }
+    }
+
+    private func loadHandleSuggestions(base: String, exclude: String?) {
+        suggestionsLoading = true
+        Task {
+            let list = await KruzBackendClient.shared.suggestAvailableHandles(base: base, exclude: exclude, limit: 5)
+            await MainActor.run {
+                if let list { verifiedSuggestions = list }
+                suggestionsLoading = false
+            }
+        }
+    }
+
+    private func nextButton(_ label: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label).font(.system(size: 15.5, weight: .heavy)).foregroundColor(palette.bgCanvas)
                 .frame(maxWidth: .infinity).frame(height: 52).background(Capsule().fill(palette.inkPrimary))
+                .opacity(enabled ? 1 : 0.38)
         }
+        .disabled(!enabled)
     }
 }

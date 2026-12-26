@@ -119,15 +119,56 @@ object KruzSupabaseClient {
         }
     }
 
-    suspend fun checkHandleAvailable(handle: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    data class HandleCheckResult(
+        val handle: String,
+        val valid: Boolean,
+        val available: Boolean,
+        val reason: String, // "available" | "taken" | "reserved" | "invalid"
+    )
+
+    suspend fun checkHandleStatus(handle: String): Result<HandleCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
-            val clean = handle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
-            val encoded = URLEncoder.encode(clean, "UTF-8")
-            val res = request("GET", "$SUPABASE_URL/rest/v1/profiles?select=id&handle=eq.$encoded&limit=1", null, accessToken)
+            val clean = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
+            val body = JSONObject().put("p_handle", clean).toString()
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/check_handle_availability", body, accessToken)
             if (res.first !in 200..299) {
                 throw IllegalStateException(parseErrorMessage(res.second, "Username check failed (${res.first})"))
             }
-            JSONArray(res.second).length() == 0
+            val obj = JSONObject(res.second)
+            HandleCheckResult(
+                handle = obj.optString("handle", clean),
+                valid = obj.optBoolean("valid", false),
+                available = obj.optBoolean("available", false),
+                reason = obj.optString("reason", "error"),
+            )
+        }
+    }
+
+    suspend fun checkHandleAvailable(handle: String): Result<Boolean> =
+        checkHandleStatus(handle).map { it.available }
+
+    suspend fun suggestAvailableHandles(
+        base: String,
+        exclude: String? = null,
+        limit: Int = 5,
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_base", base)
+                .put("p_exclude", exclude?.trim()?.removePrefix("@")?.lowercase() ?: JSONObject.NULL)
+                .put("p_limit", limit.coerceIn(1, 8))
+                .toString()
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/suggest_available_handles", body, accessToken)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not fetch suggestions (${res.first})"))
+            }
+            val arr = JSONArray(res.second)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val h = arr.optString(i)
+                    if (h.isNotBlank()) add(h)
+                }
+            }
         }
     }
 

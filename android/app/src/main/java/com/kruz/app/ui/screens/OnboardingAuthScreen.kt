@@ -276,7 +276,11 @@ fun OnboardingAuthScreen(
     var forgotSent by remember { mutableStateOf(false) }
     var signupError by remember { mutableStateOf<String?>(null) }
     var signupBusy by remember { mutableStateOf(false) }
-    var handleStatus by remember { mutableStateOf("idle") } // "idle" | "checking" | "available" | "taken" | "error"
+    var handleStatus by remember { mutableStateOf("idle") } // "idle" | "checking" | "available" | "taken" | "reserved" | "invalid" | "error"
+    var handleRetryNonce by remember { mutableIntStateOf(0) }
+    var verifiedSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var suggestionsLoading by remember { mutableStateOf(false) }
+    var justPickedHandle by remember { mutableStateOf<String?>(null) }
 
     // Multi-step signup state
     var fullName by remember { mutableStateOf("") }
@@ -305,25 +309,59 @@ fun OnboardingAuthScreen(
     var joinedSquads by remember { mutableStateOf(emptySet<String>()) }
     var followedCreators by remember { mutableStateOf(emptySet<String>()) }
 
-    LaunchedEffect(stage, handle) {
+    LaunchedEffect(stage, handle, handleRetryNonce) {
         if (stage != "signup_3") return@LaunchedEffect
-        val clean = handle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
-        if (clean.length < 3) {
+        val clean = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
+        if (clean.isEmpty()) {
             handleStatus = "idle"
+            return@LaunchedEffect
+        }
+        if (clean.length < 3 || clean.length > 24) {
+            handleStatus = "invalid"
             return@LaunchedEffect
         }
         if (isRobolectric) {
             handleStatus = "available"
             return@LaunchedEffect
         }
-        handleStatus = "checking"
-        delay(320)
-        val res = KruzSupabaseClient.checkHandleAvailable(clean)
-        handleStatus = when {
-            res.isFailure -> "error"
-            res.getOrDefault(false) -> "available"
-            else -> "taken"
+        if (justPickedHandle == clean && handleRetryNonce == 0) {
+            handleStatus = "available"
+            justPickedHandle = null
+            return@LaunchedEffect
         }
+        handleStatus = "checking"
+        delay(260)
+        val res = KruzSupabaseClient.checkHandleStatus(clean)
+        handleStatus = res.fold(
+            onSuccess = { it.reason },
+            onFailure = { "error" },
+        )
+    }
+
+    LaunchedEffect(stage, fullName, handleStatus, handleRetryNonce) {
+        if (stage != "signup_3") return@LaunchedEffect
+        val baseSeed = when {
+            handleStatus == "taken" || handleStatus == "reserved" -> handle
+            else -> fullName.ifBlank { handle.ifBlank { "kruz" } }
+        }
+        if (isRobolectric) {
+            val b = baseSeed.lowercase().replace(Regex("[^a-z0-9]"), "").take(10).ifBlank { "kruz" }
+            verifiedSuggestions = listOf("${b}_ng", "${b}_live", "${b}_hq", "its$b")
+            suggestionsLoading = false
+            return@LaunchedEffect
+        }
+        val shouldRefresh = verifiedSuggestions.isEmpty() || handleStatus == "taken" || handleStatus == "reserved" || handleRetryNonce > 0
+        if (!shouldRefresh) return@LaunchedEffect
+        suggestionsLoading = true
+        val res = KruzSupabaseClient.suggestAvailableHandles(
+            base = baseSeed,
+            exclude = handle.takeIf { it.isNotBlank() && (handleStatus == "taken" || handleStatus == "reserved") },
+            limit = 5,
+        )
+        res.onSuccess { list ->
+            verifiedSuggestions = list
+        }
+        suggestionsLoading = false
     }
 
     fun submitRealSignup() {
@@ -349,6 +387,19 @@ fun OnboardingAuthScreen(
         signupBusy = true
         signupError = null
         scope.launch {
+            val recheck = KruzSupabaseClient.checkHandleStatus(finalHandle)
+            val recheckResult = recheck.getOrNull()
+            if (recheckResult != null && !recheckResult.available) {
+                handleStatus = recheckResult.reason
+                signupError = if (recheckResult.reason == "reserved") {
+                    "@$finalHandle is reserved. Pick another username."
+                } else {
+                    "@$finalHandle was just taken. Pick one of the available suggestions."
+                }
+                signupBusy = false
+                stage = "signup_3"
+                return@launch
+            }
             val res = KruzSupabaseClient.signUpWithEmail(ctx, email, password)
             if (res.isFailure) {
                 signupError = res.exceptionOrNull()?.message ?: "Could not create account. Check your connection."
@@ -556,10 +607,20 @@ fun OnboardingAuthScreen(
                             fullName = fullName.trim().ifBlank { "Kruz" },
                             handle = handle,
                             handleStatus = handleStatus,
+                            suggestions = verifiedSuggestions,
+                            suggestionsLoading = suggestionsLoading,
                             onHandleChange = {
-                                handle = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(20)
+                                justPickedHandle = null
+                                handle = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(24)
                                 signupError = null
                             },
+                            onPickSuggestion = { s ->
+                                justPickedHandle = s
+                                handle = s
+                                handleStatus = "available"
+                                signupError = null
+                            },
+                            onRetryCheck = { handleRetryNonce += 1 },
                             pickedBitmap = pickedAvatarBitmap,
                             hasPickedPhoto = pickedAvatarUri != null,
                             onPickPhoto = {
@@ -1570,7 +1631,11 @@ private fun ColumnScope.SignupUsernameStep(
     fullName: String,
     handle: String,
     handleStatus: String,
+    suggestions: List<String>,
+    suggestionsLoading: Boolean,
     onHandleChange: (String) -> Unit,
+    onPickSuggestion: (String) -> Unit,
+    onRetryCheck: () -> Unit,
     pickedBitmap: ImageBitmap?,
     hasPickedPhoto: Boolean,
     onPickPhoto: () -> Unit,
@@ -1578,9 +1643,7 @@ private fun ColumnScope.SignupUsernameStep(
     onNext: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val base = fullName.lowercase().replace(Regex("[^a-z0-9]"), "").take(10).ifBlank { "kruz" }
-    val suggestions = listOf("${base}_ng", "${base}_live", "${base}_hq")
-    val available = handle.length >= 3 && handleStatus == "available"
+    val available = handle.length in 3..24 && handleStatus == "available"
 
     Column(
         modifier = Modifier
@@ -1692,25 +1755,43 @@ private fun ColumnScope.SignupUsernameStep(
                 Text("@", color = KruzBrandOrange, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
             },
             trailing = {
-                if (available) {
-                    Box(
+                when (handleStatus) {
+                    "checking" -> androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 1.8.dp,
+                        color = p.inkMuted,
+                    )
+                    "available" -> if (available) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.CheckBold, contentDescription = "Available", tint = Color.White, modifier = Modifier.size(11.dp))
+                        }
+                    }
+                    "taken", "reserved", "invalid" -> Box(
                         modifier = Modifier
                             .size(20.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF10B981)),
+                            .background(p.crimson),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(KruzIcons.CheckBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                        Icon(KruzIcons.XBold, contentDescription = "Unavailable", tint = Color.White, modifier = Modifier.size(10.dp))
                     }
                 }
             },
         )
 
-        if (handle.length >= 3 && handleStatus != "idle") {
+        if (handle.isNotEmpty() && handleStatus != "idle") {
             val (msg, clr) = when (handleStatus) {
                 "checking" -> "Checking @$handle..." to p.inkMuted
                 "taken" -> "@$handle is already taken" to p.crimson
-                "error" -> "Couldn't reach server to check username" to KruzBrandOrange
+                "reserved" -> "@$handle is reserved. Pick another username." to p.crimson
+                "invalid" -> "Use 3 to 24 letters, numbers, or underscores" to p.crimson
+                "error" -> "Couldn't check username · Tap to retry" to KruzBrandOrange
                 else -> "@$handle is available" to Color(0xFF10B981)
             }
             Text(
@@ -1718,13 +1799,27 @@ private fun ColumnScope.SignupUsernameStep(
                 color = clr,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 8.dp, start = 4.dp),
+                modifier = Modifier
+                    .then(if (handleStatus == "error") Modifier.clickable(onClick = onRetryCheck) else Modifier)
+                    .padding(top = 8.dp, start = 4.dp),
             )
         }
 
         Spacer(Modifier.height(16.dp))
 
-        Text("Suggestions", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Available suggestions", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            if (suggestionsLoading) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.5.dp,
+                    color = p.inkMuted,
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(
@@ -1737,7 +1832,7 @@ private fun ColumnScope.SignupUsernameStep(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(if (sel) p.btnSolidBg else p.bgSubtle)
-                        .clickable { onHandleChange(s) }
+                        .clickable { onPickSuggestion(s) }
                         .padding(horizontal = 13.dp, vertical = 7.dp),
                 ) {
                     Text(
@@ -1750,6 +1845,15 @@ private fun ColumnScope.SignupUsernameStep(
                     )
                 }
             }
+        }
+        if (!suggestionsLoading && suggestions.isEmpty()) {
+            Text(
+                "Tap to refresh suggestions",
+                color = KruzBrandOrange,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onRetryCheck).padding(top = 6.dp),
+            )
         }
     }
 

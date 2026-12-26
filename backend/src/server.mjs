@@ -520,6 +520,30 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, updated.ok ? 200 : updated.status || 400, updated);
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/auth/check-handle') {
+      const rawHandle = url.searchParams.get('handle') || '';
+      const rpc = await callSupabaseRpc('check_handle_availability', { p_handle: rawHandle });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(res, rpc.status || 502, { ok: false, error: 'Could not check username availability' });
+      }
+      return sendJson(res, 200, { ok: true, ...rpc.data });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/auth/suggest-handles') {
+      const base = url.searchParams.get('base') || '';
+      const exclude = url.searchParams.get('exclude') || null;
+      const limit = Math.min(8, Math.max(1, Number(url.searchParams.get('limit') || 5)));
+      const rpc = await callSupabaseRpc('suggest_available_handles', {
+        p_base: base,
+        p_exclude: exclude,
+        p_limit: limit,
+      });
+      if (!rpc.ok || !Array.isArray(rpc.data)) {
+        return sendJson(res, rpc.status || 502, { ok: false, error: 'Could not suggest usernames', suggestions: [] });
+      }
+      return sendJson(res, 200, { ok: true, suggestions: rpc.data });
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/auth/sync-profile') {
       const auth = await requireUser(req, res);
       if (!auth) return;
