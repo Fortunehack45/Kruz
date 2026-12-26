@@ -6,9 +6,9 @@
 import type { ForYouRankInput, KzQuoteBundle } from '../engine/rustCore';
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
-const SUPABASE_URL = (env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
-const SUPABASE_PUBLISHABLE_KEY = env.VITE_SUPABASE_PUBLISHABLE_KEY || '';
-const KRUZ_API_URL = (env.VITE_KRUZ_API_URL || '').replace(/\/+$/, '');
+const SUPABASE_URL = (env.VITE_SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co').replace(/\/+$/, '');
+const SUPABASE_PUBLISHABLE_KEY = env.VITE_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy';
+const KRUZ_API_URL = (env.VITE_KRUZ_API_URL || 'https://kruz-production.up.railway.app').replace(/\/+$/, '');
 
 export function isRemoteBackendConfigured(): boolean {
   return Boolean(KRUZ_API_URL && SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);

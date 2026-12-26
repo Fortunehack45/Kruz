@@ -10,9 +10,9 @@ import java.net.URL
  * Never embeds service_role keys; gracefully falls back to on-device KruzRustEngine when unconfigured.
  */
 object KruzBackendClient {
-    var apiBaseUrl: String = ""
-    var supabaseUrl: String = ""
-    var supabasePublishableKey: String = ""
+    var apiBaseUrl: String = "https://kruz-production.up.railway.app"
+    var supabaseUrl: String = KruzSupabaseClient.SUPABASE_URL
+    var supabasePublishableKey: String = KruzSupabaseClient.PUBLISHABLE_KEY
 
     val isConfigured: Boolean
         get() = apiBaseUrl.isNotBlank() && supabaseUrl.isNotBlank() && supabasePublishableKey.isNotBlank()

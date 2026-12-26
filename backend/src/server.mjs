@@ -192,6 +192,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    if (req.method === 'GET' && url.pathname === '/') {
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'kruz-backend',
+        status: 'live',
+        engineVersion: getEngineVersion(),
+        wasmLoaded: isWasmLoaded(),
+        supabaseConfigured: isSupabaseConfigured(),
+        health: '/health',
+      });
+    }
+
     if (req.method === 'GET' && url.pathname === '/health') {
       return sendJson(res, 200, {
         ok: true,

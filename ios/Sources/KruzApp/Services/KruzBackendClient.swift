@@ -7,7 +7,7 @@ public final class KruzBackendClient {
 
     public var supabaseURL: String = "https://zdtajtdueppkadhjqvgb.supabase.co"
     public var supabasePublishableKey: String = "sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy"
-    public var railwayBaseURL: String = ""
+    public var railwayBaseURL: String = "https://kruz-production.up.railway.app"
 
     public var accessToken: String? = nil
     public var currentUserId: String? = nil
