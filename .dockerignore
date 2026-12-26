@@ -1,0 +1,15 @@
+.git
+android
+ios
+web
+rust
+docs
+scripts
+supabase
+design-system
+*.apk
+*.aab
+.env
+.env.local
+.env.*.local
+node_modules
