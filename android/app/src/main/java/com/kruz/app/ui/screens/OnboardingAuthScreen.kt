@@ -397,7 +397,17 @@ fun OnboardingAuthScreen(
                 stage = "signup_3"
                 return@launch
             }
-            val res = KruzSupabaseClient.signUpWithEmail(ctx, email, password)
+            val monthStr = (dobMonthIdx + 1).toString().padStart(2, '0')
+            val dayStr = dobDay.coerceIn(1, daysInGregorianMonth(dobMonthIdx, dobYear)).toString().padStart(2, '0')
+            val dobIso = "$dobYear-$monthStr-$dayStr"
+            val signupMeta = JSONObject()
+                .put("handle", finalHandle)
+                .put("display_name", finalName)
+                .put("campus", selectedHub)
+                .put("home_hub", selectedHub)
+                .put("dob", dobIso)
+                .put("interests", org.json.JSONArray(selectedInterests.toList()))
+            val res = KruzSupabaseClient.signUpWithEmail(ctx, email, password, metadata = signupMeta)
             if (res.isFailure) {
                 signupError = res.exceptionOrNull()?.message ?: "Could not create account. Check your connection."
                 signupBusy = false
@@ -407,7 +417,7 @@ fun OnboardingAuthScreen(
             val hasSession = !json?.optString("access_token").isNullOrBlank() && KruzSupabaseClient.isSignedIn
             if (!hasSession) {
                 signupBusy = false
-                loginError = "Check your email to confirm your account, then log in."
+                loginError = "Account created! Check your email to confirm, then log in — your name and @$finalHandle are saved."
                 stage = "login"
                 return@launch
             }
@@ -421,9 +431,6 @@ fun OnboardingAuthScreen(
                     uploadedAvatarUrl = KruzSupabaseClient.uploadMedia("avatars", "avatar.jpg", bytes, "image/jpeg")
                 }
             }
-            val monthStr = (dobMonthIdx + 1).toString().padStart(2, '0')
-            val dayStr = dobDay.coerceIn(1, daysInGregorianMonth(dobMonthIdx, dobYear)).toString().padStart(2, '0')
-            val dobIso = "$dobYear-$monthStr-$dayStr"
             val ok = KruzSupabaseClient.upsertProfile(
                 handle = finalHandle,
                 displayName = finalName,
@@ -510,8 +517,34 @@ fun OnboardingAuthScreen(
                     if (onCancelToApp != null) onCancelToApp() else stage = "welcome"
                 },
                 onSwitchToSignup = { stage = "signup_1" },
-                onSocialLogin = {
-                    loginError = "Google and Apple sign-in are not enabled yet. Sign in with email."
+                onGoogleLogin = {
+                    if (loginBusy) return@LoginAuthScreen
+                    loginBusy = true
+                    loginError = null
+                    scope.launch {
+                        val enabled = KruzSupabaseClient.isGoogleOAuthEnabled()
+                        if (!enabled) {
+                            loginBusy = false
+                            loginError = "Google sign-in requires enabling Google in Supabase Auth settings. Use email for now."
+                            return@launch
+                        }
+                        val oauthUrl = KruzSupabaseClient.startGoogleOAuthUrl(ctx)
+                        loginBusy = false
+                        runCatching {
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                Uri.parse(oauthUrl),
+                            ).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(intent)
+                        }.onFailure {
+                            loginError = "Could not open browser for Google sign-in."
+                        }
+                    }
+                },
+                onAppleLogin = {
+                    loginError = "Sign in with Apple is coming soon."
                 },
                 onSubmit = {
                     if (loginBusy) return@LoginAuthScreen
@@ -893,39 +926,34 @@ private fun GoogleLogoMark(size: Dp = 18.dp) {
     }
 }
 
-/** Crisp Apple silhouette mark drawn with native Path. */
+/** Crisp official Apple silhouette mark drawn with exact 24x24 cubic Bezier geometry. */
 @Composable
 private fun AppleLogoMark(tint: Color, size: Dp = 18.dp) {
     Canvas(modifier = Modifier.size(size)) {
         val sx = this.size.width / 24f
         val sy = this.size.height / 24f
         scale(sx, sy, pivot = Offset.Zero) {
-            val leaf = Path().apply {
-                moveTo(15.2f, 2.2f)
-                cubicTo(13.6f, 2.3f, 11.7f, 3.3f, 10.9f, 4.7f)
-                cubicTo(10.2f, 5.9f, 10.1f, 7.2f, 11.5f, 7.1f)
-                cubicTo(13.1f, 7.0f, 14.9f, 5.9f, 15.6f, 4.6f)
-                cubicTo(16.2f, 3.4f, 16.0f, 2.2f, 15.2f, 2.2f)
-                close()
-            }
             val body = Path().apply {
-                moveTo(19.5f, 13.0f)
-                cubicTo(19.5f, 10.6f, 21.4f, 9.4f, 21.5f, 9.3f)
-                cubicTo(20.4f, 7.7f, 18.6f, 7.5f, 18.0f, 7.4f)
-                cubicTo(16.5f, 7.2f, 15.0f, 8.3f, 14.2f, 8.3f)
-                cubicTo(13.4f, 8.3f, 12.2f, 7.4f, 10.9f, 7.4f)
-                cubicTo(9.2f, 7.5f, 7.6f, 8.4f, 6.7f, 10.0f)
-                cubicTo(4.9f, 13.1f, 6.2f, 17.7f, 8.0f, 20.2f)
-                cubicTo(8.9f, 21.4f, 9.9f, 22.8f, 11.2f, 22.7f)
-                cubicTo(12.5f, 22.6f, 13.0f, 21.9f, 14.5f, 21.9f)
-                cubicTo(16.0f, 21.9f, 16.4f, 22.7f, 17.8f, 22.7f)
-                cubicTo(19.2f, 22.7f, 20.1f, 21.5f, 20.9f, 20.2f)
-                cubicTo(21.9f, 18.8f, 22.3f, 17.4f, 22.3f, 17.3f)
-                cubicTo(22.2f, 17.2f, 19.5f, 16.2f, 19.5f, 13.0f)
+                moveTo(17.05f, 20.28f)
+                cubicTo(16.07f, 21.23f, 15.00f, 21.08f, 13.97f, 20.63f)
+                cubicTo(12.88f, 20.17f, 11.88f, 20.15f, 10.73f, 20.63f)
+                cubicTo(9.29f, 21.25f, 8.53f, 21.07f, 7.67f, 20.28f)
+                cubicTo(2.79f, 15.25f, 3.51f, 7.59f, 9.05f, 7.31f)
+                cubicTo(10.40f, 7.38f, 11.34f, 8.05f, 12.13f, 8.11f)
+                cubicTo(13.31f, 7.87f, 14.44f, 7.18f, 15.70f, 7.27f)
+                cubicTo(17.21f, 7.39f, 18.35f, 7.99f, 19.10f, 9.07f)
+                cubicTo(15.98f, 10.94f, 16.72f, 15.05f, 19.58f, 16.20f)
+                cubicTo(19.01f, 17.70f, 18.27f, 19.19f, 17.04f, 20.29f)
                 close()
             }
-            drawPath(leaf, color = tint)
+            val leaf = Path().apply {
+                moveTo(12.03f, 7.25f)
+                cubicTo(11.88f, 5.02f, 13.69f, 3.18f, 15.77f, 3.00f)
+                cubicTo(16.06f, 5.58f, 13.43f, 7.50f, 12.03f, 7.25f)
+                close()
+            }
             drawPath(body, color = tint)
+            drawPath(leaf, color = tint)
         }
     }
 }
@@ -971,7 +999,8 @@ private fun LoginAuthScreen(
     onForgotPassword: () -> Unit,
     onBack: () -> Unit,
     onSwitchToSignup: () -> Unit,
-    onSocialLogin: () -> Unit,
+    onGoogleLogin: () -> Unit,
+    onAppleLogin: () -> Unit,
     onSubmit: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -1064,7 +1093,7 @@ private fun LoginAuthScreen(
             if (error != null) {
                 Text(
                     error,
-                    color = KruzBrandOrange,
+                    color = if (error.contains("coming soon", ignoreCase = true)) p.inkSecondary else KruzBrandOrange,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(top = 8.dp, start = 2.dp),
@@ -1116,13 +1145,13 @@ private fun LoginAuthScreen(
                     label = "Google",
                     modifier = Modifier.weight(1f),
                     icon = { GoogleLogoMark(size = 18.dp) },
-                    onClick = onSocialLogin,
+                    onClick = onGoogleLogin,
                 )
                 OAuthPillButton(
                     label = "Apple",
                     modifier = Modifier.weight(1f),
                     icon = { AppleLogoMark(tint = p.inkPrimary, size = 18.dp) },
-                    onClick = onSocialLogin,
+                    onClick = onAppleLogin,
                 )
             }
         }

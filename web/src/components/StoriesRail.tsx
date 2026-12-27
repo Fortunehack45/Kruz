@@ -28,7 +28,7 @@ const STORY_MUSIC_TRACKS = [
   'Late Night Synth',
   'Acoustic Live',
 ];
-import type { StoryGroup, StorySlide, UserProfile } from '../types';
+import type { StoryGroup, StorySlide, StoryViewerRow, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 
@@ -54,7 +54,8 @@ export function StoriesRail({
   onOpenComposer: () => void;
 }) {
   const hasSelf = Boolean(selfStory && selfStory.slides.length > 0);
-  const selfIsSquare = currentUser.avatarShape === 'square';
+  const selfIsSquare = (selfStory?.avatarShape === 'square') || currentUser.avatarShape === 'square';
+  const selfAvatar = selfStory?.avatarUrl || currentUser.avatarUrl;
   const selfRadius = selfIsSquare ? '28%' : '50%';
   return (
     <div
@@ -84,7 +85,7 @@ export function StoriesRail({
             aria-label="Your story"
           >
             <div style={{ width: '100%', height: '100%', borderRadius: selfIsSquare ? '25%' : '50%', padding: hasSelf ? 2 : 0, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} shape={selfIsSquare ? 'square' : 'circle'} size={hasSelf ? 55 : 58} />
+              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={selfAvatar} shape={selfIsSquare ? 'square' : 'circle'} size={hasSelf ? 55 : 58} />
             </div>
           </button>
           <button
@@ -120,6 +121,7 @@ export function StoriesRail({
           : g.isCloseFriends
             ? 'linear-gradient(135deg, #22C55E, #4ADE80)'
             : 'linear-gradient(135deg, #FF5A36, #FF8A50)';
+        const isSq = g.avatarShape === 'square';
         const shortName = g.handle.split('_')[0];
         return (
           <button
@@ -128,9 +130,9 @@ export function StoriesRail({
             onClick={() => onOpenStory(idx)}
             style={{ width: 66, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}
           >
-            <div style={{ width: 64, height: 64, borderRadius: '50%', padding: g.seen ? 1.5 : 2.2, background: ring }}>
-              <div style={{ width: '100%', height: '100%', borderRadius: '50%', padding: 2.5, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Avatar initials={g.initials} color={g.accentColor} src={g.avatarUrl} size={55} />
+            <div style={{ width: 64, height: 64, borderRadius: isSq ? '28%' : '50%', padding: g.seen ? 1.5 : 2.2, background: ring }}>
+              <div style={{ width: '100%', height: '100%', borderRadius: isSq ? '25%' : '50%', padding: 2.5, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Avatar initials={g.initials} color={g.accentColor} src={g.avatarUrl} shape={isSq ? 'square' : 'circle'} size={55} />
               </div>
             </div>
             <span
@@ -158,6 +160,8 @@ export function StoryViewerModal({
   groups,
   initialGroupIdx,
   onMarkSeen,
+  onViewSlide,
+  onLoadViewers,
   onToggleSlideLike,
   onSendReply,
   onOpenComposer,
@@ -168,6 +172,8 @@ export function StoryViewerModal({
   groups: StoryGroup[];
   initialGroupIdx: number;
   onMarkSeen: (gid: string) => void;
+  onViewSlide?: (gid: string, sid: string) => void;
+  onLoadViewers?: (sid: string) => Promise<StoryViewerRow[]>;
   onToggleSlideLike: (gid: string, sid: string) => void;
   onSendReply: (group: StoryGroup, text: string) => void;
   onOpenComposer: () => void;
@@ -182,14 +188,31 @@ export function StoryViewerModal({
   const [replyText, setReplyText] = useState('');
   const [replyFocused, setReplyFocused] = useState(false);
   const [showViewers, setShowViewers] = useState(false);
+  const [liveViewers, setLiveViewers] = useState<StoryViewerRow[]>([]);
+  const [viewersLoading, setViewersLoading] = useState(false);
 
   const activeGroup = groups[groupIdx];
   const slide = activeGroup?.slides[Math.min(slideIdx, Math.max(0, (activeGroup?.slides.length || 1) - 1))];
 
   useEffect(() => {
     if (activeGroup) onMarkSeen(activeGroup.id);
+    if (activeGroup && slide && !activeGroup.isSelf && onViewSlide) {
+      onViewSlide(activeGroup.id, slide.id);
+    }
+    setLiveViewers(slide?.viewerItems || []);
     setProgress(0);
   }, [groupIdx, slideIdx]);
+
+  useEffect(() => {
+    if (!showViewers || !activeGroup?.isSelf || !slide || !onLoadViewers) return;
+    let alive = true;
+    setViewersLoading(true);
+    onLoadViewers(slide.id)
+      .then((rows) => { if (alive) setLiveViewers(rows); })
+      .catch(() => {})
+      .finally(() => { if (alive) setViewersLoading(false); });
+    return () => { alive = false; };
+  }, [showViewers, slide?.id, activeGroup?.isSelf]);
 
   const goNext = () => {
     if (!activeGroup) return onClose();
@@ -330,12 +353,17 @@ export function StoryViewerModal({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <Avatar initials={activeGroup.initials} color={activeGroup.accentColor} src={activeGroup.avatarUrl} size={34} />
+            <Avatar initials={activeGroup.initials} color={activeGroup.accentColor} src={activeGroup.avatarUrl} shape={activeGroup.avatarShape === 'square' ? 'square' : 'circle'} size={34} />
             <div style={{ minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap' }}>{activeGroup.authorName}</strong>
-                {activeGroup.verified && <VerifiedSeal size={12} />}
-                {activeGroup.affiliatedOrg && <AffiliateBadge orgName={activeGroup.affiliatedOrg} size={13} />}
+                {activeGroup.verified && (
+                  <VerifiedSeal
+                    size={12.5}
+                    variant={activeGroup.isGov ? 'gov' : activeGroup.avatarShape === 'square' ? 'org' : 'premium'}
+                  />
+                )}
+                {activeGroup.affiliatedOrg && <AffiliateBadge orgName={activeGroup.affiliatedOrg} avatarUrl={activeGroup.affiliatedOrgAvatarUrl} size={13} />}
                 <span style={{ fontSize: 12, opacity: 0.72 }}>{slide.timeAgo}</span>
                 {activeGroup.isCloseFriends && (
                   <span style={{ fontSize: 10, fontWeight: 700, background: '#22C55E', color: '#fff', borderRadius: 99, padding: '1px 6px' }}>Close</span>
@@ -376,7 +404,7 @@ export function StoryViewerModal({
         {activeGroup.isSelf ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <button type="button" onClick={() => setShowViewers(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 99, background: 'rgba(21,24,33,0.85)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', fontSize: 13, fontWeight: 700 }}>
-              <Users size={15} /> Seen by {slide.viewers?.length || 0}
+              <Users size={15} /> Seen by {Math.max(slide.viewsCount || 0, liveViewers.length, slide.viewers?.length || 0)}
             </button>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" onClick={() => { onDeleteSlide(activeGroup.id, slide.id); onToast('Story slide deleted'); }} style={{ padding: '9px 14px', borderRadius: 99, background: 'rgba(21,24,33,0.85)', color: '#EF4444', fontSize: 13, fontWeight: 700 }}>Delete</button>
@@ -413,8 +441,37 @@ export function StoryViewerModal({
       {showViewers && (
         <div className="sheet-backdrop" onClick={() => setShowViewers(false)}>
           <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '14px 20px 26px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <strong style={{ fontSize: 17 }}>Viewers ({slide.viewers?.length || 0})</strong>
-            {(slide.viewers || []).length === 0 ? (
+            <strong style={{ fontSize: 17 }}>Viewers ({Math.max(slide.viewsCount || 0, liveViewers.length, slide.viewers?.length || 0)})</strong>
+            {viewersLoading && liveViewers.length === 0 ? (
+              <span style={{ color: 'var(--ink-muted)', fontSize: 13.5 }}>Loading viewers...</span>
+            ) : liveViewers.length > 0 ? (
+              liveViewers.map((v) => (
+                <div key={v.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <Avatar
+                      initials={(v.displayName || v.handle).slice(0, 2)}
+                      color="#2E323B"
+                      src={v.avatarUrl}
+                      shape={v.avatarShape === 'square' ? 'square' : 'circle'}
+                      size={36}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ fontWeight: 600, fontSize: 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {v.displayName || `@${v.handle}`}
+                        </span>
+                        {v.verified && <VerifiedSeal size={12} variant={v.isGov ? 'gov' : v.isOrg ? 'org' : 'premium'} />}
+                        {v.affiliatedOrg && <AffiliateBadge orgName={v.affiliatedOrg} avatarUrl={v.affiliatedOrgAvatarUrl} size={12.5} />}
+                      </div>
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                        @{v.handle}{v.viewedAt ? ` · ${v.viewedAt}` : ''}
+                      </span>
+                    </div>
+                  </div>
+                  {v.liked && <Heart size={16} weight="fill" color="#FF5A36" />}
+                </div>
+              ))
+            ) : (slide.viewers || []).length === 0 ? (
               <span style={{ color: 'var(--ink-muted)', fontSize: 13.5 }}>No views yet.</span>
             ) : (
               (slide.viewers || []).map((v) => (

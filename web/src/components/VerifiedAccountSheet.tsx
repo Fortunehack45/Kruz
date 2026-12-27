@@ -9,6 +9,7 @@ interface VerifiedAccountSheetProps {
   tier?: SubscriptionTier;
   isSelf?: boolean;
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   verifiedSince?: string;
   onOpenPremium: () => void;
   onDismiss: () => void;
@@ -31,6 +32,7 @@ export function VerifiedAccountSheet({
   tier = 'premium',
   isSelf = false,
   affiliatedOrg,
+  affiliatedOrgAvatarUrl,
   verifiedSince = 'Recently',
   onOpenPremium,
   onDismiss,
@@ -104,7 +106,7 @@ export function VerifiedAccountSheet({
             {affiliatedOrg && affiliatedOrg.trim() !== '' && affiliatedOrg.trim().toLowerCase() !== 'null' && (
               <div className="verified-sheet-row">
                 <span style={{ flexShrink: 0, marginTop: 1, display: 'inline-flex' }}>
-                  <AffiliateBadge orgName={affiliatedOrg} size={21} />
+                  <AffiliateBadge orgName={affiliatedOrg} avatarUrl={affiliatedOrgAvatarUrl} size={21} />
                 </span>
                 <div>
                   <div className="verified-sheet-row-title">Affiliated with {affiliatedOrg}</div>

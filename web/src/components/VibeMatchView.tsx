@@ -346,7 +346,7 @@ export function VibeMatchView({ campus, onAddFriend }: VibeMatchViewProps) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <strong style={{ fontSize: 14.5 }}>{peer.name}</strong>
               {peer.verifiedEdu && <VerifiedSeal size={13} />}
-              {peer.affiliatedOrg && <AffiliateBadge orgName={peer.affiliatedOrg} size={14} />}
+              {peer.affiliatedOrg && <AffiliateBadge orgName={peer.affiliatedOrg} avatarUrl={peer.affiliatedOrgAvatarUrl} size={14} />}
             </div>
             <div style={{ fontSize: 11.5, opacity: 0.82 }}>{peer.campus} · {peer.course} {peer.level} · {fmt(callSeconds)}</div>
           </div>

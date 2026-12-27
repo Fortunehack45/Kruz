@@ -31,6 +31,11 @@ interface ReelsViewProps {
   onToggleBookmark: (id: string) => void;
   onToggleFollow: (id: string) => void;
   onAddComment: (id: string, text: string, parentCommentId?: string) => void;
+  onDeleteComment?: (reelId: string, commentId: string) => void;
+  onToggleCommentLike?: (reelId: string, commentId: string) => void;
+  onToggleCommentRepost?: (reelId: string, commentId: string) => void;
+  onToggleCommentBookmark?: (reelId: string, commentId: string) => void;
+  onQuoteComment?: (reel: ReelItem, comment: import('../types').ReelComment) => void;
   onOpenPostMarket?: (reel: ReelItem) => void;
   onOpenShareSheet?: (reel: ReelItem) => void;
   onOpenRepostNote?: (reel: ReelItem) => void;
@@ -52,6 +57,11 @@ export function ReelsView({
   onToggleBookmark,
   onToggleFollow,
   onAddComment,
+  onDeleteComment,
+  onToggleCommentLike,
+  onToggleCommentRepost,
+  onToggleCommentBookmark,
+  onQuoteComment,
   onOpenPostMarket,
   onOpenShareSheet,
   onOpenRepostNote,
@@ -345,7 +355,7 @@ export function ReelsView({
                     <VerifiedSeal size={13.5} variant={isOrgCreator ? 'org' : isGovCreator ? 'gov' : 'premium'} />
                   )}
                   {reel.creator.affiliatedOrg && reel.creator.affiliatedOrg.toLowerCase() !== 'null' && (
-                    <AffiliateBadge orgName={reel.creator.affiliatedOrg} size={14} />
+                    <AffiliateBadge orgName={reel.creator.affiliatedOrg} avatarUrl={reel.creator.affiliatedOrgAvatarUrl} size={14} />
                   )}
                   <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(12,12,14,0.62)', color: '#FFFFFF' }}>
                     {reel.creator.campus}
@@ -399,24 +409,34 @@ export function ReelsView({
 
             <div className="tt-comment-list">
               {activeReel.comments.map((c) => {
-                const cLiked = Boolean(likedComments[c.id]);
-                const cLikes = c.likes + (cLiked ? 1 : 0);
+                const cLiked = Boolean(c.liked || likedComments[c.id]);
+                const cLikes = c.likes;
                 const replies = c.replies ?? [];
                 const isExpanded = Boolean(expandedReplies[c.id]);
+                const isSelfComment = currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase();
+                const showVerified = isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified);
+                const cBadgeIsOrg = isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg);
+                const cBadgeIsGov = isSelfComment ? Boolean(currentUser.isGov) : Boolean(c.isGov);
 
                 return (
                   <div key={c.id}>
                     <div className="tt-comment-row">
-                      <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} size={34} />
+                      <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={cBadgeIsOrg ? 'square' : 'circle'} size={34} />
                       <div style={{ minWidth: 0 }}>
-                        <div className="tt-comment-user">
+                        <div className="tt-comment-user" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <span>{c.user}</span>
+                          {showVerified && (
+                            <VerifiedSeal size={12} variant={cBadgeIsGov ? 'gov' : cBadgeIsOrg ? 'org' : 'premium'} />
+                          )}
+                          {c.affiliatedOrg && (
+                            <AffiliateBadge orgName={c.affiliatedOrg} avatarUrl={c.affiliatedOrgAvatarUrl} size={12.5} />
+                          )}
                           {c.isCreator && <span className="tt-creator-tag">· Creator</span>}
                         </div>
                         <div className="tt-comment-text">
                           <RichText text={c.text} onHashtagClick={(t) => onToast(`#${t}`)} />
                         </div>
-                        <div className="tt-comment-meta">
+                        <div className="tt-comment-meta" style={{ flexWrap: 'wrap', gap: 10 }}>
                           <span>{c.timeAgo}</span>
                           <button
                             className="tt-comment-reply-btn"
@@ -424,6 +444,45 @@ export function ReelsView({
                           >
                             Reply
                           </button>
+                          <button
+                            className="tt-comment-reply-btn"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: c.reposted ? '#22C55E' : undefined }}
+                            onClick={() => onToggleCommentRepost?.(activeReel.id, c.id)}
+                            aria-label="Repost comment"
+                          >
+                            <Repeat size={13} weight={c.reposted ? 'bold' : 'regular'} />
+                            {(c.reposts ?? 0) > 0 && <span>{fmt(c.reposts ?? 0)}</span>}
+                          </button>
+                          {onQuoteComment && (
+                            <button
+                              className="tt-comment-reply-btn"
+                              style={{ display: 'inline-flex', alignItems: 'center' }}
+                              onClick={() => {
+                                setCommentReelId(null);
+                                onQuoteComment(activeReel, c);
+                              }}
+                              aria-label="Quote comment"
+                            >
+                              <PencilSimpleLine size={13} />
+                            </button>
+                          )}
+                          <button
+                            className="tt-comment-reply-btn"
+                            style={{ display: 'inline-flex', alignItems: 'center', color: c.bookmarked ? 'var(--brand)' : undefined }}
+                            onClick={() => onToggleCommentBookmark?.(activeReel.id, c.id)}
+                            aria-label="Bookmark comment"
+                          >
+                            <BookmarkSimple size={13} weight={c.bookmarked ? 'fill' : 'regular'} />
+                          </button>
+                          {isSelfComment && onDeleteComment && (
+                            <button
+                              className="tt-comment-reply-btn"
+                              style={{ color: '#EF4444' }}
+                              onClick={() => onDeleteComment(activeReel.id, c.id)}
+                            >
+                              Delete
+                            </button>
+                          )}
                           {c.likedByCreator && (
                             <span className="tt-liked-pill">Liked by creator</span>
                           )}
@@ -449,7 +508,10 @@ export function ReelsView({
 
                       <button
                         className={`tt-comment-like ${cLiked ? 'liked' : ''}`}
-                        onClick={() => toggleCommentLike(c.id)}
+                        onClick={() => {
+                          if (onToggleCommentLike) onToggleCommentLike(activeReel.id, c.id);
+                          else toggleCommentLike(c.id);
+                        }}
                         aria-label="Like comment"
                       >
                         <Heart size={17} weight={cLiked ? 'fill' : 'regular'} />
@@ -460,8 +522,8 @@ export function ReelsView({
                     {isExpanded && replies.length > 0 && (
                       <div className="tt-reply-indent">
                         {replies.map((r) => {
-                          const rLiked = Boolean(likedComments[r.id]);
-                          const rLikes = r.likes + (rLiked ? 1 : 0);
+                          const rLiked = Boolean(r.liked || likedComments[r.id]);
+                          const rLikes = r.likes;
                           return (
                             <div key={r.id} className="tt-comment-row" style={{ gridTemplateColumns: '26px 1fr 38px' }}>
                               <Avatar initials={r.initials} color={r.color} src={r.avatarUrl} size={26} />
@@ -473,7 +535,7 @@ export function ReelsView({
                                 <div className="tt-comment-text">
                                   <RichText text={r.text} onHashtagClick={(t) => onToast(`#${t}`)} />
                                 </div>
-                                <div className="tt-comment-meta">
+                                <div className="tt-comment-meta" style={{ gap: 10 }}>
                                   <span>{r.timeAgo}</span>
                                   <button
                                     className="tt-comment-reply-btn"
@@ -481,11 +543,30 @@ export function ReelsView({
                                   >
                                     Reply
                                   </button>
+                                  <button
+                                    className="tt-comment-reply-btn"
+                                    style={{ display: 'inline-flex', alignItems: 'center', color: r.reposted ? '#22C55E' : undefined }}
+                                    onClick={() => onToggleCommentRepost?.(activeReel.id, r.id)}
+                                    aria-label="Repost reply"
+                                  >
+                                    <Repeat size={12.5} weight={r.reposted ? 'bold' : 'regular'} />
+                                  </button>
+                                  <button
+                                    className="tt-comment-reply-btn"
+                                    style={{ display: 'inline-flex', alignItems: 'center', color: r.bookmarked ? 'var(--brand)' : undefined }}
+                                    onClick={() => onToggleCommentBookmark?.(activeReel.id, r.id)}
+                                    aria-label="Bookmark reply"
+                                  >
+                                    <BookmarkSimple size={12.5} weight={r.bookmarked ? 'fill' : 'regular'} />
+                                  </button>
                                 </div>
                               </div>
                               <button
                                 className={`tt-comment-like ${rLiked ? 'liked' : ''}`}
-                                onClick={() => toggleCommentLike(r.id)}
+                                onClick={() => {
+                                  if (onToggleCommentLike) onToggleCommentLike(activeReel.id, r.id);
+                                  else toggleCommentLike(r.id);
+                                }}
                                 aria-label="Like reply"
                               >
                                 <Heart size={15} weight={rLiked ? 'fill' : 'regular'} />

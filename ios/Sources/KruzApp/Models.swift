@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 
 enum KruzTab: String, CaseIterable, Identifiable {
     case pulse, squads, vibe, reels, chat
@@ -91,6 +91,7 @@ struct StoryUserGroup: Identifiable {
     var avatarImage: String? = nil
     var verified: Bool = false
     var affiliatedOrg: String? = nil
+    var affiliatedOrgAvatarUrl: String? = nil
     var isCloseFriends: Bool = false
     var seen: Bool = false
     var slides: [StorySlideItem]
@@ -109,6 +110,7 @@ struct PulsePostItem: Identifiable {
     let isSquareAvatar: Bool
     let verified: Bool
     let affiliatedOrg: String?
+    var affiliatedOrgAvatarUrl: String? = nil
     let timeAgo: String
     let timestampFull: String
     let body: String
@@ -185,6 +187,11 @@ struct ReelCommentItem: Identifiable {
     let timeAgo: String
     var likes: Int
     var liked: Bool = false
+    var verified: Bool = false
+    var isOrg: Bool = false
+    var isGov: Bool = false
+    var affiliatedOrg: String? = nil
+    var affiliatedOrgAvatarUrl: String? = nil
     var isCreator: Bool = false
     var likedByCreator: Bool = false
     var replies: [ReelCommentItem] = []
@@ -200,6 +207,8 @@ struct ReelCardItem: Identifiable {
     let backdropHex: UInt32
     var avatarImage: String? = nil
     var posterImage: String? = nil
+    var thumbnailUrl: String? = nil
+    var videoUrl: String? = nil
     var opponentPosterImage: String? = nil
     let isLivePk: Bool
     var hostScore: Int
@@ -247,6 +256,10 @@ struct ChatThreadItem: Identifiable {
     var subtitle: String
     let initials: String
     var avatarImage: String? = nil
+    var peerUserId: String? = nil
+    var peerHandle: String? = nil
+    var affiliatedOrg: String? = nil
+    var affiliatedOrgAvatarUrl: String? = nil
     var description: String = ""
     var rules: [String] = []
     var inviteCode: String? = nil

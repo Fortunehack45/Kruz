@@ -110,6 +110,7 @@ fun PulseFeedScreen(
     onJoinSpace: (SpaceItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenRepostMenu: (PulsePostItem) -> Unit = {},
     onQuotePost: (PulsePostItem) -> Unit = {},
@@ -124,6 +125,7 @@ fun PulseFeedScreen(
     onToggleReplyLike: (String, String) -> Unit = { _, _ -> },
     onToggleReplyRepost: (String, String) -> Unit = { _, _ -> },
     onToggleReplyBookmark: (String, String) -> Unit = { _, _ -> },
+    onQuoteReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onVotePoll: (String, String) -> Unit,
     onAddReply: (String, String, String?, String?) -> Unit,
     topContentPadding: Dp = 0.dp,
@@ -412,9 +414,11 @@ fun PulseFeedScreen(
                                             }
                                         }
                                         val focalOrg = focalReply?.affiliatedOrg ?: activePost.affiliatedOrg
+                                        val focalOrgAvatar = focalReply?.affiliatedOrgAvatarUrl ?: activePost.affiliatedOrgAvatarUrl
                                         if (!focalOrg.isNullOrBlank()) {
                                             KruzAffiliateBadge(
                                                 orgName = focalOrg,
+                                                avatarUrl = focalOrgAvatar,
                                                 size = 15.dp,
                                                 onClick = { showVerifiedSheet = true },
                                             )
@@ -461,7 +465,8 @@ fun PulseFeedScreen(
                             fontSize = 17.sp,
                             lineHeight = 25.sp,
                             onMentionClick = { onOpenProfile(it) },
-                            onHashtagClick = { onToast("#$it") },
+                            onHashtagClick = { onSearchHashtag("#$it") },
+                            onCommunityClick = onOpenCommunity,
                         )
                         val focalMedia = focalReply?.let { r ->
                             if (r.mediaItems.isNotEmpty()) r.mediaItems else r.imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList()
@@ -558,6 +563,16 @@ fun PulseFeedScreen(
                                         else onOpenRepostMenu(activePost)
                                     },
                                 )
+                                if (focalReply != null) {
+                                    Icon(
+                                        KruzIcons.PencilSimpleLine,
+                                        contentDescription = "Quote comment",
+                                        tint = p.inkSecondary,
+                                        modifier = Modifier.size(19.dp).clickable {
+                                            onQuoteReply(activePost, focalReply)
+                                        },
+                                    )
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (focalReply == null) {
@@ -655,7 +670,11 @@ fun PulseFeedScreen(
                                 onReply = { replyTarget = it.id to it.handle },
                                 onLike = { onToggleReplyLike(activePost.id, it.id) },
                                 onRepost = { onToggleReplyRepost(activePost.id, it.id) },
+                                onQuote = { onQuoteReply(activePost, it) },
                                 onBookmark = { onToggleReplyBookmark(activePost.id, it.id) },
+                                onOpenProfile = onOpenProfile,
+                                onSearchHashtag = onSearchHashtag,
+                                onOpenCommunity = onOpenCommunity,
                                 menuActions = replyMenuActions(reply.id, reply.handle),
                             )
                             reply.replies.forEachIndexed { idx, child ->
@@ -668,7 +687,11 @@ fun PulseFeedScreen(
                                     onReply = { replyTarget = it.id to it.handle },
                                     onLike = { onToggleReplyLike(activePost.id, it.id) },
                                     onRepost = { onToggleReplyRepost(activePost.id, it.id) },
+                                    onQuote = { onQuoteReply(activePost, it) },
                                     onBookmark = { onToggleReplyBookmark(activePost.id, it.id) },
+                                    onOpenProfile = onOpenProfile,
+                                    onSearchHashtag = onSearchHashtag,
+                                    onOpenCommunity = onOpenCommunity,
                                     menuActions = replyMenuActions(child.id, child.handle),
                                 )
                                 if (hasMore) {
@@ -1068,7 +1091,7 @@ fun PulseFeedScreen(
                             Text(post.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1)
                             if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
                             if (!post.affiliatedOrg.isNullOrBlank()) {
-                                KruzAffiliateBadge(orgName = post.affiliatedOrg, size = 14.dp)
+                                KruzAffiliateBadge(orgName = post.affiliatedOrg, avatarUrl = post.affiliatedOrgAvatarUrl, size = 14.dp)
                             }
                         }
                         Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1083,6 +1106,7 @@ fun PulseFeedScreen(
                     lineHeight = 22.sp,
                     onMentionClick = { onOpenProfile(it) },
                     onHashtagClick = { onSearchHashtag("#$it") },
+                    onCommunityClick = onOpenCommunity,
                     onTextClick = { onOpenPost(post.id) },
                 )
 
@@ -1317,7 +1341,11 @@ private fun ReplyRow(
     onReply: (PulseReplyItem) -> Unit,
     onLike: (PulseReplyItem) -> Unit,
     onRepost: (PulseReplyItem) -> Unit,
+    onQuote: ((PulseReplyItem) -> Unit)? = null,
     onBookmark: (PulseReplyItem) -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
     menuActions: List<KruzMenuAction> = emptyList(),
 ) {
     val p = LocalKruzPalette.current
@@ -1333,7 +1361,7 @@ private fun ReplyRow(
             modifier = Modifier.width(38.dp).fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            KruzAvatar(reply.initials, reply.accentHex, reply.avatarRes, size = 36.dp, isSquare = reply.isSquareAvatar)
+            KruzAvatar(reply.initials, reply.accentHex, reply.avatarRes, avatarUrl = reply.avatarUrl, size = 36.dp, isSquare = reply.isSquareAvatar)
             if (connectDown) {
                 Box(
                     modifier = Modifier
@@ -1351,9 +1379,9 @@ private fun ReplyRow(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
                     Text(reply.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                    if (reply.verified) VerifiedBadge(size = 13.dp, isOrg = reply.isSquareAvatar)
+                    if (reply.verified) VerifiedBadge(size = 13.dp, isOrg = reply.isSquareAvatar, isGov = reply.isGov)
                     if (!reply.affiliatedOrg.isNullOrBlank()) {
-                        KruzAffiliateBadge(orgName = reply.affiliatedOrg, size = 13.dp)
+                        KruzAffiliateBadge(orgName = reply.affiliatedOrg, avatarUrl = reply.affiliatedOrgAvatarUrl, size = 13.dp)
                     }
                     if (isRootAuthor) {
                         Text(
@@ -1371,12 +1399,20 @@ private fun ReplyRow(
                 }
                 KruzMoreMenu(items = menuActions, iconSize = 18.dp)
             }
-            KruzRichText(text = reply.body, color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.5.sp)
+            KruzRichText(
+                text = reply.body,
+                color = p.inkPrimary,
+                fontSize = 14.5.sp,
+                lineHeight = 20.5.sp,
+                onMentionClick = onOpenProfile,
+                onHashtagClick = { onSearchHashtag("#$it") },
+                onCommunityClick = onOpenCommunity,
+            )
             val replyMedia = if (reply.mediaItems.isNotEmpty()) reply.mediaItems else reply.imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList()
             if (replyMedia.isNotEmpty()) {
                 KruzMediaGrid(media = replyMedia, maxHeightDp = 180.dp)
             }
-            // De-cluttered Kruz action row: Reply -> Like -> Repost | Bookmark (zero Views bar chart!)
+            // De-cluttered Kruz action row: Reply -> Like -> Repost -> Quote | Bookmark
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1395,6 +1431,12 @@ private fun ReplyRow(
                     Row(modifier = Modifier.clickable { onRepost(reply) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(if (reply.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost", tint = if (reply.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(16.dp))
                         if (reply.reposts > 0) Text("${reply.reposts}", color = if (reply.reposted) p.emerald else p.inkSecondary, fontSize = 12.sp)
+                    }
+                    if (onQuote != null) {
+                        Row(modifier = Modifier.clickable { onQuote(reply) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(KruzIcons.PencilSimpleLine, contentDescription = "Quote comment", tint = p.inkSecondary, modifier = Modifier.size(15.dp))
+                            if (reply.quotes > 0) Text("${reply.quotes}", color = p.inkSecondary, fontSize = 12.sp)
+                        }
                     }
                 }
                 Icon(
@@ -1420,16 +1462,35 @@ fun EmbeddedQuoteCard(
             .clip(RoundedCornerShape(14.dp))
             .background(p.bgCanvas)
             .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-            .clickable { onClick(quote.id) }
+            .clickable { onClick(quote.parentPostId?.takeIf { it.isNotBlank() } ?: quote.id) }
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KruzAvatar(quote.initials, quote.accentHex, quote.avatarRes, size = 18.dp)
+            KruzAvatar(
+                initials = quote.initials,
+                colorHex = quote.accentHex,
+                drawableRes = quote.avatarRes,
+                avatarUrl = quote.avatarUrl,
+                size = 18.dp,
+                isSquare = quote.isSquareAvatar,
+            )
             Text(quote.authorName, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            if (quote.verified) VerifiedBadge(size = 12.dp)
+            if (quote.verified) VerifiedBadge(size = 12.dp, isOrg = quote.isSquareAvatar, isGov = quote.isGov)
             if (!quote.affiliatedOrg.isNullOrBlank()) {
-                KruzAffiliateBadge(orgName = quote.affiliatedOrg, size = 12.5.dp)
+                KruzAffiliateBadge(orgName = quote.affiliatedOrg, avatarUrl = quote.affiliatedOrgAvatarUrl, size = 12.5.dp)
+            }
+            if (quote.isComment) {
+                Text(
+                    "Comment",
+                    color = p.brand,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(p.brand.copy(alpha = 0.14f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
             }
             Text(
                 "@${quote.handle}${if (quote.timeAgo.isNotBlank()) " · ${quote.timeAgo}" else ""}",

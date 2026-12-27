@@ -407,9 +407,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const cleanSlug = String(comm.slug || '').replace(/^k\//i, '');
+      const commMemberCount = Number(comm.members_count || 0);
       return sendShareHtml(res, {
         title: `${comm.name} (${comm.slug}) on Kruz`,
-        description: String(comm.description || `Join ${comm.slug} · ${comm.members_count || 0} members`).slice(0, 200),
+        description: String(comm.description || `Join ${comm.slug} · ${commMemberCount} ${commMemberCount === 1 ? 'member' : 'members'}`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/k/${encodeURIComponent(cleanSlug)}`,
         imageUrl: comm.banner_url || comm.icon_url || `${PUBLIC_APP_URL}/og-preview.png`,
       });
@@ -427,9 +428,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const ref = group.invite_code || group.id;
+      const groupMemberCount = Number(group.members_count || 0);
       return sendShareHtml(res, {
         title: `${group.title} on Kruz`,
-        description: String(group.description || `Join this group chat · ${group.members_count || 0} members`).slice(0, 200),
+        description: String(group.description || `Join this group chat · ${groupMemberCount} ${groupMemberCount === 1 ? 'member' : 'members'}`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/g/${encodeURIComponent(ref)}`,
         imageUrl: group.banner_url || group.avatar_url || `${PUBLIC_APP_URL}/og-preview.png`,
       });

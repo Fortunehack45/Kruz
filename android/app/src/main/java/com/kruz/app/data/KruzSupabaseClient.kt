@@ -165,7 +165,13 @@ object KruzSupabaseClient {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_CACHED_PROFILE, null)
             ?.takeIf { it.isNotBlank() } ?: return null
-        return runCatching { JSONObject(raw) }.getOrNull()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val cachedId = obj.optString("id")
+        val uid = currentUserId ?: context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_USER_ID, null)
+        if (!uid.isNullOrBlank() && cachedId.isNotBlank() && cachedId != uid) {
+            return null
+        }
+        return obj
     }
 
     fun restoreSession(context: Context): Boolean {
@@ -193,6 +199,7 @@ object KruzSupabaseClient {
                 .putString(KEY_REFRESH, refresh)
                 .putString(KEY_USER_ID, uid)
                 .putString(KEY_EMAIL, email)
+                .remove(KEY_CACHED_PROFILE)
                 .apply()
         }
     }
@@ -202,13 +209,28 @@ object KruzSupabaseClient {
         refreshToken = null
         currentUserId = null
         currentEmail = null
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove(KEY_ACCESS)
+            .remove(KEY_REFRESH)
+            .remove(KEY_USER_ID)
+            .remove(KEY_EMAIL)
+            .remove(KEY_CACHED_PROFILE)
+            .remove("kruz_pkce_verifier")
+            .apply()
     }
 
-    suspend fun signUpWithEmail(context: Context, email: String, password: String): Result<JSONObject> =
+    suspend fun signUpWithEmail(
+        context: Context,
+        email: String,
+        password: String,
+        metadata: JSONObject? = null,
+    ): Result<JSONObject> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject().put("email", email.trim()).put("password", password)
+                if (metadata != null && metadata.length() > 0) {
+                    body.put("data", metadata)
+                }
                 val redirect = URLEncoder.encode("https://app.kruzsocial.xyz", "UTF-8")
                 val res = request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
                 if (res.first !in 200..299) {
@@ -219,6 +241,75 @@ object KruzSupabaseClient {
                 json
             }
         }
+
+    suspend fun isGoogleOAuthEnabled(): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = request("GET", "$SUPABASE_URL/auth/v1/settings", null, null)
+            if (res.first !in 200..299) return@runCatching false
+            val external = JSONObject(res.second).optJSONObject("external")
+            external?.optBoolean("google", false) == true
+        }.getOrDefault(false)
+    }
+
+    fun startGoogleOAuthUrl(context: Context): String {
+        val randomBytes = ByteArray(48)
+        java.security.SecureRandom().nextBytes(randomBytes)
+        val verifier = android.util.Base64.encodeToString(
+            randomBytes,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP,
+        )
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString("kruz_pkce_verifier", verifier)
+            .apply()
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(verifier.toByteArray(Charsets.US_ASCII))
+        val challenge = android.util.Base64.encodeToString(
+            digest,
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP,
+        )
+        val redirect = URLEncoder.encode("kruz://auth/callback", "UTF-8")
+        return "$SUPABASE_URL/auth/v1/authorize?provider=google&redirect_to=$redirect&code_challenge=$challenge&code_challenge_method=S256"
+    }
+
+    suspend fun exchangeOAuthCode(context: Context, code: String): Result<JSONObject> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val verifier = prefs.getString("kruz_pkce_verifier", null)
+                    ?: throw IllegalStateException("Missing OAuth session verifier. Please try again.")
+                val body = JSONObject()
+                    .put("auth_code", code)
+                    .put("code_verifier", verifier)
+                val res = request("POST", "$SUPABASE_URL/auth/v1/token?grant_type=pkce", body.toString(), null)
+                if (res.first !in 200..299) {
+                    throw IllegalStateException(parseErrorMessage(res.second, "Google sign-in failed (${res.first})"))
+                }
+                val json = JSONObject(res.second)
+                saveSession(context, json)
+                prefs.edit().remove("kruz_pkce_verifier").apply()
+                json
+            }
+        }
+
+    suspend fun completeOAuthImplicit(
+        context: Context,
+        token: String,
+        refresh: String? = null,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = request("GET", "$SUPABASE_URL/auth/v1/user", null, token)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not verify Google session"))
+            }
+            val userObj = JSONObject(res.second)
+            val combined = JSONObject()
+                .put("access_token", token)
+                .put("refresh_token", refresh ?: "")
+                .put("user", userObj)
+            saveSession(context, combined)
+            combined
+        }
+    }
 
     suspend fun signInWithEmail(context: Context, email: String, password: String): Result<JSONObject> =
         withContext(Dispatchers.IO) {
@@ -617,37 +708,369 @@ object KruzSupabaseClient {
             .put("p_is_public", isPublic),
     ).mapCatching { JSONObject(it) }
 
+    suspend fun fetchProfileByHandle(handle: String): JSONObject? = withContext(Dispatchers.IO) {
+        val clean = handle.trim().removePrefix("@").lowercase()
+        if (clean.isBlank()) return@withContext null
+        val enc = URLEncoder.encode(clean, "UTF-8")
+        fetchTable("profiles", "select=*&handle=ilike.$enc&limit=1").optJSONObject(0)
+    }
+
+    suspend fun getProfileRelationship(targetHandle: String): Result<JSONObject> =
+        rpc("get_profile_relationship", JSONObject().put("p_target_handle", targetHandle.trim().removePrefix("@")))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun toggleFollow(targetHandle: String): Result<JSONObject> =
+        rpc("toggle_follow", JSONObject().put("p_target_handle", targetHandle.trim().removePrefix("@")))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun setPostNotificationMode(targetHandle: String, mode: String): Result<JSONObject> =
+        rpc(
+            "set_post_notification_mode",
+            JSONObject()
+                .put("p_target_handle", targetHandle.trim().removePrefix("@"))
+                .put("p_mode", mode),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun listProfileConnections(handle: String, kind: String = "followers", limit: Int = 60): JSONArray =
+        rpc(
+            "list_profile_connections",
+            JSONObject()
+                .put("p_handle", handle.trim().removePrefix("@"))
+                .put("p_kind", kind.lowercase())
+                .put("p_limit", limit),
+        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun listCommunityMembers(slug: String, limit: Int = 50): JSONArray =
+        rpc(
+            "list_community_members",
+            JSONObject()
+                .put("p_slug", slug.trim())
+                .put("p_limit", limit),
+        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun deleteOwnCommentAny(
+        commentId: String? = null,
+        postId: String? = null,
+        body: String? = null,
+    ): Result<JSONObject> = rpc(
+        "delete_own_comment_any",
+        JSONObject()
+            .put("p_comment_id", commentId ?: JSONObject.NULL)
+            .put("p_post_id", postId ?: JSONObject.NULL)
+            .put("p_body", body ?: JSONObject.NULL),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun insertComment(
+        postId: String,
+        body: String,
+        parentId: String? = null,
+        anonymousMask: Boolean = false,
+    ): JSONObject? = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext null
+        val uuidRe = Regex("^[0-9a-fA-F-]{36}$")
+        if (!uuidRe.matches(postId)) return@withContext null
+        val payload = JSONObject()
+            .put("post_id", postId)
+            .put("author_id", uid)
+            .put("body", body)
+            .put("anonymous_mask", anonymousMask)
+        if (!parentId.isNullOrBlank() && uuidRe.matches(parentId)) {
+            payload.put("parent_comment_id", parentId)
+        }
+        insertRow("post_comments", payload)
+    }
+
+    suspend fun fetchCommentsForPosts(postIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
+        val clean = postIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(60)
+        if (clean.isEmpty()) return@withContext JSONArray()
+        val inList = clean.joinToString(",")
+        fetchTable(
+            "post_comments",
+            "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=in.($inList)&order=created_at.asc",
+        )
+    }
+
+    suspend fun fetchCommentsByIds(commentIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
+        val clean = commentIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(60)
+        if (clean.isEmpty()) return@withContext JSONArray()
+        val inList = clean.joinToString(",")
+        fetchTable(
+            "post_comments",
+            "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&id=in.($inList)",
+        )
+    }
+
+    suspend fun fetchPostsByIds(postIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
+        val clean = postIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(60)
+        if (clean.isEmpty()) return@withContext JSONArray()
+        val inList = clean.joinToString(",")
+        fetchTable(
+            "posts",
+            "select=*,author:profiles!posts_author_id_fkey(*)&id=in.($inList)",
+        )
+    }
+
+    suspend fun fetchActiveStories(): JSONArray = withContext(Dispatchers.IO) {
+        fetchTable("v_active_stories", "select=*&order=created_at.asc")
+    }
+
+    suspend fun fetchMyStoryViews(): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        fetchTable("story_views", "select=story_id,liked,viewed_at&viewer_id=eq.$uid")
+    }
+
+    suspend fun recordStoryView(storyId: String): Result<JSONObject> =
+        rpc("record_story_view", JSONObject().put("p_story_id", storyId))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun toggleStoryLike(storyId: String): Result<JSONObject> =
+        rpc("toggle_story_like", JSONObject().put("p_story_id", storyId))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun listStoryViewers(storyId: String): JSONArray =
+        rpc("list_story_viewers", JSONObject().put("p_story_id", storyId))
+            .mapCatching { JSONArray(it) }
+            .getOrDefault(JSONArray())
+
+    suspend fun deleteOwnStory(storyId: String): Result<JSONObject> =
+        rpc("delete_own_story", JSONObject().put("p_story_id", storyId))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun claimDailyKzReward(): Result<JSONObject> =
+        rpc("claim_daily_kz_reward", JSONObject())
+            .mapCatching { JSONObject(it) }
+
+    suspend fun fetchWalletTransactions(limit: Int = 40): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        fetchTable("wallet_transactions", "select=id,title,subtitle,amount_kz,category,status,created_at&user_id=eq.$uid&order=created_at.desc&limit=$limit")
+    }
+
+    suspend fun fetchMyPostEngagements(): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        fetchTable("post_engagements", "select=post_id,kind,note&user_id=eq.$uid")
+    }
+
+    suspend fun fetchMySquadVotes(): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        fetchTable("squad_votes", "select=post_id,vote&user_id=eq.$uid")
+    }
+
+    suspend fun fetchMyPollVotes(): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        fetchTable("poll_votes", "select=post_id,option_id&user_id=eq.$uid")
+    }
+
+    suspend fun fetchMyCommentEngagements(): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        fetchTable("comment_engagements", "select=comment_id,kind&user_id=eq.$uid")
+    }
+
+    suspend fun toggleCommentEngagement(commentId: String, kind: String): Result<JSONObject> =
+        rpc(
+            "toggle_comment_engagement",
+            JSONObject()
+                .put("p_comment_id", commentId)
+                .put("p_kind", kind),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun listBookmarkedComments(limit: Int = 50): JSONArray =
+        rpc("list_bookmarked_comments", JSONObject().put("p_limit", limit))
+            .mapCatching { JSONArray(it) }
+            .getOrDefault(JSONArray())
+
+    suspend fun togglePostEngagement(postId: String, kind: String, active: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) return@withContext false
+        if (active) {
+            val payload = JSONObject()
+                .put("post_id", postId)
+                .put("user_id", uid)
+                .put("kind", kind)
+            val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+            val res = request("POST", "$SUPABASE_URL/rest/v1/post_engagements?on_conflict=post_id,user_id,kind", payload.toString(), accessToken, headers)
+            res.first in 200..299
+        } else {
+            deleteRow("post_engagements", "post_id=eq.$postId&user_id=eq.$uid&kind=eq.$kind")
+        }
+    }
+
+    suspend fun setSquadVote(postId: String, vote: Int): Boolean = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) return@withContext false
+        if (vote == 0) {
+            deleteRow("squad_votes", "post_id=eq.$postId&user_id=eq.$uid")
+        } else {
+            val payload = JSONObject()
+                .put("post_id", postId)
+                .put("user_id", uid)
+                .put("vote", vote.coerceIn(-1, 1))
+            val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+            val res = request("POST", "$SUPABASE_URL/rest/v1/squad_votes?on_conflict=post_id,user_id", payload.toString(), accessToken, headers)
+            res.first in 200..299
+        }
+    }
+
+    suspend fun togglePollVote(postId: String, optionId: String): Result<JSONObject> =
+        rpc("toggle_poll_vote", JSONObject().put("p_post_id", postId).put("p_option_id", optionId))
+            .mapCatching { JSONObject(it) }
+
     suspend fun searchProfiles(query: String, limit: Int = 20): JSONArray = withContext(Dispatchers.IO) {
         val q = query.trim().lowercase().removePrefix("@")
+        val cols = "id,handle,display_name,campus,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url"
         if (q.isEmpty()) {
-            return@withContext fetchTable("profiles", "select=id,handle,display_name,campus,avatar_url,avatar_shape,account_tier,affiliated_org&order=created_at.desc&limit=$limit")
+            return@withContext fetchTable("profiles", "select=$cols&order=created_at.desc&limit=$limit")
         }
         val enc = URLEncoder.encode("*$q*", "UTF-8")
-        fetchTable("profiles", "select=id,handle,display_name,campus,avatar_url,avatar_shape,account_tier,affiliated_org&or=(handle.ilike.$enc,display_name.ilike.$enc)&limit=$limit")
+        fetchTable("profiles", "select=$cols&or=(handle.ilike.$enc,display_name.ilike.$enc)&limit=$limit")
     }
 
     suspend fun startOrGetDm(otherUserId: String): Result<String> =
         rpc("start_or_get_dm", JSONObject().put("p_other_user_id", otherUserId)).map { it.trim().trim('"') }
 
-    suspend fun fetchMyConversations(): Triple<JSONArray, JSONArray, JSONArray> = withContext(Dispatchers.IO) {
-        val uid = currentUserId ?: return@withContext Triple(JSONArray(), JSONArray(), JSONArray())
+    data class ConversationHydration(
+        val memberships: JSONArray,
+        val conversations: JSONArray,
+        val messages: JSONArray,
+        val peerProfilesByConvId: Map<String, JSONObject>,
+    )
+
+    suspend fun fetchMyConversations(): ConversationHydration = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap())
         val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role&user_id=eq.$uid")
         val ids = buildList {
             for (i in 0 until memberships.length()) {
                 memberships.optJSONObject(i)?.optString("conversation_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
             }
         }
-        if (ids.isEmpty()) return@withContext Triple(memberships, JSONArray(), JSONArray())
+        if (ids.isEmpty()) return@withContext ConversationHydration(memberships, JSONArray(), JSONArray(), emptyMap())
         val inList = ids.joinToString(",")
         val convs = fetchTable(
             "conversations",
             "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count,created_by&id=in.($inList)",
         )
+        val allMembers = fetchTable(
+            "conversation_members",
+            "select=conversation_id,user_id,role&conversation_id=in.($inList)",
+        )
+        val peerIdByConv = mutableMapOf<String, String>()
+        val peerIds = linkedSetOf<String>()
+        for (i in 0 until allMembers.length()) {
+            val m = allMembers.optJSONObject(i) ?: continue
+            val cid = m.optString("conversation_id")
+            val memberUid = m.optString("user_id")
+            if (cid.isNotBlank() && memberUid.isNotBlank() && memberUid != uid) {
+                if (!peerIdByConv.containsKey(cid)) peerIdByConv[cid] = memberUid
+                peerIds.add(memberUid)
+            }
+        }
+        val profileById = mutableMapOf<String, JSONObject>()
+        if (peerIds.isNotEmpty()) {
+            val pIn = peerIds.joinToString(",")
+            val pArr = fetchTable(
+                "profiles",
+                "select=id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,is_online&id=in.($pIn)",
+            )
+            for (i in 0 until pArr.length()) {
+                val pObj = pArr.optJSONObject(i) ?: continue
+                val pid = pObj.optString("id")
+                if (pid.isNotBlank()) profileById[pid] = pObj
+            }
+        }
+        val peerProfilesByConvId = buildMap {
+            peerIdByConv.forEach { (cid, pid) ->
+                profileById[pid]?.let { put(cid, it) }
+            }
+        }
         val msgs = fetchTable(
             "messages",
             "select=id,conversation_id,sender_id,body,is_voice_note,voice_duration,edited_at,unsent_at,status,created_at&conversation_id=in.($inList)&order=created_at.asc",
         )
-        Triple(memberships, convs, msgs)
+        ConversationHydration(memberships, convs, msgs, peerProfilesByConvId)
+    }
+
+    suspend fun sendMessage(conversationId: String, body: String, replyToId: String? = null): JSONObject? =
+        withContext(Dispatchers.IO) {
+            val uid = currentUserId ?: return@withContext null
+            if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext null
+            val payload = JSONObject()
+                .put("conversation_id", conversationId)
+                .put("sender_id", uid)
+                .put("body", body)
+                .put("status", "sent")
+            if (!replyToId.isNullOrBlank() && Regex("^[0-9a-fA-F-]{36}$").matches(replyToId)) {
+                payload.put("reply_to_id", replyToId)
+            }
+            insertRow("messages", payload)
+        }
+
+    suspend fun editMessage(messageId: String, newBody: String): Boolean = withContext(Dispatchers.IO) {
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(messageId)) return@withContext false
+        val body = JSONObject()
+            .put("body", newBody)
+            .put("edited_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date()))
+        val res = request("PATCH", "$SUPABASE_URL/rest/v1/messages?id=eq.$messageId", body.toString(), accessToken)
+        res.first in 200..299
+    }
+
+    suspend fun unsendMessage(messageId: String): Boolean = withContext(Dispatchers.IO) {
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(messageId)) return@withContext false
+        val body = JSONObject()
+            .put("body", "")
+            .put("unsent_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date()))
+        val res = request("PATCH", "$SUPABASE_URL/rest/v1/messages?id=eq.$messageId", body.toString(), accessToken)
+        res.first in 200..299
+    }
+
+    suspend fun markConversationRead(conversationId: String): Boolean = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
+        val body = JSONObject().put("unread_count", 0)
+        val res = request(
+            "PATCH",
+            "$SUPABASE_URL/rest/v1/conversation_members?conversation_id=eq.$conversationId&user_id=eq.$uid",
+            body.toString(),
+            accessToken,
+        )
+        res.first in 200..299
+    }
+
+    suspend fun extractVideoThumbnailJpeg(context: Context, uriString: String): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val mmr = android.media.MediaMetadataRetriever()
+            try {
+                if (uriString.startsWith("http://") || uriString.startsWith("https://")) {
+                    mmr.setDataSource(uriString, HashMap())
+                } else {
+                    mmr.setDataSource(context, android.net.Uri.parse(uriString))
+                }
+                val raw = mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: mmr.getFrameAtTime(0L)
+                    ?: return@runCatching null
+                val maxDim = 720
+                val scale = if (maxOf(raw.width, raw.height) > maxDim) {
+                    maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat()
+                } else 1f
+                val bmp = if (scale < 1f) {
+                    android.graphics.Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * scale).toInt().coerceAtLeast(1),
+                        (raw.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    )
+                } else raw
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                if (bmp !== raw) bmp.recycle()
+                raw.recycle()
+                out.toByteArray()
+            } finally {
+                runCatching { mmr.release() }
+            }
+        }.getOrNull()
     }
 
     suspend fun submitVerificationRequest(

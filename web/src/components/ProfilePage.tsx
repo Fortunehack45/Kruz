@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
+  Bell,
+  BellSlash,
   CalendarBlank,
   Camera,
   CaretRight,
   ChatCircle,
+  Check,
   Clock,
   DeviceMobile,
   Export,
@@ -22,7 +25,15 @@ import {
 } from '@phosphor-icons/react';
 import { CAMPUS_DIRECTORY } from '../data/constants';
 import { kzSpotPrice } from '../engine/rustCore';
-import { checkHandleAvailableWeb, uploadKruzMedia } from '../services/kruzApi';
+import {
+  checkHandleAvailableWeb,
+  fetchProfileByHandle,
+  getProfileRelationship,
+  listProfileConnections,
+  setPostNotificationMode,
+  toggleFollow,
+  uploadKruzMedia,
+} from '../services/kruzApi';
 import type { AvatarShape, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { CampusPickerSheet } from './CampusPickerSheet';
@@ -52,6 +63,11 @@ interface ProfilePageProps {
   onDeletePost?: (postId: string) => void;
   onOpenSquad?: (postId: string) => void;
   onOpenReels?: () => void;
+  onOpenReel?: (reelId: string) => void;
+  onOpenProfile?: (handle: string) => void;
+  onSearchHashtag?: (tag: string) => void;
+  onOpenCommunity?: (slug: string) => void;
+  onFollowChanged?: (nowFollowing: boolean) => void;
   onBack: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onMessageUser: () => void;
@@ -64,7 +80,7 @@ interface ProfilePageProps {
 }
 
 export function ProfilePage({
-  profile,
+  profile: initialProfile,
   isSelf,
   posts,
   squads = [],
@@ -78,6 +94,11 @@ export function ProfilePage({
   onDeletePost,
   onOpenSquad,
   onOpenReels,
+  onOpenReel,
+  onOpenProfile,
+  onSearchHashtag,
+  onOpenCommunity,
+  onFollowChanged,
   onBack,
   onUpdateProfile,
   onMessageUser,
@@ -88,16 +109,90 @@ export function ProfilePage({
   onNavScroll,
   onToast,
 }: ProfilePageProps) {
+  const [liveProfile, setLiveProfile] = useState<UserProfile | null>(null);
+  const profile = !isSelf && liveProfile ? liveProfile : initialProfile;
   const [tab, setTab] = useState<'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
   const [following, setFollowing] = useState(false);
+  const [followersLive, setFollowersLive] = useState<number | null>(null);
+  const [followingLive, setFollowingLive] = useState<number | null>(null);
+  const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>('off');
+  const [showNotifSheet, setShowNotifSheet] = useState(false);
   const [editOpen, setEditOpen] = useState(initialEditOpen);
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
   const [showAboutAccount, setShowAboutAccount] = useState(false);
   const [connectionsTab, setConnectionsTab] = useState<'Followers' | 'Following' | 'Verified' | 'Karma' | null>(null);
+  const [connectionsList, setConnectionsList] = useState<UserProfile[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
   const [followedHandles, setFollowedHandles] = useState<string[]>([]);
   const [scrollY, setScrollY] = useState(0);
   const [tabsPinned, setTabsPinned] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setLiveProfile(null);
+    setFollowersLive(null);
+    setFollowingLive(null);
+    setFollowing(false);
+    setPostNotifMode('off');
+    if (isSelf || !initialProfile.handle) return;
+    let active = true;
+    (async () => {
+      try {
+        const [pRow, rel] = await Promise.all([
+          fetchProfileByHandle(initialProfile.handle),
+          getProfileRelationship(initialProfile.handle),
+        ]);
+        if (!active) return;
+        if (pRow) {
+          setLiveProfile(pRow);
+          setFollowersLive(pRow.followers);
+          setFollowingLive(pRow.following);
+        }
+        if (rel) {
+          setFollowing(rel.following);
+          setFollowersLive(rel.followersCount);
+          setFollowingLive(rel.followingCount);
+          setPostNotifMode(rel.postNotificationMode);
+        }
+      } catch {
+        // ignore offline
+      }
+    })();
+    return () => { active = false; };
+  }, [isSelf, initialProfile.handle]);
+
+  useEffect(() => {
+    if (!connectionsTab || connectionsTab === 'Karma' || !profile.handle) {
+      setConnectionsList([]);
+      return;
+    }
+    let active = true;
+    setConnectionsLoading(true);
+    const kind = connectionsTab === 'Following' ? 'following' : 'followers';
+    listProfileConnections(profile.handle, kind)
+      .then((rows) => {
+        if (!active) return;
+        setConnectionsList(rows);
+        setConnectionsLoading(false);
+        rows.forEach((r) => {
+          getProfileRelationship(r.handle)
+            .then((rel) => {
+              if (!active || !rel) return;
+              if (rel.following) {
+                setFollowedHandles((prev) => (prev.includes(r.handle) ? prev : [...prev, r.handle]));
+              }
+            })
+            .catch(() => {});
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setConnectionsList([]);
+        setConnectionsLoading(false);
+      });
+    return () => { active = false; };
+  }, [connectionsTab, profile.handle]);
+
   const tabsRef = useRef<HTMLDivElement>(null);
   const lastScrollTopRef = useRef(0);
   const collapseProgress = Math.min(1, Math.max(0, scrollY / 100));
@@ -540,13 +635,11 @@ export function ProfilePage({
 
   // Full-Screen X-Style Connections Page (Followers / Following / Verified / Karma)
   if (connectionsTab) {
-    const connDirectory: { name: string; handle: string; initials: string; color: string; avatar?: string; bio: string; verified: boolean; isOrg: boolean; isGov: boolean }[] = [];
     const filteredPeople =
-      connectionsTab === 'Following'
-        ? connDirectory.filter((u) => followedHandles.includes(u.handle))
-        : connectionsTab === 'Verified'
-          ? connDirectory.filter((u) => u.verified)
-          : connDirectory;
+      connectionsTab === 'Verified'
+        ? connectionsList.filter((u) => u.verified)
+        : connectionsList;
+    const totalKarma = (profile as any).karma ?? 0;
 
     return (
       <div className="edit-profile-page">
@@ -578,14 +671,16 @@ export function ProfilePage({
             <>
               <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 18 }}>
                 <div style={{ fontSize: 13, color: 'var(--ink-muted)', fontWeight: 500 }}>Total Karma</div>
-                <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', margin: '4px 0', color: 'var(--ink-primary)' }}>1,920</div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--brand)' }}>Top 6% of contributors at {profile.campus}</div>
+                <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', margin: '4px 0', color: 'var(--ink-primary)' }}>
+                  {Number(totalKarma).toLocaleString()}
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--brand)' }}>{profile.campus}</div>
               </div>
               <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '6px 16px' }}>
                 {[
-                  { icon: <ChatCircle size={18} />, label: 'Pulse & Squads Posts', value: '1,180 karma' },
-                  { icon: <ArrowUp size={18} weight="bold" />, label: 'Upvoted Replies & Threads', value: '540 karma' },
-                  { icon: <Sparkle size={18} weight="fill" />, label: 'Helpful Campus Answers', value: '200 karma' },
+                  { icon: <ChatCircle size={18} />, label: 'Pulse & Squads Posts', value: `${userPosts.length} posts` },
+                  { icon: <ArrowUp size={18} weight="bold" />, label: 'Followers', value: `${(followersLive ?? profile.followers).toLocaleString()}` },
+                  { icon: <Sparkle size={18} weight="fill" />, label: 'Following', value: `${(followingLive ?? profile.following).toLocaleString()}` },
                 ].map((row, idx) => (
                   <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0', borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)' }}>
                     <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -599,27 +694,56 @@ export function ProfilePage({
                 ))}
               </div>
             </>
+          ) : connectionsLoading ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Loading...</div>
+          ) : filteredPeople.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+              No {connectionsTab.toLowerCase()} yet.
+            </div>
           ) : (
             filteredPeople.map((person) => {
               const isFol = followedHandles.includes(person.handle);
+              const pIsOrg = Boolean(person.subscriptionTier?.startsWith('org_'));
+              const pIsGov = Boolean(person.subscriptionTier === 'gov_school' || person.isGov);
               return (
-                <div key={person.handle} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: 14, borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
-                  <Avatar initials={person.initials} color={person.color} src={person.avatar} shape={person.isOrg ? 'square' : 'circle'} size={44} />
+                <div
+                  key={person.handle}
+                  onClick={() => {
+                    setConnectionsTab(null);
+                    onOpenProfile?.(person.handle);
+                  }}
+                  style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: 14, borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', cursor: 'pointer' }}
+                >
+                  <Avatar initials={person.initials} color={person.accentColor} src={person.avatarUrl} shape={pIsOrg ? 'square' : 'circle'} size={44} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{person.name}</strong>
-                      {person.verified && <VerifiedSeal size={13.5} variant={person.isOrg ? 'org' : person.isGov ? 'gov' : 'premium'} />}
+                      {person.verified && <VerifiedSeal size={13.5} variant={pIsOrg ? 'org' : pIsGov ? 'gov' : 'premium'} />}
+                      {person.affiliatedOrg && (
+                        <AffiliateBadge orgName={person.affiliatedOrg} avatarUrl={person.affiliatedOrgAvatarUrl} size={13} />
+                      )}
                     </div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{person.handle}</div>
-                    <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 3, lineHeight: 1.38 }}>{person.bio}</div>
+                    {person.bio && (
+                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 3, lineHeight: 1.38 }}>{person.bio}</div>
+                    )}
                   </div>
                   <button
                     type="button"
                     className={isFol ? 'r-chip' : 'btn-primary'}
                     style={{ height: 32, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
-                    onClick={() => {
-                      setFollowedHandles((prev) => (isFol ? prev.filter((x) => x !== person.handle) : [...prev, person.handle]));
-                      onToast(isFol ? `Unfollowed @${person.handle}` : `Following @${person.handle}`);
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      const prevFol = isFol;
+                      setFollowedHandles((prev) => (prevFol ? prev.filter((x) => x !== person.handle) : [...prev, person.handle]));
+                      const res = await toggleFollow(person.handle);
+                      if (!res) {
+                        setFollowedHandles((prev) => (prevFol ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
+                        onToast('Could not update follow');
+                      } else {
+                        setFollowedHandles((prev) => (res.following ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
+                        onToast(res.following ? `Following @${person.handle}` : `Unfollowed @${person.handle}`);
+                      }
                     }}
                   >
                     {isFol ? 'Following' : 'Follow'}
@@ -779,9 +903,33 @@ export function ProfilePage({
                 <ChatCircle size={18} />
               </button>
               <button
+                type="button"
+                className="top-circle-btn"
+                onClick={() => setShowNotifSheet(true)}
+                aria-label="Post notifications"
+                style={{ width: 34, height: 34, background: postNotifMode !== 'off' ? 'rgba(255,79,4,0.14)' : 'var(--bg-card)', color: postNotifMode !== 'off' ? 'var(--brand)' : 'var(--ink-primary)' }}
+              >
+                {postNotifMode !== 'off' ? <Bell size={16} weight="fill" /> : <BellSlash size={16} />}
+              </button>
+              <button
                 className={following ? 'r-chip' : 'btn-primary'}
                 style={{ padding: '6px 16px', fontSize: 13 }}
-                onClick={() => setFollowing((v) => !v)}
+                onClick={async () => {
+                  const prev = following;
+                  const prevCount = followersLive ?? profile.followers;
+                  setFollowing(!prev);
+                  setFollowersLive(Math.max(0, prevCount + (prev ? -1 : 1)));
+                  const res = await toggleFollow(profile.handle);
+                  if (!res) {
+                    setFollowing(prev);
+                    setFollowersLive(prevCount);
+                    onToast('Could not update follow');
+                  } else {
+                    setFollowing(res.following);
+                    setFollowersLive(res.followersCount);
+                    onFollowChanged?.(res.following);
+                  }
+                }}
               >
                 {following ? 'Following' : 'Follow'}
               </button>
@@ -808,6 +956,7 @@ export function ProfilePage({
           {profile.affiliatedOrg && (
             <AffiliateBadge
               orgName={profile.affiliatedOrg}
+              avatarUrl={profile.affiliatedOrgAvatarUrl}
               size={16}
               onClick={() => setShowVerifiedSheet(true)}
             />
@@ -817,7 +966,12 @@ export function ProfilePage({
 
         {profile.bio && (
           <p style={{ margin: '10px 0', fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)' }}>
-            <RichText text={profile.bio} onMentionClick={(h) => onToast(`@${h}`)} onHashtagClick={(t) => onToast(`#${t}`)} />
+            <RichText
+              text={profile.bio}
+              onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+              onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+              onCommunityClick={(slug) => (onOpenCommunity ? onOpenCommunity(slug) : onToast(slug))}
+            />
           </p>
         )}
 
@@ -848,10 +1002,10 @@ export function ProfilePage({
 
         <div style={{ display: 'flex', gap: 16, fontSize: 13.5 }}>
           <button type="button" onClick={() => setConnectionsTab('Following')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
-            <strong>{profile.following.toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Following</span>
+            <strong>{(followingLive ?? profile.following).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Following</span>
           </button>
           <button type="button" onClick={() => setConnectionsTab('Followers')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
-            <strong>{(profile.followers + (following ? 1 : 0)).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Followers</span>
+            <strong>{(followersLive ?? profile.followers).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Followers</span>
           </button>
           <button type="button" onClick={() => setConnectionsTab('Karma')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
             <strong>0</strong> <span style={{ color: 'var(--ink-muted)' }}>Karma</span>
@@ -901,13 +1055,13 @@ export function ProfilePage({
             {tab === 'affiliates' && orgAffiliates.length > 0 && (
               <div style={{ padding: '6px 14px 88px', display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {orgAffiliates.map((aff) => (
-                  <div key={aff.handle} className="k-card" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div key={aff.handle} className="k-card" style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }} onClick={() => onOpenProfile?.(aff.handle)}>
                     <Avatar initials={aff.initials} color={aff.accentColor} src={aff.avatarUrl} shape={aff.avatarShape} size={42} />
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{aff.name}</strong>
                         {aff.verified && <VerifiedSeal size={13.5} />}
-                        {aff.affiliatedOrg && <AffiliateBadge orgName={aff.affiliatedOrg} size={14} />}
+                        {aff.affiliatedOrg && <AffiliateBadge orgName={aff.affiliatedOrg} avatarUrl={aff.affiliatedOrgAvatarUrl} size={14} />}
                       </div>
                       <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{aff.handle}</div>
                     </div>
@@ -940,7 +1094,7 @@ export function ProfilePage({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <span className="t-author" style={{ fontSize: 14 }}>{post.author.name}</span>
                       {post.author.verified && <VerifiedSeal size={12.5} />}
-                      {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} size={13} />}
+                      {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} avatarUrl={post.author.affiliatedOrgAvatarUrl} size={13} />}
                       <span className="t-time">· {post.timeAgo}</span>
                     </div>
                   </div>
@@ -962,7 +1116,13 @@ export function ProfilePage({
                   />
                 </div>
                 <p className="t-body">
-                  <RichText text={post.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+                  <RichText
+                    text={post.body}
+                    onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                    onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                    onCommunityClick={(slug) => (onOpenCommunity ? onOpenCommunity(slug) : onToast(slug))}
+                    onUrlClick={onOpenUrl}
+                  />
                 </p>
                 {post.mediaItems?.length ? (
                   <div style={{ marginTop: 6 }}>
@@ -1021,12 +1181,33 @@ export function ProfilePage({
           return userReels.length === 0 ? (
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No Reels yet.</div>
           ) : (
-            userReels.map((rl) => (
-              <div key={rl.id} className="k-card" style={{ cursor: 'pointer' }} onClick={() => onOpenReels?.()}>
-                <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{rl.caption || 'Reel'}</div>
-                <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>{rl.likes} likes · {rl.soundTitle}</div>
-              </div>
-            ))
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '4px 14px' }}>
+              {userReels.map((rl) => {
+                const cover = rl.thumbnailUrl || rl.videoPosterUrl || rl.videoUrl || '';
+                const isVid = Boolean(cover && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(cover));
+                return (
+                  <button
+                    key={rl.id}
+                    type="button"
+                    onClick={() => (onOpenReel ? onOpenReel(rl.id) : onOpenReels?.())}
+                    style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', background: '#141418', padding: 0, textAlign: 'left', cursor: 'pointer' }}
+                  >
+                    {cover ? (
+                      isVid ? (
+                        <video src={`${cover}#t=0.5`} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }} />
+                      ) : (
+                        <img src={cover} alt={rl.caption} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      )
+                    ) : null}
+                    <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 84, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
+                    <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, color: '#fff' }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.3 }}>{(rl.caption || 'Reel').slice(0, 44)}</div>
+                      <div style={{ fontSize: 10.5, opacity: 0.78 }}>{rl.likes} likes</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           );
         })()}
 
@@ -1176,9 +1357,93 @@ export function ProfilePage({
           tier={profile.subscriptionTier || (isOrg ? 'org_starter' : 'premium_pro')}
           isSelf={isSelf}
           affiliatedOrg={profile.affiliatedOrg || undefined}
+          affiliatedOrgAvatarUrl={profile.affiliatedOrgAvatarUrl}
           onOpenPremium={() => onOpenPremium?.()}
           onDismiss={() => setShowVerifiedSheet(false)}
         />
+      )}
+
+      {showNotifSheet && (
+        <div
+          className="sheet-backdrop"
+          style={{ backdropFilter: 'none', WebkitBackdropFilter: 'none', zIndex: 120 }}
+          onClick={() => setShowNotifSheet(false)}
+        >
+          <div
+            className="sheet-panel"
+            style={{ background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-hairline)', paddingBottom: 'calc(20px + var(--safe-bottom))' }}
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Post notifications"
+          >
+            <div className="sheet-handle" />
+            <div style={{ padding: '8px 20px 14px', borderBottom: '1px solid var(--border-hairline)' }}>
+              <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--ink-primary)' }}>Don&apos;t miss a thing</div>
+              <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                Get notified when @{profile.handle} posts.
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', padding: '6px 12px 0' }}>
+              {([
+                { mode: 'all_posts' as const, label: 'All Posts', desc: 'Receive notifications for all new posts' },
+                { mode: 'all_posts_and_replies' as const, label: 'All Posts & Replies', desc: 'Receive notifications for posts and replies' },
+                { mode: 'live_only' as const, label: 'Only live video', desc: 'Receive notifications only when going live' },
+                { mode: 'off' as const, label: 'Off', desc: 'Turn off post notifications' },
+              ]).map((opt) => {
+                const selected = postNotifMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={async () => {
+                      const prevMode = postNotifMode;
+                      setPostNotifMode(opt.mode);
+                      setShowNotifSheet(false);
+                      const ok = await setPostNotificationMode(profile.handle, opt.mode);
+                      if (!ok) {
+                        setPostNotifMode(prevMode);
+                        onToast('Could not update notification preference');
+                      } else {
+                        onToast(opt.mode === 'off' ? `Notifications off for @${profile.handle}` : `Notifications: ${opt.label}`);
+                      }
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '13px 12px',
+                      borderRadius: 14,
+                      background: selected ? 'var(--bg-input)' : 'transparent',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>{opt.label}</div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 2 }}>{opt.desc}</div>
+                    </div>
+                    <span
+                      style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: '50%',
+                        border: selected ? 'none' : '2px solid var(--border-strong)',
+                        background: selected ? 'var(--brand)' : 'transparent',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {selected && <Check size={13} weight="bold" color="#FFFFFF" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
     </div>
     </KruzPullToRefresh>

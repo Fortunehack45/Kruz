@@ -166,7 +166,7 @@ fun ChatHubScreen(
     var discoverQuery by remember { mutableStateOf("") }
     var discoverGroups by remember { mutableStateOf<List<ChatThreadItem>>(emptyList()) }
     var dmSearchQuery by remember { mutableStateOf("") }
-    var dmResults by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
+    var dmResults by remember { mutableStateOf<List<Pair<Triple<String, String, String>, String?>>>(emptyList()) }
     var voiceMuted by remember { mutableStateOf(false) }
 
     LaunchedEffect(showJoinServer, discoverQuery) {
@@ -216,7 +216,10 @@ fun ChatHubScreen(
                 val o = arr.optJSONObject(i) ?: continue
                 val uid = o.optString("id")
                 if (uid.isBlank() || uid == KruzSupabaseClient.currentUserId) continue
-                add(Triple(uid, o.optString("display_name").ifBlank { o.optString("handle") }, o.optString("handle")))
+                val dName = KruzSupabaseClient.optClean(o, "display_name") ?: o.optString("handle")
+                val dHandle = KruzSupabaseClient.optClean(o, "handle").orEmpty()
+                val avUrl = KruzSupabaseClient.optClean(o, "avatar_url")
+                add(Triple(uid, dName, dHandle) to avUrl)
             }
         }
         dmResults = out
@@ -295,7 +298,9 @@ fun ChatHubScreen(
     if (showRoomInfo && (openThread != null || (activeServer != null && openChannel != null))) {
         val roomKey = openThread?.id ?: openChannel!!.id
         val roomTitle = openThread?.name ?: "#${openChannel!!.name}"
-        val roomHandle = openThread?.let { resolveThreadHandle(it.name) } ?: openChannel!!.name.lowercase()
+        val roomHandle = openThread?.peerHandle?.takeIf { it.isNotBlank() }
+            ?: openThread?.let { if (it.type == "group") resolveThreadHandle(it.name) else "" }
+            ?: openChannel!!.name.lowercase()
         val isMuted = mutedThreadIds.contains(roomKey)
         val isPinned = pinnedThreadIds.contains(roomKey)
         val isBlocked = blockedThreadIds.contains(roomKey)
@@ -405,14 +410,14 @@ fun ChatHubScreen(
                             )
                             if (openThread?.verified == true) VerifiedBadge(size = 15.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
                             if (!openThread?.affiliatedOrg.isNullOrBlank()) {
-                                KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, size = 15.dp)
+                                KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 15.dp)
                             }
                         }
                         Text(
                             when {
-                                openThread?.type == "group" -> "${openThread.memberCount} members" + if (openThread.isPublic) " · Public group" else " · Invite only"
-                                openThread != null -> "@$roomHandle"
-                                else -> "${activeServer!!.name} · ${activeServer.memberCount} members"
+                                openThread?.type == "group" -> "${openThread.memberCount} ${if (openThread.memberCount == 1) "member" else "members"}" + if (openThread.isPublic) " · Public group" else " · Invite only"
+                                openThread != null -> if (roomHandle.isNotBlank()) "@$roomHandle" else "Direct message"
+                                else -> "${activeServer!!.name} · ${activeServer.memberCount} ${if (activeServer.memberCount == 1) "member" else "members"}"
                             },
                             color = p.inkMuted,
                             fontSize = 13.5.sp,
@@ -534,19 +539,23 @@ fun ChatHubScreen(
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(p.bgSubtle)
                                 .clickable {
-                                    if (openThread != null) {
+                                    if (openThread != null && openThread.type != "group" && roomHandle.isNotBlank()) {
                                         showRoomInfo = false
                                         onOpenProfile(roomHandle)
+                                    } else if (openThread != null && openThread.type == "group") {
+                                        onToast("${openThread.name} · ${openThread.memberCount} ${if (openThread.memberCount == 1) "member" else "members"}")
+                                    } else if (activeServer != null) {
+                                        onToast("${activeServer.name} hub")
                                     } else {
-                                        onToast("${activeServer!!.name} hub")
+                                        onToast("Profile unavailable")
                                     }
                                 },
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Icon(KruzIcons.User, contentDescription = "Profile", tint = p.inkPrimary, modifier = Modifier.size(20.dp))
+                            Icon(if (openThread?.type == "group") KruzIcons.UsersThree else KruzIcons.User, contentDescription = "Profile", tint = p.inkPrimary, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.height(5.dp))
-                            Text(if (openThread != null) "Profile" else "Hub", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (openThread != null && openThread.type != "group") "Profile" else if (openThread?.type == "group") "Group" else "Hub", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Column(
                             modifier = Modifier
@@ -789,7 +798,7 @@ fun ChatHubScreen(
                                 )
                             }
                         }
-                        if (openThread != null) {
+                        if (openThread != null && openThread.type != "group" && roomHandle.isNotBlank()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -820,6 +829,8 @@ fun ChatHubScreen(
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
+                        }
+                        if (openThread != null) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -970,6 +981,7 @@ fun ChatHubScreen(
                                             initials = openThread.initials,
                                             colorHex = openThread.accentHex,
                                             drawableRes = openThread.avatarRes,
+                                            avatarUrl = openThread.avatarUrl,
                                             size = 36.dp,
                                             isSquare = openThread.isSquareAvatar,
                                         )
@@ -1007,7 +1019,7 @@ fun ChatHubScreen(
                                         )
                                         if (openThread?.verified == true) VerifiedBadge(size = 13.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
                                         if (!openThread?.affiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, size = 13.5.dp)
+                                            KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 13.5.dp)
                                         }
                                     }
                                     Text(
@@ -1068,6 +1080,7 @@ fun ChatHubScreen(
                                         initials = openThread.initials,
                                         colorHex = openThread.accentHex,
                                         drawableRes = openThread.avatarRes,
+                                        avatarUrl = openThread.avatarUrl,
                                         size = 56.dp,
                                         isSquare = openThread.isSquareAvatar,
                                     )
@@ -1415,7 +1428,7 @@ fun ChatHubScreen(
                                                             Icon(KruzIcons.ChecksBold, contentDescription = "Seen", tint = p.brand, modifier = Modifier.size(13.dp))
                                                             if (isLastOutgoing) {
                                                                 Text("Seen", color = p.brand, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                                                KruzAvatar(openThread.initials, openThread.accentHex, openThread.avatarRes, size = 13.dp, isSquare = openThread.isSquareAvatar)
+                                                                KruzAvatar(openThread.initials, openThread.accentHex, openThread.avatarRes, avatarUrl = openThread.avatarUrl, size = 13.dp, isSquare = openThread.isSquareAvatar)
                                                             }
                                                         }
                                                     }
@@ -1903,7 +1916,7 @@ fun ChatHubScreen(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (openThread != null) {
-                                KruzAvatar(openThread.initials, openThread.accentHex, openThread.avatarRes, size = 84.dp)
+                                KruzAvatar(openThread.initials, openThread.accentHex, openThread.avatarRes, avatarUrl = openThread.avatarUrl, size = 84.dp, isSquare = openThread.isSquareAvatar)
                             }
                             Text(roomTitle, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
                             Text(if (activeCallMode == "video") "Video call · Connecting…" else "Voice call · Connected", color = Color(0xFF9CA3AF), fontSize = 14.sp)
@@ -2258,6 +2271,7 @@ fun ChatHubScreen(
                                     initials = t.initials,
                                     colorHex = t.accentHex,
                                     drawableRes = t.avatarRes,
+                                    avatarUrl = t.avatarUrl,
                                     size = 46.dp,
                                     isSquare = t.isSquareAvatar,
                                 )
@@ -2284,7 +2298,7 @@ fun ChatHubScreen(
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
                                     if (t.verified) VerifiedBadge(size = 13.dp, isOrg = t.isSquareAvatar, isGov = t.isGov)
-                                    if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, size = 13.dp)
+                                    if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, avatarUrl = t.affiliatedOrgAvatarUrl, size = 13.dp)
                                     if (t.encrypted) Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(11.dp))
                                 }
                                 Text(
@@ -2513,20 +2527,21 @@ fun ChatHubScreen(
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                     } else {
-                        dmResults.take(5).forEach { (uid, dName, dHandle) ->
+                        dmResults.take(5).forEach { (triple, avUrl) ->
+                            val (uid, dName, dHandle) = triple
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable {
                                         showNewActionSheet = false
-                                        onStartDmWithUser(uid, dName, dHandle, null)
+                                        onStartDmWithUser(uid, dName, dHandle, avUrl)
                                     }
                                     .padding(horizontal = 4.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                KruzAvatar(dName.take(2), 0xFF2E323B, null, size = 36.dp)
+                                KruzAvatar(dName.take(2), 0xFF2E323B, null, avatarUrl = avUrl, size = 36.dp)
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(dName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     Text("@$dHandle", color = p.inkMuted, fontSize = 12.sp)

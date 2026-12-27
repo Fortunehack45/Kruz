@@ -334,7 +334,7 @@ fun ComposeScreen(
                     .filter { it.text.isNotBlank() || it.mediaItems.isNotEmpty() }
                     .map { ComposeThreadEntry(it.text.trim(), it.mediaItems.firstOrNull()?.resId, it.mediaItems) }
                 val snap = quotedPost?.let {
-                    QuotedPostSnapshot(
+                    it.quotedPost?.takeIf { q -> q.isComment && it.id == q.id } ?: QuotedPostSnapshot(
                         id = it.id,
                         authorName = it.authorName,
                         handle = it.handle,
@@ -342,12 +342,18 @@ fun ComposeScreen(
                         initials = it.initials,
                         accentHex = it.accentHex,
                         avatarRes = it.avatarRes,
+                        avatarUrl = it.avatarUrl,
+                        isSquareAvatar = it.isSquareAvatar,
                         verified = it.verified,
+                        isGov = it.isGov,
                         affiliatedOrg = it.affiliatedOrg,
+                        affiliatedOrgAvatarUrl = it.affiliatedOrgAvatarUrl,
                         timeAgo = it.timeAgo,
                         body = it.body,
                         imageRes = it.imageRes,
                         mediaItems = it.mediaItems,
+                        isComment = it.category == "quoted-comment",
+                        parentPostId = if (it.category == "quoted-comment") it.timestampFull.takeIf { s -> s.isNotBlank() } else null,
                     )
                 }
                 onCreatePulse(
@@ -742,20 +748,44 @@ fun ComposeScreen(
                                                     .padding(12.dp),
                                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                             ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    KruzAvatar(quotedPost.initials, quotedPost.accentHex, quotedPost.avatarRes, size = 18.dp, isSquare = quotedPost.isSquareAvatar)
+                                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    KruzAvatar(
+                                                        initials = quotedPost.initials,
+                                                        colorHex = quotedPost.accentHex,
+                                                        drawableRes = quotedPost.avatarRes,
+                                                        avatarUrl = quotedPost.avatarUrl,
+                                                        size = 18.dp,
+                                                        isSquare = quotedPost.isSquareAvatar,
+                                                    )
                                                     Text(quotedPost.authorName, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                                    if (quotedPost.verified) VerifiedBadge(size = 12.dp)
-                                                    Text("@${quotedPost.handle} · ${quotedPost.timeAgo}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    if (quotedPost.verified) VerifiedBadge(size = 12.dp, isOrg = quotedPost.isSquareAvatar, isGov = quotedPost.isGov)
+                                                    if (!quotedPost.affiliatedOrg.isNullOrBlank()) {
+                                                        KruzAffiliateBadge(orgName = quotedPost.affiliatedOrg, avatarUrl = quotedPost.affiliatedOrgAvatarUrl, size = 12.dp)
+                                                    }
+                                                    if (quotedPost.category == "quoted-comment") {
+                                                        Text(
+                                                            "Comment",
+                                                            color = p.brand,
+                                                            fontSize = 10.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(p.brand.copy(alpha = 0.14f))
+                                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                                        )
+                                                    }
+                                                    Text(
+                                                        "@${quotedPost.handle}${if (quotedPost.timeAgo.isNotBlank() && quotedPost.category != "quoted-comment") " · ${quotedPost.timeAgo}" else ""}",
+                                                        color = p.inkMuted,
+                                                        fontSize = 12.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
                                                 }
                                                 Text(quotedPost.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                                if (quotedPost.imageRes != null) {
-                                                    Image(
-                                                        painter = painterResource(quotedPost.imageRes),
-                                                        contentDescription = null,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxWidth().height(172.dp).clip(RoundedCornerShape(10.dp)),
-                                                    )
+                                                val previewMedia = quotedPost.effectiveMedia
+                                                if (previewMedia.isNotEmpty()) {
+                                                    KruzMediaGrid(media = previewMedia, maxHeightDp = 172.dp)
                                                 }
                                             }
                                         }

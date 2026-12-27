@@ -123,7 +123,7 @@ export async function fetchPostForOg(postId) {
   if (!isUuid(cleanId)) return null;
   const qs =
     `id=eq.${encodeURIComponent(cleanId)}` +
-    `&select=id,kind,title,body,campus,community_slug,media_json,likes_count,replies_count,reposts_count,views_count,created_at,author:profiles!posts_author_id_fkey(handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org)` +
+    `&select=id,kind,title,body,campus,community_slug,media_json,quoted_post_id,quoted_comment_id,likes_count,replies_count,reposts_count,views_count,created_at,author:profiles!posts_author_id_fkey(handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)` +
     `&limit=1`;
   const rows = await fetchSupabaseTable('posts', qs);
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
@@ -134,7 +134,7 @@ export async function fetchProfileForOg(handle) {
   if (!clean || !/^[a-z0-9_]{1,32}$/.test(clean)) return null;
   const qs =
     `handle=ilike.${encodeURIComponent(clean)}` +
-    `&select=id,handle,display_name,bio,campus,avatar_url,banner_url,avatar_shape,account_tier,affiliated_org,followers_count,following_count,karma_score` +
+    `&select=id,handle,display_name,bio,campus,avatar_url,banner_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,followers_count,following_count,karma_score` +
     `&limit=1`;
   const rows = await fetchSupabaseTable('profiles', qs);
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;

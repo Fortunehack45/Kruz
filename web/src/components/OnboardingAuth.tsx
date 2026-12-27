@@ -24,7 +24,7 @@ import {
 import { Avatar } from './Avatar';
 import { VerifiedSeal } from './Icons';
 import { KruzLogoMark } from './KruzBrandMotion';
-import { supabase, uploadKruzMedia } from '../services/supabase';
+import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
 import { checkHandleAvailabilityWeb, suggestAvailableHandlesWeb } from '../services/kruzApi';
 
 interface HubItem {
@@ -387,10 +387,22 @@ export function OnboardingAuth({
         setStage('signup_3');
         return;
       }
+      const month = String(dobMonthIdx + 1).padStart(2, '0');
+      const day = String(safeDay).padStart(2, '0');
       const { data, error } = await supabase.auth.signUp({
         email,
         password: pw,
-        options: { emailRedirectTo: 'https://app.kruzsocial.xyz' },
+        options: {
+          emailRedirectTo: window.location.origin,
+          data: {
+            handle: cleanHandle,
+            display_name: cleanName,
+            campus: hub,
+            home_hub: hub,
+            dob: `${dobYear}-${month}-${day}`,
+            interests,
+          },
+        },
       });
       if (error) {
         setSignupErr(error.message);
@@ -617,14 +629,38 @@ export function OnboardingAuth({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <button
-              onClick={() => setLoginErr('Google sign-in is not enabled yet. Sign in with email.')}
+              onClick={async () => {
+                setLoginErr(null);
+                try {
+                  const res = await fetch(`${KRUZ_SUPABASE_URL}/auth/v1/settings`, {
+                    headers: { apikey: KRUZ_SUPABASE_PUBLISHABLE_KEY },
+                  });
+                  if (res.ok) {
+                    const settings = await res.json();
+                    if (settings?.external?.google === false) {
+                      setLoginErr('Google sign-in is being configured on the server. Enable Google in Supabase Auth Providers or sign in with email.');
+                      return;
+                    }
+                  }
+                } catch {
+                  // Proceed to OAuth attempt directly
+                }
+                const { error } = await supabase.auth.signInWithOAuth({
+                  provider: 'google',
+                  options: {
+                    redirectTo: window.location.origin,
+                    queryParams: { prompt: 'select_account' },
+                  },
+                });
+                if (error) setLoginErr(error.message);
+              }}
               style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
             >
               <GoogleLogoMark />
               Google
             </button>
             <button
-              onClick={() => setLoginErr('Apple sign-in is not enabled yet. Sign in with email.')}
+              onClick={() => setLoginErr('Sign in with Apple is coming soon.')}
               style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
             >
               <AppleLogoMark />

@@ -259,7 +259,9 @@ export function ChatHubView({
   if (showRoomInfo && (openThread || (activeServer && openChannel))) {
     const roomKey = openThread ? openThread.id : openChannel!.id;
     const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
-    const roomHandle = openThread ? resolveThreadHandle(openThread.name) : openChannel!.name.toLowerCase();
+    const roomHandle = openThread
+      ? (openThread.peerHandle || (openThread.type === 'group' ? resolveThreadHandle(openThread.name) : ''))
+      : openChannel!.name.toLowerCase();
     const isMuted = Boolean(mutedIds[roomKey]);
     const isPinned = Boolean(pinnedIds[roomKey]);
     const isBlocked = Boolean(blockedIds[roomKey]);
@@ -291,14 +293,14 @@ export function ChatHubView({
             <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
               <strong style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.025em' }}>{roomTitle}</strong>
               {openThread?.verified && <VerifiedSeal size={15} variant={openThread.avatarShape === 'square' ? 'org' : 'premium'} />}
-              {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} size={15} />}
+              {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} avatarUrl={openThread.affiliatedOrgAvatarUrl} size={15} />}
             </div>
             <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
               {openThread?.type === 'group'
-                ? `${openThread.memberCount || 1} members · ${openThread.isPublic ? 'Public group' : 'Invite only'}`
+                ? `${openThread.memberCount || 1} ${(openThread.memberCount || 1) === 1 ? 'member' : 'members'} · ${openThread.isPublic ? 'Public group' : 'Invite only'}`
                 : openThread
-                  ? `@${roomHandle}`
-                  : `${activeServer!.name} · ${activeServer!.memberCount} members`}
+                  ? (roomHandle ? `@${roomHandle}` : 'Direct message')
+                  : `${activeServer!.name} · ${activeServer!.memberCount} ${activeServer!.memberCount === 1 ? 'member' : 'members'}`}
             </span>
             {openThread?.type === 'group' && openThread.description && (
               <p style={{ margin: '2px 12px', fontSize: 13, color: 'var(--ink-secondary)', textAlign: 'center' }}>{openThread.description}</p>
@@ -360,7 +362,7 @@ export function ChatHubView({
             <button
               type="button"
               onClick={() => {
-                if (openThread && onOpenProfile) {
+                if (openThread && openThread.type !== 'group' && roomHandle && onOpenProfile) {
                   setShowRoomInfo(false);
                   onOpenProfile(roomHandle, openThread.name, openThread.avatarUrl);
                 }
@@ -368,7 +370,7 @@ export function ChatHubView({
               style={{ height: 68, borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 5, color: 'var(--ink-primary)', fontSize: 12, fontWeight: 600 }}
             >
               <User size={20} />
-              <span>{openThread ? 'Profile' : 'Hub'}</span>
+              <span>{openThread && openThread.type !== 'group' ? 'Profile' : openThread?.type === 'group' ? 'Group' : 'Hub'}</span>
             </button>
             <button
               type="button"
@@ -540,7 +542,7 @@ export function ChatHubView({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <strong className="kchat-room-title">{roomTitle}</strong>
                   {openThread?.verified && <VerifiedSeal size={13} variant={openThread.avatarShape === 'square' ? 'org' : 'premium'} />}
-                  {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} size={13.5} />}
+                  {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} avatarUrl={openThread.affiliatedOrgAvatarUrl} size={13.5} />}
                 </div>
                 <div className="kchat-room-sub">{roomSub}</div>
               </div>
@@ -1277,7 +1279,7 @@ export function ChatHubView({
                   <div className="kchat-thread-top">
                     <strong className="kchat-thread-name">{t.name}</strong>
                     {t.verified && <VerifiedSeal size={13} variant={t.avatarShape === 'square' ? 'org' : 'premium'} />}
-                    {t.affiliatedOrg && <AffiliateBadge orgName={t.affiliatedOrg} size={13.5} />}
+                    {t.affiliatedOrg && <AffiliateBadge orgName={t.affiliatedOrg} avatarUrl={t.affiliatedOrgAvatarUrl} size={13.5} />}
                     {t.encrypted && <LockSimple size={11} weight="fill" color="var(--ink-muted)" />}
                   </div>
                   <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}>{t.subtitle}</div>

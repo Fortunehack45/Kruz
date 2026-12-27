@@ -141,13 +141,7 @@ struct PulseFeedView: View {
                                             .foregroundColor(palette.brand)
                                     }
                                     if let org = post.affiliatedOrg, !org.isEmpty {
-                                        Text(String(org.prefix(2)).uppercased())
-                                            .font(.system(size: 7, weight: .heavy))
-                                            .foregroundColor(palette.brand)
-                                            .frame(width: 14, height: 14)
-                                            .background(palette.bgCard)
-                                            .overlay(RoundedRectangle(cornerRadius: 3.5).stroke(palette.borderStrong, lineWidth: 0.8))
-                                            .clipShape(RoundedRectangle(cornerRadius: 3.5))
+                                        KruzAffiliateBadge(orgName: org, avatarUrl: post.affiliatedOrgAvatarUrl, size: 14, palette: palette)
                                     }
                                     Text("@\(post.handle) · \(post.timeAgo)")
                                         .font(.system(size: 13))

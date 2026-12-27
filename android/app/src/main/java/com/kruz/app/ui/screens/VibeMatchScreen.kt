@@ -629,7 +629,7 @@ fun VibeMatchScreen(
                                     Text(peer.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
                                     if (peer.verified) VerifiedBadge(size = 13.dp)
                                     if (!peer.affiliatedOrg.isNullOrBlank()) {
-                                        KruzAffiliateBadge(orgName = peer.affiliatedOrg, size = 14.dp)
+                                        KruzAffiliateBadge(orgName = peer.affiliatedOrg, avatarUrl = peer.affiliatedOrgAvatarUrl, size = 14.dp)
                                     }
                                 }
                                 Text(

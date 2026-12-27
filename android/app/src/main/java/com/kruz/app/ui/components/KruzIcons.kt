@@ -921,13 +921,15 @@ fun KruzAffiliateBadge(
     orgName: String,
     size: Dp = 14.dp,
     @DrawableRes avatarRes: Int? = null,
+    avatarUrl: String? = null,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
     val p = LocalKruzPalette.current
-    val shape = RoundedCornerShape(size * 0.25f)
+    val shape = RoundedCornerShape(size * 0.24f)
     val visual = remember(orgName) { affiliateVisualFor(orgName) }
     val resolvedRes = avatarRes ?: visual.thumbRes
+    val cleanUrl = avatarUrl?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
     Box(
         modifier = modifier
             .size(size)
@@ -937,15 +939,21 @@ fun KruzAffiliateBadge(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        if (resolvedRes != null) {
-            Image(
+        when {
+            cleanUrl != null -> KruzMediaImage(
+                resId = resolvedRes,
+                url = cleanUrl,
+                contentDescription = "Affiliated with $orgName",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            resolvedRes != null -> Image(
                 painter = painterResource(resolvedRes),
                 contentDescription = "Affiliated with $orgName",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else {
-            Text(
+            else -> Text(
                 text = visual.monogram,
                 color = visual.fgColor,
                 fontWeight = FontWeight.ExtraBold,

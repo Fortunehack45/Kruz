@@ -417,6 +417,14 @@ struct ReelsView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     Text(c.user).font(.system(size: 12.5, weight: .semibold)).foregroundColor(palette.inkSecondary)
+                    if c.verified {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(c.isOrg ? Color(hex: 0xFF4F04) : c.isGov ? Color(hex: 0x9E8278) : palette.brand)
+                    }
+                    if let org = c.affiliatedOrg, !org.isEmpty {
+                        KruzAffiliateBadge(orgName: org, avatarUrl: c.affiliatedOrgAvatarUrl, size: 12, palette: palette)
+                    }
                     if c.isCreator {
                         Text("· Creator").font(.system(size: 11, weight: .semibold)).foregroundColor(palette.coral)
                     }
@@ -428,6 +436,15 @@ struct ReelsView: View {
                     if c.likedByCreator {
                         Text("Liked by creator").fontWeight(.semibold).foregroundColor(palette.coral)
                     }
+                    Button("Delete") {
+                        Task {
+                            _ = await KruzBackendClient.shared.deleteOwnCommentAny(commentId: c.id)
+                        }
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundColor(palette.inkMuted)
+                    .opacity(KruzBackendClient.shared.isSignedIn ? 1 : 0)
+                    .disabled(!KruzBackendClient.shared.isSignedIn)
                 }
                 .font(.system(size: 12))
 

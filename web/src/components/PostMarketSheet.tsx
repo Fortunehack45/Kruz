@@ -188,7 +188,7 @@ export function PostMarketSheet({
               {asset.authorTier !== 'free' && (
                 <VerifiedSeal size={13.5} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
               )}
-              {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && <AffiliateBadge orgName={asset.affiliatedOrg} size={14} />}
+              {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={14} />}
               <span
                 style={{
                   fontSize: 10.5,

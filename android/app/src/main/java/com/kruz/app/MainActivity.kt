@@ -126,6 +126,40 @@ private fun appendReplyTree(
     }
 }
 
+private fun updateSquadCommentTree(
+    list: List<SquadCommentItem>,
+    commentId: String,
+    updater: (SquadCommentItem) -> SquadCommentItem,
+): List<SquadCommentItem> = list.map { c ->
+    when {
+        c.id == commentId -> updater(c)
+        c.children.isNotEmpty() -> c.copy(children = updateSquadCommentTree(c.children, commentId, updater))
+        else -> c
+    }
+}
+
+private fun fmtRelativeTime(iso: String?): String {
+    if (iso.isNullOrBlank()) return "now"
+    return runCatching {
+        val clean = iso.trim().replace("Z", "")
+        val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val d = parser.parse(clean.take(19)) ?: return@runCatching "now"
+        val diffSec = ((System.currentTimeMillis() - d.time) / 1000L).coerceAtLeast(0L)
+        when {
+            diffSec < 60L -> "now"
+            diffSec < 3600L -> "${diffSec / 60L}m"
+            diffSec < 86_400L -> "${diffSec / 3600L}h"
+            diffSec < 604_800L -> "${diffSec / 86_400L}d"
+            else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.US).format(d)
+        }
+    }.getOrDefault("now")
+}
+
+private fun parseTier(raw: String?): SubscriptionTier =
+    SubscriptionTier.values().firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SubscriptionTier.FREE
+
 private fun appendSquadCommentTree(
     list: List<SquadCommentItem>,
     parentId: String,
@@ -231,6 +265,9 @@ fun KruzAppRoot(
     var userAvatarUrl by remember { mutableStateOf<String?>(KruzSupabaseClient.optClean(cachedProf, "avatar_url")) }
     var userBannerUrl by remember { mutableStateOf<String?>(KruzSupabaseClient.optClean(cachedProf, "banner_url")) }
     var userAffiliatedOrg by remember { mutableStateOf(previewData?.affiliatedOrg ?: KruzSupabaseClient.optClean(cachedProf, "affiliated_org")) }
+    var userAffiliatedOrgAvatarUrl by remember { mutableStateOf(KruzSupabaseClient.optClean(cachedProf, "affiliated_org_avatar_url")) }
+    var openCommunityPageSlug by remember { mutableStateOf<String?>(null) }
+    var initialOpenChatThreadId by remember { mutableStateOf<String?>(null) }
     fun fmtIsoDayMonthYear(iso: String?): String {
         if (iso.isNullOrBlank()) return ""
         return runCatching {
@@ -306,6 +343,7 @@ fun KruzAppRoot(
     var showCampusPicker by remember { mutableStateOf(initialPreviewRoute == "campus_picker") }
     var openMarketAssetId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "post_market_sheet") marketAssets.firstOrNull()?.id else null) }
     var walletTxs by remember { mutableStateOf(previewData?.walletTxs ?: emptyList()) }
+    var bookmarkedComments by remember { mutableStateOf<List<BookmarkedCommentItem>>(emptyList()) }
     var aiSwitches by remember { mutableStateOf(KruzConfig.defaultAiSwitches) }
     var notifications by remember { mutableStateOf(previewData?.notifications ?: emptyList()) }
     var activeSpace by remember { mutableStateOf<SpaceItem?>(if (initialPreviewRoute == "space") spaces.firstOrNull() else null) }
@@ -398,13 +436,83 @@ fun KruzAppRoot(
     val scope = rememberCoroutineScope()
 
     // Deep link handler for https://app.kruzsocial.xyz/(post|p|u|k|g)/... and kruz://...
+    fun resetAccountState() {
+        userAvatarCropped = null
+        userBannerCropped = null
+        userAvatarUri = null
+        userAvatarRes = null
+        userBannerRes = null
+        userAvatarUrl = null
+        userBannerUrl = null
+        userBio = ""
+        userDept = ""
+        userLevel = ""
+        userLocation = ""
+        userWebsite = ""
+        userAffiliatedOrg = null
+        userAffiliatedOrgAvatarUrl = null
+        userJoinedDate = ""
+        userVerifiedSince = ""
+        pinnedPostId = null
+        subscriptionTier = SubscriptionTier.FREE
+        isSquareAvatar = false
+        followersCount = 0
+        followingCount = 0
+        karmaCount = 0
+        kzBalance = 0.0
+        lifetimeEarnedKz = 0.0
+        streakCount = 0
+        claimedToday = false
+        walletTxs = emptyList()
+        selfStory = null
+        stories = emptyList()
+        bookmarkedComments = emptyList()
+        quotedPostForCompose = null
+        chats = emptyList()
+        notifications = emptyList()
+        openCommunityPageSlug = null
+        initialOpenChatThreadId = null
+    }
+
     LaunchedEffect(initialDeepLinkUri, posts.size, threads.size) {
         val uri = initialDeepLinkUri ?: return@LaunchedEffect
         val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        // Handle Google OAuth PKCE / implicit callback: kruz://auth/callback
+        if (scheme == "kruz" && host == "auth") {
+            val code = uri.getQueryParameter("code")
+            val frag = uri.fragment.orEmpty()
+            val errDesc = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
+            if (!errDesc.isNullOrBlank()) {
+                toastMsg = errDesc
+                return@LaunchedEffect
+            }
+            val ok = when {
+                !code.isNullOrBlank() -> KruzSupabaseClient.exchangeOAuthCode(ctx, code).isSuccess
+                frag.contains("access_token=") -> {
+                    val params = frag.split("&").mapNotNull {
+                        val idx = it.indexOf('=')
+                        if (idx > 0) it.substring(0, idx) to android.net.Uri.decode(it.substring(idx + 1)) else null
+                    }.toMap()
+                    val at = params["access_token"].orEmpty()
+                    val rt = params["refresh_token"].orEmpty()
+                    if (at.isNotBlank()) KruzSupabaseClient.completeOAuthImplicit(ctx, at, rt).isSuccess else false
+                }
+                else -> false
+            }
+            if (ok) {
+                resetAccountState()
+                accountSwitchNonce += 1
+                authStage = null
+                toastMsg = "Signed in with Google"
+            } else {
+                toastMsg = "Could not complete Google sign-in"
+            }
+            return@LaunchedEffect
+        }
         val (kind, target) = if (scheme == "kruz") {
-            val h = uri.host?.lowercase().orEmpty()
             val seg = uri.pathSegments.firstOrNull().orEmpty()
-            h to seg
+            host to seg
         } else {
             val segs = uri.pathSegments
             if (segs.size >= 2) segs[0].lowercase() to segs[1] else "" to ""
@@ -428,8 +536,10 @@ fun KruzAppRoot(
             }
             "k" -> {
                 authStage = null
+                val norm = "k/${target.removePrefix("k/")}"
+                selectedSquadCommunity = norm
+                openCommunityPageSlug = norm
                 activeTab = KruzTab.SQUADS
-                toastMsg = "Opened k/${target.removePrefix("k/")}"
             }
             "g" -> {
                 authStage = null
@@ -462,12 +572,14 @@ fun KruzAppRoot(
                 userLevel = KruzSupabaseClient.optClean(row, "academic_level").orEmpty()
                 userLocation = KruzSupabaseClient.optClean(row, "location").orEmpty()
                 userWebsite = KruzSupabaseClient.optClean(row, "website").orEmpty()
-                userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
-                userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
+                // Assign directly without falling back to previous account's banner/avatar!
+                userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url")
+                userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url")
                 userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                userAffiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(row, "affiliated_org_avatar_url")
                 userJoinedDate = fmtIsoDayMonthYear(KruzSupabaseClient.optClean(row, "created_at")).ifBlank { userJoinedDate }
                 userVerifiedSince = fmtIsoDayMonthYear(KruzSupabaseClient.optClean(row, "verified_since")).ifBlank { userVerifiedSince }
-                pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
+                pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id")
                 val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
                 subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
                 isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
@@ -477,113 +589,546 @@ fun KruzAppRoot(
                 kzBalance = row.optDouble("kz_balance", 0.0)
                 lifetimeEarnedKz = row.optDouble("lifetime_earned_kz", 0.0)
                 streakCount = row.optInt("streak_count", 0)
+                val todayUtc = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date())
+                claimedToday = KruzSupabaseClient.optClean(row, "last_daily_claim_date")?.take(10) == todayUtc
                 KruzSupabaseClient.upsertSavedAccount(ctx, userName, selfHandle, userAvatarUrl)
                 savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+            }
+            val txArr = KruzSupabaseClient.fetchWalletTransactions(40)
+            walletTxs = buildList {
+                for (ti in 0 until txArr.length()) {
+                    val t = txArr.optJSONObject(ti) ?: continue
+                    add(
+                        WalletTransactionItem(
+                            id = t.optString("id"),
+                            title = t.optString("title"),
+                            subtitle = t.optString("subtitle"),
+                            amountKz = t.optDouble("amount_kz", 0.0),
+                            category = t.optString("category", "claims"),
+                            timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(t, "created_at")),
+                        ),
+                    )
+                }
             }
             myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
             mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
         }
         val postArr = KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*)&order=created_at.desc&limit=40")
+        val myEngArr = KruzSupabaseClient.fetchMyPostEngagements()
+        val myLikedPosts = mutableSetOf<String>()
+        val myRepostedPosts = mutableSetOf<String>()
+        val myBookmarkedPosts = mutableSetOf<String>()
+        val myReelNotes = mutableMapOf<String, String>()
+        for (ei in 0 until myEngArr.length()) {
+            val e = myEngArr.optJSONObject(ei) ?: continue
+            val pid = e.optString("post_id")
+            when (e.optString("kind")) {
+                "like" -> myLikedPosts.add(pid)
+                "repost" -> {
+                    myRepostedPosts.add(pid)
+                    KruzSupabaseClient.optClean(e, "note")?.let { myReelNotes[pid] = it }
+                }
+                "bookmark" -> myBookmarkedPosts.add(pid)
+            }
+        }
+        if (myReelNotes.isNotEmpty()) repostedReelNotes = myReelNotes
+
+        val mySquadVotes = mutableMapOf<String, Int>()
+        val svArr = KruzSupabaseClient.fetchMySquadVotes()
+        for (si in 0 until svArr.length()) {
+            val s = svArr.optJSONObject(si) ?: continue
+            mySquadVotes[s.optString("post_id")] = s.optInt("vote", 0)
+        }
+        val myPollVotes = mutableMapOf<String, String>()
+        val pvArr = KruzSupabaseClient.fetchMyPollVotes()
+        for (pi in 0 until pvArr.length()) {
+            val p = pvArr.optJSONObject(pi) ?: continue
+            val optId = KruzSupabaseClient.optClean(p, "option_id") ?: continue
+            myPollVotes[p.optString("post_id")] = optId
+        }
+        val myCEngArr = KruzSupabaseClient.fetchMyCommentEngagements()
+        val myLikedComments = mutableSetOf<String>()
+        val myRepostedComments = mutableSetOf<String>()
+        val myBookmarkedCommentIds = mutableSetOf<String>()
+        for (ci in 0 until myCEngArr.length()) {
+            val ce = myCEngArr.optJSONObject(ci) ?: continue
+            val cid = ce.optString("comment_id")
+            when (ce.optString("kind")) {
+                "like" -> myLikedComments.add(cid)
+                "repost" -> myRepostedComments.add(cid)
+                "bookmark" -> myBookmarkedCommentIds.add(cid)
+            }
+        }
+
+        val allPostIds = mutableListOf<String>()
+        val rawPostsById = mutableMapOf<String, org.json.JSONObject>()
+        val missingQuotedPostIds = mutableSetOf<String>()
+        val missingQuotedCommentIds = mutableSetOf<String>()
+        for (i in 0 until postArr.length()) {
+            val r = postArr.optJSONObject(i) ?: continue
+            val id = r.optString("id")
+            if (id.isNotBlank()) {
+                allPostIds.add(id)
+                rawPostsById[id] = r
+            }
+        }
+        for (i in 0 until postArr.length()) {
+            val r = postArr.optJSONObject(i) ?: continue
+            KruzSupabaseClient.optClean(r, "quoted_post_id")?.takeIf { it !in rawPostsById }?.let { missingQuotedPostIds.add(it) }
+            KruzSupabaseClient.optClean(r, "quoted_comment_id")?.let { missingQuotedCommentIds.add(it) }
+        }
+        if (missingQuotedPostIds.isNotEmpty()) {
+            val qpArr = KruzSupabaseClient.fetchPostsByIds(missingQuotedPostIds.toList())
+            for (qi in 0 until qpArr.length()) {
+                val qr = qpArr.optJSONObject(qi) ?: continue
+                val qid = qr.optString("id")
+                if (qid.isNotBlank()) rawPostsById[qid] = qr
+            }
+        }
+        val quotedCommentsById = mutableMapOf<String, org.json.JSONObject>()
+        if (missingQuotedCommentIds.isNotEmpty()) {
+            val qcArr = KruzSupabaseClient.fetchCommentsByIds(missingQuotedCommentIds.toList())
+            for (qi in 0 until qcArr.length()) {
+                val qr = qcArr.optJSONObject(qi) ?: continue
+                val qid = qr.optString("id")
+                if (qid.isNotBlank()) quotedCommentsById[qid] = qr
+            }
+        }
+
+        val commentsByPost = if (allPostIds.isNotEmpty()) {
+            val cArr = KruzSupabaseClient.fetchCommentsForPosts(allPostIds)
+            val grouped = mutableMapOf<String, MutableList<org.json.JSONObject>>()
+            for (ci in 0 until cArr.length()) {
+                val co = cArr.optJSONObject(ci) ?: continue
+                val pid = co.optString("post_id")
+                if (pid.isNotBlank()) grouped.getOrPut(pid) { mutableListOf() }.add(co)
+            }
+            grouped
+        } else emptyMap()
+
+        fun buildQuoteSnapFromPost(qr: org.json.JSONObject): QuotedPostSnapshot {
+            val qa = qr.optJSONObject("author")
+            val qHandle = qa?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user"
+            val qName = qa?.let { KruzSupabaseClient.optClean(it, "display_name") ?: qHandle } ?: qHandle
+            val qTier = parseTier(qa?.let { KruzSupabaseClient.optClean(it, "account_tier") })
+            val qMediaArr = qr.optJSONArray("media_json")
+            val qMedia = buildList {
+                if (qMediaArr != null) {
+                    for (m in 0 until qMediaArr.length()) {
+                        val mo = qMediaArr.optJSONObject(m) ?: continue
+                        val u = KruzSupabaseClient.optClean(mo, "url") ?: continue
+                        val thumb = KruzSupabaseClient.optClean(mo, "thumbnail_url")
+                            ?: KruzSupabaseClient.optClean(mo, "poster_url")
+                            ?: KruzSupabaseClient.optClean(mo, "cover_url")
+                        val isVid = mo.optString("type") == "video" || Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
+                        add(PostMediaItem(url = u, isVideo = isVid, thumbnailUrl = thumb))
+                    }
+                }
+            }
+            return QuotedPostSnapshot(
+                id = qr.optString("id"),
+                authorName = qName,
+                handle = qHandle,
+                campus = qr.optString("campus", campus),
+                initials = qName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                accentHex = 0xFF2E323B,
+                avatarUrl = qa?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                isSquareAvatar = qTier.isOrg && qa?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                verified = qTier != SubscriptionTier.FREE,
+                isGov = qTier.isGov,
+                affiliatedOrg = qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                affiliatedOrgAvatarUrl = qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(qr, "created_at")),
+                body = qr.optString("body"),
+                mediaItems = qMedia,
+            )
+        }
+
+        fun buildQuoteSnapFromComment(qc: org.json.JSONObject): QuotedPostSnapshot {
+            val qa = qc.optJSONObject("author")
+            val qHandle = qa?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user"
+            val qName = qa?.let { KruzSupabaseClient.optClean(it, "display_name") ?: qHandle } ?: qHandle
+            val qTier = parseTier(qa?.let { KruzSupabaseClient.optClean(it, "account_tier") })
+            val mediaUrl = KruzSupabaseClient.optClean(qc, "media_url")
+            return QuotedPostSnapshot(
+                id = qc.optString("id"),
+                authorName = qName,
+                handle = qHandle,
+                campus = campus,
+                initials = qName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                accentHex = 0xFF2E323B,
+                avatarUrl = qa?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                isSquareAvatar = qTier.isOrg && qa?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                verified = qTier != SubscriptionTier.FREE,
+                isGov = qTier.isGov,
+                affiliatedOrg = qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                affiliatedOrgAvatarUrl = qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(qc, "created_at")),
+                body = qc.optString("body"),
+                mediaItems = mediaUrl?.let { listOf(PostMediaItem(url = it)) } ?: emptyList(),
+                isComment = true,
+                parentPostId = KruzSupabaseClient.optClean(qc, "post_id"),
+            )
+        }
+
         val loadedPulse = mutableListOf<PulsePostItem>()
         val loadedSquad = mutableListOf<SquadThreadItem>()
         val loadedReels = mutableListOf<ReelCardItem>()
         for (i in 0 until postArr.length()) {
             val r = postArr.optJSONObject(i) ?: continue
+            val postId = r.optString("id")
             val a = r.optJSONObject("author")
             val aName = (a?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") }) ?: "Kruz User"
             val aHandle = (a?.let { KruzSupabaseClient.optClean(it, "handle") }) ?: "kruz_user"
-            val aTierRaw = (a?.let { KruzSupabaseClient.optClean(it, "account_tier") }) ?: "free"
-            val aTier = SubscriptionTier.values().firstOrNull { it.name.equals(aTierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+            val aTier = parseTier(a?.let { KruzSupabaseClient.optClean(it, "account_tier") })
             val aInit = aName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
+            val aAffil = a?.let { KruzSupabaseClient.optClean(it, "affiliated_org") }
+            val aAffilAvatar = a?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") }
             val mediaArr = r.optJSONArray("media_json")
             val mediaList = mutableListOf<PostMediaItem>()
+            var reelVideoUrl: String? = null
+            var reelThumbUrl: String? = null
             if (mediaArr != null) {
                 for (m in 0 until mediaArr.length()) {
                     val mo = mediaArr.optJSONObject(m) ?: continue
                     val u = KruzSupabaseClient.optClean(mo, "url")
-                    if (u != null) mediaList.add(PostMediaItem(url = u, isVideo = mo.optString("type") == "video"))
+                    val thumb = KruzSupabaseClient.optClean(mo, "thumbnail_url")
+                        ?: KruzSupabaseClient.optClean(mo, "poster_url")
+                        ?: KruzSupabaseClient.optClean(mo, "cover_url")
+                    val isVid = mo.optString("type") == "video" || (u != null && Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(u))
+                    if (u != null) {
+                        mediaList.add(PostMediaItem(url = u, isVideo = isVid, thumbnailUrl = thumb))
+                        if (isVid && reelVideoUrl == null) reelVideoUrl = u
+                        if (!thumb.isNullOrBlank() && reelThumbUrl == null) reelThumbUrl = thumb
+                    }
                 }
             }
+            val rawComments = commentsByPost[postId].orEmpty()
+            val rawCreated = KruzSupabaseClient.optClean(r, "created_at")
             when (r.optString("kind")) {
-                "pulse" -> loadedPulse.add(
-                    PulsePostItem(
-                        id = r.optString("id"),
-                        authorName = aName,
-                        handle = aHandle,
-                        campus = r.optString("campus", campus),
-                        initials = aInit,
-                        accentHex = 0xFF2E323B,
-                        avatarUrl = a?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
-                        isSquareAvatar = aTier.isOrg && a?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
-                        verified = aTier != SubscriptionTier.FREE,
-                        isGov = aTier.isGov,
-                        affiliatedOrg = a?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
-                        timeAgo = "now",
-                        timestampFull = run {
-                            val rawTs = r.optString("created_at")
-                            runCatching {
-                                val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
-                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                                }
-                                val d = parser.parse(rawTs.take(19))
-                                if (d != null) java.text.SimpleDateFormat("MMM d, yyyy · h:mm a", java.util.Locale.US).format(d) else "Just now"
-                            }.getOrDefault("Just now")
-                        },
-                        body = r.optString("body"),
-                        mediaItems = mediaList,
-                        views = r.optInt("views_count", 0),
-                        likes = r.optInt("likes_count", 0),
-                        reposts = r.optInt("reposts_count", 0),
-                    ),
-                )
-                "squad" -> loadedSquad.add(
-                    SquadThreadItem(
-                        id = r.optString("id"),
-                        community = r.optString("community_slug", "k/general"),
-                        communityMono = r.optString("community_slug", "k/g").drop(2).take(2).uppercase().ifBlank { "KG" },
-                        communityBg = 0xFF2C2C32,
-                        author = if (r.optBoolean("anonymous_mask")) "Anonymous" else aHandle,
-                        campus = r.optString("campus", campus),
-                        timeAgo = "now",
-                        flair = r.optString("flair", "Discussion"),
-                        anonymousMask = r.optBoolean("anonymous_mask"),
-                        title = r.optString("title"),
-                        body = r.optString("body"),
-                        mediaItems = mediaList,
-                        score = r.optInt("upvotes_count", 0) - r.optInt("downvotes_count", 0),
-                        commentCount = r.optInt("replies_count", 0),
-                    ),
-                )
-                "reel" -> loadedReels.add(
-                    ReelCardItem(
-                        id = r.optString("id"),
-                        creatorHandle = aHandle,
-                        creatorName = aName,
-                        creatorInitials = aInit,
-                        creatorColor = 0xFF2E323B,
-                        creatorAvatarUrl = a?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
-                        creatorVerified = aTier != SubscriptionTier.FREE,
-                        creatorIsOrg = aTier.isOrg,
-                        creatorIsGov = aTier.isGov,
-                        creatorIsSquare = aTier.isOrg && a?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
-                        affiliatedOrg = a?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
-                        campus = r.optString("campus", campus),
-                        badge = if (r.optBoolean("is_live_pk")) "LIVE PK" else "REEL",
-                        caption = r.optString("body"),
-                        soundTitle = r.optString("sound_title", "Original audio"),
-                        backdropHex = 0xFF141418,
-                        posterRes = null,
-                        posterUrl = mediaList.firstOrNull()?.url,
-                        isLivePk = r.optBoolean("is_live_pk"),
-                        likes = r.optInt("likes_count", 0),
-                        commentCount = r.optInt("replies_count", 0),
-                    ),
-                )
+                "pulse" -> {
+                    val replyList = rawComments.map { co ->
+                        val ca = co.optJSONObject("author")
+                        val cId = co.optString("id")
+                        val cHandle = ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user"
+                        val cName = ca?.let { KruzSupabaseClient.optClean(it, "display_name") ?: cHandle } ?: cHandle
+                        val cTier = parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
+                        PulseReplyItem(
+                            id = cId,
+                            authorName = cName,
+                            handle = cHandle,
+                            initials = cName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                            accentHex = 0xFF2E323B,
+                            avatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                            isSquareAvatar = cTier.isOrg && ca?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                            verified = cTier != SubscriptionTier.FREE,
+                            isGov = cTier.isGov,
+                            affiliatedOrg = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                            affiliatedOrgAvatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                            timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
+                            body = co.optString("body"),
+                            likes = co.optInt("likes_count", 0),
+                            liked = cId in myLikedComments,
+                            reposts = co.optInt("reposts_count", 0),
+                            reposted = cId in myRepostedComments,
+                            quotes = co.optInt("quotes_count", 0),
+                            bookmarks = co.optInt("bookmarks_count", 0),
+                            bookmarked = cId in myBookmarkedCommentIds,
+                        )
+                    }
+                    val pollObj = r.optJSONObject("poll_json")
+                    val hydratedPoll = pollObj?.optJSONArray("options")?.let { opts ->
+                        val builtOpts = buildList {
+                            for (oi in 0 until opts.length()) {
+                                val oo = opts.optJSONObject(oi) ?: continue
+                                add(PollOptionData(oo.optString("id", "opt-$oi"), oo.optString("label"), oo.optInt("votes", 0)))
+                            }
+                        }
+                        if (builtOpts.size >= 2) {
+                            PollData(
+                                totalVotes = pollObj.optInt("total_votes", builtOpts.sumOf { it.votes }),
+                                endsIn = pollObj.optString("ends_in", "24h left"),
+                                options = builtOpts,
+                                userVotedId = myPollVotes[postId],
+                            )
+                        } else null
+                    }
+                    val quotedPostObj = KruzSupabaseClient.optClean(r, "quoted_post_id")?.let { rawPostsById[it] }
+                    val quotedCommentObj = KruzSupabaseClient.optClean(r, "quoted_comment_id")?.let { quotedCommentsById[it] }
+                    val hydratedQuote = when {
+                        quotedCommentObj != null -> buildQuoteSnapFromComment(quotedCommentObj)
+                        quotedPostObj != null -> buildQuoteSnapFromPost(quotedPostObj)
+                        else -> null
+                    }
+                    loadedPulse.add(
+                        PulsePostItem(
+                            id = postId,
+                            authorName = aName,
+                            handle = aHandle,
+                            campus = r.optString("campus", campus),
+                            initials = aInit,
+                            accentHex = 0xFF2E323B,
+                            avatarUrl = a?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                            isSquareAvatar = aTier.isOrg && a?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                            verified = aTier != SubscriptionTier.FREE,
+                            isGov = aTier.isGov,
+                            affiliatedOrg = aAffil,
+                            affiliatedOrgAvatarUrl = aAffilAvatar,
+                            timeAgo = fmtRelativeTime(rawCreated),
+                            timestampFull = run {
+                                val rawTs = rawCreated.orEmpty()
+                                runCatching {
+                                    val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }
+                                    val d = parser.parse(rawTs.take(19))
+                                    if (d != null) java.text.SimpleDateFormat("MMM d, yyyy · h:mm a", java.util.Locale.US).format(d) else "Just now"
+                                }.getOrDefault("Just now")
+                            },
+                            body = r.optString("body"),
+                            mediaItems = mediaList,
+                            poll = hydratedPoll,
+                            quotedPost = hydratedQuote,
+                            views = r.optInt("views_count", 0),
+                            likes = r.optInt("likes_count", 0),
+                            liked = postId in myLikedPosts,
+                            reposts = r.optInt("reposts_count", 0),
+                            reposted = postId in myRepostedPosts,
+                            bookmarks = r.optInt("bookmarks_count", 0),
+                            bookmarked = postId in myBookmarkedPosts,
+                            replies = replyList,
+                        ),
+                    )
+                }
+                "squad" -> {
+                    val sqComments = rawComments.map { co ->
+                        val ca = co.optJSONObject("author")
+                        val cId = co.optString("id")
+                        val cAnon = co.optBoolean("anonymous_mask", false)
+                        val cHandle = if (cAnon) "Anonymous" else (ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user")
+                        SquadCommentItem(
+                            id = cId,
+                            author = cHandle,
+                            campus = r.optString("campus", campus),
+                            timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
+                            body = co.optString("body"),
+                            score = co.optInt("likes_count", 0),
+                            liked = cId in myLikedComments,
+                            reposted = cId in myRepostedComments,
+                            reposts = co.optInt("reposts_count", 0),
+                            bookmarked = cId in myBookmarkedCommentIds,
+                            quotes = co.optInt("quotes_count", 0),
+                            anonymousMask = cAnon,
+                        )
+                    }
+                    loadedSquad.add(
+                        SquadThreadItem(
+                            id = postId,
+                            community = r.optString("community_slug", "k/general"),
+                            communityMono = r.optString("community_slug", "k/g").drop(2).take(2).uppercase().ifBlank { "KG" },
+                            communityBg = 0xFF2C2C32,
+                            author = if (r.optBoolean("anonymous_mask")) "Anonymous" else aHandle,
+                            campus = r.optString("campus", campus),
+                            timeAgo = fmtRelativeTime(rawCreated),
+                            flair = r.optString("flair", "Discussion"),
+                            anonymousMask = r.optBoolean("anonymous_mask"),
+                            affiliatedOrg = aAffil,
+                            affiliatedOrgAvatarUrl = aAffilAvatar,
+                            title = r.optString("title"),
+                            body = r.optString("body"),
+                            mediaItems = mediaList,
+                            score = r.optInt("upvotes_count", 0) - r.optInt("downvotes_count", 0),
+                            userVote = mySquadVotes[postId] ?: 0,
+                            bookmarked = postId in myBookmarkedPosts,
+                            reposts = r.optInt("reposts_count", 0),
+                            reposted = postId in myRepostedPosts,
+                            commentCount = r.optInt("replies_count", 0),
+                            comments = sqComments,
+                        ),
+                    )
+                }
+                "reel" -> {
+                    val rlComments = rawComments.map { co ->
+                        val ca = co.optJSONObject("author")
+                        val cId = co.optString("id")
+                        val cHandle = ca?.let { KruzSupabaseClient.optClean(it, "handle") } ?: "kruz_user"
+                        val cName = ca?.let { KruzSupabaseClient.optClean(it, "display_name") ?: cHandle } ?: cHandle
+                        val cTier = parseTier(ca?.let { KruzSupabaseClient.optClean(it, "account_tier") })
+                        ReelCommentItem(
+                            id = cId,
+                            user = cHandle,
+                            initials = cName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                            accentHex = 0xFF2E323B,
+                            avatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                            text = co.optString("body"),
+                            timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
+                            likes = co.optInt("likes_count", 0),
+                            liked = cId in myLikedComments,
+                            reposts = co.optInt("reposts_count", 0),
+                            reposted = cId in myRepostedComments,
+                            bookmarks = co.optInt("bookmarks_count", 0),
+                            bookmarked = cId in myBookmarkedCommentIds,
+                            quotes = co.optInt("quotes_count", 0),
+                            isVerified = cTier != SubscriptionTier.FREE,
+                            isOrg = cTier.isOrg,
+                            isGov = cTier.isGov,
+                            affiliatedOrg = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                            affiliatedOrgAvatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                        )
+                    }
+                    loadedReels.add(
+                        ReelCardItem(
+                            id = postId,
+                            creatorHandle = aHandle,
+                            creatorName = aName,
+                            creatorInitials = aInit,
+                            creatorColor = 0xFF2E323B,
+                            creatorAvatarUrl = a?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                            creatorVerified = aTier != SubscriptionTier.FREE,
+                            creatorIsOrg = aTier.isOrg,
+                            creatorIsGov = aTier.isGov,
+                            creatorIsSquare = aTier.isOrg && a?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                            affiliatedOrg = aAffil,
+                            affiliatedOrgAvatarUrl = aAffilAvatar,
+                            campus = r.optString("campus", campus),
+                            badge = if (r.optBoolean("is_live_pk")) "LIVE PK" else "REEL",
+                            caption = r.optString("body"),
+                            soundTitle = r.optString("sound_title", "Original audio"),
+                            backdropHex = 0xFF141418,
+                            posterRes = null,
+                            posterUrl = reelThumbUrl ?: mediaList.firstOrNull()?.url,
+                            videoUrl = reelVideoUrl ?: mediaList.firstOrNull { it.isVideo }?.url ?: mediaList.firstOrNull()?.url,
+                            thumbnailUrl = reelThumbUrl,
+                            isLivePk = r.optBoolean("is_live_pk"),
+                            likes = r.optInt("likes_count", 0),
+                            liked = postId in myLikedPosts,
+                            bookmarked = postId in myBookmarkedPosts,
+                            commentCount = maxOf(r.optInt("replies_count", 0), rlComments.size),
+                            comments = rlComments,
+                        ),
+                    )
+                }
             }
         }
         posts = loadedPulse
         threads = loadedSquad
         if (loadedReels.isNotEmpty()) reels = loadedReels
+
+        val bcArr = KruzSupabaseClient.listBookmarkedComments(60)
+        bookmarkedComments = buildList {
+            for (bi in 0 until bcArr.length()) {
+                val b = bcArr.optJSONObject(bi) ?: continue
+                val bTier = parseTier(KruzSupabaseClient.optClean(b, "account_tier"))
+                add(
+                    BookmarkedCommentItem(
+                        id = b.optString("id"),
+                        postId = b.optString("post_id"),
+                        postKind = b.optString("post_kind", "pulse"),
+                        postBody = b.optString("post_body"),
+                        postAuthorHandle = b.optString("post_author_handle"),
+                        authorName = KruzSupabaseClient.optClean(b, "display_name") ?: b.optString("handle"),
+                        handle = b.optString("handle"),
+                        avatarUrl = KruzSupabaseClient.optClean(b, "avatar_url"),
+                        isSquareAvatar = bTier.isOrg && KruzSupabaseClient.optClean(b, "avatar_shape") == "square",
+                        verified = bTier != SubscriptionTier.FREE,
+                        isOrg = bTier.isOrg,
+                        isGov = bTier.isGov,
+                        affiliatedOrg = KruzSupabaseClient.optClean(b, "affiliated_org"),
+                        affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(b, "affiliated_org_avatar_url"),
+                        body = b.optString("body"),
+                        likes = b.optInt("likes_count", 0),
+                        reposts = b.optInt("reposts_count", 0),
+                        quotes = b.optInt("quotes_count", 0),
+                        viewerLiked = b.optBoolean("viewer_liked", false),
+                        viewerReposted = b.optBoolean("viewer_reposted", false),
+                        timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(b, "created_at")),
+                    ),
+                )
+            }
+        }
+
+        val stArr = KruzSupabaseClient.fetchActiveStories()
+        val myStoryViewsArr = KruzSupabaseClient.fetchMyStoryViews()
+        val viewedStoryIds = mutableSetOf<String>()
+        val likedStoryIds = mutableSetOf<String>()
+        for (vi in 0 until myStoryViewsArr.length()) {
+            val v = myStoryViewsArr.optJSONObject(vi) ?: continue
+            val sid = v.optString("story_id")
+            if (sid.isNotBlank()) {
+                viewedStoryIds.add(sid)
+                if (v.optBoolean("liked", false)) likedStoryIds.add(sid)
+            }
+        }
+        val slidesByAuthor = linkedMapOf<String, MutableList<StorySlideItem>>()
+        val authorMeta = mutableMapOf<String, org.json.JSONObject>()
+        for (si in 0 until stArr.length()) {
+            val s = stArr.optJSONObject(si) ?: continue
+            val aid = s.optString("author_id")
+            val sid = s.optString("id")
+            if (aid.isBlank() || sid.isBlank()) continue
+            authorMeta[aid] = s
+            val locStyleInt = when (s.optString("location_style", "white")) {
+                "dark", "1" -> 1
+                "coral", "2" -> 2
+                else -> 0
+            }
+            val txtStyleInt = when (s.optString("text_style", "bold")) {
+                "white", "1" -> 1
+                "coral", "2" -> 2
+                else -> 0
+            }
+            slidesByAuthor.getOrPut(aid) { mutableListOf() }.add(
+                StorySlideItem(
+                    id = sid,
+                    type = s.optString("slide_type", "text"),
+                    mediaUri = KruzSupabaseClient.optClean(s, "media_url"),
+                    caption = KruzSupabaseClient.optClean(s, "caption").orEmpty(),
+                    musicTag = KruzSupabaseClient.optClean(s, "music_tag"),
+                    campusSticker = KruzSupabaseClient.optClean(s, "location_label"),
+                    locationStyle = locStyleInt,
+                    locationOffsetX = s.optDouble("location_offset_x", 0.0).toFloat(),
+                    locationOffsetY = s.optDouble("location_offset_y", 0.0).toFloat(),
+                    textOverlay = KruzSupabaseClient.optClean(s, "text_overlay").orEmpty(),
+                    textStyle = txtStyleInt,
+                    timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(s, "created_at")),
+                    liked = sid in likedStoryIds,
+                    viewsCount = s.optInt("views_count", 0),
+                ),
+            )
+        }
+        val myCurrentUid = KruzSupabaseClient.currentUserId
+        var loadedSelfStory: StoryUserGroup? = null
+        val loadedOtherStories = mutableListOf<StoryUserGroup>()
+        slidesByAuthor.forEach { (aid, sList) ->
+            val m = authorMeta[aid] ?: return@forEach
+            val sTier = parseTier(KruzSupabaseClient.optClean(m, "account_tier"))
+            val sHandle = KruzSupabaseClient.optClean(m, "handle") ?: "user"
+            val sName = KruzSupabaseClient.optClean(m, "display_name") ?: sHandle
+            val isSelfGroup = myCurrentUid != null && aid == myCurrentUid
+            val group = StoryUserGroup(
+                id = aid,
+                authorName = sName,
+                handle = sHandle,
+                campus = KruzSupabaseClient.optClean(m, "campus") ?: campus,
+                initials = sName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                accentHex = 0xFF2E323B,
+                avatarUrl = KruzSupabaseClient.optClean(m, "avatar_url"),
+                isSquareAvatar = sTier.isOrg && KruzSupabaseClient.optClean(m, "avatar_shape") == "square",
+                verified = sTier != SubscriptionTier.FREE,
+                isGov = sTier.isGov,
+                affiliatedOrg = KruzSupabaseClient.optClean(m, "affiliated_org"),
+                affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(m, "affiliated_org_avatar_url"),
+                isCloseFriends = sList.any { false },
+                isSelf = isSelfGroup,
+                seen = if (isSelfGroup) false else sList.all { it.id in viewedStoryIds },
+                slides = sList,
+            )
+            if (isSelfGroup) loadedSelfStory = group else loadedOtherStories.add(group)
+        }
+        selfStory = loadedSelfStory
+        stories = loadedOtherStories
         isHydratingFeed = false
 
         val commArr = KruzSupabaseClient.fetchCommunities(60)
@@ -619,7 +1164,7 @@ fun KruzAppRoot(
         }
         communities = loadedComms
 
-        val (memberships, convArr, msgArr) = KruzSupabaseClient.fetchMyConversations()
+        val (memberships, convArr, msgArr, peerProfilesByConv) = KruzSupabaseClient.fetchMyConversations()
         val convById = mutableMapOf<String, org.json.JSONObject>()
         for (i in 0 until convArr.length()) {
             convArr.optJSONObject(i)?.let { obj ->
@@ -656,7 +1201,16 @@ fun KruzAppRoot(
             if (cid.isBlank()) continue
             val conv = convById[cid]
             val isGroup = conv?.optString("kind") == "group"
-            val title = if (isGroup) conv?.optString("title")?.ifBlank { "Group chat" } ?: "Group chat" else "Conversation"
+            val peer = if (!isGroup) peerProfilesByConv[cid] else null
+            val peerHandle = peer?.let { KruzSupabaseClient.optClean(it, "handle") }
+            val peerDisplayName = peer?.let { KruzSupabaseClient.optClean(it, "display_name") ?: peerHandle }
+            val peerTierRaw = peer?.let { KruzSupabaseClient.optClean(it, "account_tier") } ?: "free"
+            val peerTier = SubscriptionTier.values().firstOrNull { it.name.equals(peerTierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+            val title = if (isGroup) {
+                conv?.optString("title")?.ifBlank { "Group chat" } ?: "Group chat"
+            } else {
+                peerDisplayName?.ifBlank { peerHandle ?: "Direct message" } ?: "Direct message"
+            }
             val desc = conv?.optString("description").orEmpty()
             val rArr = conv?.optJSONArray("rules")
             val rList = buildList {
@@ -673,12 +1227,13 @@ fun KruzAppRoot(
                     subtitle = when {
                         last?.unsent == true -> "Message unsent"
                         !last?.text.isNullOrBlank() -> last!!.text
+                        !isGroup && !peerHandle.isNullOrBlank() -> "@$peerHandle"
                         desc.isNotBlank() -> desc
                         else -> "Start chatting"
                     },
                     initials = title.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { if (isGroup) "GC" else "DM" },
                     accentHex = if (isGroup) runCatching { android.graphics.Color.parseColor(conv?.optString("accent_color", "#FF4F04") ?: "#FF4F04").toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04) else 0xFF2E323B,
-                    avatarUrl = conv?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                    avatarUrl = if (isGroup) conv?.let { KruzSupabaseClient.optClean(it, "avatar_url") } else peer?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
                     bannerUrl = conv?.let { KruzSupabaseClient.optClean(it, "banner_url") },
                     description = desc,
                     rules = rList,
@@ -686,7 +1241,13 @@ fun KruzAppRoot(
                     isPublic = conv?.optBoolean("is_public", true) ?: true,
                     isAdmin = isGroup && (mem.optString("role") == "admin" || (creator != null && creator == myUid)),
                     creatorId = creator,
-                    isSquareAvatar = isGroup,
+                    peerUserId = peer?.let { KruzSupabaseClient.optClean(it, "id") },
+                    peerHandle = peerHandle,
+                    verified = !isGroup && peerTier != SubscriptionTier.FREE,
+                    isGov = !isGroup && peerTier.isGov,
+                    isSquareAvatar = if (isGroup) true else (peerTier.isOrg && peer?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square"),
+                    affiliatedOrg = if (!isGroup) peer?.let { KruzSupabaseClient.optClean(it, "affiliated_org") } else null,
+                    affiliatedOrgAvatarUrl = if (!isGroup) peer?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") } else null,
                     memberCount = conv?.optInt("members_count", 1) ?: 1,
                     encrypted = !isGroup,
                     unread = mem.optInt("unread_count", 0),
@@ -786,7 +1347,7 @@ fun KruzAppRoot(
             }
         }
     }
-    val bookmarkedCount = posts.count { it.bookmarked } + threads.count { it.bookmarked } + reels.count { it.bookmarked }
+    val bookmarkedCount = posts.count { it.bookmarked } + threads.count { it.bookmarked } + reels.count { it.bookmarked } + bookmarkedComments.size
     val unreadNotifs = notifications.count { !it.read }
 
     val view = LocalView.current
@@ -924,6 +1485,8 @@ fun KruzAppRoot(
             authorAvatarUrl = post.avatarUrl,
             authorColorHex = post.accentHex,
             authorTier = aTier,
+            affiliatedOrg = post.affiliatedOrg,
+            affiliatedOrgAvatarUrl = post.affiliatedOrgAvatarUrl,
             campus = post.campus,
             sharesSupply = 0.0,
             heatScore = 0,
@@ -963,6 +1526,8 @@ fun KruzAppRoot(
             authorAvatarRes = sq.communityAvatarRes,
             authorColorHex = sq.communityBg,
             authorTier = SubscriptionTier.FREE,
+            affiliatedOrg = sq.affiliatedOrg,
+            affiliatedOrgAvatarUrl = sq.affiliatedOrgAvatarUrl,
             campus = sq.campus,
             sharesSupply = 0.0,
             heatScore = 0,
@@ -999,8 +1564,16 @@ fun KruzAppRoot(
             authorHandle = reel.creatorHandle,
             authorInitials = reel.creatorInitials,
             authorAvatarRes = reel.creatorAvatarRes,
+            authorAvatarUrl = reel.creatorAvatarUrl,
             authorColorHex = reel.creatorColor,
-            authorTier = SubscriptionTier.FREE,
+            authorTier = when {
+                reel.creatorIsGov -> SubscriptionTier.GOV_SCHOOL
+                reel.creatorIsOrg -> SubscriptionTier.ORG_STARTER
+                reel.creatorVerified -> SubscriptionTier.PREMIUM
+                else -> SubscriptionTier.FREE
+            },
+            affiliatedOrg = reel.affiliatedOrg,
+            affiliatedOrgAvatarUrl = reel.affiliatedOrgAvatarUrl,
             campus = reel.campus,
             sharesSupply = 0.0,
             heatScore = 0,
@@ -1120,6 +1693,7 @@ fun KruzAppRoot(
                     initialCampus = campus,
                     onCancelToApp = if (KruzSupabaseClient.isSignedIn) ({ authStage = null }) else null,
                     onComplete = { name, chosenHandle, chosenCampus, chosenAvatar, chosenUri, chosenAvatarUrl, isNew ->
+                        resetAccountState()
                         userName = name.take(16)
                         if (chosenHandle.isNotBlank()) {
                             selfHandle = chosenHandle.lowercase().replace(Regex("[^a-z0-9_]"), "")
@@ -1129,6 +1703,7 @@ fun KruzAppRoot(
                         userAvatarRes = chosenAvatar
                         if (chosenUri != null) userAvatarUri = chosenUri
                         if (!chosenAvatarUrl.isNullOrBlank()) userAvatarUrl = chosenAvatarUrl
+                        accountSwitchNonce += 1
                         // Reset all sub-screens/overlays so auth ALWAYS lands on clean main Home Pulse feed
                         openPulsePostId = null
                         openSquadPostId = null
@@ -1243,7 +1818,7 @@ fun KruzAppRoot(
                                             VerifiedBadge(size = 15.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
                                         }
                                         if (!userAffiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = userAffiliatedOrg!!, size = 15.dp)
+                                            KruzAffiliateBadge(orgName = userAffiliatedOrg!!, avatarUrl = userAffiliatedOrgAvatarUrl, size = 15.dp)
                                         }
                                     }
                                     Text(if (selfHandle.isNotBlank()) "@$selfHandle" else "@kruz_user", color = palette.inkMuted, fontSize = 13.5.sp)
@@ -1443,36 +2018,149 @@ fun KruzAppRoot(
                             onSharePost = { post -> shareSheetPulseId = post.id },
                             onOpenShareSheet = { post -> shareSheetPulseId = post.id },
                             onToggleLike = { id ->
-                                posts = posts.map { if (it.id == id) it.copy(liked = !it.liked, likes = it.likes + if (it.liked) -1 else 1) else it }
+                                val nowLiked = posts.find { it.id == id }?.liked != true
+                                posts = posts.map { if (it.id == id) it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "like", nowLiked) }
+                                }
                             },
                             onToggleRepost = { id ->
-                                posts = posts.map { if (it.id == id) it.copy(reposted = !it.reposted, reposts = it.reposts + if (it.reposted) -1 else 1) else it }
+                                val nowReposted = posts.find { it.id == id }?.reposted != true
+                                posts = posts.map { if (it.id == id) it.copy(reposted = nowReposted, reposts = (it.reposts + if (nowReposted) 1 else -1).coerceAtLeast(0)) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "repost", nowReposted) }
+                                }
                             },
                             onToggleBookmark = { id ->
                                 val was = posts.find { it.id == id }?.bookmarked == true
-                                posts = posts.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
+                                val nowSaved = !was
+                                posts = posts.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                }
                                 showToast(if (was) "Removed from Bookmarks" else "Added to Bookmarks")
+                            },
+                            onOpenCommunity = { slug ->
+                                openPulsePostId = null
+                                val norm = if (slug.startsWith("k/", ignoreCase = true)) slug else "k/$slug"
+                                selectedSquadCommunity = norm
+                                openCommunityPageSlug = norm
+                                activeTab = KruzTab.SQUADS
                             },
                             onToggleReplyLike = { postId, replyId ->
                                 posts = posts.map { p ->
                                     if (p.id == postId) p.copy(replies = updateReplyTree(p.replies, replyId) { r ->
-                                        r.copy(liked = !r.liked, likes = r.likes + if (r.liked) -1 else 1)
+                                        r.copy(liked = !r.liked, likes = (r.likes + if (r.liked) -1 else 1).coerceAtLeast(0))
                                     }) else p
+                                }
+                                if (KruzSupabaseClient.isSignedIn && replyId.length == 36) {
+                                    scope.launch { KruzSupabaseClient.toggleCommentEngagement(replyId, "like") }
                                 }
                             },
                             onToggleReplyRepost = { postId, replyId ->
                                 posts = posts.map { p ->
                                     if (p.id == postId) p.copy(replies = updateReplyTree(p.replies, replyId) { r ->
-                                        r.copy(reposted = !r.reposted, reposts = r.reposts + if (r.reposted) -1 else 1)
+                                        r.copy(reposted = !r.reposted, reposts = (r.reposts + if (r.reposted) -1 else 1).coerceAtLeast(0))
                                     }) else p
+                                }
+                                if (KruzSupabaseClient.isSignedIn && replyId.length == 36) {
+                                    scope.launch { KruzSupabaseClient.toggleCommentEngagement(replyId, "repost") }
                                 }
                             },
                             onToggleReplyBookmark = { postId, replyId ->
+                                var nowSaved = false
                                 posts = posts.map { p ->
                                     if (p.id == postId) p.copy(replies = updateReplyTree(p.replies, replyId) { r ->
-                                        r.copy(bookmarked = !r.bookmarked)
+                                        nowSaved = !r.bookmarked
+                                        r.copy(bookmarked = nowSaved, bookmarks = (r.bookmarks + if (nowSaved) 1 else -1).coerceAtLeast(0))
                                     }) else p
                                 }
+                                if (KruzSupabaseClient.isSignedIn && replyId.length == 36) {
+                                    scope.launch {
+                                        KruzSupabaseClient.toggleCommentEngagement(replyId, "bookmark")
+                                        val bcArr = KruzSupabaseClient.listBookmarkedComments(60)
+                                        bookmarkedComments = buildList {
+                                            for (bi in 0 until bcArr.length()) {
+                                                val b = bcArr.optJSONObject(bi) ?: continue
+                                                val bTier = parseTier(KruzSupabaseClient.optClean(b, "account_tier"))
+                                                add(
+                                                    BookmarkedCommentItem(
+                                                        id = b.optString("id"),
+                                                        postId = b.optString("post_id"),
+                                                        postKind = b.optString("post_kind", "pulse"),
+                                                        postBody = b.optString("post_body"),
+                                                        postAuthorHandle = b.optString("post_author_handle"),
+                                                        authorName = KruzSupabaseClient.optClean(b, "display_name") ?: b.optString("handle"),
+                                                        handle = b.optString("handle"),
+                                                        avatarUrl = KruzSupabaseClient.optClean(b, "avatar_url"),
+                                                        isSquareAvatar = bTier.isOrg && KruzSupabaseClient.optClean(b, "avatar_shape") == "square",
+                                                        verified = bTier != SubscriptionTier.FREE,
+                                                        isOrg = bTier.isOrg,
+                                                        isGov = bTier.isGov,
+                                                        affiliatedOrg = KruzSupabaseClient.optClean(b, "affiliated_org"),
+                                                        affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(b, "affiliated_org_avatar_url"),
+                                                        body = b.optString("body"),
+                                                        likes = b.optInt("likes_count", 0),
+                                                        reposts = b.optInt("reposts_count", 0),
+                                                        quotes = b.optInt("quotes_count", 0),
+                                                        viewerLiked = b.optBoolean("viewer_liked", false),
+                                                        viewerReposted = b.optBoolean("viewer_reposted", false),
+                                                        timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(b, "created_at")),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                showToast(if (nowSaved) "Comment bookmarked" else "Removed from Bookmarks")
+                            },
+                            onQuoteReply = { parentPost, reply ->
+                                val snap = QuotedPostSnapshot(
+                                    id = reply.id,
+                                    authorName = reply.authorName,
+                                    handle = reply.handle,
+                                    campus = parentPost.campus,
+                                    initials = reply.initials,
+                                    accentHex = reply.accentHex,
+                                    avatarRes = reply.avatarRes,
+                                    avatarUrl = reply.avatarUrl,
+                                    isSquareAvatar = reply.isSquareAvatar,
+                                    verified = reply.verified,
+                                    isGov = reply.isGov,
+                                    affiliatedOrg = reply.affiliatedOrg,
+                                    affiliatedOrgAvatarUrl = reply.affiliatedOrgAvatarUrl,
+                                    timeAgo = reply.timeAgo,
+                                    body = reply.body,
+                                    mediaItems = reply.mediaItems,
+                                    isComment = true,
+                                    parentPostId = parentPost.id,
+                                )
+                                quotedPostForCompose = PulsePostItem(
+                                    id = reply.id,
+                                    authorName = reply.authorName,
+                                    handle = reply.handle,
+                                    campus = parentPost.campus,
+                                    initials = reply.initials,
+                                    accentHex = reply.accentHex,
+                                    avatarRes = reply.avatarRes,
+                                    avatarUrl = reply.avatarUrl,
+                                    isSquareAvatar = reply.isSquareAvatar,
+                                    verified = reply.verified,
+                                    isGov = reply.isGov,
+                                    affiliatedOrg = reply.affiliatedOrg,
+                                    affiliatedOrgAvatarUrl = reply.affiliatedOrgAvatarUrl,
+                                    timeAgo = reply.timeAgo,
+                                    timestampFull = parentPost.id,
+                                    category = "quoted-comment",
+                                    body = reply.body,
+                                    mediaItems = reply.mediaItems,
+                                    quotedPost = snap,
+                                    views = 0,
+                                    likes = reply.likes,
+                                    reposts = reply.reposts,
+                                )
+                                composeInitialMode = "Post"
+                                showCompose = true
                             },
                             onVotePoll = { postId, optionId ->
                                 posts = posts.map { post ->
@@ -1506,16 +2194,24 @@ fun KruzAppRoot(
                                         }
                                     } else post
                                 }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePollVote(postId, optionId) }
+                                }
                             },
                             onAddReply = { postId, body, parentReplyId, imageUrl ->
+                                val tempId = "r-${System.currentTimeMillis()}"
                                 val entry = PulseReplyItem(
-                                    id = "r-${System.currentTimeMillis()}",
+                                    id = tempId,
                                     authorName = userName.ifBlank { "You" },
                                     handle = selfHandle.ifBlank { "you" },
                                     initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
                                     accentHex = 0xFF2E323B,
                                     avatarRes = userAvatarRes,
+                                    avatarUrl = userAvatarUrl,
+                                    isSquareAvatar = isSquareAvatar,
                                     verified = subscriptionTier != SubscriptionTier.FREE,
+                                    affiliatedOrg = userAffiliatedOrg,
+                                    affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                     timeAgo = "now",
                                     body = body,
                                     likes = 0,
@@ -1531,6 +2227,22 @@ fun KruzAppRoot(
                                             },
                                         )
                                     } else it
+                                }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        val inserted = KruzSupabaseClient.insertComment(
+                                            postId = postId,
+                                            body = body,
+                                            parentId = parentReplyId,
+                                        )
+                                        val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                        if (realId != null) {
+                                            posts = posts.map { p ->
+                                                if (p.id != postId) p
+                                                else p.copy(replies = updateReplyTree(p.replies, tempId) { it.copy(id = realId) })
+                                            }
+                                        }
+                                    }
                                 }
                                 showToast("Reply posted")
                             },
@@ -1551,8 +2263,26 @@ fun KruzAppRoot(
                             showSearch = showSquadSearch,
                             openPostId = openSquadPostId,
                             initialSelectedCommunity = selectedSquadCommunity,
+                            initialOpenCommunityPage = openCommunityPageSlug,
                             initialEditorMode = null,
+                            onClearInitialCommunityPage = { openCommunityPageSlug = null },
                             onOpenPost = { openSquadPostId = it },
+                            onOpenProfile = { handle ->
+                                profileHandle = handle
+                                profileInitialTab = 0
+                                profileInitialEdit = false
+                                showProfile = true
+                            },
+                            onSearchHashtag = { tag ->
+                                searchInitialQuery = tag
+                                searchInitialTab = 1
+                                showSearch = true
+                            },
+                            onComposeInCommunity = { slug ->
+                                selectedSquadCommunity = slug
+                                composeInitialMode = "squad"
+                                showCompose = true
+                            },
                             onRequestCreateCommunity = {
                                 rootEditingCommunity = null
                                 rootCommunityCampus = "ALL"
@@ -1647,25 +2377,36 @@ fun KruzAppRoot(
                                 }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
-                                        if (nextJoined) KruzSupabaseClient.joinCommunity(slug) else KruzSupabaseClient.leaveCommunity(slug)
+                                        val res = if (nextJoined) KruzSupabaseClient.joinCommunity(slug) else KruzSupabaseClient.leaveCommunity(slug)
+                                        val serverCount = res.getOrNull()?.optInt("members_count", -1) ?: -1
+                                        if (serverCount >= 0) {
+                                            communities = communities.map { c ->
+                                                if (c.slug == slug) c.copy(membersCount = serverCount, joined = nextJoined) else c
+                                            }
+                                        }
                                     }
                                 }
                                 showToast(if (nextJoined) "Joined $slug" else "Left $slug")
                             },
                             onVote = { id, dir ->
+                                val current = threads.find { it.id == id }
+                                val next = if (current?.userVote == dir) 0 else dir
                                 threads = threads.map {
                                     if (it.id == id) {
-                                        val next = if (it.userVote == dir) 0 else dir
                                         it.copy(userVote = next, score = it.score + (next - it.userVote))
                                     } else it
+                                }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.setSquadVote(id, next) }
                                 }
                             },
                             onToggleJoin = { id ->
                                 threads = threads.map { if (it.id == id) it.copy(joined = !it.joined) else it }
                             },
                             onAddComment = { id, body, mask, parentCommentId ->
+                                val tempId = "sc-${System.currentTimeMillis()}"
                                 val entry = SquadCommentItem(
-                                    id = "sc-${System.currentTimeMillis()}",
+                                    id = tempId,
                                     author = if (mask) "Anonymous" else selfHandle.ifBlank { "you" },
                                     campus = campus,
                                     timeAgo = "now",
@@ -1684,11 +2425,93 @@ fun KruzAppRoot(
                                         )
                                     } else it
                                 }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        KruzSupabaseClient.insertComment(
+                                            postId = id,
+                                            body = body,
+                                            parentId = parentCommentId,
+                                            anonymousMask = mask,
+                                        )
+                                    }
+                                }
                                 showToast(if (mask) "Posted anonymously" else "Comment posted")
+                            },
+                            onToggleCommentLike = { postId, commentId ->
+                                threads = threads.map { t ->
+                                    if (t.id == postId) t.copy(comments = updateSquadCommentTree(t.comments, commentId) { c ->
+                                        c.copy(liked = !c.liked, score = (c.score + if (c.liked) -1 else 1).coerceAtLeast(0))
+                                    }) else t
+                                }
+                                if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                    scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "like") }
+                                }
+                            },
+                            onToggleCommentRepost = { postId, commentId ->
+                                threads = threads.map { t ->
+                                    if (t.id == postId) t.copy(comments = updateSquadCommentTree(t.comments, commentId) { c ->
+                                        c.copy(reposted = !c.reposted, reposts = (c.reposts + if (c.reposted) -1 else 1).coerceAtLeast(0))
+                                    }) else t
+                                }
+                                if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                    scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "repost") }
+                                }
+                            },
+                            onToggleCommentBookmark = { postId, commentId ->
+                                var nowSaved = false
+                                threads = threads.map { t ->
+                                    if (t.id == postId) t.copy(comments = updateSquadCommentTree(t.comments, commentId) { c ->
+                                        nowSaved = !c.bookmarked
+                                        c.copy(bookmarked = nowSaved)
+                                    }) else t
+                                }
+                                if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                    scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "bookmark") }
+                                }
+                                showToast(if (nowSaved) "Comment bookmarked" else "Removed from Bookmarks")
+                            },
+                            onQuoteComment = { sq, c ->
+                                val snap = QuotedPostSnapshot(
+                                    id = c.id,
+                                    authorName = c.author,
+                                    handle = c.author.removePrefix("u/"),
+                                    campus = c.campus,
+                                    initials = c.author.take(2).uppercase(),
+                                    accentHex = 0xFF2C2C32,
+                                    timeAgo = c.timeAgo,
+                                    body = c.body,
+                                    isComment = true,
+                                    parentPostId = sq.id,
+                                )
+                                quotedPostForCompose = PulsePostItem(
+                                    id = c.id,
+                                    authorName = c.author,
+                                    handle = c.author.removePrefix("u/"),
+                                    campus = c.campus,
+                                    initials = c.author.take(2).uppercase(),
+                                    accentHex = 0xFF2C2C32,
+                                    isSquareAvatar = false,
+                                    verified = false,
+                                    affiliatedOrg = null,
+                                    timeAgo = c.timeAgo,
+                                    timestampFull = sq.id,
+                                    category = "quoted-comment",
+                                    body = c.body,
+                                    quotedPost = snap,
+                                    views = 0,
+                                    likes = c.score,
+                                    reposts = c.reposts,
+                                )
+                                composeInitialMode = "Post"
+                                showCompose = true
                             },
                             onToggleBookmarkSquad = { id ->
                                 val was = threads.find { it.id == id }?.bookmarked == true
-                                threads = threads.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
+                                val nowSaved = !was
+                                threads = threads.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                }
                                 showToast(if (was) "Removed from Bookmarks" else "Added to Bookmarks")
                             },
                             onDeletePost = deletePostEverywhere,
@@ -1876,6 +2699,9 @@ fun KruzAppRoot(
                                         currentUserHandle = selfHandle,
                                         userAvatarRes = userAvatarRes,
                                         userAvatarUrl = userAvatarUrl,
+                                        selfVerified = subscriptionTier != SubscriptionTier.FREE,
+                                        selfIsOrg = subscriptionTier.isOrg,
+                                        selfIsGov = subscriptionTier.isGov,
                                         repostedReelNotes = repostedReelNotes,
                                         onOpenProfile = { handle ->
                                             profileHandle = handle
@@ -1883,17 +2709,35 @@ fun KruzAppRoot(
                                             profileInitialEdit = false
                                             showProfile = true
                                         },
+                                        onSearchHashtag = { tag ->
+                                            searchInitialQuery = tag
+                                            searchInitialTab = 2
+                                            showSearch = true
+                                        },
+                                        onOpenCommunity = { slug ->
+                                            val norm = if (slug.startsWith("k/", ignoreCase = true)) slug else "k/$slug"
+                                            selectedSquadCommunity = norm
+                                            openCommunityPageSlug = norm
+                                            activeTab = KruzTab.SQUADS
+                                        },
                                         onDeleteReel = deletePostEverywhere,
                                         onAddComment = { reelId, text, parentId ->
+                                            val tempId = "rc-${System.currentTimeMillis()}"
                                             val entry = ReelCommentItem(
-                                                id = "rc-${System.currentTimeMillis()}",
+                                                id = tempId,
                                                 user = selfHandle.ifBlank { "you" },
                                                 initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
                                                 accentHex = 0xFF2E323B,
                                                 avatarRes = userAvatarRes,
+                                                avatarUrl = userAvatarUrl,
                                                 text = text,
                                                 timeAgo = "now",
                                                 likes = 0,
+                                                isVerified = subscriptionTier != SubscriptionTier.FREE,
+                                                isOrg = subscriptionTier.isOrg,
+                                                isGov = subscriptionTier.isGov,
+                                                affiliatedOrg = userAffiliatedOrg,
+                                                affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                             )
                                             reels = reels.map { r ->
                                                 if (r.id != reelId) r
@@ -1908,10 +2752,174 @@ fun KruzAppRoot(
                                                     },
                                                 )
                                             }
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch {
+                                                    val inserted = KruzSupabaseClient.insertComment(
+                                                        postId = reelId,
+                                                        body = text,
+                                                        parentId = parentId,
+                                                    )
+                                                    val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                                    if (realId != null) {
+                                                        reels = reels.map { r ->
+                                                            if (r.id != reelId) r
+                                                            else r.copy(
+                                                                comments = r.comments.map { c ->
+                                                                    if (c.id == tempId) c.copy(id = realId)
+                                                                    else c.copy(replies = c.replies.map { rep -> if (rep.id == tempId) rep.copy(id = realId) else rep })
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onEditComment = { reelId, commentId, newText ->
+                                            reels = reels.map { r ->
+                                                if (r.id != reelId) r
+                                                else r.copy(
+                                                    comments = r.comments.map { c ->
+                                                        if (c.id == commentId) c.copy(text = newText)
+                                                        else c.copy(replies = c.replies.map { rep -> if (rep.id == commentId) rep.copy(text = newText) else rep })
+                                                    },
+                                                )
+                                            }
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch {
+                                                    val ok = KruzSupabaseClient.editOwnComment(commentId, newText)
+                                                    if (!ok) showToast("Could not update comment")
+                                                }
+                                            }
+                                        },
+                                        onDeleteComment = { reelId, commentId ->
+                                            val prevReels = reels
+                                            reels = reels.map { r ->
+                                                if (r.id != reelId) r
+                                                else {
+                                                    val filtered = r.comments
+                                                        .filterNot { it.id == commentId }
+                                                        .map { c -> c.copy(replies = c.replies.filterNot { it.id == commentId }) }
+                                                    r.copy(
+                                                        comments = filtered,
+                                                        commentCount = (r.commentCount - 1).coerceAtLeast(filtered.size),
+                                                    )
+                                                }
+                                            }
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch {
+                                                    val res = KruzSupabaseClient.deleteOwnCommentAny(commentId)
+                                                    val deleted = res.getOrNull()?.optBoolean("deleted", true) ?: false
+                                                    if (res.isFailure || !deleted) {
+                                                        reels = prevReels
+                                                        showToast("Could not delete comment")
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onToggleCommentLike = { reelId, commentId ->
+                                            reels = reels.map { r ->
+                                                if (r.id != reelId) r
+                                                else r.copy(
+                                                    comments = r.comments.map { c ->
+                                                        if (c.id == commentId) c.copy(liked = !c.liked, likes = (c.likes + if (c.liked) -1 else 1).coerceAtLeast(0))
+                                                        else c.copy(replies = c.replies.map { rep -> if (rep.id == commentId) rep.copy(liked = !rep.liked, likes = (rep.likes + if (rep.liked) -1 else 1).coerceAtLeast(0)) else rep })
+                                                    },
+                                                )
+                                            }
+                                            if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                                scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "like") }
+                                            }
+                                        },
+                                        onToggleCommentRepost = { reelId, commentId ->
+                                            reels = reels.map { r ->
+                                                if (r.id != reelId) r
+                                                else r.copy(
+                                                    comments = r.comments.map { c ->
+                                                        if (c.id == commentId) c.copy(reposted = !c.reposted, reposts = (c.reposts + if (c.reposted) -1 else 1).coerceAtLeast(0))
+                                                        else c.copy(replies = c.replies.map { rep -> if (rep.id == commentId) rep.copy(reposted = !rep.reposted, reposts = (rep.reposts + if (rep.reposted) -1 else 1).coerceAtLeast(0)) else rep })
+                                                    },
+                                                )
+                                            }
+                                            if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                                scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "repost") }
+                                            }
+                                        },
+                                        onToggleCommentBookmark = { reelId, commentId ->
+                                            var nowSaved = false
+                                            reels = reels.map { r ->
+                                                if (r.id != reelId) r
+                                                else r.copy(
+                                                    comments = r.comments.map { c ->
+                                                        if (c.id == commentId) {
+                                                            nowSaved = !c.bookmarked
+                                                            c.copy(bookmarked = nowSaved)
+                                                        } else c.copy(replies = c.replies.map { rep ->
+                                                            if (rep.id == commentId) {
+                                                                nowSaved = !rep.bookmarked
+                                                                rep.copy(bookmarked = nowSaved)
+                                                            } else rep
+                                                        })
+                                                    },
+                                                )
+                                            }
+                                            if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                                scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "bookmark") }
+                                            }
+                                            showToast(if (nowSaved) "Comment bookmarked" else "Removed from Bookmarks")
+                                        },
+                                        onQuoteComment = { reel, c ->
+                                            val snap = QuotedPostSnapshot(
+                                                id = c.id,
+                                                authorName = c.user,
+                                                handle = c.user.removePrefix("@"),
+                                                campus = reel.campus,
+                                                initials = c.initials,
+                                                accentHex = c.accentHex,
+                                                avatarRes = c.avatarRes,
+                                                avatarUrl = c.avatarUrl,
+                                                isSquareAvatar = c.isOrg,
+                                                verified = c.isVerified,
+                                                isGov = c.isGov,
+                                                affiliatedOrg = c.affiliatedOrg,
+                                                affiliatedOrgAvatarUrl = c.affiliatedOrgAvatarUrl,
+                                                timeAgo = c.timeAgo,
+                                                body = c.text,
+                                                isComment = true,
+                                                parentPostId = reel.id,
+                                            )
+                                            quotedPostForCompose = PulsePostItem(
+                                                id = c.id,
+                                                authorName = c.user,
+                                                handle = c.user.removePrefix("@"),
+                                                campus = reel.campus,
+                                                initials = c.initials,
+                                                accentHex = c.accentHex,
+                                                avatarRes = c.avatarRes,
+                                                avatarUrl = c.avatarUrl,
+                                                isSquareAvatar = c.isOrg,
+                                                verified = c.isVerified,
+                                                isGov = c.isGov,
+                                                affiliatedOrg = c.affiliatedOrg,
+                                                affiliatedOrgAvatarUrl = c.affiliatedOrgAvatarUrl,
+                                                timeAgo = c.timeAgo,
+                                                timestampFull = reel.id,
+                                                category = "quoted-comment",
+                                                body = c.text,
+                                                quotedPost = snap,
+                                                views = 0,
+                                                likes = c.likes,
+                                                reposts = c.reposts,
+                                            )
+                                            composeInitialMode = "Post"
+                                            showCompose = true
                                         },
                                         onToggleBookmark = { id ->
                                             val was = reels.find { it.id == id }?.bookmarked == true
-                                            reels = reels.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
+                                            val nowSaved = !was
+                                            reels = reels.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                            }
                                             showToast(if (was) "Removed from Bookmarks" else "Added to Bookmarks")
                                         },
                                         onOpenPostMarket = ::openMarketForReel,
@@ -1923,7 +2931,7 @@ fun KruzAppRoot(
                                         threads = chats,
                                         servers = discordServers,
                                         currentUserName = userName.ifBlank { "You" },
-                                        initialThreadId = if (initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) chats.firstOrNull()?.id else null,
+                                        initialThreadId = initialOpenChatThreadId ?: if (initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) chats.firstOrNull()?.id else null,
                                         initialScrollTop = initialPreviewRoute == "chat_room_scrolled",
                                         initialShowInfo = initialPreviewRoute == "chat_dm_info",
                                         initialActionMsgId = if (initialPreviewRoute == "chat_msg_actions") "m2" else null,
@@ -2099,6 +3107,9 @@ fun KruzAppRoot(
                                         },
                                         onMarkRead = { id ->
                                             chats = chats.map { if (it.id == id) it.copy(unread = 0) else it }
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch { KruzSupabaseClient.markConversationRead(id) }
+                                            }
                                         },
                                         onMarkUnread = { id ->
                                             chats = chats.map { if (it.id == id) it.copy(unread = maxOf(it.unread, 1)) else it }
@@ -2107,10 +3118,12 @@ fun KruzAppRoot(
                                             chats = chats.filterNot { it.id == id }
                                         },
                                         onOpenProfile = { handle ->
-                                            profileHandle = handle
-                                            profileInitialEdit = false
-                                            profileInitialTab = 0
-                                            showProfile = true
+                                            if (handle.isNotBlank()) {
+                                                profileHandle = handle
+                                                profileInitialEdit = false
+                                                profileInitialTab = 0
+                                                showProfile = true
+                                            }
                                         },
                                         onToggleReaction = { threadId, msgId, emoji, isServer, serverId, channelId ->
                                             fun toggleRx(m: ChatMessageItem): ChatMessageItem {
@@ -2154,6 +3167,9 @@ fun KruzAppRoot(
                                                         t.copy(messages = updated, subtitle = if (updated.lastOrNull()?.id == msgId) newText else t.subtitle)
                                                     }
                                                 }
+                                                if (KruzSupabaseClient.isSignedIn) {
+                                                    scope.launch { KruzSupabaseClient.editMessage(msgId, newText) }
+                                                }
                                             }
                                             showToast("Message edited")
                                         },
@@ -2172,6 +3188,9 @@ fun KruzAppRoot(
                                                         val updated = t.messages.map(::unsendMsg)
                                                         t.copy(messages = updated, subtitle = if (updated.lastOrNull()?.id == msgId) "Message unsent" else t.subtitle)
                                                     }
+                                                }
+                                                if (KruzSupabaseClient.isSignedIn) {
+                                                    scope.launch { KruzSupabaseClient.unsendMessage(msgId) }
                                                 }
                                             }
                                             showToast("Message unsent")
@@ -2196,7 +3215,18 @@ fun KruzAppRoot(
                                                     )
                                                 } else t
                                             }
-                                            if (isOnline) {
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch {
+                                                    val inserted = KruzSupabaseClient.sendMessage(id, text)
+                                                    val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                                    if (realId != null) {
+                                                        chats = chats.map { t ->
+                                                            if (t.id != id) t
+                                                            else t.copy(messages = t.messages.map { m -> if (m.id == newMsgId) m.copy(id = realId) else m })
+                                                        }
+                                                    }
+                                                }
+                                            } else if (isOnline) {
                                                 scope.launch {
                                                     delay(850)
                                                     chats = chats.map { t ->
@@ -2278,7 +3308,7 @@ fun KruzAppRoot(
                             userLevel = userLevel,
                             userLocation = if (viewingSelf) userLocation else (authorSample?.campus ?: vibePeerSample?.campus ?: campus),
                             userWebsite = if (viewingSelf) userWebsite else "",
-                            userBannerRes = userBannerRes,
+                            userBannerRes = if (viewingSelf) userBannerRes else null,
                             userAvatarRes = if (viewingSelf) userAvatarRes else (authorSample?.avatarRes ?: chatPeerSample?.avatarRes ?: vibePeerSample?.avatarRes),
                             isSquareAvatar = if (viewingSelf) isSquareAvatar else (authorSample?.isSquareAvatar ?: chatPeerSample?.isSquareAvatar ?: false),
                             onPickAvatarUri = { userAvatarUri = it },
@@ -2321,8 +3351,35 @@ fun KruzAppRoot(
                                 showProfile = false
                                 activeTab = KruzTab.REELS
                             },
+                            onOpenReel = { _ ->
+                                showProfile = false
+                                activeTab = KruzTab.REELS
+                            },
+                            onOpenProfile = { targetHandle ->
+                                profileHandle = targetHandle
+                                profileInitialTab = 0
+                                profileInitialEdit = false
+                                showProfile = true
+                            },
+                            onSearchHashtag = { tag ->
+                                showProfile = false
+                                searchInitialQuery = tag
+                                searchInitialTab = 1
+                                showSearch = true
+                            },
+                            onOpenCommunity = { slug ->
+                                showProfile = false
+                                val norm = if (slug.startsWith("k/", ignoreCase = true)) slug else "k/$slug"
+                                selectedSquadCommunity = norm
+                                openCommunityPageSlug = norm
+                                activeTab = KruzTab.SQUADS
+                            },
+                            onFollowChanged = { nowFollowing ->
+                                followingCount = (followingCount + if (nowFollowing) 1 else -1).coerceAtLeast(0)
+                            },
                             subscriptionTier = if (viewingSelf) subscriptionTier else if (authorSample?.isGov == true || chatPeerSample?.isGov == true) SubscriptionTier.GOV_SCHOOL else if (authorSample?.isSquareAvatar == true || chatPeerSample?.isSquareAvatar == true) SubscriptionTier.ORG_STARTER else SubscriptionTier.FREE,
                             affiliatedOrg = if (viewingSelf) userAffiliatedOrg else (authorSample?.affiliatedOrg ?: chatPeerSample?.affiliatedOrg ?: vibePeerSample?.affiliatedOrg),
+                            affiliatedOrgAvatarUrl = if (viewingSelf) userAffiliatedOrgAvatarUrl else (authorSample?.affiliatedOrgAvatarUrl ?: chatPeerSample?.affiliatedOrgAvatarUrl ?: vibePeerSample?.affiliatedOrgAvatarUrl),
                             followingCount = if (viewingSelf) followingCount else 0,
                             followersCount = if (viewingSelf) followersCount else 0,
                             karmaCount = if (viewingSelf) karmaCount else 0,
@@ -2405,23 +3462,90 @@ fun KruzAppRoot(
                                 activeTab = KruzTab.PULSE
                             },
                             onToggleLike = { id ->
-                                posts = posts.map { if (it.id == id) it.copy(liked = !it.liked, likes = it.likes + if (it.liked) -1 else 1) else it }
+                                val nowLiked = posts.find { it.id == id }?.liked != true
+                                posts = posts.map { if (it.id == id) it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "like", nowLiked) }
+                                }
                             },
                             onToggleRepost = { id ->
-                                posts = posts.map { if (it.id == id) it.copy(reposted = !it.reposted, reposts = it.reposts + if (it.reposted) -1 else 1) else it }
+                                val nowReposted = posts.find { it.id == id }?.reposted != true
+                                posts = posts.map { if (it.id == id) it.copy(reposted = nowReposted, reposts = (it.reposts + if (nowReposted) 1 else -1).coerceAtLeast(0)) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "repost", nowReposted) }
+                                }
                             },
                             onToggleBookmark = { id ->
                                 val was = posts.find { it.id == id }?.bookmarked == true
-                                posts = posts.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
+                                val nowSaved = !was
+                                posts = posts.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                }
                                 showToast(if (was) "Removed from Bookmarks" else "Added to Bookmarks")
                             },
-                            onTogglePinPost = { id -> pinnedPostId = if (pinnedPostId == id) null else id },
+                            onTogglePinPost = { id ->
+                                val nextPin = if (pinnedPostId == id) null else id
+                                pinnedPostId = nextPin
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.setPinnedPost(nextPin) }
+                                }
+                            },
                             onDeletePost = deletePostEverywhere,
                             onOpenPostMarket = ::openMarketForPulsePost,
                             onOpenRepostMenu = { post -> repostSheetPulse = post },
                             onMessageUser = {
+                                val targetHandle = profileHandle
                                 showProfile = false
-                                activeTab = KruzTab.CHAT
+                                if (KruzSupabaseClient.isSignedIn && targetHandle.isNotBlank() && !targetHandle.equals(selfHandle, ignoreCase = true)) {
+                                    scope.launch {
+                                        val peer = KruzSupabaseClient.fetchProfileByHandle(targetHandle)
+                                        val peerId = peer?.let { KruzSupabaseClient.optClean(it, "id") }
+                                        if (peerId.isNullOrBlank()) {
+                                            activeTab = KruzTab.CHAT
+                                            showToast("Could not find @$targetHandle")
+                                            return@launch
+                                        }
+                                        val dmName = peer.let { KruzSupabaseClient.optClean(it, "display_name") ?: targetHandle }
+                                        val dmAvatar = peer.let { KruzSupabaseClient.optClean(it, "avatar_url") }
+                                        val dmAffil = peer.let { KruzSupabaseClient.optClean(it, "affiliated_org") }
+                                        val dmAffilAvatar = peer.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") }
+                                        val dmTierRaw = peer.let { KruzSupabaseClient.optClean(it, "account_tier") } ?: "free"
+                                        val dmTier = SubscriptionTier.values().firstOrNull { it.name.equals(dmTierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                                        KruzSupabaseClient.startOrGetDm(peerId).onSuccess { convId ->
+                                            if (chats.none { it.id == convId }) {
+                                                chats = listOf(
+                                                    ChatThreadItem(
+                                                        id = convId,
+                                                        type = "dm",
+                                                        name = dmName,
+                                                        subtitle = "@$targetHandle",
+                                                        initials = dmName.take(2).uppercase().ifBlank { "DM" },
+                                                        accentHex = 0xFF2E323B,
+                                                        avatarUrl = dmAvatar,
+                                                        peerUserId = peerId,
+                                                        peerHandle = targetHandle,
+                                                        verified = dmTier != SubscriptionTier.FREE,
+                                                        isGov = dmTier.isGov,
+                                                        isSquareAvatar = dmTier.isOrg && KruzSupabaseClient.optClean(peer, "avatar_shape") == "square",
+                                                        affiliatedOrg = dmAffil,
+                                                        affiliatedOrgAvatarUrl = dmAffilAvatar,
+                                                        encrypted = true,
+                                                        unread = 0,
+                                                        lastTime = "now",
+                                                    ),
+                                                ) + chats
+                                            }
+                                            initialOpenChatThreadId = convId
+                                            activeTab = KruzTab.CHAT
+                                        }.onFailure { err ->
+                                            activeTab = KruzTab.CHAT
+                                            showToast(err.message ?: "Could not start chat")
+                                        }
+                                    }
+                                } else {
+                                    activeTab = KruzTab.CHAT
+                                }
                             },
                             onToast = ::showToast,
                             onBack = { profileInitialEdit = false; profileHandle = selfHandle; showProfile = false },
@@ -2517,6 +3641,27 @@ fun KruzAppRoot(
                                             .put("campus", campus)
                                             .put("body", body)
                                             .put("media_json", uploadedMediaJson)
+                                        if (builtPoll != null) {
+                                            val optsArr = org.json.JSONArray()
+                                            builtPoll.options.forEach { o ->
+                                                optsArr.put(JSONObject().put("id", o.id).put("label", o.label).put("votes", o.votes))
+                                            }
+                                            row.put(
+                                                "poll_json",
+                                                JSONObject()
+                                                    .put("total_votes", builtPoll.totalVotes)
+                                                    .put("ends_in", builtPoll.endsIn)
+                                                    .put("options", optsArr),
+                                            )
+                                        }
+                                        val uuidRe = Regex("^[0-9a-fA-F-]{36}$")
+                                        if (quoteSnap != null && uuidRe.matches(quoteSnap.id)) {
+                                            if (quoteSnap.isComment) {
+                                                row.put("quoted_comment_id", quoteSnap.id)
+                                            } else {
+                                                row.put("quoted_post_id", quoteSnap.id)
+                                            }
+                                        }
                                         val inserted = KruzSupabaseClient.insertRow("posts", row)
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
                                         if (realId != null || uploadedMediaItems.isNotEmpty()) {
@@ -2551,12 +3696,14 @@ fun KruzAppRoot(
                                         creatorIsGov = subscriptionTier.isGov,
                                         creatorIsSquare = isSquareAvatar,
                                         affiliatedOrg = userAffiliatedOrg,
+                                        affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                         campus = campus,
                                         badge = if (isLivePk) "LIVE PK" else "NEW",
                                         caption = caption,
                                         soundTitle = sound,
                                         posterRes = null,
                                         posterUrl = videoUri,
+                                        videoUrl = videoUri,
                                         backdropHex = 0xFF141418,
                                         likes = 0,
                                         shares = 0,
@@ -2570,9 +3717,17 @@ fun KruzAppRoot(
                                         val finalVideoUrl = if (!videoUri.isNullOrBlank() && (videoUri.startsWith("content://") || videoUri.startsWith("file://"))) {
                                             KruzSupabaseClient.uploadMediaUri(ctx, "reels", videoUri, isVideo = true) ?: videoUri
                                         } else videoUri
+                                        val thumbUrl = if (!videoUri.isNullOrBlank()) {
+                                            val thumbBytes = KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, videoUri)
+                                            if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                                                KruzSupabaseClient.uploadMedia("reels", "thumb_${System.currentTimeMillis()}.jpg", thumbBytes)
+                                            } else null
+                                        } else null
                                         val mArr = org.json.JSONArray()
                                         if (!finalVideoUrl.isNullOrBlank()) {
-                                            mArr.put(JSONObject().put("url", finalVideoUrl).put("type", "video"))
+                                            val itemObj = JSONObject().put("url", finalVideoUrl).put("type", "video")
+                                            if (!thumbUrl.isNullOrBlank()) itemObj.put("thumbnail_url", thumbUrl)
+                                            mArr.put(itemObj)
                                         }
                                         val row = JSONObject()
                                             .put("author_id", KruzSupabaseClient.currentUserId)
@@ -2584,10 +3739,15 @@ fun KruzAppRoot(
                                             .put("media_json", mArr)
                                         val inserted = KruzSupabaseClient.insertRow("posts", row)
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
-                                        if (realId != null || finalVideoUrl != videoUri) {
+                                        if (realId != null || finalVideoUrl != videoUri || !thumbUrl.isNullOrBlank()) {
                                             reels = reels.map { r ->
                                                 if (r.id != localReelId) r
-                                                else r.copy(id = realId ?: r.id, posterUrl = finalVideoUrl ?: r.posterUrl)
+                                                else r.copy(
+                                                    id = realId ?: r.id,
+                                                    videoUrl = finalVideoUrl ?: r.videoUrl,
+                                                    thumbnailUrl = thumbUrl ?: r.thumbnailUrl,
+                                                    posterUrl = thumbUrl ?: finalVideoUrl ?: r.posterUrl,
+                                                )
                                             }
                                         }
                                     }
@@ -2693,8 +3853,30 @@ fun KruzAppRoot(
                             onOpenCommunity = { slug ->
                                 showSearch = false
                                 openSquadPostId = null
-                                selectedSquadCommunity = slug
+                                val norm = if (slug.startsWith("k/", ignoreCase = true)) slug else "k/$slug"
+                                selectedSquadCommunity = norm
+                                openCommunityPageSlug = norm
                                 activeTab = KruzTab.SQUADS
+                            },
+                            onToggleJoinCommunity = { slug ->
+                                val target = communities.find { it.slug == slug }
+                                val nextJoined = !(target?.joined ?: false)
+                                communities = communities.map { c ->
+                                    if (c.slug != slug) c
+                                    else c.copy(joined = nextJoined, membersCount = (c.membersCount + if (nextJoined) 1 else -1).coerceAtLeast(0))
+                                }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        val res = if (nextJoined) KruzSupabaseClient.joinCommunity(slug) else KruzSupabaseClient.leaveCommunity(slug)
+                                        val serverCount = res.getOrNull()?.optInt("members_count", -1) ?: -1
+                                        if (serverCount >= 0) {
+                                            communities = communities.map { c ->
+                                                if (c.slug == slug) c.copy(membersCount = serverCount, joined = nextJoined) else c
+                                            }
+                                        }
+                                    }
+                                }
+                                showToast(if (nextJoined) "Joined $slug" else "Left $slug")
                             },
                             onJoinPublicGroup = { groupId, title ->
                                 showSearch = false
@@ -2738,17 +3920,79 @@ fun KruzAppRoot(
                                     stories = stories.map { if (it.id == gid) it.copy(seen = true) else it }
                                 }
                             },
+                            onViewSlide = { gid, sid ->
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn && sid.length == 36) {
+                                    scope.launch {
+                                        KruzSupabaseClient.recordStoryView(sid).onSuccess { res ->
+                                            val vc = res.optInt("views_count", -1)
+                                            if (vc >= 0) {
+                                                stories = stories.map { g ->
+                                                    if (g.id != gid) g else g.copy(slides = g.slides.map { s -> if (s.id == sid) s.copy(viewsCount = vc) else s })
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onLoadViewers = { sid ->
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn && sid.length == 36) {
+                                    val arr = KruzSupabaseClient.listStoryViewers(sid)
+                                    buildList {
+                                        for (vi in 0 until arr.length()) {
+                                            val v = arr.optJSONObject(vi) ?: continue
+                                            val vTier = parseTier(KruzSupabaseClient.optClean(v, "account_tier"))
+                                            add(
+                                                StoryViewerItem(
+                                                    id = v.optString("id"),
+                                                    handle = v.optString("handle"),
+                                                    displayName = KruzSupabaseClient.optClean(v, "display_name") ?: v.optString("handle"),
+                                                    avatarUrl = KruzSupabaseClient.optClean(v, "avatar_url"),
+                                                    isSquareAvatar = vTier.isOrg && KruzSupabaseClient.optClean(v, "avatar_shape") == "square",
+                                                    verified = vTier != SubscriptionTier.FREE,
+                                                    isOrg = vTier.isOrg,
+                                                    isGov = vTier.isGov,
+                                                    affiliatedOrg = KruzSupabaseClient.optClean(v, "affiliated_org"),
+                                                    affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(v, "affiliated_org_avatar_url"),
+                                                    liked = v.optBoolean("liked", false),
+                                                    viewedAt = fmtRelativeTime(KruzSupabaseClient.optClean(v, "viewed_at")),
+                                                ),
+                                            )
+                                        }
+                                    }
+                                } else emptyList()
+                            },
                             onToggleSlideLike = { gid, sid ->
                                 stories = stories.map { g ->
                                     if (g.id == gid) g.copy(slides = g.slides.map { s -> if (s.id == sid) s.copy(liked = !s.liked) else s })
                                     else g
                                 }
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn && sid.length == 36) {
+                                    scope.launch {
+                                        KruzSupabaseClient.toggleStoryLike(sid).onSuccess { res ->
+                                            val lk = res.optBoolean("liked", false)
+                                            val vc = res.optInt("views_count", -1)
+                                            stories = stories.map { g ->
+                                                if (g.id != gid) g else g.copy(slides = g.slides.map { s ->
+                                                    if (s.id == sid) s.copy(liked = lk, viewsCount = if (vc >= 0) vc else s.viewsCount) else s
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
                             },
                             onSendReply = { group, text ->
-                                val existing = chats.find { it.name.startsWith(group.authorName.substringBefore(" ")) }
-                                val replyEntry = ChatMessageItem("st-rep-${System.currentTimeMillis()}", "me", text = "Story reply: $text", time = "now")
+                                val msgText = "Story reply: $text"
+                                val existing = chats.find { it.peerUserId == group.id || it.name.startsWith(group.authorName.substringBefore(" ")) }
+                                val replyEntry = ChatMessageItem("st-rep-${System.currentTimeMillis()}", "me", text = msgText, time = "now")
                                 if (existing != null) {
                                     chats = chats.map { if (it.id == existing.id) it.copy(messages = it.messages + replyEntry, subtitle = replyEntry.text, lastTime = "now") else it }
+                                }
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn && group.id.length == 36) {
+                                    scope.launch {
+                                        val cid = existing?.id?.takeIf { it.length == 36 }
+                                            ?: KruzSupabaseClient.startOrGetDm(group.id).getOrNull()?.takeIf { it.length == 36 }
+                                        if (cid != null) KruzSupabaseClient.sendMessage(cid, msgText)
+                                    }
                                 }
                                 showToast("Replied to ${group.authorName.substringBefore(" ")}")
                             },
@@ -2762,6 +4006,9 @@ fun KruzAppRoot(
                                     selfStory = if (rem.isEmpty()) null else selfStory!!.copy(slides = rem)
                                     if (rem.isEmpty()) openStoryIdx = null
                                 }
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn && sid.length == 36) {
+                                    scope.launch { KruzSupabaseClient.deleteOwnStory(sid) }
+                                }
                             },
                             onToast = ::showToast,
                             onClose = { openStoryIdx = null },
@@ -2773,28 +4020,77 @@ fun KruzAppRoot(
                             campus = campus,
                             onPublish = { slide, isCloseFriends ->
                                 val prev = selfStory
+                                val myUid = KruzSupabaseClient.currentUserId ?: "st-self"
+                                val optimisticSlide = slide.copy(timeAgo = "now")
                                 selfStory = if (prev != null) {
                                     prev.copy(
+                                        avatarUrl = userAvatarUrl,
+                                        isSquareAvatar = isSquareAvatar,
+                                        verified = subscriptionTier != SubscriptionTier.FREE,
+                                        isGov = subscriptionTier.isGov,
+                                        affiliatedOrg = userAffiliatedOrg,
+                                        affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                         isCloseFriends = isCloseFriends,
                                         seen = false,
-                                        slides = listOf(slide) + prev.slides,
+                                        slides = listOf(optimisticSlide) + prev.slides,
                                     )
                                 } else {
                                     StoryUserGroup(
-                                        id = "st-self",
+                                        id = myUid,
                                         authorName = userName.ifBlank { "You" },
                                         handle = selfHandle.ifBlank { "you" },
                                         campus = campus,
                                         initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
                                         accentHex = 0xFF2E323B,
                                         avatarRes = userAvatarRes,
+                                        avatarUrl = userAvatarUrl,
+                                        isSquareAvatar = isSquareAvatar,
                                         verified = subscriptionTier != SubscriptionTier.FREE,
-                                        affiliatedOrg = null,
+                                        isGov = subscriptionTier.isGov,
+                                        affiliatedOrg = userAffiliatedOrg,
+                                        affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                         isCloseFriends = isCloseFriends,
                                         isSelf = true,
                                         seen = false,
-                                        slides = listOf(slide),
+                                        slides = listOf(optimisticSlide),
                                     )
+                                }
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        val finalMediaUrl = optimisticSlide.mediaUri?.takeIf { it.isNotBlank() }?.let { raw ->
+                                            if (raw.startsWith("content://") || raw.startsWith("file://")) {
+                                                KruzSupabaseClient.uploadMediaUri(ctx, "stories", raw, isVideo = optimisticSlide.type == "video") ?: raw
+                                            } else raw
+                                        }
+                                        val expiresIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                        }.format(java.util.Date(System.currentTimeMillis() + 24L * 3600L * 1000L))
+                                        val locStyleStr = when (optimisticSlide.locationStyle) { 1 -> "dark"; 2 -> "coral"; else -> "white" }
+                                        val txtStyleStr = when (optimisticSlide.textStyle) { 1 -> "white"; 2 -> "coral"; else -> "bold" }
+                                        val payload = JSONObject()
+                                            .put("author_id", KruzSupabaseClient.currentUserId)
+                                            .put("slide_type", optimisticSlide.type.ifBlank { if (finalMediaUrl != null) "photo" else "text" })
+                                            .put("media_url", finalMediaUrl ?: JSONObject.NULL)
+                                            .put("caption", optimisticSlide.caption)
+                                            .put("text_overlay", optimisticSlide.textOverlay)
+                                            .put("text_style", txtStyleStr)
+                                            .put("location_label", optimisticSlide.campusSticker ?: JSONObject.NULL)
+                                            .put("location_style", locStyleStr)
+                                            .put("location_offset_x", optimisticSlide.locationOffsetX.toDouble())
+                                            .put("location_offset_y", optimisticSlide.locationOffsetY.toDouble())
+                                            .put("music_tag", optimisticSlide.musicTag ?: JSONObject.NULL)
+                                            .put("is_close_friends", isCloseFriends)
+                                            .put("expires_at", expiresIso)
+                                        val inserted = KruzSupabaseClient.insertRow("stories", payload)
+                                        val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                        if (realId != null) {
+                                            selfStory = selfStory?.let { g ->
+                                                g.copy(slides = g.slides.map { s ->
+                                                    if (s.id == optimisticSlide.id) s.copy(id = realId, mediaUri = finalMediaUrl ?: s.mediaUri) else s
+                                                })
+                                            }
+                                        }
+                                    }
                                 }
                                 showStoryComposer = false
                                 showToast(if (isCloseFriends) "Shared to Close Friends" else "Story published")
@@ -2847,13 +4143,50 @@ fun KruzAppRoot(
                             positions = marketAssets,
                             transactions = walletTxs,
                             onClaimDaily = { reward ->
-                                kzBalance += reward
-                                lifetimeEarnedKz += reward
-                                streakCount += 1
-                                claimedToday = true
-                                walletTxs = listOf(
-                                    WalletTransactionItem("wt-${System.currentTimeMillis()}", "Daily Streak Reward (Day $streakCount)", "Non-cash Kruz Points bonus", reward, "claims", "now"),
-                                ) + walletTxs
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        KruzSupabaseClient.claimDailyKzReward().onSuccess { res ->
+                                            if (res.optBoolean("ok", false)) {
+                                                val got = res.optDouble("reward_kz", reward)
+                                                val st = res.optInt("streak_count", streakCount + 1)
+                                                kzBalance += got
+                                                lifetimeEarnedKz += got
+                                                streakCount = st
+                                                claimedToday = true
+                                                val txArr = KruzSupabaseClient.fetchWalletTransactions(40)
+                                                walletTxs = buildList {
+                                                    for (ti in 0 until txArr.length()) {
+                                                        val t = txArr.optJSONObject(ti) ?: continue
+                                                        add(
+                                                            WalletTransactionItem(
+                                                                id = t.optString("id"),
+                                                                title = t.optString("title"),
+                                                                subtitle = t.optString("subtitle"),
+                                                                amountKz = t.optDouble("amount_kz", 0.0),
+                                                                category = t.optString("category", "claims"),
+                                                                timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(t, "created_at")),
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                                showToast("Claimed +${got.toInt()} KZ · Day $st streak")
+                                            } else if (res.optBoolean("already_claimed", false)) {
+                                                claimedToday = true
+                                                showToast("Already claimed today")
+                                            }
+                                        }.onFailure { err ->
+                                            showToast(err.message ?: "Could not claim reward")
+                                        }
+                                    }
+                                } else {
+                                    kzBalance += reward
+                                    lifetimeEarnedKz += reward
+                                    streakCount += 1
+                                    claimedToday = true
+                                    walletTxs = listOf(
+                                        WalletTransactionItem("wt-${System.currentTimeMillis()}", "Daily Streak Reward (Day $streakCount)", "Non-cash Kruz Points bonus", reward, "claims", "now"),
+                                    ) + walletTxs
+                                }
                             },
                             onOpenPostMarket = { activeSheet = "post_market" },
                             onOpenAsset = { id -> openMarketAssetId = id },
@@ -2864,6 +4197,7 @@ fun KruzAppRoot(
                             posts = posts,
                             squads = threads,
                             reels = reels,
+                            savedComments = bookmarkedComments,
                             userHandle = selfHandle,
                             onOpenPulsePost = { id ->
                                 activeSheet = null
@@ -2882,22 +4216,64 @@ fun KruzAppRoot(
                                 showProfile = false
                                 activeTab = KruzTab.REELS
                             },
+                            onOpenCommentPost = { postKind, postId ->
+                                activeSheet = null
+                                showProfile = false
+                                when (postKind) {
+                                    "squad" -> { activeTab = KruzTab.SQUADS; openSquadPostId = postId }
+                                    "reel" -> activeTab = KruzTab.REELS
+                                    else -> { activeTab = KruzTab.PULSE; openPulsePostId = postId }
+                                }
+                            },
                             onToggleBookmarkPulse = { id ->
-                                posts = posts.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
-                                showToast("Removed from Bookmarks")
+                                val nowSaved = posts.find { it.id == id }?.bookmarked != true
+                                posts = posts.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                }
+                                showToast(if (nowSaved) "Added to Bookmarks" else "Removed from Bookmarks")
                             },
                             onToggleBookmarkSquad = { id ->
-                                threads = threads.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
-                                showToast("Removed from Bookmarks")
+                                val nowSaved = threads.find { it.id == id }?.bookmarked != true
+                                threads = threads.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                }
+                                showToast(if (nowSaved) "Added to Bookmarks" else "Removed from Bookmarks")
                             },
                             onToggleBookmarkReel = { id ->
-                                reels = reels.map { if (it.id == id) it.copy(bookmarked = !it.bookmarked) else it }
+                                val nowSaved = reels.find { it.id == id }?.bookmarked != true
+                                reels = reels.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
+                                }
+                                showToast(if (nowSaved) "Added to Bookmarks" else "Removed from Bookmarks")
+                            },
+                            onToggleBookmarkComment = { commentId ->
+                                bookmarkedComments = bookmarkedComments.filterNot { it.id == commentId }
+                                posts = posts.map { p -> p.copy(replies = updateReplyTree(p.replies, commentId) { it.copy(bookmarked = false) }) }
+                                threads = threads.map { t -> t.copy(comments = updateSquadCommentTree(t.comments, commentId) { it.copy(bookmarked = false) }) }
+                                reels = reels.map { r -> r.copy(comments = r.comments.map { c -> if (c.id == commentId) c.copy(bookmarked = false) else c.copy(replies = c.replies.map { rep -> if (rep.id == commentId) rep.copy(bookmarked = false) else rep }) }) }
+                                if (KruzSupabaseClient.isSignedIn && commentId.length == 36) {
+                                    scope.launch { KruzSupabaseClient.toggleCommentEngagement(commentId, "bookmark") }
+                                }
                                 showToast("Removed from Bookmarks")
                             },
                             onClearAll = {
+                                val pIds = posts.filter { it.bookmarked }.map { it.id }
+                                val tIds = threads.filter { it.bookmarked }.map { it.id }
+                                val rIds = reels.filter { it.bookmarked }.map { it.id }
+                                val cIds = bookmarkedComments.map { it.id }
                                 posts = posts.map { it.copy(bookmarked = false) }
                                 threads = threads.map { it.copy(bookmarked = false) }
                                 reels = reels.map { it.copy(bookmarked = false) }
+                                bookmarkedComments = emptyList()
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        (pIds + tIds + rIds).forEach { KruzSupabaseClient.togglePostEngagement(it, "bookmark", false) }
+                                        cIds.filter { it.length == 36 }.forEach { KruzSupabaseClient.toggleCommentEngagement(it, "bookmark") }
+                                    }
+                                }
                                 showToast("Cleared all bookmarks")
                             },
                             onBack = { activeSheet = null },
@@ -2921,15 +4297,13 @@ fun KruzAppRoot(
                             onToggleAiSwitch = { key -> aiSwitches = aiSwitches.map { if (it.key == key) it.copy(enabled = !it.enabled) else it } },
                             onLogout = {
                                 KruzSupabaseClient.signOut(ctx)
+                                resetAccountState()
                                 posts = emptyList()
                                 threads = emptyList()
                                 reels = emptyList()
                                 stories = emptyList()
-                                chats = emptyList()
                                 marketAssets = emptyList()
                                 walletTxs = emptyList()
-                                notifications = emptyList()
-                                kzBalance = 0.0
                                 selfHandle = ""
                                 userName = ""
                                 activeSheet = null
@@ -2989,7 +4363,11 @@ fun KruzAppRoot(
                                 ),
                                 onRepost = {
                                     val was = target.reposted
-                                    posts = posts.map { if (it.id == target.id) it.copy(reposted = !it.reposted, reposts = it.reposts + if (it.reposted) -1 else 1) else it }
+                                    val nowRep = !was
+                                    posts = posts.map { if (it.id == target.id) it.copy(reposted = nowRep, reposts = (it.reposts + if (nowRep) 1 else -1).coerceAtLeast(0)) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(target.id, "repost", nowRep) }
+                                    }
                                     showToast(if (was) "Removed repost" else "Reposted")
                                     repostSheetPulse = null
                                 },
@@ -3019,7 +4397,11 @@ fun KruzAppRoot(
                                 ),
                                 onRepost = {
                                     val was = sqTarget.reposted
-                                    threads = threads.map { if (it.id == sqTarget.id) it.copy(reposted = !it.reposted, reposts = it.reposts + if (it.reposted) -1 else 1) else it }
+                                    val nowRep = !was
+                                    threads = threads.map { if (it.id == sqTarget.id) it.copy(reposted = nowRep, reposts = (it.reposts + if (nowRep) 1 else -1).coerceAtLeast(0)) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(sqTarget.id, "repost", nowRep) }
+                                    }
                                     showToast(if (was) "Removed repost" else "Reposted ${sqTarget.community}")
                                     repostSheetSquad = null
                                 },
@@ -3072,11 +4454,19 @@ fun KruzAppRoot(
                                     exit = slideOutVertically(tween(140)) { it / 2 },
                                 ),
                                 onToggleRepost = {
-                                    posts = posts.map { if (it.id == spPulse.id) it.copy(reposted = !it.reposted, reposts = it.reposts + if (it.reposted) -1 else 1) else it }
+                                    val nowRep = !spPulse.reposted
+                                    posts = posts.map { if (it.id == spPulse.id) it.copy(reposted = nowRep, reposts = (it.reposts + if (nowRep) 1 else -1).coerceAtLeast(0)) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(spPulse.id, "repost", nowRep) }
+                                    }
                                     showToast(if (spPulse.reposted) "Removed repost" else "Reposted")
                                 },
                                 onToggleBookmark = {
-                                    posts = posts.map { if (it.id == spPulse.id) it.copy(bookmarked = !it.bookmarked) else it }
+                                    val nowSaved = !spPulse.bookmarked
+                                    posts = posts.map { if (it.id == spPulse.id) it.copy(bookmarked = nowSaved) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(spPulse.id, "bookmark", nowSaved) }
+                                    }
                                     showToast(if (spPulse.bookmarked) "Removed from Bookmarks" else "Added to Bookmarks")
                                 },
                                 onSecondaryAction = {
@@ -3113,11 +4503,19 @@ fun KruzAppRoot(
                                     exit = slideOutVertically(tween(140)) { it / 2 },
                                 ),
                                 onToggleRepost = {
-                                    threads = threads.map { if (it.id == spSquad.id) it.copy(reposted = !it.reposted, reposts = it.reposts + if (it.reposted) -1 else 1) else it }
+                                    val nowRep = !spSquad.reposted
+                                    threads = threads.map { if (it.id == spSquad.id) it.copy(reposted = nowRep, reposts = (it.reposts + if (nowRep) 1 else -1).coerceAtLeast(0)) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(spSquad.id, "repost", nowRep) }
+                                    }
                                     showToast(if (spSquad.reposted) "Removed repost" else "Reposted thread")
                                 },
                                 onToggleBookmark = {
-                                    threads = threads.map { if (it.id == spSquad.id) it.copy(bookmarked = !it.bookmarked) else it }
+                                    val nowSaved = !spSquad.bookmarked
+                                    threads = threads.map { if (it.id == spSquad.id) it.copy(bookmarked = nowSaved) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(spSquad.id, "bookmark", nowSaved) }
+                                    }
                                     showToast(if (spSquad.bookmarked) "Removed from Bookmarks" else "Added to Bookmarks")
                                 },
                                 onToggleCrosspost = {
@@ -3187,7 +4585,11 @@ fun KruzAppRoot(
                                     }
                                 },
                                 onToggleBookmark = {
-                                    reels = reels.map { if (it.id == spReel.id) it.copy(bookmarked = !it.bookmarked) else it }
+                                    val nowSaved = !spReel.bookmarked
+                                    reels = reels.map { if (it.id == spReel.id) it.copy(bookmarked = nowSaved) else it }
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch { KruzSupabaseClient.togglePostEngagement(spReel.id, "bookmark", nowSaved) }
+                                    }
                                     showToast(if (spReel.bookmarked) "Removed from Bookmarks" else "Added to Bookmarks")
                                 },
                                 onSendToFriend = { name -> showToast("Sent reel to $name") },
@@ -3407,16 +4809,129 @@ fun KruzAppRoot(
                                     KruzSupabaseClient.saveCachedProfile(ctx, row)
                                     userName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
                                     selfHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
-                                    userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
-                                    userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
+                                    userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url")
+                                    userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url")
                                     userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
-                                    pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
+                                    userAffiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(row, "affiliated_org_avatar_url")
+                                    pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id")
                                     val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
                                     subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
                                     isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
                                     followersCount = row.optInt("followers_count", followersCount)
                                     followingCount = row.optInt("following_count", followingCount)
                                     kzBalance = row.optDouble("kz_balance", kzBalance)
+                                    lifetimeEarnedKz = row.optDouble("lifetime_earned_kz", lifetimeEarnedKz)
+                                    streakCount = row.optInt("streak_count", streakCount)
+                                    val todayUtcSync = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }.format(java.util.Date())
+                                    claimedToday = KruzSupabaseClient.optClean(row, "last_daily_claim_date")?.take(10) == todayUtcSync
+                                }
+                                val syncStArr = KruzSupabaseClient.fetchActiveStories()
+                                if (syncStArr.length() > 0 || selfStory != null || stories.isNotEmpty()) {
+                                    val syncViewsArr = KruzSupabaseClient.fetchMyStoryViews()
+                                    val vIds = mutableSetOf<String>()
+                                    val lIds = mutableSetOf<String>()
+                                    for (vi in 0 until syncViewsArr.length()) {
+                                        val v = syncViewsArr.optJSONObject(vi) ?: continue
+                                        val sid = v.optString("story_id")
+                                        if (sid.isNotBlank()) {
+                                            vIds.add(sid)
+                                            if (v.optBoolean("liked", false)) lIds.add(sid)
+                                        }
+                                    }
+                                    val sByAuth = linkedMapOf<String, MutableList<StorySlideItem>>()
+                                    val sMeta = mutableMapOf<String, org.json.JSONObject>()
+                                    for (si in 0 until syncStArr.length()) {
+                                        val s = syncStArr.optJSONObject(si) ?: continue
+                                        val aid = s.optString("author_id")
+                                        val sid = s.optString("id")
+                                        if (aid.isBlank() || sid.isBlank()) continue
+                                        sMeta[aid] = s
+                                        val locI = when (s.optString("location_style", "white")) { "dark", "1" -> 1; "coral", "2" -> 2; else -> 0 }
+                                        val txtI = when (s.optString("text_style", "bold")) { "white", "1" -> 1; "coral", "2" -> 2; else -> 0 }
+                                        sByAuth.getOrPut(aid) { mutableListOf() }.add(
+                                            StorySlideItem(
+                                                id = sid,
+                                                type = s.optString("slide_type", "text"),
+                                                mediaUri = KruzSupabaseClient.optClean(s, "media_url"),
+                                                caption = KruzSupabaseClient.optClean(s, "caption").orEmpty(),
+                                                musicTag = KruzSupabaseClient.optClean(s, "music_tag"),
+                                                campusSticker = KruzSupabaseClient.optClean(s, "location_label"),
+                                                locationStyle = locI,
+                                                locationOffsetX = s.optDouble("location_offset_x", 0.0).toFloat(),
+                                                locationOffsetY = s.optDouble("location_offset_y", 0.0).toFloat(),
+                                                textOverlay = KruzSupabaseClient.optClean(s, "text_overlay").orEmpty(),
+                                                textStyle = txtI,
+                                                timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(s, "created_at")),
+                                                liked = sid in lIds,
+                                                viewsCount = s.optInt("views_count", 0),
+                                            ),
+                                        )
+                                    }
+                                    var nextSelf: StoryUserGroup? = null
+                                    val nextOthers = mutableListOf<StoryUserGroup>()
+                                    sByAuth.forEach { (aid, sList) ->
+                                        val m = sMeta[aid] ?: return@forEach
+                                        val sTier = parseTier(KruzSupabaseClient.optClean(m, "account_tier"))
+                                        val sHandle = KruzSupabaseClient.optClean(m, "handle") ?: "user"
+                                        val sName = KruzSupabaseClient.optClean(m, "display_name") ?: sHandle
+                                        val isS = aid == uid
+                                        val g = StoryUserGroup(
+                                            id = aid,
+                                            authorName = sName,
+                                            handle = sHandle,
+                                            campus = KruzSupabaseClient.optClean(m, "campus") ?: campus,
+                                            initials = sName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                                            accentHex = 0xFF2E323B,
+                                            avatarUrl = KruzSupabaseClient.optClean(m, "avatar_url"),
+                                            isSquareAvatar = sTier.isOrg && KruzSupabaseClient.optClean(m, "avatar_shape") == "square",
+                                            verified = sTier != SubscriptionTier.FREE,
+                                            isGov = sTier.isGov,
+                                            affiliatedOrg = KruzSupabaseClient.optClean(m, "affiliated_org"),
+                                            affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(m, "affiliated_org_avatar_url"),
+                                            isSelf = isS,
+                                            seen = if (isS) false else sList.all { it.id in vIds },
+                                            slides = sList,
+                                        )
+                                        if (isS) nextSelf = g else nextOthers.add(g)
+                                    }
+                                    selfStory = nextSelf
+                                    stories = nextOthers
+                                }
+                                val syncCommArr = KruzSupabaseClient.fetchCommunities(60)
+                                val syncJoined = KruzSupabaseClient.fetchJoinedCommunitySlugs()
+                                if (syncCommArr.length() > 0) {
+                                    val refreshed = mutableListOf<CommunityItem>()
+                                    for (ci in 0 until syncCommArr.length()) {
+                                        val c = syncCommArr.optJSONObject(ci) ?: continue
+                                        val slug = c.optString("slug")
+                                        if (slug.isBlank()) continue
+                                        val existing = communities.find { it.slug == slug }
+                                        val rArr = c.optJSONArray("rules")
+                                        val rList = buildList {
+                                            if (rArr != null) for (ri in 0 until rArr.length()) rArr.optString(ri).takeIf { it.isNotBlank() }?.let { add(it) }
+                                        }
+                                        val creator = KruzSupabaseClient.optClean(c, "creator_id")
+                                        refreshed.add(
+                                            CommunityItem(
+                                                slug = slug,
+                                                name = KruzSupabaseClient.optClean(c, "name") ?: existing?.name ?: slug.removePrefix("k/"),
+                                                description = KruzSupabaseClient.optClean(c, "description").orEmpty(),
+                                                rules = rList,
+                                                campus = KruzSupabaseClient.optClean(c, "campus") ?: "ALL",
+                                                accentHex = runCatching { android.graphics.Color.parseColor(KruzSupabaseClient.optClean(c, "accent_color") ?: "#FF4F04").toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04),
+                                                avatarUrl = KruzSupabaseClient.optClean(c, "icon_url"),
+                                                bannerUrl = KruzSupabaseClient.optClean(c, "banner_url"),
+                                                creatorId = creator,
+                                                membersCount = c.optInt("members_count", existing?.membersCount ?: 0),
+                                                joined = syncJoined.contains(slug),
+                                                isAdmin = creator != null && creator == uid,
+                                                isPrivate = c.optBoolean("is_private", false),
+                                            ),
+                                        )
+                                    }
+                                    communities = refreshed
                                 }
                                 val nArr = KruzSupabaseClient.fetchTable("notifications", "user_id=eq.$uid&order=created_at.desc&limit=10")
                                 val latest = nArr.optJSONObject(0)
@@ -3575,6 +5090,7 @@ fun KruzAppRoot(
                                             .background(if (isCurrent) palette.bgCard else palette.bgSubtle)
                                             .clickable {
                                                 if (!isCurrent && KruzSupabaseClient.switchAccount(ctx, acc.userId)) {
+                                                    resetAccountState()
                                                     showAccountSwitcher = false
                                                     scope.launch { drawerState.close() }
                                                     accountSwitchNonce += 1

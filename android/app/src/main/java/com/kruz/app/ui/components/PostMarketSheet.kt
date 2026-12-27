@@ -272,7 +272,7 @@ fun PostMarketSheet(
                         VerifiedBadge(size = 13.5.dp, isOrg = asset.authorTier.isOrg, isGov = asset.authorTier.isGov)
                     }
                     if (!asset.affiliatedOrg.isNullOrBlank() && !asset.affiliatedOrg.equals("null", ignoreCase = true)) {
-                        KruzAffiliateBadge(orgName = asset.affiliatedOrg, size = 14.dp)
+                        KruzAffiliateBadge(orgName = asset.affiliatedOrg, avatarUrl = asset.affiliatedOrgAvatarUrl, size = 14.dp)
                     }
                     Text(
                         asset.campus,

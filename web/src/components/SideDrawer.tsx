@@ -79,7 +79,7 @@ export function SideDrawer({
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <strong style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.025em' }}>{user.name}</strong>
               {user.verified && <VerifiedSeal size={15} variant={user.subscriptionTier?.startsWith('org_') ? 'org' : 'premium'} />}
-              {user.affiliatedOrg && <AffiliateBadge orgName={user.affiliatedOrg} size={15} />}
+              {user.affiliatedOrg && <AffiliateBadge orgName={user.affiliatedOrg} avatarUrl={user.affiliatedOrgAvatarUrl} size={15} />}
             </div>
             <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', marginTop: 1 }}>
               @{user.handle}

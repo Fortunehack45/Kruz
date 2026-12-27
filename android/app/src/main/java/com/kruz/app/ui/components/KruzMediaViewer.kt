@@ -49,6 +49,7 @@ data class KruzMediaViewerPayload(
     val authorIsOrg: Boolean = false,
     val authorIsGov: Boolean = false,
     val authorAffiliatedOrg: String? = null,
+    val authorAffiliatedOrgAvatarUrl: String? = null,
     val caption: String = "",
     val likes: Int = 0,
     val reposts: Int = 0,
@@ -379,7 +380,7 @@ fun KruzMediaLightbox(
                                             VerifiedBadge(size = 13.5.dp, isOrg = payload.authorIsOrg, isGov = payload.authorIsGov)
                                         }
                                         if (!payload.authorAffiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = payload.authorAffiliatedOrg, size = 14.dp)
+                                            KruzAffiliateBadge(orgName = payload.authorAffiliatedOrg, avatarUrl = payload.authorAffiliatedOrgAvatarUrl, size = 14.dp)
                                         }
                                     }
                                     if (payload.authorHandle.isNotBlank()) {

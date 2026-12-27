@@ -73,13 +73,24 @@ fun ReelsScreen(
     currentUserHandle: String = "",
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
+    selfVerified: Boolean = false,
+    selfIsOrg: Boolean = false,
+    selfIsGov: Boolean = false,
     repostedReelNotes: Map<String, String> = emptyMap(),
     onAddComment: (String, String, String?) -> Unit = { _, _, _ -> },
+    onEditComment: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
+    onToggleCommentLike: (String, String) -> Unit = { _, _ -> },
+    onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
+    onToggleCommentBookmark: (String, String) -> Unit = { _, _ -> },
+    onQuoteComment: (ReelCardItem, ReelCommentItem) -> Unit = { _, _ -> },
     onToggleBookmark: (String) -> Unit = {},
     onOpenPostMarket: (ReelCardItem) -> Unit = {},
     onOpenShareSheet: (ReelCardItem) -> Unit = {},
     onOpenRepostNote: (ReelCardItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
     onDeleteReel: (String) -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
@@ -147,7 +158,7 @@ fun ReelsScreen(
                 if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         com.kruz.app.ui.components.KruzVideoPlayer(
-                            videoUrl = reel.posterUrl,
+                            videoUrl = reel.videoUrl ?: reel.posterUrl,
                             fallbackResId = reel.posterRes,
                             isPlaying = !rPaused && pagerState.currentPage == page,
                             isMuted = false,
@@ -165,7 +176,7 @@ fun ReelsScreen(
                     }
                 } else {
                     com.kruz.app.ui.components.KruzVideoPlayer(
-                        videoUrl = reel.posterUrl,
+                        videoUrl = reel.videoUrl ?: reel.posterUrl,
                         fallbackResId = reel.posterRes,
                         isPlaying = !rPaused && pagerState.currentPage == page,
                         isMuted = false,
@@ -330,7 +341,12 @@ fun ReelsScreen(
                         }
                         val cleanAffil = reel.affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
                         if (cleanAffil != null) {
-                            KruzAffiliateBadge(orgName = cleanAffil, size = 14.dp)
+                            KruzAffiliateBadge(
+                                orgName = cleanAffil,
+                                avatarUrl = reel.affiliatedOrgAvatarUrl,
+                                size = 14.dp,
+                                onClick = { onOpenProfile(cleanAffil.removePrefix("@")) },
+                            )
                         }
                         Text(
                             reel.campus,
@@ -348,7 +364,9 @@ fun ReelsScreen(
                         color = Color(0xFFF5F5F7),
                         fontSize = 13.5.sp,
                         lineHeight = 19.sp,
-                        onHashtagClick = { onToast("#$it") },
+                        onMentionClick = onOpenProfile,
+                        onHashtagClick = { onSearchHashtag("#$it") },
+                        onCommunityClick = onOpenCommunity,
                     )
                     Row(
                         modifier = Modifier
@@ -386,8 +404,18 @@ fun ReelsScreen(
                                 if (isSelfReel) {
                                     onOpenProfile(reel.creatorHandle)
                                 } else {
-                                    followedReels = if (rFollowed) followedReels - reel.id else followedReels + reel.id
-                                    onToast(if (rFollowed) "Unfollowed @${reel.creatorHandle}" else "Following @${reel.creatorHandle}")
+                                    val nextFollowing = !rFollowed
+                                    followedReels = if (nextFollowing) followedReels + reel.id else followedReels - reel.id
+                                    if (com.kruz.app.data.KruzSupabaseClient.isSignedIn) {
+                                        commentScope.launch {
+                                            com.kruz.app.data.KruzSupabaseClient.toggleFollow(reel.creatorHandle)
+                                                .onFailure {
+                                                    followedReels = if (nextFollowing) followedReels - reel.id else followedReels + reel.id
+                                                    onToast(it.message ?: "Could not update follow")
+                                                }
+                                        }
+                                    }
+                                    onToast(if (nextFollowing) "Following @${reel.creatorHandle}" else "Unfollowed @${reel.creatorHandle}")
                                 }
                             },
                     ) {
@@ -537,10 +565,22 @@ fun ReelsScreen(
                                     c = c,
                                     isReply = false,
                                     isSelf = isMine,
-                                    liked = likedComments.contains(c.id),
+                                    selfVerified = selfVerified,
+                                    selfIsOrg = selfIsOrg,
+                                    selfIsGov = selfIsGov,
+                                    liked = c.liked || likedComments.contains(c.id),
                                     hasReplies = c.replies.any { !deletedCommentIds.contains(it.id) },
                                     expanded = expandedReplies.contains(c.id),
-                                    onLike = { id -> likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id },
+                                    onLike = { id ->
+                                        likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id
+                                        onToggleCommentLike(reel.id, id)
+                                    },
+                                    onRepost = { id -> onToggleCommentRepost(reel.id, id) },
+                                    onBookmark = { id -> onToggleCommentBookmark(reel.id, id) },
+                                    onQuote = { target ->
+                                        commentReelIdx = null
+                                        onQuoteComment(reel, target)
+                                    },
                                     onReply = { target ->
                                         editingCommentId = null
                                         replyTarget = c.id to target.user
@@ -552,9 +592,7 @@ fun ReelsScreen(
                                     },
                                     onDelete = { target ->
                                         deletedCommentIds = deletedCommentIds + target.id
-                                        commentScope.launch {
-                                            com.kruz.app.data.KruzSupabaseClient.deleteOwnComment(target.id)
-                                        }
+                                        onDeleteComment(reel.id, target.id, target.text)
                                         onToast("Comment deleted")
                                     },
                                     onOpenProfile = onOpenProfile,
@@ -569,10 +607,22 @@ fun ReelsScreen(
                                                 c = r,
                                                 isReply = true,
                                                 isSelf = isReplyMine,
-                                                liked = likedComments.contains(r.id),
+                                                selfVerified = selfVerified,
+                                                selfIsOrg = selfIsOrg,
+                                                selfIsGov = selfIsGov,
+                                                liked = r.liked || likedComments.contains(r.id),
                                                 hasReplies = false,
                                                 expanded = false,
-                                                onLike = { id -> likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id },
+                                                onLike = { id ->
+                                                    likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id
+                                                    onToggleCommentLike(reel.id, id)
+                                                },
+                                                onRepost = { id -> onToggleCommentRepost(reel.id, id) },
+                                                onBookmark = { id -> onToggleCommentBookmark(reel.id, id) },
+                                                onQuote = { target ->
+                                                    commentReelIdx = null
+                                                    onQuoteComment(reel, target)
+                                                },
                                                 onReply = { target ->
                                                     editingCommentId = null
                                                     replyTarget = c.id to target.user
@@ -584,9 +634,7 @@ fun ReelsScreen(
                                                 },
                                                 onDelete = { target ->
                                                     deletedCommentIds = deletedCommentIds + target.id
-                                                    commentScope.launch {
-                                                        com.kruz.app.data.KruzSupabaseClient.deleteOwnComment(target.id)
-                                                    }
+                                                    onDeleteComment(reel.id, target.id, target.text)
                                                     onToast("Reply deleted")
                                                 },
                                                 onOpenProfile = onOpenProfile,
@@ -659,11 +707,7 @@ fun ReelsScreen(
                                                 editedCommentBodies = editedCommentBodies + (editId to text)
                                                 editingCommentId = null
                                                 commentDraft = ""
-                                                commentScope.launch {
-                                                    com.kruz.app.data.KruzSupabaseClient.editOwnComment(editId, text)
-                                                        .onSuccess { onToast("Comment updated") }
-                                                        .onFailure { err -> onToast(err.message ?: "Could not edit comment") }
-                                                }
+                                                onEditComment(reel.id, editId, text)
                                             } else {
                                                 onAddComment(reel.id, text, replyTarget?.first)
                                                 replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
@@ -774,10 +818,16 @@ private fun ReelCommentRow(
     c: ReelCommentItem,
     isReply: Boolean,
     isSelf: Boolean = false,
+    selfVerified: Boolean = false,
+    selfIsOrg: Boolean = false,
+    selfIsGov: Boolean = false,
     liked: Boolean,
     hasReplies: Boolean,
     expanded: Boolean,
     onLike: (String) -> Unit,
+    onRepost: (String) -> Unit = {},
+    onBookmark: (String) -> Unit = {},
+    onQuote: (ReelCommentItem) -> Unit = {},
     onReply: (ReelCommentItem) -> Unit,
     onEdit: (ReelCommentItem) -> Unit = {},
     onDelete: (ReelCommentItem) -> Unit = {},
@@ -786,13 +836,18 @@ private fun ReelCommentRow(
 ) {
     val p = LocalKruzPalette.current
     val selfIsSquare = com.kruz.app.ui.components.LocalUserIsSquareAvatar.current
+    val showBadge = if (isSelf) selfVerified else c.isVerified
+    val badgeIsOrg = if (isSelf) selfIsOrg else c.isOrg
+    val badgeIsGov = if (isSelf) selfIsGov else c.isGov
+    val cleanAffil = c.affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
         KruzAvatar(
             initials = c.initials,
             colorHex = c.accentHex,
             drawableRes = c.avatarRes,
+            avatarUrl = c.avatarUrl,
             isSelfAvatar = isSelf,
-            isSquare = if (isSelf) selfIsSquare else false,
+            isSquare = if (isSelf) selfIsSquare else c.isOrg,
             size = if (isReply) 26.dp else 34.dp,
             modifier = Modifier.clickable { onOpenProfile(c.user) },
         )
@@ -803,8 +858,16 @@ private fun ReelCommentRow(
                 modifier = Modifier.clickable { onOpenProfile(c.user) },
             ) {
                 Text(c.user, color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                if (isSelf || c.isCreator) {
-                    VerifiedBadge(size = 12.dp, isOrg = isSelf && selfIsSquare)
+                if (showBadge) {
+                    VerifiedBadge(size = 12.dp, isOrg = badgeIsOrg, isGov = badgeIsGov)
+                }
+                if (cleanAffil != null) {
+                    KruzAffiliateBadge(
+                        orgName = cleanAffil,
+                        avatarUrl = c.affiliatedOrgAvatarUrl,
+                        size = 12.dp,
+                        onClick = { onOpenProfile(cleanAffil.removePrefix("@")) },
+                    )
                 }
                 if (c.isCreator) Text("· Creator", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -812,6 +875,31 @@ private fun ReelCommentRow(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(c.timeAgo, color = p.inkMuted, fontSize = 12.sp)
                 Text("Reply", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onReply(c) })
+                Row(
+                    modifier = Modifier.clickable { onRepost(c.id) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        if (c.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
+                        contentDescription = "Repost comment",
+                        tint = if (c.reposted) p.emerald else p.inkMuted,
+                        modifier = Modifier.size(13.5.dp),
+                    )
+                    if (c.reposts > 0) Text(fmtReel(c.reposts), color = if (c.reposted) p.emerald else p.inkMuted, fontSize = 11.sp)
+                }
+                Icon(
+                    KruzIcons.PencilSimpleLine,
+                    contentDescription = "Quote comment",
+                    tint = p.inkMuted,
+                    modifier = Modifier.size(13.dp).clickable { onQuote(c) },
+                )
+                Icon(
+                    if (c.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                    contentDescription = "Bookmark comment",
+                    tint = if (c.bookmarked) p.brand else p.inkMuted,
+                    modifier = Modifier.size(13.5.dp).clickable { onBookmark(c.id) },
+                )
                 if (isSelf) {
                     Text("Edit", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onEdit(c) })
                     Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onDelete(c) })
@@ -847,7 +935,7 @@ private fun ReelCommentRow(
                 tint = if (liked) p.brand else p.inkMuted,
                 modifier = Modifier.size(if (isReply) 15.dp else 17.dp),
             )
-            Text(fmtReel(c.likes + if (liked) 1 else 0), color = if (liked) p.brand else p.inkMuted, fontSize = 11.sp)
+            Text(fmtReel(c.likes), color = if (liked) p.brand else p.inkMuted, fontSize = 11.sp)
         }
     }
 }

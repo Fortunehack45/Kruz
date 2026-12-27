@@ -55,6 +55,7 @@ import com.kruz.app.data.DeviceMediaThumb
 import com.kruz.app.data.KruzDeviceGallery
 import com.kruz.app.model.StorySlideItem
 import com.kruz.app.model.StoryUserGroup
+import com.kruz.app.model.StoryViewerItem
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -108,7 +109,9 @@ fun KruzStoriesRail(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                    val selfRingShape = if (LocalUserIsSquareAvatar.current) RoundedCornerShape(18.dp) else CircleShape
+                    val selfIsSq = (selfStory?.isSquareAvatar == true) || LocalUserIsSquareAvatar.current
+                    val selfUrl = selfStory?.avatarUrl?.takeIf { it.isNotBlank() } ?: userAvatarUrl
+                    val selfRingShape = if (selfIsSq) RoundedCornerShape(18.dp) else CircleShape
                     if (hasSelfSlides) {
                         Box(
                             modifier = Modifier
@@ -117,10 +120,10 @@ fun KruzStoriesRail(
                                 .border(2.2.dp, STORY_UNSEEN_BRUSH, selfRingShape)
                                 .padding(3.5.dp),
                         ) {
-                            KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = userAvatarUrl, isSelfAvatar = true, size = 57.dp, modifier = Modifier.fillMaxSize())
+                            KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = selfUrl, isSquare = selfIsSq, isSelfAvatar = true, size = 57.dp, modifier = Modifier.fillMaxSize())
                         }
                     } else {
-                        KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = userAvatarUrl, isSelfAvatar = true, size = 58.dp)
+                        KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = selfUrl, isSquare = selfIsSq, isSelfAvatar = true, size = 58.dp)
                     }
                     Box(
                         modifier = Modifier
@@ -205,6 +208,8 @@ fun StoryViewerOverlay(
     initialGroupIdx: Int = 0,
     autoAdvance: Boolean = true,
     onMarkSeen: (String) -> Unit,
+    onViewSlide: (String, String) -> Unit = { _, _ -> },
+    onLoadViewers: (suspend (String) -> List<StoryViewerItem>)? = null,
     onToggleSlideLike: (String, String) -> Unit,
     onSendReply: (StoryUserGroup, String) -> Unit,
     onOpenComposer: () -> Unit,
@@ -229,6 +234,8 @@ fun StoryViewerOverlay(
     var replyText by remember { mutableStateOf("") }
     var replyFocused by remember { mutableStateOf(false) }
     var showViewersSheet by remember { mutableStateOf(false) }
+    var liveViewers by remember { mutableStateOf<List<StoryViewerItem>>(emptyList()) }
+    var viewersLoading by remember { mutableStateOf(false) }
     val dragOffsetY = remember { Animatable(0f) }
 
     val activeGroup = groups[groupIdx.coerceIn(0, groups.lastIndex)]
@@ -262,6 +269,21 @@ fun StoryViewerOverlay(
 
     LaunchedEffect(activeGroup.id) {
         onMarkSeen(activeGroup.id)
+    }
+
+    LaunchedEffect(activeGroup.id, slide.id) {
+        if (!activeGroup.isSelf) {
+            onViewSlide(activeGroup.id, slide.id)
+        }
+        liveViewers = slide.viewerItems
+    }
+
+    LaunchedEffect(showViewersSheet, slide.id, activeGroup.isSelf) {
+        if (showViewersSheet && activeGroup.isSelf && onLoadViewers != null) {
+            viewersLoading = true
+            liveViewers = runCatching { onLoadViewers(slide.id) }.getOrDefault(slide.viewerItems)
+            viewersLoading = false
+        }
     }
 
     LaunchedEffect(groupIdx, safeSlideIdx, paused, autoAdvance) {
@@ -461,7 +483,8 @@ fun StoryViewerOverlay(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .displayCutoutPadding()
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
                 .alpha(if (isHolding) 0f else 1f),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -500,13 +523,23 @@ fun StoryViewerOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    KruzAvatar(activeGroup.initials, activeGroup.accentHex, activeGroup.avatarRes, size = 34.dp)
+                    KruzAvatar(
+                        initials = activeGroup.initials,
+                        colorHex = activeGroup.accentHex,
+                        drawableRes = activeGroup.avatarRes,
+                        avatarUrl = activeGroup.avatarUrl,
+                        isSquare = activeGroup.isSquareAvatar,
+                        isSelfAvatar = activeGroup.isSelf,
+                        size = 34.dp,
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(activeGroup.authorName, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            if (activeGroup.verified) VerifiedBadge(size = 12.dp)
+                            if (activeGroup.verified) {
+                                VerifiedBadge(size = 12.5.dp, isOrg = activeGroup.isSquareAvatar, isGov = activeGroup.isGov)
+                            }
                             if (!activeGroup.affiliatedOrg.isNullOrBlank()) {
-                                KruzAffiliateBadge(orgName = activeGroup.affiliatedOrg, size = 13.dp)
+                                KruzAffiliateBadge(orgName = activeGroup.affiliatedOrg, avatarUrl = activeGroup.affiliatedOrgAvatarUrl, size = 13.dp)
                             }
                             Text(slide.timeAgo, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
                             if (activeGroup.isCloseFriends) {
@@ -592,7 +625,8 @@ fun StoryViewerOverlay(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(KruzIcons.Users, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                        Text("Seen by ${slide.viewers.size}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        val displayViews = maxOf(slide.viewsCount, liveViewers.size, slide.viewers.size)
+                        Text("Seen by $displayViews", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
@@ -704,24 +738,73 @@ fun StoryViewerOverlay(
                 sheetBg = p.sheetBg,
                 onDismiss = { showViewersSheet = false },
             ) {
+                val totalViewers = maxOf(slide.viewsCount, liveViewers.size, slide.viewers.size)
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("Viewers (${slide.viewers.size})", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Viewers ($totalViewers)", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                     HorizontalDivider(color = p.borderHairline)
-                    if (slide.viewers.isEmpty()) {
-                        Text("No views yet.", color = p.inkMuted, fontSize = 13.5.sp)
-                    } else {
-                        slide.viewers.forEach { viewer ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                KruzAvatar(viewer.take(2), 0xFF2E323B, size = 34.dp)
-                                Text(viewer, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    when {
+                        viewersLoading && liveViewers.isEmpty() -> {
+                            Text("Loading viewers...", color = p.inkMuted, fontSize = 13.5.sp)
+                        }
+                        liveViewers.isNotEmpty() -> {
+                            liveViewers.forEach { v ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        KruzAvatar(
+                                            initials = v.displayName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { v.handle.take(2) },
+                                            colorHex = 0xFF2E323B,
+                                            avatarUrl = v.avatarUrl,
+                                            isSquare = v.isSquareAvatar,
+                                            size = 36.dp,
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(v.displayName.ifBlank { "@${v.handle}" }, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (v.verified) VerifiedBadge(size = 12.dp, isOrg = v.isOrg, isGov = v.isGov)
+                                                if (!v.affiliatedOrg.isNullOrBlank()) {
+                                                    KruzAffiliateBadge(orgName = v.affiliatedOrg, avatarUrl = v.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                                                }
+                                            }
+                                            Text(
+                                                "@${v.handle}${if (v.viewedAt.isNotBlank()) " · ${v.viewedAt}" else ""}",
+                                                color = p.inkMuted,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (v.liked) {
+                                        Icon(KruzIcons.HeartFill, contentDescription = "Liked story", tint = Color(0xFFFF5A36), modifier = Modifier.size(16.dp))
+                                    }
+                                }
                             }
+                        }
+                        slide.viewers.isNotEmpty() -> {
+                            slide.viewers.forEach { viewer ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    KruzAvatar(viewer.take(2), 0xFF2E323B, size = 34.dp)
+                                    Text(viewer, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        else -> {
+                            Text("No views yet.", color = p.inkMuted, fontSize = 13.5.sp)
                         }
                     }
                 }

@@ -194,6 +194,24 @@ function renderSealSvg(tier, x, y, size = 26) {
   `;
 }
 
+function pluralMembers(n) {
+  const num = Number(n || 0);
+  return `${fmtCount(num)} ${num === 1 ? 'member' : 'members'}`;
+}
+
+function renderAffiliateBadgeSvg(id, dataUri, x, y, size = 26) {
+  if (!dataUri) return '';
+  const rx = Math.max(4, Math.round(size * 0.24));
+  const clipId = `aff-clip-${id}`;
+  return `
+    <g>
+      <defs><clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${rx}" ry="${rx}" /></clipPath></defs>
+      <rect x="${x - 1.5}" y="${y - 1.5}" width="${size + 3}" height="${size + 3}" rx="${rx + 1.5}" ry="${rx + 1.5}" fill="#141419" stroke="#23232C" stroke-width="1.5" />
+      <image href="${dataUri}" x="${x}" y="${y}" width="${size}" height="${size}" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice" />
+    </g>
+  `;
+}
+
 function sharedDefs() {
   return `
     <defs>
@@ -283,9 +301,10 @@ export async function renderPostOgPng(post) {
 
   const mediaArr = Array.isArray(post.media_json) ? post.media_json : [];
   const firstImgObj = mediaArr.find((m) => m && m.url && m.type !== 'video');
-  const [avatarUri, mediaUri] = await Promise.all([
+  const [avatarUri, mediaUri, affUri] = await Promise.all([
     author.avatar_url ? fetchRemoteImageAsDataUri(author.avatar_url) : Promise.resolve(null),
     firstImgObj ? fetchRemoteImageAsDataUri(firstImgObj.url) : Promise.resolve(null),
+    author.affiliated_org_avatar_url ? fetchRemoteImageAsDataUri(author.affiliated_org_avatar_url) : Promise.resolve(null),
   ]);
 
   const hasMedia = Boolean(mediaUri);
@@ -299,6 +318,8 @@ export async function renderPostOgPng(post) {
 
   const nameWidthEst = Math.min(430, displayName.length * 17 + 16);
   const badgeX = 186 + nameWidthEst;
+  const hasSeal = tier !== 'free' && tier !== '';
+  const affX = hasSeal ? badgeX + 34 : badgeX;
 
   const statsY = 574;
   const statsText = `${fmtCount(post.likes_count)} likes  ·  ${fmtCount(post.replies_count)} replies  ·  ${fmtCount(post.reposts_count)} reposts`;
@@ -334,6 +355,7 @@ export async function renderPostOgPng(post) {
       })}
       <text x="186" y="116" font-family="Inter" font-size="31" font-weight="800" fill="#F4F4F6">${escXml(displayName)}</text>
       ${renderSealSvg(tier, badgeX, 92, 28)}
+      ${affUri ? renderAffiliateBadgeSvg('post-aff', affUri, affX, 92, 28) : ''}
       <text x="186" y="150" font-family="Inter" font-size="23" font-weight="500" fill="#8C8C9A">@${escXml(handle)}</text>
       <rect x="78" y="182" width="${pillW}" height="32" rx="16" fill="#231612" />
       <text x="${78 + pillW / 2}" y="204" text-anchor="middle" font-family="Inter" font-size="16" font-weight="700" fill="#FF6E33">${escXml(pillText)}</text>
@@ -362,13 +384,16 @@ export async function renderProfileOgPng(profile) {
   const campus = cleanText(profile.campus || 'ALL').slice(0, 14);
   const bioLines = wrapLines(profile.bio || `${displayName} on Kruz`, 54, 2);
 
-  const [avatarUri, bannerUri] = await Promise.all([
+  const [avatarUri, bannerUri, affUri] = await Promise.all([
     profile.avatar_url ? fetchRemoteImageAsDataUri(profile.avatar_url) : Promise.resolve(null),
     profile.banner_url ? fetchRemoteImageAsDataUri(profile.banner_url) : Promise.resolve(null),
+    profile.affiliated_org_avatar_url ? fetchRemoteImageAsDataUri(profile.affiliated_org_avatar_url) : Promise.resolve(null),
   ]);
 
   const nameWidthEst = Math.min(540, displayName.length * 24 + 20);
   const badgeX = 86 + nameWidthEst;
+  const hasSeal = tier !== 'free' && tier !== '';
+  const affX = hasSeal ? badgeX + 44 : badgeX;
   const stats = `${fmtCount(profile.followers_count)} Followers  ·  ${fmtCount(profile.following_count)} Following  ·  ${fmtCount(profile.karma_score)} Karma`;
 
   const bannerTag = bannerUri
@@ -400,6 +425,7 @@ export async function renderProfileOgPng(profile) {
       <text x="1046" y="295" text-anchor="middle" font-family="Inter" font-size="18" font-weight="700" fill="#FF6E33">${escXml(campus)}</text>
       <text x="84" y="368" font-family="Inter" font-size="44" font-weight="800" fill="#F4F4F6">${escXml(displayName)}</text>
       ${renderSealSvg(tier, badgeX, 336, 36)}
+      ${affUri ? renderAffiliateBadgeSvg('prof-aff', affUri, affX, 336, 36) : ''}
       <text x="84" y="408" font-family="Inter" font-size="25" font-weight="500" fill="#8C8C9A">@${escXml(handle)}</text>
       ${bioLines.map((line, i) => `
         <text x="84" y="${456 + i * 36}" font-family="Inter" font-size="26" font-weight="500" fill="#D4D4DC">${escXml(line)}</text>
@@ -461,7 +487,7 @@ export async function renderCommunityOgPng(comm) {
         <text x="84" y="${456 + i * 36}" font-family="Inter" font-size="26" font-weight="500" fill="#D4D4DC">${escXml(line)}</text>
       `).join('')}
       <line x1="84" y1="530" x2="1116" y2="530" stroke="#23232C" stroke-width="1.5" />
-      <text x="84" y="574" font-family="Inter" font-size="22" font-weight="700" fill="#F4F4F6">${fmtCount(comm.members_count)} members</text>
+      <text x="84" y="574" font-family="Inter" font-size="22" font-weight="700" fill="#F4F4F6">${pluralMembers(comm.members_count)}</text>
       ${footerBrand(`app.kruzsocial.xyz/${slug}`)}
     </svg>
   `;
@@ -516,7 +542,7 @@ export async function renderGroupOgPng(group) {
         <text x="84" y="${(code ? 456 : 426) + i * 36}" font-family="Inter" font-size="26" font-weight="500" fill="#D4D4DC">${escXml(line)}</text>
       `).join('')}
       <line x1="84" y1="530" x2="1116" y2="530" stroke="#23232C" stroke-width="1.5" />
-      <text x="84" y="574" font-family="Inter" font-size="22" font-weight="700" fill="#F4F4F6">${fmtCount(group.members_count)} members</text>
+      <text x="84" y="574" font-family="Inter" font-size="22" font-weight="700" fill="#F4F4F6">${pluralMembers(group.members_count)}</text>
       ${footerBrand(`app.kruzsocial.xyz/g/${code || group.id}`)}
     </svg>
   `;

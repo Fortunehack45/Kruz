@@ -49,6 +49,7 @@
                 <data android:scheme="kruz" android:host="u" />
                 <data android:scheme="kruz" android:host="k" />
                 <data android:scheme="kruz" android:host="g" />
+                <data android:scheme="kruz" android:host="auth" />
             </intent-filter>
         </activity>
     </application>

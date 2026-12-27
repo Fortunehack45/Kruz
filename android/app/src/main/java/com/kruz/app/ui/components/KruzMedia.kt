@@ -102,13 +102,31 @@ fun KruzMediaImage(
             runCatching {
                 when {
                     url.startsWith("http://") || url.startsWith("https://") -> {
-                        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 8_000
-                            readTimeout = 10_000
-                            instanceFollowRedirects = true
-                        }
-                        conn.inputStream.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        val pathNoQuery = url.substringBefore('?').substringBefore('#').lowercase()
+                        val isVideoUrl = pathNoQuery.endsWith(".mp4") ||
+                            pathNoQuery.endsWith(".mov") ||
+                            pathNoQuery.endsWith(".webm") ||
+                            pathNoQuery.endsWith(".mkv") ||
+                            pathNoQuery.endsWith(".m4v")
+                        if (isVideoUrl) {
+                            val mmr = android.media.MediaMetadataRetriever()
+                            try {
+                                mmr.setDataSource(url, HashMap())
+                                val frame = mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: mmr.getFrameAtTime(0L)
+                                frame?.asImageBitmap()
+                            } finally {
+                                runCatching { mmr.release() }
+                            }
+                        } else {
+                            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 8_000
+                                readTimeout = 10_000
+                                instanceFollowRedirects = true
+                            }
+                            conn.inputStream.use { stream ->
+                                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            }
                         }
                     }
                     url.startsWith("content://") -> {

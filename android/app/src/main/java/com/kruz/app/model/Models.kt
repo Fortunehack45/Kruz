@@ -1,4 +1,4 @@
-﻿package com.kruz.app.model
+package com.kruz.app.model
 
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Immutable
@@ -16,9 +16,26 @@ enum class KruzTab(val label: String) {
 data class PostMediaItem(
     @DrawableRes val resId: Int? = null,
     val url: String? = null,
+    val thumbnailUrl: String? = null,
     val isVideo: Boolean = false,
     val durationLabel: String = "",
     val altText: String = "",
+)
+
+@Immutable
+data class StoryViewerItem(
+    val id: String,
+    val handle: String,
+    val displayName: String,
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean = false,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val liked: Boolean = false,
+    val viewedAt: String = "",
 )
 
 @Immutable
@@ -37,10 +54,12 @@ data class StorySlideItem(
     val locationOffsetY: Float = 0f,
     val textOverlay: String = "",
     val textStyle: Int = 0, // 0 bold shadow | 1 white pill | 2 coral pill
-    val timeAgo: String = "2m",
+    val timeAgo: String = "now",
     val durationMs: Long = 5500L,
     val liked: Boolean = false,
+    val viewsCount: Int = 0,
     val viewers: List<String> = emptyList(),
+    val viewerItems: List<StoryViewerItem> = emptyList(),
 )
 
 @Immutable
@@ -55,7 +74,9 @@ data class StoryUserGroup(
     val avatarUrl: String? = null,
     val isSquareAvatar: Boolean = false,
     val verified: Boolean = false,
+    val isGov: Boolean = false,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val isCloseFriends: Boolean = false,
     val isSelf: Boolean = false,
     val seen: Boolean = false,
@@ -115,15 +136,20 @@ data class PulseReplyItem(
     val initials: String,
     val accentHex: Long,
     @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
     val isSquareAvatar: Boolean = false,
     val verified: Boolean,
+    val isGov: Boolean = false,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val timeAgo: String,
     val body: String,
     val likes: Int,
     val liked: Boolean = false,
     val reposts: Int = 0,
     val reposted: Boolean = false,
+    val quotes: Int = 0,
+    val bookmarks: Int = 0,
     val bookmarked: Boolean = false,
     @DrawableRes val imageRes: Int? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
@@ -143,11 +169,15 @@ data class QuotedPostSnapshot(
     val avatarUrl: String? = null,
     val isSquareAvatar: Boolean = false,
     val verified: Boolean = false,
+    val isGov: Boolean = false,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val timeAgo: String = "",
     val body: String,
     @DrawableRes val imageRes: Int? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
+    val isComment: Boolean = false,
+    val parentPostId: String? = null,
 )
 
 @Immutable
@@ -164,6 +194,7 @@ data class PulsePostItem(
     val verified: Boolean,
     val isGov: Boolean = false,
     val affiliatedOrg: String?,
+    val affiliatedOrgAvatarUrl: String? = null,
     val timeAgo: String,
     val timestampFull: String,
     val category: String = "for-you",
@@ -196,6 +227,11 @@ data class SquadCommentItem(
     val body: String,
     val score: Int,
     val userVote: Int = 0,
+    val liked: Boolean = false,
+    val reposted: Boolean = false,
+    val reposts: Int = 0,
+    val bookmarked: Boolean = false,
+    val quotes: Int = 0,
     val isOp: Boolean = false,
     val anonymousMask: Boolean = false,
     val children: List<SquadCommentItem> = emptyList(),
@@ -214,6 +250,7 @@ data class SquadThreadItem(
     val flair: String,
     val anonymousMask: Boolean,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val title: String,
     val body: String,
     @DrawableRes val imageRes: Int? = null,
@@ -252,6 +289,7 @@ data class VibePeerItem(
     val icebreaker: String,
     val verified: Boolean = true,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
 )
 
 @Immutable
@@ -261,12 +299,49 @@ data class ReelCommentItem(
     val initials: String,
     val accentHex: Long,
     @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
     val text: String,
     val timeAgo: String,
     val likes: Int,
+    val liked: Boolean = false,
+    val reposts: Int = 0,
+    val reposted: Boolean = false,
+    val bookmarks: Int = 0,
+    val bookmarked: Boolean = false,
+    val quotes: Int = 0,
     val isCreator: Boolean = false,
+    val isVerified: Boolean = false,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val likedByCreator: Boolean = false,
     val replies: List<ReelCommentItem> = emptyList(),
+)
+
+@Immutable
+data class BookmarkedCommentItem(
+    val id: String,
+    val postId: String,
+    val postKind: String,
+    val postBody: String,
+    val postAuthorHandle: String,
+    val authorName: String,
+    val handle: String,
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean = false,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val body: String,
+    val likes: Int = 0,
+    val reposts: Int = 0,
+    val quotes: Int = 0,
+    val viewerLiked: Boolean = false,
+    val viewerReposted: Boolean = false,
+    val timeAgo: String = "",
 )
 
 @Immutable
@@ -283,6 +358,7 @@ data class ReelCardItem(
     val creatorIsGov: Boolean = false,
     val creatorIsSquare: Boolean = false,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val campus: String,
     val badge: String,
     val caption: String,
@@ -290,6 +366,8 @@ data class ReelCardItem(
     val backdropHex: Long,
     @DrawableRes val posterRes: Int? = null,
     val posterUrl: String? = null,
+    val videoUrl: String? = null,
+    val thumbnailUrl: String? = null,
     @DrawableRes val opponentPosterRes: Int? = null,
     val opponentPosterUrl: String? = null,
     val isLivePk: Boolean,
@@ -395,6 +473,7 @@ data class PostMarketAssetItem(
     val authorColorHex: Long,
     val authorTier: SubscriptionTier,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val campus: String,
     val sharesSupply: Double,
     val heatScore: Int,
@@ -481,6 +560,9 @@ data class ChatThreadItem(
     val isSquareAvatar: Boolean = false,
     val verified: Boolean = false,
     val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val peerUserId: String? = null,
+    val peerHandle: String? = null,
     val isGov: Boolean = false,
     val online: Boolean = false,
     val encrypted: Boolean,

@@ -11,6 +11,7 @@ import {
   Globe,
   Image as ImageIcon,
   MapPin,
+  PencilSimpleLine,
   SpeakerSimpleHigh,
   User,
   X,
@@ -55,6 +56,7 @@ interface PulseFeedViewProps {
   onToggleReplyLike: (postId: string, replyId: string) => void;
   onToggleReplyRepost: (postId: string, replyId: string) => void;
   onToggleReplyBookmark: (postId: string, replyId: string) => void;
+  onQuoteReply?: (post: PulsePost, reply: PostReply) => void;
   onVotePoll: (postId: string, optionId: string) => void;
   onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
@@ -128,6 +130,7 @@ export function PulseFeedView({
   onToggleReplyLike,
   onToggleReplyRepost,
   onToggleReplyBookmark,
+  onQuoteReply,
   onVotePoll,
   onAddReply,
   onOpenPostMarket,
@@ -255,7 +258,8 @@ export function PulseFeedView({
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        if (qp.id && posts.some((x) => x.id === qp.id)) onOpenPost(qp.id);
+        const targetId = qp.parentPostId || qp.id;
+        if (targetId && posts.some((x) => x.id === targetId)) onOpenPost(targetId);
       }}
       style={{
         width: '100%',
@@ -271,10 +275,26 @@ export function PulseFeedView({
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-        <Avatar initials={qp.initials} color={qp.accentColor} src={qp.avatarUrl} size={18} />
+        <Avatar
+          initials={qp.initials}
+          color={qp.accentColor}
+          src={qp.avatarUrl}
+          shape={qp.avatarShape === 'square' ? 'square' : 'circle'}
+          size={18}
+        />
         <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{qp.authorName}</strong>
-        {qp.verified && <VerifiedSeal size={12} />}
-        {qp.affiliatedOrg && <AffiliateBadge orgName={qp.affiliatedOrg} size={12.5} />}
+        {qp.verified && (
+          <VerifiedSeal
+            size={12}
+            variant={qp.isGov ? 'gov' : qp.avatarShape === 'square' ? 'org' : 'premium'}
+          />
+        )}
+        {qp.affiliatedOrg && <AffiliateBadge orgName={qp.affiliatedOrg} avatarUrl={qp.affiliatedOrgAvatarUrl} size={12.5} />}
+        {qp.isComment && (
+          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 99, padding: '1px 6px' }}>
+            Comment
+          </span>
+        )}
         <span style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           @{qp.handle}{qp.timeAgo ? ` · ${qp.timeAgo}` : ''}
         </span>
@@ -476,8 +496,13 @@ export function PulseFeedView({
             <div className="t-header">
               <span className="t-author-line">
                 <span className="t-author" style={{ fontSize: 14 }}>{reply.author.name}</span>
-                {reply.author.verified && <VerifiedSeal size={13} />}
-                {reply.author.affiliatedOrg && <AffiliateBadge orgName={reply.author.affiliatedOrg} size={13} />}
+                {reply.author.verified && (
+                  <VerifiedSeal
+                    size={13}
+                    variant={reply.author.isGov ? 'gov' : reply.author.avatarShape === 'square' ? 'org' : 'premium'}
+                  />
+                )}
+                {reply.author.affiliatedOrg && <AffiliateBadge orgName={reply.author.affiliatedOrg} avatarUrl={reply.author.affiliatedOrgAvatarUrl} size={13} />}
                 {isRootAuthor && <span className="k-author-pill">Author</span>}
                 <span className="t-topic">@{reply.author.handle}</span>
                 <span className="t-time">· {reply.timeAgo}</span>
@@ -492,7 +517,7 @@ export function PulseFeedView({
                 <img src={reply.imageUrl} alt="" />
               </div>
             )}
-            {/* De-cluttered Kruz reply actions: Reply -> Like -> Repost | Bookmark (zero Views bar chart!) */}
+            {/* Kruz reply actions: Reply -> Like -> Repost -> Quote | Bookmark */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }} onClick={(e) => e.stopPropagation()}>
               <div className="k-footer-left" style={{ gap: 18 }}>
                 <button
@@ -519,6 +544,16 @@ export function PulseFeedView({
                   <RepostGlyph active={Boolean(reply.reposted)} size={16} />
                   {(reply.reposts ?? 0) > 0 && <span>{reply.reposts}</span>}
                 </button>
+                {onQuoteReply && (
+                  <button
+                    className="x-action"
+                    onClick={() => onQuoteReply(activePost, reply)}
+                    aria-label="Quote comment"
+                  >
+                    <PencilSimpleLine size={15} />
+                    {(reply.quotes ?? 0) > 0 && <span>{reply.quotes}</span>}
+                  </button>
+                )}
               </div>
               <button
                 className={`x-action ${reply.bookmarked ? 'bookmarked' : ''}`}
@@ -665,6 +700,7 @@ export function PulseFeedView({
                     {!focalReply && activePost.author.affiliatedOrg && (
                       <AffiliateBadge
                         orgName={activePost.author.affiliatedOrg}
+                        avatarUrl={activePost.author.affiliatedOrgAvatarUrl}
                         size={15}
                         onClick={() => setShowVerifiedSheet(true)}
                       />
@@ -797,6 +833,15 @@ export function PulseFeedView({
                 >
                   <RepostGlyph active={focalReposted} size={20} />
                 </button>
+                {focalReply && onQuoteReply && (
+                  <button
+                    className="x-action"
+                    onClick={() => onQuoteReply(activePost, focalReply)}
+                    aria-label="Quote comment"
+                  >
+                    <PencilSimpleLine size={19} />
+                  </button>
+                )}
               </div>
               <div className="k-footer-right" style={{ gap: 14 }}>
                 {!focalReply && onOpenPostMarket && (
@@ -1101,7 +1146,7 @@ export function PulseFeedView({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <span className="t-author" style={{ fontSize: 14.5 }}>{post.author.name}</span>
                   {post.author.verified && <VerifiedSeal size={13.5} />}
-                  {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} size={14} />}
+                  {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} avatarUrl={post.author.affiliatedOrgAvatarUrl} size={14} />}
                 </div>
                 <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
                   @{post.author.handle} · {post.timeAgo}

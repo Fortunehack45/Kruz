@@ -28,6 +28,7 @@ export interface UserProfile {
   kycVerified: boolean;
   subscriptionTier?: SubscriptionTier;
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   bio: string;
   location?: string;
   website?: string;
@@ -52,8 +53,24 @@ export interface CashtagCard {
 export interface PostMediaItem {
   url: string;
   type: 'image' | 'video';
+  thumbnailUrl?: string;
   durationLabel?: string;
   alt?: string;
+}
+
+export interface StoryViewerRow {
+  id: string;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  avatarShape?: AvatarShape;
+  verified?: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  liked?: boolean;
+  viewedAt?: string;
 }
 
 export interface StorySlide {
@@ -73,7 +90,9 @@ export interface StorySlide {
   timeAgo: string;
   durationMs?: number;
   liked?: boolean;
+  viewsCount?: number;
   viewers?: string[];
+  viewerItems?: StoryViewerRow[];
 }
 
 export interface StoryGroup {
@@ -84,8 +103,11 @@ export interface StoryGroup {
   initials: string;
   accentColor: string;
   avatarUrl?: string;
+  avatarShape?: AvatarShape;
   verified?: boolean;
+  isGov?: boolean;
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   isCloseFriends?: boolean;
   isSelf?: boolean;
   seen?: boolean;
@@ -96,7 +118,7 @@ export interface PostReply {
   id: string;
   author: Pick<
     UserProfile,
-    'name' | 'handle' | 'campus' | 'initials' | 'avatarUrl' | 'accentColor' | 'avatarShape' | 'verified' | 'affiliatedOrg'
+    'name' | 'handle' | 'campus' | 'initials' | 'avatarUrl' | 'accentColor' | 'avatarShape' | 'verified' | 'isGov' | 'affiliatedOrg' | 'affiliatedOrgAvatarUrl'
   >;
   body: string;
   timeAgo: string;
@@ -104,6 +126,8 @@ export interface PostReply {
   liked?: boolean;
   reposts?: number;
   reposted?: boolean;
+  quotes?: number;
+  bookmarks?: number;
   bookmarked?: boolean;
   imageUrl?: string;
   mediaItems?: PostMediaItem[];
@@ -146,14 +170,19 @@ export interface PulsePost {
     handle: string;
     campus: string;
     avatarUrl?: string;
+    avatarShape?: AvatarShape;
     initials: string;
     accentColor: string;
     verified?: boolean;
+    isGov?: boolean;
     affiliatedOrg?: string;
+    affiliatedOrgAvatarUrl?: string;
     timeAgo?: string;
     imageUrl?: string;
     mediaItems?: PostMediaItem[];
     body: string;
+    isComment?: boolean;
+    parentPostId?: string;
   };
   mediaCard?: {
     title: string;
@@ -171,6 +200,11 @@ export interface SquadComment {
   score: number;
   replyCount?: number;
   userVote?: 1 | -1 | 0;
+  liked?: boolean;
+  reposted?: boolean;
+  reposts?: number;
+  bookmarked?: boolean;
+  quotes?: number;
   isOp?: boolean;
   anonymousMask?: boolean;
   children?: SquadComment[];
@@ -189,6 +223,7 @@ export interface SquadPost {
   imageUrl?: string;
   mediaItems?: PostMediaItem[];
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   score: number;
   replyCount?: number;
   userVote?: 1 | -1 | 0;
@@ -218,6 +253,7 @@ export interface VibePeer {
   verifiedEdu: boolean;
   kycVerified: boolean;
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   onlineStatus: string;
   interests: string[];
   icebreakers: string[];
@@ -234,9 +270,43 @@ export interface ReelComment {
   timeAgo: string;
   likes: number;
   liked?: boolean;
+  reposts?: number;
+  reposted?: boolean;
+  bookmarks?: number;
+  bookmarked?: boolean;
+  quotes?: number;
+  verified?: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   isCreator?: boolean;
   likedByCreator?: boolean;
   replies?: Omit<ReelComment, 'replies'>[];
+}
+
+export interface BookmarkedCommentItem {
+  id: string;
+  postId: string;
+  postKind: 'pulse' | 'squad' | 'reel';
+  postBody: string;
+  postAuthorHandle: string;
+  authorName: string;
+  handle: string;
+  avatarUrl?: string;
+  avatarShape?: AvatarShape;
+  verified?: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  body: string;
+  likes: number;
+  reposts: number;
+  quotes: number;
+  viewerLiked?: boolean;
+  viewerReposted?: boolean;
+  timeAgo: string;
 }
 
 export interface ReelItem {
@@ -245,6 +315,8 @@ export interface ReelItem {
   caption: string;
   soundTitle: string;
   videoPosterUrl: string;
+  videoUrl?: string;
+  thumbnailUrl?: string;
   badgeText: string;
   durationSec: number;
   likes: number;
@@ -350,9 +422,12 @@ export interface ChatThread {
   isPublic?: boolean;
   isAdmin?: boolean;
   creatorId?: string;
+  peerUserId?: string;
+  peerHandle?: string;
   accentColor: string;
   avatarShape: AvatarShape;
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   verified?: boolean;
   unread: number;
   lastTime: string;
@@ -400,6 +475,7 @@ export interface PostMarketAsset {
   authorColor: string;
   authorTier: SubscriptionTier;
   affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   campus: string;
   sharesSupply: number;
   heatScore: number;

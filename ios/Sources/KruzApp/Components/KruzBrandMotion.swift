@@ -39,6 +39,48 @@ struct KruzLogoMark: View {
     }
 }
 
+/// X-style rounded-square affiliate badge displaying the affiliated organization's avatar.
+struct KruzAffiliateBadge: View {
+    let orgName: String
+    var avatarUrl: String? = nil
+    var size: CGFloat = 15
+    let palette: KruzPalette
+
+    private var initials: String {
+        let parts = orgName.split(separator: " ").compactMap { $0.first }
+        let s = parts.prefix(2).map(String.init).joined().uppercased()
+        return s.isEmpty ? "KZ" : s
+    }
+
+    var body: some View {
+        let corner = max(3, size * 0.24)
+        ZStack {
+            RoundedRectangle(cornerRadius: corner)
+                .fill(palette.bgCard)
+            if let raw = avatarUrl, !raw.isEmpty, let url = URL(string: raw) {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        Text(initials)
+                            .font(.system(size: max(6.5, size * 0.45), weight: .heavy))
+                            .foregroundColor(palette.brand)
+                    }
+                }
+            } else {
+                Text(initials)
+                    .font(.system(size: max(6.5, size * 0.45), weight: .heavy))
+                    .foregroundColor(palette.brand)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner))
+        .overlay(RoundedRectangle(cornerRadius: corner).stroke(palette.borderStrong, lineWidth: 1))
+        .accessibilityLabel("Affiliated with \(orgName)")
+    }
+}
+
 /// Pull-to-refresh badge matching the exact post card surface (`palette.bgSubtle`)
 /// with the #FF4F04 tapered comet ring flush on the outer edge (zero outer black rim).
 struct KruzTaperedRingLoader: View {
@@ -112,6 +154,7 @@ struct KruzWelcomeView: View {
     @State private var lookX: CGFloat = 0
     @State private var bobY: CGFloat = 0
     @State private var tiltDeg: Double = 0
+    @State private var noticeMessage: String? = nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -213,7 +256,47 @@ struct KruzWelcomeView: View {
                 }
             }
 
-            VStack(spacing: 14) {
+            VStack(spacing: 11) {
+                if let noticeMessage {
+                    Text(noticeMessage)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color(red: 0.14, green: 0.14, blue: 0.16)))
+                }
+                HStack(spacing: 10) {
+                    Button {
+                        if let url = KruzBackendClient.shared.googleOAuthURL() {
+                            UIApplication.shared.open(url)
+                        } else {
+                            noticeMessage = "Could not open Google sign-in."
+                        }
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "g.circle.fill").font(.system(size: 16))
+                            Text("Google").font(.system(size: 14.5, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.14)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                    Button {
+                        noticeMessage = "Sign in with Apple is coming soon."
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: "apple.logo").font(.system(size: 16))
+                            Text("Apple").font(.system(size: 14.5, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.14)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                    }
+                }
                 Button(action: onGetStarted) {
                     Text("Get Started")
                         .font(.system(size: 16, weight: .heavy))
@@ -812,7 +895,14 @@ struct KruzOnboardingAuthView: View {
                                 }
                                 return
                             }
-                            let res = await KruzBackendClient.shared.signUp(email: email, password: password)
+                            let meta: [String: Any] = [
+                                "handle": handle,
+                                "display_name": String(fullName.prefix(16)),
+                                "campus": selectedHub,
+                                "home_hub": selectedHub,
+                                "interests": Array(selectedInterests),
+                            ]
+                            let res = await KruzBackendClient.shared.signUp(email: email, password: password, metadata: meta)
                             await MainActor.run {
                                 authBusy = false
                                 switch res {

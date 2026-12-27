@@ -25,7 +25,26 @@ import {
   EMPTY_PROFILE,
 } from './data/constants';
 import { supabase } from './services/supabase';
-import { fetchAllLiveData, fetchCommunities, mapProfileRow, uploadKruzMedia } from './services/kruzApi';
+import {
+  deleteOwnCommentAny,
+  deleteOwnStory,
+  fetchAllLiveData,
+  fetchCommunities,
+  fetchProfileByHandle,
+  insertComment,
+  joinCommunity,
+  leaveCommunity,
+  listBookmarkedComments,
+  listStoryViewers,
+  mapProfileRow,
+  markConversationRead,
+  recordStoryView,
+  sendMessage,
+  toggleCommentEngagement,
+  toggleFollow,
+  toggleStoryLike,
+  uploadKruzMedia,
+} from './services/kruzApi';
 import { postShareUrl } from './services/shareLinks';
 import { InAppBrowserSheet } from './components/InAppBrowserSheet';
 import { ActiveCallOverlay, CallsHubPage, IncomingCallOverlay, type CallRecordWeb, type MutualFriendWeb } from './components/CallsHubPage';
@@ -41,6 +60,7 @@ import type {
   AppTab,
   AudioSpace,
   AvatarShape,
+  BookmarkedCommentItem,
   ChatThread,
   CommunityItem,
   DiscordServer,
@@ -113,6 +133,10 @@ export function App() {
   const [openSquadPostId, setOpenSquadPostId] = useState<string | null>(
     initialThread === 'squad' ? 'sq-1' : null,
   );
+  const [openCommunityPageSlug, setOpenCommunityPageSlug] = useState<string | null>(null);
+  const [chatInitialThreadId, setChatInitialThreadId] = useState<string | null>(
+    initialView === 'chat-room' ? 'ch-1' : null,
+  );
   const [chatRoomOpen, setChatRoomOpen] = useState<boolean>(initialView === 'chat-room');
   const [chromeHidden, setChromeHidden] = useState<boolean>(false);
   const [headerOffsetPx, setHeaderOffsetPx] = useState<number>(0);
@@ -170,6 +194,7 @@ export function App() {
   const [streakCount, setStreakCount] = useState<number>(0);
   const [claimedToday, setClaimedToday] = useState<boolean>(false);
   const [walletTxs, setWalletTxs] = useState<WalletTransaction[]>([]);
+  const [bookmarkedComments, setBookmarkedComments] = useState<BookmarkedCommentItem[]>([]);
   const [aiSwitches, setAiSwitches] = useState<AiAgentSwitch[]>(DEFAULT_AI_SWITCHES);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [activeSpace, setActiveSpace] = useState<AudioSpace | null>(null);
@@ -250,6 +275,118 @@ export function App() {
     }
   };
 
+  const resetAccountUiState = () => {
+    setUser(EMPTY_PROFILE);
+    setPinnedPostId(null);
+    setProfileViewUser(null);
+    setProfileInitialEdit(false);
+    setProfileInitialTab('posts');
+    setOpenPulsePostId(null);
+    setOpenSquadPostId(null);
+    setOpenCommunityPageSlug(null);
+    setChatInitialThreadId(null);
+    setOpenMarketAssetId(null);
+    setThreads([]);
+    setNotifications([]);
+    setStories([]);
+    setSelfStory(null);
+    setKzBalance(0);
+    setLifetimeEarnedKz(0);
+    setStreakCount(0);
+    setClaimedToday(false);
+    setWalletTxs([]);
+    setBookmarkedComments([]);
+    setSheet(null);
+    setDrawerOpen(false);
+    setShowSearch(false);
+    setChatRoomOpen(false);
+  };
+
+  const openCommunityPage = (slug: string) => {
+    const clean = slug.trim().toLowerCase();
+    const norm = clean.startsWith('k/') ? clean : `k/${clean}`;
+    setShowSearch(false);
+    setProfileViewUser(null);
+    setOpenPulsePostId(null);
+    setOpenSquadPostId(null);
+    setActiveTab('squads');
+    setOpenCommunityPageSlug(norm);
+  };
+
+  const openProfileByHandle = (handle: string, fallbackName?: string, fallbackAvatarUrl?: string) => {
+    const clean = handle.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) return;
+    setProfileInitialEdit(false);
+    setProfileInitialTab('posts');
+    if (user.handle && user.handle.toLowerCase() === clean) {
+      setProfileViewUser(user);
+      return;
+    }
+    const existing =
+      posts.find((p) => p.author.handle.toLowerCase() === clean)?.author ||
+      reels.find((r) => r.creator.handle.toLowerCase() === clean)?.creator;
+    if (existing) {
+      setProfileViewUser(existing);
+    } else {
+      setProfileViewUser({
+        ...EMPTY_PROFILE,
+        id: `u-${clean}`,
+        name: fallbackName || clean,
+        handle: clean,
+        initials: (fallbackName || clean).slice(0, 2).toUpperCase(),
+        avatarUrl: fallbackAvatarUrl,
+        bannerUrl: undefined,
+        campus,
+      });
+    }
+    void fetchProfileByHandle(clean).then((fresh) => {
+      if (fresh) {
+        setProfileViewUser((cur) => (cur && cur.handle.toLowerCase() === clean ? fresh : cur));
+      }
+    });
+  };
+
+  const toggleJoinCommunityBySlug = async (slug: string) => {
+    const norm = slug.toLowerCase().startsWith('k/') ? slug : `k/${slug}`;
+    const target = communities.find((c) => c.slug.toLowerCase() === norm.toLowerCase());
+    const nextJoined = !target?.joined;
+    setCommunities((prev) =>
+      prev.map((c) =>
+        c.slug.toLowerCase() !== norm.toLowerCase()
+          ? c
+          : { ...c, joined: nextJoined, membersCount: Math.max(0, c.membersCount + (nextJoined ? 1 : -1)) },
+      ),
+    );
+    setSquadPosts((prev) =>
+      prev.map((p) => (p.community.toLowerCase() !== norm.toLowerCase() ? p : { ...p, joined: nextJoined })),
+    );
+    if (authUserId) {
+      const res = nextJoined ? await joinCommunity(norm) : await leaveCommunity(norm);
+      if (!res.ok) {
+        setCommunities((prev) =>
+          prev.map((c) =>
+            c.slug.toLowerCase() !== norm.toLowerCase()
+              ? c
+              : { ...c, joined: !nextJoined, membersCount: target?.membersCount ?? c.membersCount },
+          ),
+        );
+        setSquadPosts((prev) =>
+          prev.map((p) => (p.community.toLowerCase() !== norm.toLowerCase() ? p : { ...p, joined: !nextJoined })),
+        );
+        showToast('Could not update membership');
+        return;
+      }
+      if (typeof res.membersCount === 'number') {
+        setCommunities((prev) =>
+          prev.map((c) =>
+            c.slug.toLowerCase() !== norm.toLowerCase() ? c : { ...c, membersCount: res.membersCount! },
+          ),
+        );
+      }
+    }
+    showToast(nextJoined ? `Joined ${norm}` : `Left ${norm}`);
+  };
+
   const hydrateLiveData = async (uid?: string | null) => {
     try {
       const [data, commList] = await Promise.all([
@@ -257,10 +394,9 @@ export function App() {
         fetchCommunities(uid || undefined),
       ]);
       if (data.profile) {
-        setUser((prev) => ({
-          ...data.profile!,
-          avatarUrl: data.profile!.avatarUrl || (data.profile!.id === prev.id ? prev.avatarUrl : undefined),
-        }));
+        setUser(data.profile);
+        const rawPin = (data.profile as any).pinnedPostId;
+        if (rawPin !== undefined) setPinnedPostId(rawPin || null);
         const sessRes = await supabase.auth.getSession();
         const s = sessRes.data.session;
         if (s?.user?.id && s.access_token) {
@@ -282,7 +418,13 @@ export function App() {
       setSquadPosts(data.squadPosts);
       setCommunities(commList);
       setReels(data.reels);
-      setStories(data.stories);
+      const nextSelf = data.stories.find((s) => s.isSelf) || null;
+      const nextOthers = data.stories.filter((s) => !s.isSelf);
+      setSelfStory(nextSelf);
+      setStories(nextOthers);
+      if (uid) {
+        void listBookmarkedComments(60).then(setBookmarkedComments);
+      }
       setSpaces(data.spaces);
       setThreads(data.threads);
       setMarketAssets(data.marketAssets);
@@ -483,8 +625,7 @@ export function App() {
 
     if (kind === 'k') {
       deepLinkHandledRef.current = true;
-      setActiveTab('squads');
-      showToast(`Opened k/${target.replace(/^k\//i, '')}`);
+      openCommunityPage(target);
       return;
     }
 
@@ -759,6 +900,8 @@ export function App() {
       authorAvatarUrl: post.author.avatarUrl,
       authorColor: post.author.accentColor,
       authorTier: post.author.subscriptionTier || (post.author.verified ? 'premium' : 'free'),
+      affiliatedOrg: post.author.affiliatedOrg,
+      affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
       campus: post.author.campus,
       sharesSupply: 0,
       heatScore: 0,
@@ -832,6 +975,8 @@ export function App() {
       authorAvatarUrl: reel.creator.avatarUrl,
       authorColor: reel.creator.accentColor,
       authorTier: reel.creator.subscriptionTier || (reel.creator.verified ? 'premium' : 'free'),
+      affiliatedOrg: reel.creator.affiliatedOrg,
+      affiliatedOrgAvatarUrl: reel.creator.affiliatedOrgAvatarUrl,
       campus: reel.creator.campus,
       sharesSupply: 0,
       heatScore: 0,
@@ -860,7 +1005,8 @@ export function App() {
   const bookmarkedCount =
     posts.filter((p) => p.bookmarked).length +
     squadPosts.filter((s) => s.bookmarked).length +
-    reels.filter((r) => r.bookmarked).length;
+    reels.filter((r) => r.bookmarked).length +
+    bookmarkedComments.length;
 
   const isFullBleed = !profileViewUser && (activeTab === 'reels' || activeTab === 'vibe');
   const isThreadOpen =
@@ -914,6 +1060,52 @@ export function App() {
       if (r.replies?.length) return { ...r, replies: appendReplyTree(r.replies, parentId, entry) };
       return r;
     });
+
+  const updateSquadCommentTree = (list: SquadComment[], commentId: string, updater: (c: SquadComment) => SquadComment): SquadComment[] =>
+    list.map((c) => {
+      if (c.id === commentId) return updater(c);
+      if (c.children?.length) return { ...c, children: updateSquadCommentTree(c.children, commentId, updater) };
+      return c;
+    });
+
+  const openCommentQuote = (snap: NonNullable<PulsePost['quotedPost']>) => {
+    setQuotedPostForCompose({
+      id: snap.id || `qc-${Date.now()}`,
+      author: {
+        id: snap.id || '',
+        name: snap.authorName,
+        handle: snap.handle,
+        campus: snap.campus,
+        department: '',
+        level: '',
+        initials: snap.initials,
+        avatarUrl: snap.avatarUrl,
+        accentColor: snap.accentColor,
+        avatarShape: snap.avatarShape || 'circle',
+        verified: Boolean(snap.verified),
+        isGov: Boolean(snap.isGov),
+        kycVerified: false,
+        affiliatedOrg: snap.affiliatedOrg,
+        affiliatedOrgAvatarUrl: snap.affiliatedOrgAvatarUrl,
+        bio: '',
+        followers: 0,
+        following: 0,
+      },
+      timeAgo: snap.timeAgo || '',
+      body: snap.body,
+      category: 'for-you',
+      tags: [],
+      views: 0,
+      likes: 0,
+      reposts: 0,
+      replies: [],
+      imageUrl: snap.imageUrl,
+      mediaItems: snap.mediaItems,
+      quotedPost: { ...snap, isComment: true },
+    });
+    setComposeMode('post');
+    setSheet('compose');
+  };
 
   const openComposer = (defaultMode: 'post' | 'reel' | 'squad') => {
     setComposeMode(defaultMode);
@@ -1040,17 +1232,21 @@ export function App() {
             onCancelToApp={authUserId ? () => setAuthStage(null) : undefined}
             onOpenUrl={(url) => setBrowserUrl(url)}
             onComplete={(name, handle, chosenCampus, chosenAvatarUrl, isNewSignup) => {
-              setUser((u) => ({
-                ...u,
-                name: name || u.name,
-                handle: handle || u.handle,
-                campus: chosenCampus || u.campus,
-                avatarUrl: chosenAvatarUrl || u.avatarUrl,
-              }));
+              resetAccountUiState();
+              setUser({
+                ...EMPTY_PROFILE,
+                name: name || EMPTY_PROFILE.name,
+                handle: handle || EMPTY_PROFILE.handle,
+                initials: (name || handle || 'K').slice(0, 2).toUpperCase(),
+                campus: chosenCampus || campus,
+                avatarUrl: chosenAvatarUrl || undefined,
+                bannerUrl: undefined,
+              });
               setCampus(chosenCampus || campus);
               // Reset all sub-screens/overlays so auth ALWAYS lands on clean main Home Pulse feed
               setOpenPulsePostId(null);
               setOpenSquadPostId(null);
+              setOpenCommunityPageSlug(null);
               setOpenMarketAssetId(null);
               setSheet(null);
               setProfileViewUser(null);
@@ -1068,10 +1264,15 @@ export function App() {
               setCrosspostPickerSquad(null);
               setRepostNoteReelId(null);
               setActiveTab('pulse');
+              void supabase.auth.getSession().then(({ data }) => {
+                const uid = data.session?.user?.id ?? null;
+                setAuthUserId(uid);
+                if (uid) void hydrateLiveData(uid);
+              });
               if (isNewSignup) {
                 setShowSplash(true);
               } else {
-                showToast(`Welcome back, @${handle || user.handle}`);
+                showToast(`Welcome back, @${handle || 'kruz_user'}`);
               }
               setAuthStage(null);
             }}
@@ -1182,6 +1383,18 @@ export function App() {
                 setProfileViewUser(null);
                 setActiveTab('reels');
               }}
+              onOpenReel={() => {
+                setProfileViewUser(null);
+                setActiveTab('reels');
+              }}
+              onOpenProfile={openProfileByHandle}
+              onSearchHashtag={(tag) => {
+                setProfileViewUser(null);
+                setSearchInitialTab('top');
+                setShowSearch(true);
+                showToast(`Searching ${tag}`);
+              }}
+              onOpenCommunity={openCommunityPage}
               onBack={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(null); }}
               onUpdateProfile={(patch) => {
                 if (authUserId) {
@@ -1210,10 +1423,46 @@ export function App() {
                   setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
                 }
               }}
-              onMessageUser={() => {
+              onMessageUser={async () => {
+                const target = profileViewUser;
                 setProfileInitialEdit(false);
                 setProfileViewUser(null);
                 setActiveTab('chat');
+                if (authUserId && target && target.id !== user.id && isUuid(target.id)) {
+                  const { data, error } = await supabase.rpc('start_or_get_dm', { p_other_user_id: target.id });
+                  if (error || !data) {
+                    showToast(error?.message || 'Could not open chat');
+                    return;
+                  }
+                  const convId = String(data);
+                  setThreads((prev) =>
+                    prev.some((t) => t.id === convId)
+                      ? prev
+                      : [
+                          {
+                            id: convId,
+                            type: 'dm',
+                            name: target.name,
+                            subtitle: `@${target.handle}`,
+                            initials: target.initials,
+                            avatarUrl: target.avatarUrl,
+                            accentColor: target.accentColor || '#2E323B',
+                            avatarShape: target.avatarShape || 'circle',
+                            verified: target.verified,
+                            affiliatedOrg: target.affiliatedOrg,
+                            affiliatedOrgAvatarUrl: target.affiliatedOrgAvatarUrl,
+                            peerUserId: target.id,
+                            peerHandle: target.handle,
+                            unread: 0,
+                            lastTime: 'now',
+                            encrypted: true,
+                            messages: [],
+                          },
+                          ...prev,
+                        ],
+                  );
+                  setChatInitialThreadId(convId);
+                }
               }}
               onOpenPremium={() => {
                 setProfileInitialEdit(false);
@@ -1282,7 +1531,7 @@ export function App() {
                     if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
                     showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
                   }}
-                  onToggleReplyLike={(postId, replyId) =>
+                  onToggleReplyLike={(postId, replyId) => {
                     setPosts((prev) =>
                       prev.map((p) =>
                         p.id === postId
@@ -1291,14 +1540,15 @@ export function App() {
                               replies: updateReplyTree(p.replies, replyId, (r) => ({
                                 ...r,
                                 liked: !r.liked,
-                                likes: r.likes + (r.liked ? -1 : 1),
+                                likes: Math.max(0, r.likes + (r.liked ? -1 : 1)),
                               })),
                             }
                           : p,
                       ),
-                    )
-                  }
-                  onToggleReplyRepost={(postId, replyId) =>
+                    );
+                    if (authUserId && isUuid(replyId)) void toggleCommentEngagement(replyId, 'like');
+                  }}
+                  onToggleReplyRepost={(postId, replyId) => {
                     setPosts((prev) =>
                       prev.map((p) =>
                         p.id === postId
@@ -1307,27 +1557,57 @@ export function App() {
                               replies: updateReplyTree(p.replies, replyId, (r) => ({
                                 ...r,
                                 reposted: !r.reposted,
-                                reposts: (r.reposts ?? 0) + (r.reposted ? -1 : 1),
+                                reposts: Math.max(0, (r.reposts ?? 0) + (r.reposted ? -1 : 1)),
                               })),
                             }
                           : p,
                       ),
-                    )
-                  }
-                  onToggleReplyBookmark={(postId, replyId) =>
+                    );
+                    if (authUserId && isUuid(replyId)) void toggleCommentEngagement(replyId, 'repost');
+                  }}
+                  onToggleReplyBookmark={(postId, replyId) => {
+                    let nowSaved = false;
                     setPosts((prev) =>
                       prev.map((p) =>
                         p.id === postId
                           ? {
                               ...p,
-                              replies: updateReplyTree(p.replies, replyId, (r) => ({
-                                ...r,
-                                bookmarked: !r.bookmarked,
-                              })),
+                              replies: updateReplyTree(p.replies, replyId, (r) => {
+                                nowSaved = !r.bookmarked;
+                                return { ...r, bookmarked: nowSaved };
+                              }),
                             }
                           : p,
                       ),
-                    )
+                    );
+                    if (authUserId && isUuid(replyId)) {
+                      void toggleCommentEngagement(replyId, 'bookmark').then(() =>
+                        listBookmarkedComments(60).then(setBookmarkedComments),
+                      );
+                    }
+                    showToast(nowSaved ? 'Comment bookmarked' : 'Removed from Bookmarks');
+                  }}
+                  onQuoteReply={(parentPost, reply) =>
+                    openCommentQuote({
+                      id: reply.id,
+                      authorName: reply.author.name,
+                      handle: reply.author.handle,
+                      campus: reply.author.campus,
+                      avatarUrl: reply.author.avatarUrl,
+                      avatarShape: reply.author.avatarShape,
+                      initials: reply.author.initials,
+                      accentColor: reply.author.accentColor,
+                      verified: reply.author.verified,
+                      isGov: reply.author.isGov,
+                      affiliatedOrg: reply.author.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: reply.author.affiliatedOrgAvatarUrl,
+                      timeAgo: reply.timeAgo,
+                      imageUrl: reply.imageUrl,
+                      mediaItems: reply.mediaItems,
+                      body: reply.body,
+                      isComment: true,
+                      parentPostId: parentPost.id,
+                    })
                   }
                   onVotePoll={(postId, optionId) => {
                     if (authUserId && isUuid(postId)) {
@@ -1421,7 +1701,19 @@ export function App() {
                   currentUserHandle={user.handle}
                   showSearch={squadSearchOpen}
                   openPostId={openSquadPostId}
+                  initialOpenCommunityPage={openCommunityPageSlug}
+                  onClearInitialCommunityPage={() => setOpenCommunityPageSlug(null)}
                   onOpenPost={setOpenSquadPostId}
+                  onOpenProfile={openProfileByHandle}
+                  onSearchHashtag={(tag) => {
+                    setSearchInitialTab('top');
+                    setShowSearch(true);
+                    showToast(`Searching ${tag}`);
+                  }}
+                  onComposeInCommunity={() => {
+                    setComposeMode('squad');
+                    setSheet('compose');
+                  }}
                   onDeletePost={deletePostEverywhere}
                   onCreateCommunity={async (form) => {
                     if (!authUserId) { showToast('Sign in to create a community'); return; }
@@ -1481,16 +1773,7 @@ export function App() {
                     }));
                     showToast(`Updated ${slug}`);
                   }}
-                  onToggleJoinCommunity={async (slug) => {
-                    const target = communities.find((c) => c.slug === slug);
-                    if (!target) return;
-                    const nextJoined = !target.joined;
-                    setCommunities((prev) => prev.map((c) => c.slug !== slug ? c : { ...c, joined: nextJoined, membersCount: Math.max(0, c.membersCount + (nextJoined ? 1 : -1)) }));
-                    if (authUserId) {
-                      await supabase.rpc(nextJoined ? 'join_community' : 'leave_community', { p_slug: slug });
-                    }
-                    showToast(nextJoined ? `Joined ${slug}` : `Left ${slug}`);
-                  }}
+                  onToggleJoinCommunity={toggleJoinCommunityBySlug}
                   onVote={(id, dir) => {
                     if (authUserId && isUuid(id)) {
                       const target = squadPosts.find((p) => p.id === id);
@@ -1510,12 +1793,14 @@ export function App() {
                       }),
                     );
                   }}
-                  onToggleJoin={(id) =>
-                    setSquadPosts((prev) => prev.map((p) => (p.id === id ? { ...p, joined: !p.joined } : p)))
-                  }
+                  onToggleJoin={(id) => {
+                    const target = squadPosts.find((p) => p.id === id);
+                    if (target) void toggleJoinCommunityBySlug(target.community);
+                  }}
                   onAddComment={(id, body, mask, parentCommentId) => {
+                    const tempId = `sc-${Date.now()}`;
                     const newComment: SquadComment = {
-                      id: `sc-${Date.now()}`,
+                      id: tempId,
                       author: mask ? 'Anonymous' : user.handle,
                       campus,
                       timeAgo: 'now',
@@ -1533,6 +1818,12 @@ export function App() {
                         }
                         return c;
                       });
+                    const replaceId = (list: SquadComment[], realId: string): SquadComment[] =>
+                      list.map((c) => ({
+                        ...c,
+                        id: c.id === tempId ? realId : c.id,
+                        children: c.children?.length ? replaceId(c.children, realId) : c.children,
+                      }));
                     setSquadPosts((prev) =>
                       prev.map((p) =>
                         p.id === id
@@ -1545,11 +1836,92 @@ export function App() {
                           : p,
                       ),
                     );
+                    if (authUserId && isUuid(id)) {
+                      void insertComment(id, authUserId, body, parentCommentId && isUuid(parentCommentId) ? parentCommentId : null, mask).then((res) => {
+                        if (res?.id) {
+                          setSquadPosts((prev) =>
+                            prev.map((p) => (p.id === id ? { ...p, comments: replaceId(p.comments, res.id) } : p)),
+                          );
+                        }
+                      });
+                    }
                     showToast(mask ? 'Posted anonymously' : 'Comment posted');
                   }}
+                  onToggleCommentLike={(postId, commentId) => {
+                    setSquadPosts((prev) =>
+                      prev.map((s) =>
+                        s.id === postId
+                          ? {
+                              ...s,
+                              comments: updateSquadCommentTree(s.comments, commentId, (c) => ({
+                                ...c,
+                                liked: !c.liked,
+                                score: Math.max(0, c.score + (c.liked ? -1 : 1)),
+                              })),
+                            }
+                          : s,
+                      ),
+                    );
+                    if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'like');
+                  }}
+                  onToggleCommentRepost={(postId, commentId) => {
+                    setSquadPosts((prev) =>
+                      prev.map((s) =>
+                        s.id === postId
+                          ? {
+                              ...s,
+                              comments: updateSquadCommentTree(s.comments, commentId, (c) => ({
+                                ...c,
+                                reposted: !c.reposted,
+                                reposts: Math.max(0, (c.reposts ?? 0) + (c.reposted ? -1 : 1)),
+                              })),
+                            }
+                          : s,
+                      ),
+                    );
+                    if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'repost');
+                  }}
+                  onToggleCommentBookmark={(postId, commentId) => {
+                    let nowSaved = false;
+                    setSquadPosts((prev) =>
+                      prev.map((s) =>
+                        s.id === postId
+                          ? {
+                              ...s,
+                              comments: updateSquadCommentTree(s.comments, commentId, (c) => {
+                                nowSaved = !c.bookmarked;
+                                return { ...c, bookmarked: nowSaved };
+                              }),
+                            }
+                          : s,
+                      ),
+                    );
+                    if (authUserId && isUuid(commentId)) {
+                      void toggleCommentEngagement(commentId, 'bookmark').then(() =>
+                        listBookmarkedComments(60).then(setBookmarkedComments),
+                      );
+                    }
+                    showToast(nowSaved ? 'Comment bookmarked' : 'Removed from Bookmarks');
+                  }}
+                  onQuoteComment={(sq, c) =>
+                    openCommentQuote({
+                      id: c.id,
+                      authorName: c.author,
+                      handle: c.author.replace(/^u\//, ''),
+                      campus: c.campus,
+                      initials: c.author.slice(0, 2).toUpperCase(),
+                      accentColor: '#2C2C32',
+                      timeAgo: c.timeAgo,
+                      body: c.body,
+                      isComment: true,
+                      parentPostId: sq.id,
+                    })
+                  }
                   onToggleBookmarkSquad={(id) => {
                     const target = squadPosts.find((s) => s.id === id);
-                    setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: !s.bookmarked } : s)));
+                    const nextActive = !target?.bookmarked;
+                    setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: nextActive } : s)));
+                    if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
                     showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
                   }}
                   onOpenPostMarket={openMarketForSquadPost}
@@ -1602,27 +1974,151 @@ export function App() {
                   dataSaver={dataSaver}
                   initialCommentReelId={initialThread === 'reel-comments' ? 'rl-1' : null}
                   repostedReelNotes={repostedReelNotes}
-                  onToggleLike={(id) =>
-                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, liked: !r.liked, likes: r.likes + (r.liked ? -1 : 1) } : r)))
-                  }
+                  onToggleLike={(id) => {
+                    const target = reels.find((r) => r.id === id);
+                    const nextActive = !target?.liked;
+                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, liked: nextActive, likes: r.likes + (nextActive ? 1 : -1) } : r)));
+                    if (isUuid(id)) syncEngagement(id, 'like', nextActive);
+                  }}
                   onToggleBookmark={(id) => {
                     const target = reels.find((r) => r.id === id);
-                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: !r.bookmarked } : r)));
+                    const nextActive = !target?.bookmarked;
+                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: nextActive } : r)));
+                    if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
                     showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
                   }}
-                  onToggleFollow={(id) =>
-                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, followingCreator: !r.followingCreator } : r)))
+                  onToggleCommentLike={(reelId, commentId) => {
+                    setReels((prev) =>
+                      prev.map((r) =>
+                        r.id !== reelId
+                          ? r
+                          : {
+                              ...r,
+                              comments: r.comments.map((c) =>
+                                c.id === commentId
+                                  ? { ...c, liked: !c.liked, likes: Math.max(0, c.likes + (c.liked ? -1 : 1)) }
+                                  : {
+                                      ...c,
+                                      replies: c.replies?.map((rep) =>
+                                        rep.id === commentId
+                                          ? { ...rep, liked: !rep.liked, likes: Math.max(0, rep.likes + (rep.liked ? -1 : 1)) }
+                                          : rep,
+                                      ),
+                                    },
+                              ),
+                            },
+                      ),
+                    );
+                    if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'like');
+                  }}
+                  onToggleCommentRepost={(reelId, commentId) => {
+                    setReels((prev) =>
+                      prev.map((r) =>
+                        r.id !== reelId
+                          ? r
+                          : {
+                              ...r,
+                              comments: r.comments.map((c) =>
+                                c.id === commentId
+                                  ? { ...c, reposted: !c.reposted, reposts: Math.max(0, (c.reposts ?? 0) + (c.reposted ? -1 : 1)) }
+                                  : {
+                                      ...c,
+                                      replies: c.replies?.map((rep) =>
+                                        rep.id === commentId
+                                          ? { ...rep, reposted: !rep.reposted, reposts: Math.max(0, (rep.reposts ?? 0) + (rep.reposted ? -1 : 1)) }
+                                          : rep,
+                                      ),
+                                    },
+                              ),
+                            },
+                      ),
+                    );
+                    if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'repost');
+                  }}
+                  onToggleCommentBookmark={(reelId, commentId) => {
+                    let nowSaved = false;
+                    setReels((prev) =>
+                      prev.map((r) =>
+                        r.id !== reelId
+                          ? r
+                          : {
+                              ...r,
+                              comments: r.comments.map((c) => {
+                                if (c.id === commentId) {
+                                  nowSaved = !c.bookmarked;
+                                  return { ...c, bookmarked: nowSaved };
+                                }
+                                return {
+                                  ...c,
+                                  replies: c.replies?.map((rep) => {
+                                    if (rep.id === commentId) {
+                                      nowSaved = !rep.bookmarked;
+                                      return { ...rep, bookmarked: nowSaved };
+                                    }
+                                    return rep;
+                                  }),
+                                };
+                              }),
+                            },
+                      ),
+                    );
+                    if (authUserId && isUuid(commentId)) {
+                      void toggleCommentEngagement(commentId, 'bookmark').then(() =>
+                        listBookmarkedComments(60).then(setBookmarkedComments),
+                      );
+                    }
+                    showToast(nowSaved ? 'Comment bookmarked' : 'Removed from Bookmarks');
+                  }}
+                  onQuoteComment={(reel, c) =>
+                    openCommentQuote({
+                      id: c.id,
+                      authorName: c.user,
+                      handle: c.user.replace(/^@/, ''),
+                      campus: reel.creator.campus,
+                      avatarUrl: c.avatarUrl,
+                      avatarShape: c.isOrg ? 'square' : 'circle',
+                      initials: c.initials,
+                      accentColor: c.color,
+                      verified: c.verified,
+                      isGov: c.isGov,
+                      affiliatedOrg: c.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: c.affiliatedOrgAvatarUrl,
+                      timeAgo: c.timeAgo,
+                      body: c.text,
+                      isComment: true,
+                      parentPostId: reel.id,
+                    })
                   }
-                  onAddComment={(id, text, parentCommentId) =>
+                  onToggleFollow={async (id) => {
+                    const target = reels.find((r) => r.id === id);
+                    const nextFol = !target?.followingCreator;
+                    setReels((prev) => prev.map((r) => (r.id === id ? { ...r, followingCreator: nextFol } : r)));
+                    if (target?.creator.handle && authUserId) {
+                      const res = await toggleFollow(target.creator.handle);
+                      if (!res) {
+                        setReels((prev) => prev.map((r) => (r.id === id ? { ...r, followingCreator: !nextFol } : r)));
+                        showToast('Could not update follow');
+                      } else {
+                        setReels((prev) => prev.map((r) => (r.creator.handle === target.creator.handle ? { ...r, followingCreator: res.following } : r)));
+                      }
+                    }
+                  }}
+                  onAddComment={(id, text, parentCommentId) => {
+                    const tempId = `rc-${Date.now()}`;
                     setReels((prev) =>
                       prev.map((r) => {
                         if (r.id !== id) return r;
                         const entry = {
-                          id: `rc-${Date.now()}`,
+                          id: tempId,
                           user: user.handle,
                           avatarUrl: user.avatarUrl,
                           initials: user.initials,
                           color: user.accentColor,
+                          verified: Boolean(user.verified),
+                          isOrg: Boolean(user.subscriptionTier?.startsWith('org_')),
+                          isGov: user.subscriptionTier === 'gov_school' || Boolean(user.isGov),
+                          affiliatedOrg: user.affiliatedOrg,
+                          affiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
                           text,
                           timeAgo: 'now',
                           likes: 0,
@@ -1638,8 +2134,67 @@ export function App() {
                             : [...r.comments, entry],
                         };
                       }),
-                    )
-                  }
+                    );
+                    if (authUserId && isUuid(id)) {
+                      void insertComment(id, authUserId, text, parentCommentId && isUuid(parentCommentId) ? parentCommentId : null, false).then((res) => {
+                        if (res?.id) {
+                          setReels((prev) =>
+                            prev.map((r) =>
+                              r.id !== id
+                                ? r
+                                : {
+                                    ...r,
+                                    comments: r.comments.map((c) => ({
+                                      ...c,
+                                      id: c.id === tempId ? res.id : c.id,
+                                      replies: c.replies?.map((rp) => (rp.id === tempId ? { ...rp, id: res.id } : rp)),
+                                    })),
+                                  },
+                            ),
+                          );
+                        } else {
+                          showToast('Could not save comment');
+                        }
+                      });
+                    }
+                  }}
+                  onDeleteComment={async (reelId, commentId) => {
+                    const snapshot = reels;
+                    setReels((prev) =>
+                      prev.map((r) => {
+                        if (r.id !== reelId) return r;
+                        let removed = 0;
+                        const nextComments = r.comments
+                          .filter((c) => {
+                            if (c.id === commentId) {
+                              removed += 1 + (c.replies?.length ?? 0);
+                              return false;
+                            }
+                            return true;
+                          })
+                          .map((c) => {
+                            if (!c.replies?.length) return c;
+                            const kept = c.replies.filter((rp) => rp.id !== commentId);
+                            if (kept.length !== c.replies.length) removed += c.replies.length - kept.length;
+                            return { ...c, replies: kept };
+                          });
+                        return {
+                          ...r,
+                          commentCount: Math.max(0, (r.commentCount ?? r.comments.length) - removed),
+                          comments: nextComments,
+                        };
+                      }),
+                    );
+                    if (authUserId && isUuid(commentId)) {
+                      const ok = await deleteOwnCommentAny(commentId);
+                      if (!ok) {
+                        setReels(snapshot);
+                        showToast('Could not delete comment');
+                        return;
+                      }
+                    }
+                    showToast('Comment deleted');
+                  }}
                   onOpenPostMarket={openMarketForReel}
                   onOpenShareSheet={(r) => setShareSheetReelId(r.id)}
                   onOpenRepostNote={(r) => setRepostNoteReelId(r.id)}
@@ -1652,7 +2207,7 @@ export function App() {
                 <ChatHubView
                   threads={threads}
                   servers={servers}
-                  initialThreadId={initialView === 'chat-room' ? 'ch-1' : null}
+                  initialThreadId={chatInitialThreadId}
                   onCreateGroup={async (form) => {
                     if (!authUserId) { showToast('Sign in to create a group chat'); return; }
                     const avatarUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'groups') : null;
@@ -1760,20 +2315,29 @@ export function App() {
                     const { data, error } = await supabase.rpc('start_or_get_dm', { p_other_user_id: otherId });
                     if (error || !data) { showToast(error?.message || 'Could not start chat'); return; }
                     const convId = String(data);
+                    const peer = await fetchProfileByHandle(dHandle).catch(() => null);
                     setThreads((prev) => prev.some((t) => t.id === convId) ? prev : [{
                       id: convId,
                       type: 'dm',
-                      name: dName,
-                      subtitle: `@${dHandle}`,
-                      initials: dName.slice(0, 2).toUpperCase(),
-                      accentColor: '#2E323B',
-                      avatarShape: 'circle',
+                      name: peer?.name || dName,
+                      subtitle: `@${peer?.handle || dHandle}`,
+                      initials: (peer?.name || dName).slice(0, 2).toUpperCase(),
+                      avatarUrl: peer?.avatarUrl,
+                      accentColor: peer?.accentColor || '#2E323B',
+                      avatarShape: peer?.avatarShape || 'circle',
+                      verified: peer?.verified,
+                      affiliatedOrg: peer?.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: peer?.affiliatedOrgAvatarUrl,
+                      peerUserId: peer?.id || otherId,
+                      peerHandle: peer?.handle || dHandle,
                       unread: 0,
                       lastTime: 'now',
                       encrypted: true,
                       messages: [],
                     }, ...prev]);
-                    showToast(`Started chat with ${dName}`);
+                    setChatInitialThreadId(convId);
+                    void hydrateLiveData(authUserId);
+                    showToast(`Started chat with ${peer?.name || dName}`);
                   }}
                   onSendMessage={(threadId, text, replyTo) => {
                     const msgId = `m-${Date.now()}`;
@@ -1919,27 +2483,13 @@ export function App() {
                       ),
                     )
                   }
-                  onMarkRead={(threadId) => setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)))}
+                  onMarkRead={(threadId) => {
+                    setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)));
+                    if (authUserId && isUuid(threadId)) void markConversationRead(threadId, authUserId);
+                  }}
                   onMarkUnread={(threadId) => setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: Math.max(t.unread, 1) } : t)))}
                   onDeleteThread={(threadId) => setThreads((prev) => prev.filter((t) => t.id !== threadId))}
-                  onOpenProfile={(handle, name, avatarUrl) => {
-                    const postAuthor = posts.find((p) => p.author.handle === handle)?.author;
-                    if (postAuthor) {
-                      setProfileViewUser(postAuthor);
-                    } else {
-                      setProfileViewUser({
-                        ...user,
-                        id: `u-${handle}`,
-                        name,
-                        handle,
-                        initials: name.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
-                        avatarUrl,
-                        bio: `Creator on Kruz · ${campus}.`,
-                      });
-                    }
-                    setProfileInitialEdit(false);
-                    setProfileInitialTab('posts');
-                  }}
+                  onOpenProfile={(handle, name, avatarUrl) => openProfileByHandle(handle, name, avatarUrl)}
                   onThreadOpenChange={setChatRoomOpen}
                 />
               )}
@@ -2102,22 +2652,54 @@ export function App() {
               setProfileViewUser(null);
               setActiveTab('reels');
             }}
+            savedComments={bookmarkedComments}
+            onOpenCommentPost={(postKind, postId) => {
+              setSheet(null);
+              setProfileViewUser(null);
+              if (postKind === 'squad') { setActiveTab('squads'); setOpenSquadPostId(postId); }
+              else if (postKind === 'reel') setActiveTab('reels');
+              else { setActiveTab('pulse'); setOpenPulsePostId(postId); }
+            }}
             onToggleBookmarkPulse={(id) => {
-              setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, bookmarked: !p.bookmarked } : p)));
-              showToast('Removed from Bookmarks');
+              const target = posts.find((p) => p.id === id);
+              const nextActive = !target?.bookmarked;
+              setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, bookmarked: nextActive } : p)));
+              if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
+              showToast(nextActive ? 'Added to Bookmarks' : 'Removed from Bookmarks');
             }}
             onToggleBookmarkSquad={(id) => {
-              setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: !s.bookmarked } : s)));
-              showToast('Removed from Bookmarks');
+              const target = squadPosts.find((s) => s.id === id);
+              const nextActive = !target?.bookmarked;
+              setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: nextActive } : s)));
+              if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
+              showToast(nextActive ? 'Added to Bookmarks' : 'Removed from Bookmarks');
             }}
             onToggleBookmarkReel={(id) => {
-              setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: !r.bookmarked } : r)));
+              const target = reels.find((r) => r.id === id);
+              const nextActive = !target?.bookmarked;
+              setReels((prev) => prev.map((r) => (r.id === id ? { ...r, bookmarked: nextActive } : r)));
+              if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
+              showToast(nextActive ? 'Added to Bookmarks' : 'Removed from Bookmarks');
+            }}
+            onToggleBookmarkComment={(commentId) => {
+              setBookmarkedComments((prev) => prev.filter((c) => c.id !== commentId));
+              setPosts((prev) => prev.map((p) => ({ ...p, replies: updateReplyTree(p.replies, commentId, (r) => ({ ...r, bookmarked: false })) })));
+              setSquadPosts((prev) => prev.map((s) => ({ ...s, comments: updateSquadCommentTree(s.comments, commentId, (c) => ({ ...c, bookmarked: false })) })));
+              setReels((prev) => prev.map((r) => ({ ...r, comments: r.comments.map((c) => (c.id === commentId ? { ...c, bookmarked: false } : { ...c, replies: c.replies?.map((rep) => (rep.id === commentId ? { ...rep, bookmarked: false } : rep)) })) })));
+              if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'bookmark');
               showToast('Removed from Bookmarks');
             }}
             onClearAll={() => {
+              const pIds = posts.filter((p) => p.bookmarked && isUuid(p.id)).map((p) => p.id);
+              const sIds = squadPosts.filter((s) => s.bookmarked && isUuid(s.id)).map((s) => s.id);
+              const rIds = reels.filter((r) => r.bookmarked && isUuid(r.id)).map((r) => r.id);
+              const cIds = bookmarkedComments.filter((c) => isUuid(c.id)).map((c) => c.id);
               setPosts((prev) => prev.map((p) => ({ ...p, bookmarked: false })));
               setSquadPosts((prev) => prev.map((s) => ({ ...s, bookmarked: false })));
               setReels((prev) => prev.map((r) => ({ ...r, bookmarked: false })));
+              setBookmarkedComments([]);
+              [...pIds, ...sIds, ...rIds].forEach((id) => syncEngagement(id, 'bookmark', false));
+              if (authUserId) cIds.forEach((cid) => void toggleCommentEngagement(cid, 'bookmark'));
               showToast('Cleared all bookmarks');
             }}
             onBack={() => setSheet(null)}
@@ -2129,7 +2711,9 @@ export function App() {
             reposted={Boolean(repostSheetPost.reposted)}
             onRepost={() => {
               const target = repostSheetPost;
-              setPosts((prev) => prev.map((p) => (p.id === target.id ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+              const nextRep = !target.reposted;
+              setPosts((prev) => prev.map((p) => (p.id === target.id ? { ...p, reposted: nextRep, reposts: Math.max(0, p.reposts + (nextRep ? 1 : -1)) } : p)));
+              if (isUuid(target.id)) syncEngagement(target.id, 'repost', nextRep);
               showToast(target.reposted ? 'Removed repost' : 'Reposted');
               setRepostSheetPost(null);
             }}
@@ -2149,7 +2733,9 @@ export function App() {
             reposted={Boolean(repostSheetSquad.reposted)}
             onRepost={() => {
               const target = repostSheetSquad;
-              setSquadPosts((prev) => prev.map((s) => (s.id === target.id ? { ...s, reposted: !s.reposted, reposts: (s.reposts ?? 0) + (s.reposted ? -1 : 1) } : s)));
+              const nextRep = !target.reposted;
+              setSquadPosts((prev) => prev.map((s) => (s.id === target.id ? { ...s, reposted: nextRep, reposts: Math.max(0, (s.reposts ?? 0) + (nextRep ? 1 : -1)) } : s)));
+              if (isUuid(target.id)) syncEngagement(target.id, 'repost', nextRep);
               showToast(target.reposted ? 'Removed repost' : `Reposted ${target.community}`);
               setRepostSheetSquad(null);
             }}
@@ -2200,11 +2786,15 @@ export function App() {
               reposted={Boolean(sp.reposted)}
               bookmarked={Boolean(sp.bookmarked)}
               onToggleRepost={() => {
-                setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+                const nextRep = !sp.reposted;
+                setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, reposted: nextRep, reposts: Math.max(0, p.reposts + (nextRep ? 1 : -1)) } : p)));
+                if (isUuid(sp.id)) syncEngagement(sp.id, 'repost', nextRep);
                 showToast(sp.reposted ? 'Removed repost' : 'Reposted');
               }}
               onToggleBookmark={() => {
-                setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, bookmarked: !p.bookmarked } : p)));
+                const nextBm = !sp.bookmarked;
+                setPosts((prev) => prev.map((p) => (p.id === sp.id ? { ...p, bookmarked: nextBm } : p)));
+                if (isUuid(sp.id)) syncEngagement(sp.id, 'bookmark', nextBm);
                 showToast(sp.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
               }}
               onSecondaryAction={() => {
@@ -2234,11 +2824,15 @@ export function App() {
               bookmarked={Boolean(sp.bookmarked)}
               crossposted={isCrossposted}
               onToggleRepost={() => {
-                setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, reposted: !s.reposted, reposts: (s.reposts ?? 0) + (s.reposted ? -1 : 1) } : s)));
+                const nextRep = !sp.reposted;
+                setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, reposted: nextRep, reposts: Math.max(0, (s.reposts ?? 0) + (nextRep ? 1 : -1)) } : s)));
+                if (isUuid(sp.id)) syncEngagement(sp.id, 'repost', nextRep);
                 showToast(sp.reposted ? 'Removed repost' : 'Reposted thread');
               }}
               onToggleBookmark={() => {
-                setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, bookmarked: !s.bookmarked } : s)));
+                const nextBm = !sp.bookmarked;
+                setSquadPosts((prev) => prev.map((s) => (s.id === sp.id ? { ...s, bookmarked: nextBm } : s)));
+                if (isUuid(sp.id)) syncEngagement(sp.id, 'bookmark', nextBm);
                 showToast(sp.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
               }}
               onToggleCrosspost={() => {
@@ -2285,14 +2879,18 @@ export function App() {
                     delete next[sr.id];
                     return next;
                   });
+                  if (isUuid(sr.id)) syncEngagement(sr.id, 'repost', false);
                   showToast('Removed repost');
                 } else {
                   setRepostedReelNotes((prev) => ({ ...prev, [sr.id]: '' }));
+                  if (isUuid(sr.id)) syncEngagement(sr.id, 'repost', true);
                   setRepostNoteReelId(sr.id);
                 }
               }}
               onToggleBookmark={() => {
-                setReels((prev) => prev.map((r) => (r.id === sr.id ? { ...r, bookmarked: !r.bookmarked } : r)));
+                const nextBm = !sr.bookmarked;
+                setReels((prev) => prev.map((r) => (r.id === sr.id ? { ...r, bookmarked: nextBm } : r)));
+                if (isUuid(sr.id)) syncEngagement(sr.id, 'bookmark', nextBm);
                 showToast(sr.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
               }}
               onSendToFriend={(name) => showToast(`Sent reel to ${name}`)}
@@ -2323,6 +2921,7 @@ export function App() {
                   delete next[nr.id];
                   return next;
                 });
+                if (isUuid(nr.id)) syncEngagement(nr.id, 'repost', false);
                 setRepostNoteReelId(null);
                 showToast('Removed repost');
               }}
@@ -2371,19 +2970,11 @@ export function App() {
             onLogout={() => {
               void supabase.auth.signOut();
               setAuthUserId(null);
-              setUser(EMPTY_PROFILE);
+              resetAccountUiState();
               setPosts([]);
               setSquadPosts([]);
               setReels([]);
-              setStories([]);
-              setThreads([]);
               setMarketAssets([]);
-              setWalletTxs([]);
-              setNotifications([]);
-              setKzBalance(0);
-              setSheet(null);
-              setProfileViewUser(null);
-              setDrawerOpen(false);
               setAuthStage('welcome');
             }}
             onClose={() => setSheet(null)}
@@ -2426,6 +3017,12 @@ export function App() {
             campus={campus}
             onCreatePulse={(body, opts) => {
               const tempId = `p-${Date.now()}`;
+              const qp = opts?.quotedPost;
+              const quotePayload: Record<string, any> = {};
+              if (qp?.id && isUuid(qp.id)) {
+                if (qp.isComment) quotePayload.quoted_comment_id = qp.id;
+                else quotePayload.quoted_post_id = qp.id;
+              }
               void handlePost('pulse', {
                 body,
                 topic: opts?.topic || null,
@@ -2437,6 +3034,7 @@ export function App() {
                       options: opts.pollOptions.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })),
                     }
                   : null,
+                ...quotePayload,
               }).then((realId) => {
                 if (realId) setPosts((prev) => prev.map((p) => (p.id === tempId ? { ...p, id: realId } : p)));
               });
@@ -2576,6 +3174,24 @@ export function App() {
                 if (selfStory && gid === selfStory.id) return;
                 setStories((prev) => prev.map((g) => (g.id === gid ? { ...g, seen: true } : g)));
               }}
+              onViewSlide={(gid, sid) => {
+                if (!authUserId || !isUuid(sid)) return;
+                void recordStoryView(sid).then((res) => {
+                  if (res.ok && typeof res.viewsCount === 'number') {
+                    setStories((prev) =>
+                      prev.map((g) =>
+                        g.id === gid
+                          ? { ...g, slides: g.slides.map((s) => (s.id === sid ? { ...s, viewsCount: res.viewsCount } : s)) }
+                          : g,
+                      ),
+                    );
+                  }
+                });
+              }}
+              onLoadViewers={async (sid) => {
+                if (!authUserId || !isUuid(sid)) return [];
+                return listStoryViewers(sid);
+              }}
               onToggleSlideLike={(gid, sid) => {
                 setStories((prev) =>
                   prev.map((g) =>
@@ -2584,16 +3200,41 @@ export function App() {
                       : g,
                   ),
                 );
+                if (authUserId && isUuid(sid)) {
+                  void toggleStoryLike(sid).then((res) => {
+                    if (res.ok) {
+                      setStories((prev) =>
+                        prev.map((g) =>
+                          g.id === gid
+                            ? { ...g, slides: g.slides.map((s) => (s.id === sid ? { ...s, liked: res.liked, viewsCount: res.viewsCount ?? s.viewsCount } : s)) }
+                            : g,
+                        ),
+                      );
+                    }
+                  });
+                }
               }}
               onSendReply={(group, text) => {
+                const msgText = `Story reply: ${text}`;
+                const existing = threads.find((t) => t.peerUserId === group.id || t.name.toLowerCase().includes(group.authorName.split(' ')[0].toLowerCase()));
                 setThreads((prev) => {
-                  const idx = prev.findIndex((t) => t.name.toLowerCase().includes(group.authorName.split(' ')[0].toLowerCase()));
+                  const idx = prev.findIndex((t) => t.peerUserId === group.id || t.name.toLowerCase().includes(group.authorName.split(' ')[0].toLowerCase()));
                   if (idx >= 0) {
-                    const msg = { id: `m-st-${Date.now()}`, sender: 'me' as const, senderName: user.name, text: `Replied to story: ${text}`, time: 'now' };
+                    const msg = { id: `m-st-${Date.now()}`, sender: 'me' as const, senderName: user.name, text: msgText, time: 'now' };
                     return prev.map((t, i) => (i === idx ? { ...t, subtitle: msg.text, lastTime: 'now', messages: [...t.messages, msg] } : t));
                   }
                   return prev;
                 });
+                if (authUserId && isUuid(group.id)) {
+                  void (async () => {
+                    let cid = existing && isUuid(existing.id) ? existing.id : undefined;
+                    if (!cid) {
+                      const { data } = await supabase.rpc('start_or_get_dm', { p_other_user_id: group.id });
+                      if (data && isUuid(String(data))) cid = String(data);
+                    }
+                    if (cid) await sendMessage(cid, authUserId, msgText);
+                  })();
+                }
                 showToast(`Sent reply to ${group.authorName.split(' ')[0]}`);
               }}
               onOpenComposer={() => {
@@ -2606,6 +3247,7 @@ export function App() {
                   setSelfStory(rem.length ? { ...selfStory, slides: rem } : null);
                   if (!rem.length) setOpenStoryIdx(null);
                 }
+                if (authUserId && isUuid(sid)) void deleteOwnStory(sid);
               }}
               onToast={showToast}
               onClose={() => setOpenStoryIdx(null)}
@@ -2617,38 +3259,88 @@ export function App() {
           <StoryComposerModal
             campus={campus}
             onPublish={(slide: StorySlide, closeFriends: boolean) => {
-              if (authUserId) {
-                void supabase.from('stories').insert({
-                  author_id: authUserId,
-                  slide_type: slide.type,
-                  media_url: slide.mediaUrl || null,
-                  caption: slide.caption || '',
-                  text_overlay: slide.textOverlay || '',
-                  text_style: slide.textStyle || 0,
-                  location_label: slide.campusSticker || null,
-                  music_tag: slide.musicTag || null,
-                  is_close_friends: closeFriends,
-                });
-              }
+              const myId = authUserId || 'st-self';
               setSelfStory((prev) =>
                 prev
-                  ? { ...prev, isCloseFriends: closeFriends, slides: [...prev.slides, slide] }
+                  ? {
+                      ...prev,
+                      avatarUrl: user.avatarUrl,
+                      avatarShape: user.avatarShape,
+                      verified: user.verified,
+                      isGov: user.isGov,
+                      affiliatedOrg: user.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
+                      isCloseFriends: closeFriends,
+                      slides: [...prev.slides, slide],
+                    }
                   : {
-                      id: 'st-self',
+                      id: myId,
                       authorName: user.name,
                       handle: user.handle,
                       campus,
                       initials: user.initials,
                       accentColor: user.accentColor,
                       avatarUrl: user.avatarUrl,
+                      avatarShape: user.avatarShape,
                       verified: user.verified,
+                      isGov: user.isGov,
                       affiliatedOrg: user.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
                       isCloseFriends: closeFriends,
                       isSelf: true,
                       seen: false,
                       slides: [slide],
                     },
               );
+              if (authUserId) {
+                void (async () => {
+                  let finalMediaUrl = slide.mediaUrl || null;
+                  if (finalMediaUrl && (finalMediaUrl.startsWith('data:') || finalMediaUrl.startsWith('blob:'))) {
+                    try {
+                      const resp = await fetch(finalMediaUrl);
+                      const blob = await resp.blob();
+                      const ext = slide.type === 'video' ? 'mp4' : (blob.type.includes('png') ? 'png' : 'jpg');
+                      const file = new File([blob], `story_${Date.now()}.${ext}`, { type: blob.type || 'image/jpeg' });
+                      const pub = await uploadKruzMedia(authUserId, file, 'stories');
+                      if (pub) finalMediaUrl = pub;
+                    } catch {
+                      // fallback to original
+                    }
+                  }
+                  const locStyle = slide.locationStyle === 1 ? 'dark' : slide.locationStyle === 2 ? 'coral' : 'white';
+                  const txtStyle = slide.textStyle === 1 ? 'white' : slide.textStyle === 2 ? 'coral' : 'bold';
+                  const { data: ins } = await supabase
+                    .from('stories')
+                    .insert({
+                      author_id: authUserId,
+                      slide_type: slide.type,
+                      media_url: finalMediaUrl,
+                      caption: slide.caption || '',
+                      text_overlay: slide.textOverlay || '',
+                      text_style: txtStyle,
+                      location_label: slide.campusSticker || null,
+                      location_style: locStyle,
+                      location_offset_x: slide.locationOffsetX ?? 0,
+                      location_offset_y: slide.locationOffsetY ?? 0,
+                      music_tag: slide.musicTag || null,
+                      is_close_friends: closeFriends,
+                      expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+                    })
+                    .select('id')
+                    .maybeSingle();
+                  if (ins?.id) {
+                    const realId = String(ins.id);
+                    setSelfStory((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            slides: prev.slides.map((s) => (s.id === slide.id ? { ...s, id: realId, mediaUrl: finalMediaUrl || s.mediaUrl } : s)),
+                          }
+                        : prev,
+                    );
+                  }
+                })();
+              }
               setShowStoryComposer(false);
               showToast(closeFriends ? 'Shared to Close Friends' : 'Story published');
             }}
@@ -2680,13 +3372,8 @@ export function App() {
               setActiveTab('squads');
               setOpenSquadPostId(id);
             }}
-            onOpenCommunity={(slug) => {
-              setShowSearch(false);
-              setProfileViewUser(null);
-              setOpenSquadPostId(null);
-              setActiveTab('squads');
-              showToast(`Opened ${slug}`);
-            }}
+            onOpenCommunity={(slug) => openCommunityPage(slug)}
+            onToggleJoinCommunity={toggleJoinCommunityBySlug}
             onJoinPublicGroup={async (groupId, title) => {
               setShowSearch(false);
               setProfileViewUser(null);
@@ -2700,8 +3387,7 @@ export function App() {
             }}
             onOpenProfile={(handle) => {
               setShowSearch(false);
-              const found = posts.find((p) => p.author.handle === handle)?.author;
-              setProfileViewUser(found || { ...user, handle, name: handle });
+              openProfileByHandle(handle);
             }}
             onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
             onClose={() => setShowSearch(false)}
@@ -2729,8 +3415,7 @@ export function App() {
               onClose={() => setLightbox(null)}
               onOpenProfile={(handle) => {
                 setLightbox(null);
-                const found = posts.find((p) => p.author.handle.toLowerCase() === handle.toLowerCase())?.author;
-                setProfileViewUser(found || { ...user, handle, name: handle });
+                openProfileByHandle(handle);
               }}
               onToggleLike={(pid) => {
                 const target = posts.find((p) => p.id === pid);
@@ -2853,6 +3538,7 @@ export function App() {
                           showToast('Session expired — please sign in again');
                           setAuthStage('login');
                         } else {
+                          resetAccountUiState();
                           setAuthUserId(acc.userId);
                           void hydrateLiveData(acc.userId);
                           showToast(`Switched to @${acc.handle}`);
@@ -2954,10 +3640,10 @@ export function App() {
                   key={c.slug}
                   type="button"
                   className="desktop-comm-row"
-                  onClick={() => { setProfileViewUser(null); setActiveTab('squads'); }}
+                  onClick={() => openCommunityPage(c.slug)}
                 >
                   <span style={{ fontWeight: 700, color: 'var(--ink-primary)', fontSize: 13.5 }}>{c.slug}</span>
-                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.membersCount} members</span>
+                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.membersCount} {c.membersCount === 1 ? 'member' : 'members'}</span>
                 </button>
               ))
             )}

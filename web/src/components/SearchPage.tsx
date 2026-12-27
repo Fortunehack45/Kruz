@@ -9,15 +9,30 @@ import {
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
 import { supabase } from '../services/supabase';
+import { searchProfiles, toggleFollow } from '../services/kruzApi';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
 
 const TRENDS: { topic: string; subtitle: string; count: string }[] = [];
 
-const COMMUNITIES: { id: string; name: string; mono: string; bg: string; img?: string; members: string; desc: string }[] = [];
+const isVideoUrl = (url?: string) => Boolean(url && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(url));
 
-const PEOPLE: { name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; org?: string }[] = [];
+function ReelCover({ url, alt }: { url?: string; alt: string }) {
+  if (!url) return <div style={{ width: '100%', height: '100%', background: '#171920' }} />;
+  if (isVideoUrl(url)) {
+    return (
+      <video
+        src={`${url}#t=0.5`}
+        muted
+        playsInline
+        preload="metadata"
+        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
+      />
+    );
+  }
+  return <img src={url} alt={alt} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />;
+}
 
 function fmt(n: number) {
   return n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K` : String(n);
@@ -34,6 +49,7 @@ export function SearchPage({
   onOpenReel,
   onOpenSquad,
   onOpenCommunity,
+  onToggleJoinCommunity,
   onJoinPublicGroup,
   onOpenProfile,
   onOpenMedia,
@@ -50,6 +66,7 @@ export function SearchPage({
   onOpenReel: (id: string) => void;
   onOpenSquad: (id: string) => void;
   onOpenCommunity?: (slug: string) => void;
+  onToggleJoinCommunity?: (slug: string) => void;
   onJoinPublicGroup?: (groupId: string, title: string) => void;
   onOpenProfile: (handle: string) => void;
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
@@ -59,13 +76,13 @@ export function SearchPage({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>(initialTab);
   const [recents, setRecents] = useState<string[]>([]);
-  const [joined, setJoined] = useState<Record<string, boolean>>({});
   const [followed, setFollowed] = useState<Record<string, boolean>>({});
   const [showFilter, setShowFilter] = useState(false);
   const [campusFilter, setCampusFilter] = useState('All');
   const [sortBy, setSortBy] = useState<'relevant' | 'latest'>('relevant');
   const [remoteCommunities, setRemoteCommunities] = useState<CommunityItem[]>([]);
-  const [publicGroups, setPublicGroups] = useState<{ id: string; title: string; mono: string; bg: string; img?: string; members: string; desc: string; inviteCode: string }[]>([]);
+  const [publicGroups, setPublicGroups] = useState<{ id: string; title: string; mono: string; bg: string; img?: string; membersCount: number; members: string; desc: string; inviteCode: string }[]>([]);
+  const [livePeople, setLivePeople] = useState<{ name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -99,6 +116,7 @@ export function SearchPage({
             mono: String(g.title || 'GR').split(' ').map((w: string) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'GR',
             bg: g.accent_color || '#FF4F04',
             img: g.avatar_url || undefined,
+            membersCount: Number(g.members_count || 1),
             members: fmt(g.members_count || 1),
             desc: g.description || 'Public group chat',
             inviteCode: g.invite_code || '',
@@ -112,6 +130,32 @@ export function SearchPage({
   }, []);
 
   const q = query.trim().toLowerCase();
+
+  useEffect(() => {
+    if (!q) { setLivePeople([]); return; }
+    let active = true;
+    (async () => {
+      try {
+        const list = await searchProfiles(q, 20);
+        if (!active) return;
+        setLivePeople(list.map((u) => ({
+          name: u.name,
+          handle: u.handle,
+          initials: u.initials,
+          color: u.accentColor || '#2E323B',
+          img: u.avatarUrl,
+          verified: u.verified,
+          isOrg: u.avatarShape === 'square',
+          isGov: u.isGov,
+          org: u.affiliatedOrg,
+          orgAvatarUrl: u.affiliatedOrgAvatarUrl,
+        })));
+      } catch {
+        // ignore offline
+      }
+    })();
+    return () => { active = false; };
+  }, [q]);
 
   const matchedPosts = useMemo(() => {
     if (!q) return [];
@@ -146,7 +190,9 @@ export function SearchPage({
       mono: (c.name || c.slug.replace(/^k\//, '')).split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'KZ',
       bg: c.accentColor || '#FF4F04',
       img: c.avatarUrl,
+      membersCount: Number(c.membersCount || 0),
       members: fmt(c.membersCount || 0),
+      joined: Boolean(c.joined),
       desc: c.description || `${c.name} community`,
     }));
   }, [communities, remoteCommunities]);
@@ -166,10 +212,7 @@ export function SearchPage({
     return squads.filter((s) => s.title.toLowerCase().includes(q) || s.body.toLowerCase().includes(q) || s.community.toLowerCase().includes(q) || s.campus.toLowerCase().includes(q));
   }, [q, squads]);
 
-  const matchedPeople = useMemo(() => {
-    if (!q) return [];
-    return PEOPLE.filter((p) => p.name.toLowerCase().includes(q) || p.handle.toLowerCase().includes(q) || (p.org || '').toLowerCase().includes(q));
-  }, [q]);
+  const matchedPeople = useMemo(() => (q ? livePeople : []), [q, livePeople]);
 
   const selectQuery = (term: string) => {
     setQuery(term);
@@ -260,21 +303,29 @@ export function SearchPage({
             ) : (
             <div style={{ display: 'flex', gap: 10, overflowX: 'auto', padding: '0 16px' }}>
               {liveCommunities.map((c) => (
-                <div key={c.id} style={{ width: 172, flexShrink: 0, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
+                  key={c.id}
+                  onClick={() => onOpenCommunity?.(c.id)}
+                  style={{ width: 172, flexShrink: 0, cursor: 'pointer', borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}
+                >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Avatar initials={c.mono} color={c.bg} src={c.img} size={32} />
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{c.members} members</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{c.members} {c.membersCount === 1 ? 'member' : 'members'}</div>
                     </div>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-secondary)', lineHeight: 1.35 }}>{c.desc}</div>
                   <button
                     type="button"
-                    onClick={() => { setJoined((p) => ({ ...p, [c.id]: !p[c.id] })); onToast(joined[c.id] ? `Left ${c.name}` : `Joined ${c.name}`); }}
-                    style={{ height: 30, borderRadius: 99, background: joined[c.id] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: joined[c.id] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)', fontSize: 12, fontWeight: 700 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onToggleJoinCommunity) onToggleJoinCommunity(c.id);
+                      else onOpenCommunity?.(c.id);
+                    }}
+                    style={{ height: 30, borderRadius: 99, background: c.joined ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: c.joined ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)', fontSize: 12, fontWeight: 700 }}
                   >
-                    {joined[c.id] ? 'Joined' : 'Join'}
+                    {c.joined ? 'Joined' : 'Join'}
                   </button>
                 </div>
               ))}
@@ -284,8 +335,8 @@ export function SearchPage({
             <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Trending Reels</strong>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '0 14px' }}>
               {reels.slice(0, 2).map((r) => (
-                <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0 }}>
-                  <img src={r.videoPosterUrl} alt={r.caption} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0, background: '#141418' }}>
+                  <ReelCover url={r.thumbnailUrl || r.videoPosterUrl || r.videoUrl} alt={r.caption} />
                   <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 100, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
                   <span style={{ position: 'absolute', top: 8, left: 8, borderRadius: 99, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <Play size={10} weight="fill" /> {fmt(r.likes)}
@@ -306,19 +357,29 @@ export function SearchPage({
                 {(tab === 'top' ? matchedPeople.slice(0, 2) : matchedPeople).map((u) => (
                   <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
                     <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
-                      <Avatar initials={u.initials} color={u.color} src={u.img} size={40} />
+                      <Avatar initials={u.initials} color={u.color} src={u.img} shape={u.isOrg ? 'square' : 'circle'} size={40} />
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <strong style={{ fontSize: 14 }}>{u.name}</strong>
-                          {u.verified && <VerifiedSeal size={13} />}
-                          {u.org && <AffiliateBadge orgName={u.org} size={13} />}
+                          {u.verified && <VerifiedSeal size={13} variant={u.isGov ? 'gov' : u.isOrg ? 'org' : 'premium'} />}
+                          {u.org && <AffiliateBadge orgName={u.org} avatarUrl={u.orgAvatarUrl} size={13} />}
                         </div>
                         <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{u.handle}</div>
                       </div>
                     </button>
                     <button
                       type="button"
-                      onClick={() => setFollowed((p) => ({ ...p, [u.handle]: !p[u.handle] }))}
+                      onClick={async () => {
+                        const prev = Boolean(followed[u.handle]);
+                        setFollowed((p) => ({ ...p, [u.handle]: !prev }));
+                        const res = await toggleFollow(u.handle);
+                        if (!res) {
+                          setFollowed((p) => ({ ...p, [u.handle]: prev }));
+                          onToast('Could not update follow');
+                        } else {
+                          setFollowed((p) => ({ ...p, [u.handle]: res.following }));
+                        }
+                      }}
                       style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: followed[u.handle] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: followed[u.handle] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
                     >
                       {followed[u.handle] ? 'Following' : 'Follow'}
@@ -336,10 +397,10 @@ export function SearchPage({
                     <Avatar initials={c.mono} color={c.bg} src={c.img} size={38} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 700 }}>{c.name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.title} · {c.members} members</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.title} · {c.members} {c.membersCount === 1 ? 'member' : 'members'}</div>
                     </div>
                     <button type="button" onClick={(e) => { e.stopPropagation(); onOpenCommunity?.(c.id); }} style={{ borderRadius: 99, padding: '6px 13px', fontSize: 12, fontWeight: 700, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)' }}>
-                      View
+                      {c.joined ? 'Open' : 'View'}
                     </button>
                   </div>
                 ))}
@@ -354,7 +415,7 @@ export function SearchPage({
                     <Avatar initials={g.mono} color={g.bg} src={g.img} size={38} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 700 }}>{g.title}</div>
-                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{g.members} members · {g.desc}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{g.members} {g.membersCount === 1 ? 'member' : 'members'} · {g.desc}</div>
                     </div>
                     <button type="button" onClick={(e) => { e.stopPropagation(); onJoinPublicGroup?.(g.id, g.title); }} style={{ borderRadius: 99, padding: '6px 13px', fontSize: 12, fontWeight: 700, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)' }}>
                       Join
@@ -369,8 +430,8 @@ export function SearchPage({
                 <strong style={{ fontSize: 14.5, padding: '0 16px' }}>Reels</strong>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '0 14px' }}>
                   {(tab === 'top' ? matchedReels.slice(0, 2) : matchedReels).map((r) => (
-                    <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0 }}>
-                      <img src={r.videoPosterUrl} alt={r.caption} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0, background: '#141418' }}>
+                      <ReelCover url={r.thumbnailUrl || r.videoPosterUrl || r.videoUrl} alt={r.caption} />
                       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 100, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
                       <span style={{ position: 'absolute', top: 8, left: 8, borderRadius: 99, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <Play size={10} weight="fill" /> {fmt(r.likes)}
@@ -393,7 +454,7 @@ export function SearchPage({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <strong style={{ fontSize: 13.5 }}>{p.author.name}</strong>
                           {p.author.verified && <VerifiedSeal size={12.5} />}
-                          {p.author.affiliatedOrg && <AffiliateBadge orgName={p.author.affiliatedOrg} size={13} />}
+                          {p.author.affiliatedOrg && <AffiliateBadge orgName={p.author.affiliatedOrg} avatarUrl={p.author.affiliatedOrgAvatarUrl} size={13} />}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{p.author.handle} · {p.author.campus} · {p.timeAgo}</div>
                       </div>

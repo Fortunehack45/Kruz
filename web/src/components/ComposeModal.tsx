@@ -21,7 +21,7 @@ import {
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, PulsePost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
-import { VerifiedSeal } from './Icons';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
@@ -224,19 +224,26 @@ export function ComposeModal({
         .filter((it) => it.text.trim().length > 0 || it.mediaItems.length > 0)
         .map((it) => ({ text: it.text.trim(), imageUrl: it.mediaItems[0]?.url, mediaItems: it.mediaItems }));
       const quoteSnapshot = quotedPost
-        ? {
-            id: quotedPost.id,
-            authorName: quotedPost.author.name,
-            handle: quotedPost.author.handle,
-            campus: quotedPost.author.campus,
-            avatarUrl: quotedPost.author.avatarUrl,
-            initials: quotedPost.author.initials,
-            accentColor: quotedPost.author.accentColor,
-            verified: quotedPost.author.verified,
-            timeAgo: quotedPost.timeAgo,
-            imageUrl: quotedPost.imageUrl,
-            body: quotedPost.body,
-          }
+        ? (quotedPost.quotedPost?.isComment && quotedPost.id === quotedPost.quotedPost.id
+            ? quotedPost.quotedPost
+            : {
+                id: quotedPost.id,
+                authorName: quotedPost.author.name,
+                handle: quotedPost.author.handle,
+                campus: quotedPost.author.campus,
+                avatarUrl: quotedPost.author.avatarUrl,
+                avatarShape: quotedPost.author.avatarShape,
+                initials: quotedPost.author.initials,
+                accentColor: quotedPost.author.accentColor,
+                verified: quotedPost.author.verified,
+                isGov: quotedPost.author.isGov,
+                affiliatedOrg: quotedPost.author.affiliatedOrg,
+                affiliatedOrgAvatarUrl: quotedPost.author.affiliatedOrgAvatarUrl,
+                timeAgo: quotedPost.timeAgo,
+                imageUrl: quotedPost.imageUrl,
+                mediaItems: quotedPost.mediaItems,
+                body: quotedPost.body,
+              })
         : undefined;
 
       onCreatePulse(mainText.trim() || (quotedPost ? '' : mainItem.mediaItems.length > 1 ? `Shared ${mainItem.mediaItems.length} photos.` : mainItem.mediaItems[0]?.type === 'video' ? 'Shared a video.' : 'Shared a photo.'), {
@@ -675,9 +682,26 @@ export function ComposeModal({
                                 size={18}
                               />
                               <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{quotedPost.author.name}</strong>
-                              {quotedPost.author.verified && <VerifiedSeal size={12} />}
+                              {quotedPost.author.verified && (
+                                <VerifiedSeal
+                                  size={12}
+                                  variant={quotedPost.author.isGov ? 'gov' : quotedPost.author.avatarShape === 'square' ? 'org' : 'premium'}
+                                />
+                              )}
+                              {quotedPost.author.affiliatedOrg && (
+                                <AffiliateBadge
+                                  orgName={quotedPost.author.affiliatedOrg}
+                                  avatarUrl={quotedPost.author.affiliatedOrgAvatarUrl}
+                                  size={12}
+                                />
+                              )}
+                              {quotedPost.quotedPost?.isComment && (
+                                <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 99, padding: '1px 6px' }}>
+                                  Comment
+                                </span>
+                              )}
                               <span style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                @{quotedPost.author.handle} · {quotedPost.timeAgo}
+                                @{quotedPost.author.handle}{quotedPost.timeAgo && !quotedPost.quotedPost?.isComment ? ` · ${quotedPost.timeAgo}` : ''}
                               </span>
                             </div>
                             <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>

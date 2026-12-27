@@ -45,6 +45,7 @@ import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private data class SearchTrend(val topic: String, val subtitle: String, val count: String)
@@ -57,7 +58,9 @@ private data class SearchCommunity(
     val avatarRes: Int?,
     val avatarUrl: String?,
     val campus: String,
+    val membersCount: Int,
     val members: String,
+    val joined: Boolean,
     val desc: String,
 )
 private data class SearchPublicGroup(
@@ -69,6 +72,16 @@ private data class SearchPublicGroup(
     val members: String,
     val desc: String,
     val inviteCode: String,
+)
+private data class SearchPersonItem(
+    val handle: String,
+    val name: String,
+    val avatarUrl: String?,
+    val verified: Boolean,
+    val isOrg: Boolean,
+    val isGov: Boolean,
+    val affiliatedOrg: String?,
+    val affiliatedOrgAvatarUrl: String?,
 )
 
 private val SEARCH_TRENDS: List<SearchTrend> = emptyList()
@@ -95,18 +108,20 @@ fun SearchScreen(
     onOpenReel: (String) -> Unit,
     onOpenSquad: (String) -> Unit,
     onOpenCommunity: (String) -> Unit = {},
+    onToggleJoinCommunity: (String) -> Unit = {},
     onJoinPublicGroup: (String, String) -> Unit = { _, _ -> },
     onOpenProfile: (String) -> Unit,
     onClose: () -> Unit,
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
+    val scope = rememberCoroutineScope()
     val tabs = listOf("Top", "Posts", "Reels", "Squads", "People")
     var query by remember { mutableStateOf(initialQuery) }
     var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, tabs.lastIndex)) }
     var recents by remember { mutableStateOf(emptyList<String>()) }
-    var joinedComms by remember { mutableStateOf(emptySet<String>()) }
     var followedHandles by remember { mutableStateOf(setOf<String>()) }
+    var livePeople by remember { mutableStateOf<List<SearchPersonItem>>(emptyList()) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var filterCampus by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Relevant") }
@@ -220,9 +235,42 @@ fun SearchScreen(
                 avatarRes = null,
                 avatarUrl = c.avatarUrl,
                 campus = c.campus,
+                membersCount = c.membersCount,
                 members = fmtCompact(c.membersCount),
+                joined = c.joined,
                 desc = c.description.ifBlank { c.name },
             )
+        }
+    }
+
+    LaunchedEffect(q) {
+        if (q.isEmpty() || !KruzSupabaseClient.isSignedIn) {
+            livePeople = emptyList()
+            return@LaunchedEffect
+        }
+        runCatching {
+            val arr = KruzSupabaseClient.searchProfiles(q.removePrefix("@"), limit = 20)
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
+                    val tier = o.optString("account_tier", "free")
+                    val shape = o.optString("badge_shape", "circle")
+                    add(
+                        SearchPersonItem(
+                            handle = h,
+                            name = KruzSupabaseClient.optClean(o, "display_name") ?: h,
+                            avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
+                            verified = tier != "free" && tier.isNotBlank(),
+                            isOrg = shape == "square" || tier.startsWith("org_"),
+                            isGov = tier == "gov",
+                            affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
+                            affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                        ),
+                    )
+                }
+            }
+            livePeople = parsed
         }
     }
 
@@ -259,11 +307,22 @@ fun SearchScreen(
         }
     }
 
-    val matchedPeople = remember(q) {
-        if (q.isEmpty()) emptyList() else KRUZ_MENTION_USERS.filter {
-            it.name.lowercase().contains(q) ||
-                it.handle.lowercase().contains(q) ||
-                (SEARCH_PEOPLE_AFFILIATIONS[it.handle]?.lowercase()?.contains(q) == true)
+    val matchedPeople = remember(q, livePeople) {
+        if (q.isEmpty()) emptyList()
+        else if (livePeople.isNotEmpty()) livePeople
+        else KRUZ_MENTION_USERS.filter {
+            it.name.lowercase().contains(q) || it.handle.lowercase().contains(q)
+        }.map {
+            SearchPersonItem(
+                handle = it.handle,
+                name = it.name,
+                avatarUrl = null,
+                verified = it.verified,
+                isOrg = it.isOrg,
+                isGov = false,
+                affiliatedOrg = null,
+                affiliatedOrgAvatarUrl = null,
+            )
         }
     }
 
@@ -508,7 +567,7 @@ fun SearchScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 items(liveCommunities, key = { it.id }) { comm ->
-                                    val isJoined = joinedComms.contains(comm.id)
+                                    val isJoined = comm.joined
                                     Column(
                                         modifier = Modifier
                                             .width(172.dp)
@@ -523,7 +582,7 @@ fun SearchScreen(
                                             KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, avatarUrl = comm.avatarUrl, size = 32.dp)
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(comm.name, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                                Text("${comm.members} members", color = p.inkMuted, fontSize = 11.sp)
+                                                Text("${comm.members} ${if (comm.membersCount == 1) "member" else "members"}", color = p.inkMuted, fontSize = 11.sp)
                                             }
                                         }
                                         Text(comm.desc, color = p.inkSecondary, fontSize = 12.sp, maxLines = 2, lineHeight = 16.sp)
@@ -533,10 +592,7 @@ fun SearchScreen(
                                                 .height(30.dp)
                                                 .clip(CircleShape)
                                                 .background(if (isJoined) p.bgCard else p.btnSolidBg)
-                                                .clickable {
-                                                    joinedComms = if (isJoined) joinedComms - comm.id else joinedComms + comm.id
-                                                    onToast(if (isJoined) "Left ${comm.name}" else "Joined ${comm.name}")
-                                                },
+                                                .clickable { onToggleJoinCommunity(comm.id) },
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -608,11 +664,22 @@ fun SearchScreen(
                                 val isFollowing = followedHandles.contains(user.handle)
                                 SearchPersonRow(
                                     user = user,
-                                    org = SEARCH_PEOPLE_AFFILIATIONS[user.handle],
                                     isFollowing = isFollowing,
                                     onFollow = {
-                                        followedHandles = if (isFollowing) followedHandles - user.handle else followedHandles + user.handle
-                                        onToast(if (isFollowing) "Unfollowed @${user.handle}" else "Following @${user.handle}")
+                                        val wasFollowing = isFollowing
+                                        followedHandles = if (wasFollowing) followedHandles - user.handle else followedHandles + user.handle
+                                        if (KruzSupabaseClient.isSignedIn) {
+                                            scope.launch {
+                                                val res = KruzSupabaseClient.toggleFollow(user.handle)
+                                                if (res == null) {
+                                                    followedHandles = if (wasFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                    onToast("Could not update follow")
+                                                } else {
+                                                    val nowFollowing = res.optBoolean("following", !wasFollowing)
+                                                    followedHandles = if (nowFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                }
+                                            }
+                                        }
                                     },
                                     onClick = { onOpenProfile(user.handle) },
                                 )
@@ -625,7 +692,7 @@ fun SearchScreen(
                                 SearchSectionTitle("Communities", null) {}
                             }
                             items(matchedCommunities, key = { "cm-${it.id}" }) { comm ->
-                                val isJoined = joinedComms.contains(comm.id)
+                                val isJoined = comm.joined
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -641,7 +708,7 @@ fun SearchScreen(
                                     KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, avatarUrl = comm.avatarUrl, size = 38.dp)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(comm.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        Text("${comm.title} · ${comm.members} members", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${comm.title} · ${comm.members} ${if (comm.membersCount == 1) "member" else "members"}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text(
                                         if (isJoined) "Open" else "View",
@@ -747,7 +814,7 @@ fun SearchScreen(
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                                 Text(post.authorName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                                 if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
-                                                if (!post.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(post.affiliatedOrg, size = 14.dp)
+                                                if (!post.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(post.affiliatedOrg, avatarUrl = post.affiliatedOrgAvatarUrl, size = 14.dp)
                                             }
                                             Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp)
                                         }
@@ -758,6 +825,8 @@ fun SearchScreen(
                                         fontSize = 15.sp,
                                         lineHeight = 22.sp,
                                         onMentionClick = { onOpenProfile(it) },
+                                        onHashtagClick = { selectQuery("#$it") },
+                                        onCommunityClick = onOpenCommunity,
                                         onTextClick = { onOpenPost(post.id) },
                                     )
                                     val media = post.effectiveMedia
@@ -917,8 +986,7 @@ private fun SearchSectionTitle(title: String, action: String?, onAction: () -> U
 
 @Composable
 private fun SearchPersonRow(
-    user: KruzMentionUser,
-    org: String?,
+    user: SearchPersonItem,
     isFollowing: Boolean,
     onFollow: () -> Unit,
     onClick: () -> Unit,
@@ -932,12 +1000,12 @@ private fun SearchPersonRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
-        KruzAvatar(user.initials, user.colorHex, user.avatarRes, size = 40.dp, isSquare = user.isOrg)
+        KruzAvatar(user.name.take(2), 0xFF2E323B, null, avatarUrl = user.avatarUrl, size = 40.dp, isSquare = user.isOrg)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(user.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                if (user.verified) VerifiedBadge(size = 13.dp, isOrg = user.isOrg)
-                if (!org.isNullOrBlank()) KruzAffiliateBadge(orgName = org, size = 13.dp)
+                if (user.verified) VerifiedBadge(size = 13.dp, isOrg = user.isOrg, isGov = user.isGov)
+                if (!user.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = user.affiliatedOrg, avatarUrl = user.affiliatedOrgAvatarUrl, size = 13.dp)
             }
             Text("@${user.handle}", color = p.inkMuted, fontSize = 12.5.sp)
         }
@@ -979,7 +1047,7 @@ private fun ReelSearchGrid(
                     ) {
                         com.kruz.app.ui.components.KruzMediaImage(
                             resId = reel.posterRes,
-                            url = reel.posterUrl,
+                            url = reel.thumbnailUrl ?: reel.posterUrl ?: reel.videoUrl,
                             contentDescription = reel.caption,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

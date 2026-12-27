@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUp,
@@ -12,8 +12,10 @@ import {
   EyeSlash,
   Flag,
   Flame,
+  Heart,
   MagnifyingGlass,
   Minus,
+  PencilSimpleLine,
   Plus,
   Repeat,
   ShareFat,
@@ -23,12 +25,20 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
+import { listCommunityMembers } from '../services/kruzApi';
+import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
-import { KzCoinMark, VoteDownGlyph, VoteUpGlyph } from './Icons';
+import { AffiliateBadge, KzCoinMark, VerifiedSeal, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
+
+type CommunityMemberRow = Awaited<ReturnType<typeof listCommunityMembers>>[number];
+
+function formatMembers(n: number) {
+  return `${n} ${n === 1 ? 'member' : 'members'}`;
+}
 
 const SORT_MODES = ['Best', 'Top', 'New', 'Controversial'] as const;
 type CommentSort = (typeof SORT_MODES)[number];
@@ -53,10 +63,19 @@ interface SquadsViewProps {
   currentUserHandle?: string;
   showSearch: boolean;
   openPostId: string | null;
+  initialOpenCommunityPage?: string | null;
+  onClearInitialCommunityPage?: () => void;
   onOpenPost: (postId: string | null) => void;
+  onOpenProfile?: (handle: string) => void;
+  onSearchHashtag?: (tag: string) => void;
+  onComposeInCommunity?: (slug: string) => void;
   onVote: (postId: string, direction: 1 | -1) => void;
   onToggleJoin: (postId: string) => void;
   onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string) => void;
+  onToggleCommentLike?: (postId: string, commentId: string) => void;
+  onToggleCommentRepost?: (postId: string, commentId: string) => void;
+  onToggleCommentBookmark?: (postId: string, commentId: string) => void;
+  onQuoteComment?: (post: SquadPost, comment: SquadComment) => void;
   onToggleBookmarkSquad?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
   onOpenPostMarket?: (post: SquadPost) => void;
@@ -81,6 +100,14 @@ function CommentNode({
   votes,
   onVoteComment,
   onReply,
+  onLikeComment,
+  onRepostComment,
+  onBookmarkComment,
+  onQuoteComment,
+  onOpenProfile,
+  onSearchHashtag,
+  onOpenCommunity,
+  onOpenUrl,
   onToast,
 }: {
   comment: SquadComment;
@@ -88,6 +115,14 @@ function CommentNode({
   votes: Record<string, 1 | -1 | 0>;
   onVoteComment: (id: string, dir: 1 | -1) => void;
   onReply: (comment: SquadComment) => void;
+  onLikeComment?: (id: string) => void;
+  onRepostComment?: (id: string) => void;
+  onBookmarkComment?: (id: string) => void;
+  onQuoteComment?: (comment: SquadComment) => void;
+  onOpenProfile?: (handle: string) => void;
+  onSearchHashtag?: (tag: string) => void;
+  onOpenCommunity?: (slug: string) => void;
+  onOpenUrl?: (url: string) => void;
   onToast: (msg: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -174,9 +209,15 @@ function CommentNode({
           </button>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.46 }}>
-              <RichText text={comment.body} onHashtagClick={(t) => onToast(`#${t}`)} />
+              <RichText
+                text={comment.body}
+                onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
+                onUrlClick={onOpenUrl}
+              />
             </div>
-            <div className="k-comment-actions-left">
+            <div className="k-comment-actions-left" style={{ flexWrap: 'wrap', gap: 12 }}>
               <div className={`r-comment-vote ${curVote === 1 ? 'up' : curVote === -1 ? 'down' : ''}`}>
                 <button type="button" onClick={() => onVoteComment(comment.id, 1)} aria-label="Upvote comment">
                   <VoteUpGlyph size={15} active={curVote === 1} />
@@ -186,13 +227,28 @@ function CommentNode({
                   <VoteDownGlyph size={15} active={curVote === -1} />
                 </button>
               </div>
+              <button type="button" onClick={() => onLikeComment?.(comment.id)} aria-label="Like comment" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: comment.liked ? 'var(--brand)' : 'var(--ink-secondary)' }}>
+                <Heart size={14.5} weight={comment.liked ? 'fill' : 'regular'} />
+              </button>
+              <button type="button" onClick={() => onRepostComment?.(comment.id)} aria-label="Repost comment" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: comment.reposted ? '#22C55E' : 'var(--ink-secondary)', fontSize: 11.5 }}>
+                <Repeat size={14.5} weight={comment.reposted ? 'bold' : 'regular'} />
+                {(comment.reposts ?? 0) > 0 && <span>{comment.reposts}</span>}
+              </button>
+              {onQuoteComment && (
+                <button type="button" onClick={() => onQuoteComment(comment)} aria-label="Quote comment" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--ink-secondary)', fontSize: 11.5 }}>
+                  <PencilSimpleLine size={13.5} />
+                  {(comment.quotes ?? 0) > 0 && <span>{comment.quotes}</span>}
+                </button>
+              )}
+              <button type="button" onClick={() => onBookmarkComment?.(comment.id)} aria-label="Bookmark comment" style={{ display: 'inline-flex', alignItems: 'center', color: comment.bookmarked ? 'var(--brand)' : 'var(--ink-secondary)' }}>
+                <BookmarkSimple size={14} weight={comment.bookmarked ? 'fill' : 'regular'} />
+              </button>
               <button
                 type="button"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 12.5 }}
                 onClick={() => onReply(comment)}
               >
                 <ChatCircle size={14.5} />
-                Reply
               </button>
               <button
                 type="button"
@@ -211,6 +267,14 @@ function CommentNode({
                 votes={votes}
                 onVoteComment={onVoteComment}
                 onReply={onReply}
+                onLikeComment={onLikeComment}
+                onRepostComment={onRepostComment}
+                onBookmarkComment={onBookmarkComment}
+                onQuoteComment={onQuoteComment}
+                onOpenProfile={onOpenProfile}
+                onSearchHashtag={onSearchHashtag}
+                onOpenCommunity={onOpenCommunity}
+                onOpenUrl={onOpenUrl}
                 onToast={onToast}
               />
             ))}
@@ -220,9 +284,15 @@ function CommentNode({
         /* Leaf comment: zero dangling vertical rail */
         <div style={{ paddingLeft: 32, marginTop: 5 }}>
           <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.46 }}>
-            <RichText text={comment.body} onHashtagClick={(t) => onToast(`#${t}`)} />
+            <RichText
+              text={comment.body}
+              onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+              onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+              onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
+              onUrlClick={onOpenUrl}
+            />
           </div>
-          <div className="k-comment-actions-left">
+          <div className="k-comment-actions-left" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div className={`r-comment-vote ${curVote === 1 ? 'up' : curVote === -1 ? 'down' : ''}`}>
               <button type="button" onClick={() => onVoteComment(comment.id, 1)} aria-label="Upvote comment">
                 <VoteUpGlyph size={15} active={curVote === 1} />
@@ -232,13 +302,28 @@ function CommentNode({
                 <VoteDownGlyph size={15} active={curVote === -1} />
               </button>
             </div>
+            <button type="button" onClick={() => onLikeComment?.(comment.id)} aria-label="Like comment" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: comment.liked ? 'var(--brand)' : 'var(--ink-secondary)' }}>
+              <Heart size={14.5} weight={comment.liked ? 'fill' : 'regular'} />
+            </button>
+            <button type="button" onClick={() => onRepostComment?.(comment.id)} aria-label="Repost comment" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: comment.reposted ? '#22C55E' : 'var(--ink-secondary)', fontSize: 11.5 }}>
+              <Repeat size={14.5} weight={comment.reposted ? 'bold' : 'regular'} />
+              {(comment.reposts ?? 0) > 0 && <span>{comment.reposts}</span>}
+            </button>
+            {onQuoteComment && (
+              <button type="button" onClick={() => onQuoteComment(comment)} aria-label="Quote comment" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--ink-secondary)', fontSize: 11.5 }}>
+                <PencilSimpleLine size={13.5} />
+                {(comment.quotes ?? 0) > 0 && <span>{comment.quotes}</span>}
+              </button>
+            )}
+            <button type="button" onClick={() => onBookmarkComment?.(comment.id)} aria-label="Bookmark comment" style={{ display: 'inline-flex', alignItems: 'center', color: comment.bookmarked ? 'var(--brand)' : 'var(--ink-secondary)' }}>
+              <BookmarkSimple size={14} weight={comment.bookmarked ? 'fill' : 'regular'} />
+            </button>
             <button
               type="button"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 12.5 }}
               onClick={() => onReply(comment)}
             >
               <ChatCircle size={14.5} />
-              Reply
             </button>
           </div>
           {comment.children?.map((child) => (
@@ -249,6 +334,14 @@ function CommentNode({
               votes={votes}
               onVoteComment={onVoteComment}
               onReply={onReply}
+              onLikeComment={onLikeComment}
+              onRepostComment={onRepostComment}
+              onBookmarkComment={onBookmarkComment}
+              onQuoteComment={onQuoteComment}
+              onOpenProfile={onOpenProfile}
+              onSearchHashtag={onSearchHashtag}
+              onOpenCommunity={onOpenCommunity}
+              onOpenUrl={onOpenUrl}
               onToast={onToast}
             />
           ))}
@@ -264,10 +357,19 @@ export function SquadsView({
   currentUserHandle = '',
   showSearch,
   openPostId,
+  initialOpenCommunityPage = null,
+  onClearInitialCommunityPage,
   onOpenPost,
+  onOpenProfile,
+  onSearchHashtag,
+  onComposeInCommunity,
   onVote,
   onToggleJoin,
   onAddComment,
+  onToggleCommentLike,
+  onToggleCommentRepost,
+  onToggleCommentBookmark,
+  onQuoteComment,
   onToggleBookmarkSquad,
   onDeletePost,
   onOpenPostMarket,
@@ -285,6 +387,43 @@ export function SquadsView({
   const [showCreateCommunity, setShowCreateCommunity] = useState(false);
   const [editingCommunity, setEditingCommunity] = useState<CommunityItem | null>(null);
   const [showRulesExpanded, setShowRulesExpanded] = useState(false);
+  const [openCommunitySlug, setOpenCommunitySlug] = useState<string | null>(initialOpenCommunityPage || null);
+  const [communityTab, setCommunityTab] = useState<'posts' | 'members'>('posts');
+  const [communityMembers, setCommunityMembers] = useState<CommunityMemberRow[]>([]);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+
+  const openCommunityPage = (slug: string) => {
+    const clean = slug.trim().toLowerCase();
+    const norm = clean.startsWith('k/') ? clean : `k/${clean}`;
+    setOpenCommunitySlug(norm);
+    setCommunityTab('posts');
+    setShowRulesExpanded(false);
+  };
+
+  useEffect(() => {
+    if (!initialOpenCommunityPage) return;
+    openCommunityPage(initialOpenCommunityPage);
+    onClearInitialCommunityPage?.();
+  }, [initialOpenCommunityPage]);
+
+  useEffect(() => {
+    if (!openCommunitySlug || communityTab !== 'members') return;
+    let active = true;
+    setLoadingMembers(true);
+    listCommunityMembers(openCommunitySlug)
+      .then((rows) => {
+        if (!active) return;
+        setCommunityMembers(rows);
+        setLoadingMembers(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setCommunityMembers([]);
+        setLoadingMembers(false);
+      });
+    return () => { active = false; };
+  }, [openCommunitySlug, communityTab]);
+
   const boards = ['Popular', ...Array.from(new Set([...communities.map((c) => c.slug), ...posts.map((p) => p.community)]))];
   const commBySlug = new Map(communities.map((c) => [c.slug, c]));
   const getCommMeta = (slug: string) => {
@@ -469,15 +608,26 @@ export function SquadsView({
             >
               <ArrowLeft size={18} weight="bold" />
             </button>
-            <span className="r-comm-avatar" style={{ width: 28, height: 28, background: meta?.bg || activePost.communityColor }}>
-              {meta?.img ? <img src={meta.img} alt="" /> : (meta?.mono || 'k/')}
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-              <strong style={{ fontSize: 15, lineHeight: '17px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {activePost.community}
-              </strong>
-              <span style={{ fontSize: 11.5, lineHeight: '13px', color: 'var(--ink-muted)' }}>{activePost.campus} · Squad</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onOpenPost(null);
+                setReplyTarget(null);
+                setThreadScrolled(false);
+                openCommunityPage(activePost.community);
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, textAlign: 'left', padding: 0 }}
+            >
+              <span className="r-comm-avatar" style={{ width: 28, height: 28, background: meta?.bg || activePost.communityColor }}>
+                {meta?.img ? <img src={meta.img} alt="" /> : (meta?.mono || 'k/')}
+              </span>
+              <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <strong style={{ fontSize: 15, lineHeight: '17px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--ink-primary)' }}>
+                  {activePost.community}
+                </strong>
+                <span style={{ fontSize: 11.5, lineHeight: '13px', color: 'var(--ink-muted)' }}>{activePost.campus} · Squad</span>
+              </div>
+            </button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <button
@@ -525,7 +675,13 @@ export function SquadsView({
               </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!activePost.anonymousMask && onOpenProfile) onOpenProfile(activePost.author);
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, textAlign: 'left', padding: 0 }}
+              >
                 <span
                   style={{
                     width: 24,
@@ -549,7 +705,7 @@ export function SquadsView({
                   u/{activePost.author}
                 </strong>
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}>· {activePost.timeAgo}</span>
-              </div>
+              </button>
               <span
                 className="r-flair-pill"
                 style={isAnonFlair ? { background: 'rgba(255, 90, 54, 0.14)', color: 'var(--brand)' } : undefined}
@@ -561,7 +717,13 @@ export function SquadsView({
               {activePost.title}
             </h1>
             <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.48, color: 'var(--ink-secondary)' }}>
-              <RichText text={activePost.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+              <RichText
+                text={activePost.body}
+                onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                onCommunityClick={(s) => { onOpenPost(null); openCommunityPage(s); }}
+                onUrlClick={onOpenUrl}
+              />
             </p>
             {activePost.mediaItems?.length ? (
               <div style={{ margin: '2px 0 0' }}>
@@ -667,6 +829,14 @@ export function SquadsView({
                     votes={commentVotes}
                     onVoteComment={handleVoteComment}
                     onReply={(target) => setReplyTarget(target)}
+                    onLikeComment={(cid) => onToggleCommentLike?.(activePost.id, cid)}
+                    onRepostComment={(cid) => onToggleCommentRepost?.(activePost.id, cid)}
+                    onBookmarkComment={(cid) => onToggleCommentBookmark?.(activePost.id, cid)}
+                    onQuoteComment={onQuoteComment ? (target) => onQuoteComment(activePost, target) : undefined}
+                    onOpenProfile={onOpenProfile}
+                    onSearchHashtag={onSearchHashtag}
+                    onOpenCommunity={(s) => { onOpenPost(null); openCommunityPage(s); }}
+                    onOpenUrl={onOpenUrl}
                     onToast={onToast}
                   />
                   {idx < sortedComments.length - 1 && (
@@ -774,6 +944,277 @@ export function SquadsView({
             </div>
           </div>
         )}
+      </div>
+    );
+  }
+
+  // Full-Screen Community Page (Banner, info, rules, Posts & live Members tabs)
+  if (openCommunitySlug) {
+    const comm = commBySlug.get(openCommunitySlug) || communities.find((c) => c.slug.toLowerCase() === openCommunitySlug.toLowerCase()) || null;
+    const commPosts = posts.filter((p) => p.community.toLowerCase() === openCommunitySlug.toLowerCase());
+    const commName = comm?.name || openCommunitySlug.replace(/^k\//, '');
+    const commAccent = comm?.accentColor || '#2C2C32';
+    const commCount = comm?.membersCount ?? 0;
+
+    return (
+      <div className="thread-page" style={{ background: 'var(--bg-canvas)' }}>
+        <header
+          className="thread-header"
+          style={{
+            height: 'calc(54px + var(--safe-top))',
+            padding: 'var(--safe-top) 14px 0',
+            background: 'var(--bg-canvas)',
+            borderBottom: '1px solid var(--border-hairline)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <button
+              type="button"
+              className="top-circle-btn"
+              onClick={() => setOpenCommunitySlug(null)}
+              aria-label="Back to squads"
+            >
+              <ArrowLeft size={18} weight="bold" />
+            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <strong style={{ fontSize: 15.5, fontWeight: 800, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {commName}
+              </strong>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{openCommunitySlug}</span>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="r-join-btn"
+              aria-label="Share community"
+              onClick={() => void nativeShareUrl({
+                title: `${commName} (${openCommunitySlug}) on Kruz`,
+                text: comm?.description || `Join ${openCommunitySlug} on Kruz`,
+                url: communityShareUrl(openCommunitySlug),
+                onToast,
+              })}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <ShareFat size={13} weight="bold" /> Share
+            </button>
+            {comm?.isAdmin && (
+              <button type="button" className="r-join-btn" onClick={() => setEditingCommunity(comm)}>
+                Edit
+              </button>
+            )}
+            <button
+              type="button"
+              className={`r-join-btn ${comm?.joined ? 'joined' : ''}`}
+              onClick={() => onToggleJoinCommunity?.(comm?.slug || openCommunitySlug)}
+            >
+              {comm?.joined ? 'Joined' : 'Join'}
+            </button>
+          </div>
+        </header>
+
+        <div className="thread-scroll" style={{ paddingBottom: 36 }}>
+          <div style={{ height: 112, background: `${commAccent}40`, overflow: 'hidden' }}>
+            {comm?.bannerUrl && (
+              <img src={comm.bannerUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            )}
+          </div>
+          <div style={{ padding: '0 16px 14px', borderBottom: '1px solid var(--border-hairline)' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: -28, marginBottom: 10 }}>
+              <span
+                className="r-comm-avatar"
+                style={{ width: 64, height: 64, borderRadius: 18, background: commAccent, border: '3px solid var(--bg-canvas)', fontSize: 22 }}
+              >
+                {comm?.avatarUrl ? <img src={comm.avatarUrl} alt="" /> : commName.slice(0, 2).toUpperCase()}
+              </span>
+              {onComposeInCommunity && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ height: 34, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
+                  onClick={() => onComposeInCommunity(comm?.slug || openCommunitySlug)}
+                >
+                  Post in {openCommunitySlug}
+                </button>
+              )}
+            </div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--ink-primary)' }}>{commName}</div>
+            <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 2 }}>
+              {openCommunitySlug}{comm?.campus ? ` · ${comm.campus}` : ''} · {formatMembers(commCount)}
+            </div>
+            {comm?.description && (
+              <div style={{ fontSize: 14, color: 'var(--ink-secondary)', marginTop: 8, lineHeight: 1.45 }}>
+                <RichText
+                  text={comm.description}
+                  onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                  onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                  onCommunityClick={openCommunityPage}
+                  onUrlClick={onOpenUrl}
+                />
+              </div>
+            )}
+            {comm && comm.rules.length > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowRulesExpanded((v) => !v)}
+                  style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', display: 'inline-flex', alignItems: 'center', gap: 6, padding: 0 }}
+                >
+                  Rules ({comm.rules.length}) <CaretDown size={12} weight="bold" style={{ transform: showRulesExpanded ? 'rotate(180deg)' : 'none' }} />
+                </button>
+                {showRulesExpanded && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                    {comm.rules.map((r, i) => (
+                      <div key={i} style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{i + 1}. {r}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, padding: '10px 16px' }}>
+            <button
+              type="button"
+              className={`profile-pill-tab ${communityTab === 'posts' ? 'active' : ''}`}
+              onClick={() => setCommunityTab('posts')}
+            >
+              Posts ({commPosts.length})
+            </button>
+            <button
+              type="button"
+              className={`profile-pill-tab ${communityTab === 'members' ? 'active' : ''}`}
+              onClick={() => setCommunityTab('members')}
+            >
+              Members ({commCount})
+            </button>
+          </div>
+
+          {communityTab === 'posts' ? (
+            commPosts.length === 0 ? (
+              <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+                No posts in {openCommunitySlug} yet.
+              </div>
+            ) : (
+              commPosts.map((post) => {
+                const voteClass = post.userVote === 1 ? 'up' : post.userVote === -1 ? 'down' : '';
+                const count = (post.replyCount ?? 0) + post.comments.reduce((s, c) => s + countTree(c), 0);
+                return (
+                  <article key={post.id} className="r-post" onClick={() => onOpenPost(post.id)}>
+                    <div className="r-post-meta-row">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!post.anonymousMask && onOpenProfile) onOpenProfile(post.author);
+                        }}
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-secondary)', padding: 0 }}
+                      >
+                        <strong style={{ color: 'var(--ink-primary)' }}>u/{post.author}</strong> · {post.timeAgo}
+                      </button>
+                      <span className="r-flair-pill">{post.flair}</span>
+                    </div>
+                    <h3 className="r-title">{post.title}</h3>
+                    {post.body && (
+                      <p className="r-body-preview">
+                        <RichText
+                          text={post.body}
+                          onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                          onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                          onCommunityClick={openCommunityPage}
+                          onUrlClick={onOpenUrl}
+                        />
+                      </p>
+                    )}
+                    <div className="r-actions" onClick={(e) => e.stopPropagation()}>
+                      <div className={`r-vote-pill ${voteClass}`}>
+                        <button className="r-vote-btn" onClick={() => onVote(post.id, 1)} aria-label="Upvote">
+                          <VoteUpGlyph size={16} active={post.userVote === 1} />
+                        </button>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, padding: '0 2px' }}>{post.score}</span>
+                        <button className="r-vote-btn" onClick={() => onVote(post.id, -1)} aria-label="Downvote">
+                          <VoteDownGlyph size={16} active={post.userVote === -1} />
+                        </button>
+                      </div>
+                      <button className="r-pill" onClick={() => onOpenPost(post.id)}>
+                        <ChatCircle size={15} /> {count}
+                      </button>
+                      <button className="r-pill" onClick={() => onOpenRepostMenu?.(post)}>
+                        <Repeat size={14.5} /> {post.reposts ?? 0}
+                      </button>
+                      {onOpenPostMarket && (
+                        <button className="r-pill" onClick={() => onOpenPostMarket(post)} style={{ gap: 5 }}>
+                          <KzCoinMark size={13} /> KZ
+                        </button>
+                      )}
+                      <button className="r-pill" style={{ marginLeft: 'auto' }} onClick={() => onOpenShareSheet?.(post)} aria-label="Share">
+                        <ShareFat size={15} />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })
+            )
+          ) : loadingMembers ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Loading members...</div>
+          ) : communityMembers.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No members listed yet.</div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 14px 0' }}>
+              {communityMembers.map((m) => (
+                <button
+                  key={m.userId || m.handle}
+                  type="button"
+                  onClick={() => onOpenProfile?.(m.handle)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: 12,
+                    borderRadius: 16,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    textAlign: 'left',
+                    width: '100%',
+                  }}
+                >
+                  <Avatar
+                    initials={m.displayName.slice(0, 2).toUpperCase()}
+                    color="#2C2C32"
+                    src={m.avatarUrl}
+                    shape={m.isOrg ? 'square' : 'circle'}
+                    size={42}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{m.displayName}</strong>
+                      {m.verified && <VerifiedSeal size={13.5} variant={m.isOrg ? 'org' : m.isGov ? 'gov' : 'premium'} />}
+                      {m.affiliatedOrg && (
+                        <AffiliateBadge orgName={m.affiliatedOrg} avatarUrl={m.affiliatedOrgAvatarUrl} size={13} />
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{m.handle}</div>
+                  </div>
+                  {m.role && m.role !== 'member' && (
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        textTransform: 'capitalize',
+                        color: 'var(--brand)',
+                        background: 'rgba(255,79,4,0.12)',
+                        padding: '3px 9px',
+                        borderRadius: 99,
+                      }}
+                    >
+                      {m.role}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -897,15 +1338,19 @@ export function SquadsView({
             </div>
             <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => openCommunityPage(activeComm.slug)}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, textAlign: 'left', padding: 0 }}
+                >
                   <span className="r-comm-avatar" style={{ width: 42, height: 42, background: activeComm.accentColor }}>
                     {activeComm.avatarUrl ? <img src={activeComm.avatarUrl} alt="" /> : activeComm.name.slice(0, 2).toUpperCase()}
                   </span>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)' }}>{activeComm.name}</div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{activeComm.slug} · {activeComm.membersCount} members</div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{activeComm.slug} · {formatMembers(activeComm.membersCount)}</div>
                   </div>
-                </div>
+                </button>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <button
                     type="button"
@@ -967,14 +1412,18 @@ export function SquadsView({
         return (
           <article key={post.id} className="r-post" onClick={() => onOpenPost(post.id)}>
             <div className="r-post-meta-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); openCommunityPage(post.community); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-secondary)', padding: 0, textAlign: 'left' }}
+              >
                 <span className="r-comm-avatar" style={{ background: meta?.bg || post.communityColor }}>
                   {meta?.img ? <img src={meta.img} alt="" /> : (meta?.mono || 'k/')}
                 </span>
                 <span>
                   <strong style={{ color: 'var(--ink-primary)', fontWeight: 700 }}>{post.community}</strong> · {post.timeAgo}
                 </span>
-              </div>
+              </button>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <button
                   className={`r-join-btn ${post.joined ? 'joined' : ''}`}
@@ -1047,7 +1496,15 @@ export function SquadsView({
                 <img src={post.imageUrl} alt="" loading="lazy" />
               </div>
             ) : (
-              <p className="r-body-preview"><RichText text={post.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} /></p>
+              <p className="r-body-preview">
+                <RichText
+                  text={post.body}
+                  onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                  onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                  onCommunityClick={openCommunityPage}
+                  onUrlClick={onOpenUrl}
+                />
+              </p>
             )}
 
             <div className="r-actions" onClick={(e) => e.stopPropagation()}>

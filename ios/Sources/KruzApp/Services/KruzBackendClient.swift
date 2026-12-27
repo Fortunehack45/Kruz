@@ -96,7 +96,7 @@ public final class KruzBackendClient {
         }
     }
 
-    public func signUp(email: String, password: String) async -> Result<[String: Any], Error> {
+    public func signUp(email: String, password: String, metadata: [String: Any] = [:]) async -> Result<[String: Any], Error> {
         guard let url = URL(string: "\(supabaseURL)/auth/v1/signup") else {
             return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
         }
@@ -105,7 +105,11 @@ public final class KruzBackendClient {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email, "password": password])
+        var body: [String: Any] = ["email": email, "password": password]
+        if !metadata.isEmpty {
+            body["data"] = metadata
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -124,6 +128,11 @@ public final class KruzBackendClient {
         } catch {
             return .failure(error)
         }
+    }
+
+    public func googleOAuthURL(redirectTo: String = "kruz://auth/callback") -> URL? {
+        let encoded = redirectTo.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? redirectTo
+        return URL(string: "\(supabaseURL)/auth/v1/authorize?provider=google&redirect_to=\(encoded)")
     }
 
     public func signOut() {
@@ -269,8 +278,87 @@ public final class KruzBackendClient {
         await callVoidRpc(name: "delete_own_comment", body: ["p_comment_id": commentId], accessToken: accessToken)
     }
 
+    public func deleteOwnCommentAny(commentId: String) async -> Bool {
+        guard let token = accessToken, !token.isEmpty else { return false }
+        return await callVoidRpc(name: "delete_own_comment_any", body: ["p_comment_id": commentId], accessToken: token)
+    }
+
+    public func toggleFollow(handle: String) async -> [String: Any]? {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        return await callRPC("toggle_follow", body: ["p_target_handle": clean])
+    }
+
+    public func getProfileRelationship(handle: String) async -> [String: Any]? {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        return await callRPC("get_profile_relationship", body: ["p_target_handle": clean])
+    }
+
+    public func setPostNotificationMode(handle: String, mode: String) async -> Bool {
+        guard let token = accessToken, !token.isEmpty else { return false }
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        return await callVoidRpc(name: "set_post_notification_mode", body: ["p_target_handle": clean, "p_mode": mode], accessToken: token)
+    }
+
+    public func listCommunityMembers(slug: String, limit: Int = 60) async -> [[String: Any]] {
+        let norm = slug.hasPrefix("k/") ? slug : "k/\(slug)"
+        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/list_community_members") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_slug": norm, "p_limit": limit])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return arr
+    }
+
+    // MARK: - v34 Stories, Comment Engagements & Daily KZ Reward
+
+    public func recordStoryView(storyId: String) async -> [String: Any]? {
+        await callRPC("record_story_view", body: ["p_story_id": storyId])
+    }
+
+    public func toggleStoryLike(storyId: String) async -> [String: Any]? {
+        await callRPC("toggle_story_like", body: ["p_story_id": storyId])
+    }
+
+    public func listStoryViewers(storyId: String) async -> [[String: Any]] {
+        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/list_story_viewers") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_story_id": storyId])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return arr
+    }
+
+    public func deleteOwnStory(storyId: String) async -> Bool {
+        guard let token = accessToken, !token.isEmpty else { return false }
+        return await callVoidRpc(name: "delete_own_story", body: ["p_story_id": storyId], accessToken: token)
+    }
+
+    public func toggleCommentEngagement(commentId: String, kind: String) async -> [String: Any]? {
+        await callRPC("toggle_comment_engagement", body: ["p_comment_id": commentId, "p_kind": kind])
+    }
+
+    public func claimDailyKzReward() async -> [String: Any]? {
+        await callRPC("claim_daily_kz_reward", body: [:])
+    }
+
     private func callVoidRpc(name: String, body: [String: Any], accessToken: String) async -> Bool {
-        guard let url = URL(string: "\(supabaseUrl)/rest/v1/rpc/\(name)") else { return false }
+        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/\(name)") else { return false }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

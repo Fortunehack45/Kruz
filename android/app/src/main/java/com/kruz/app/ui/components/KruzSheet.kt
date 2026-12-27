@@ -329,6 +329,7 @@ fun VerifiedAccountSheet(
     tier: SubscriptionTier,
     isSelf: Boolean,
     affiliatedOrg: String? = null,
+    affiliatedOrgAvatarUrl: String? = null,
     verifiedSince: String = "Recently",
     onOpenPremium: () -> Unit,
     onDismiss: () -> Unit,
@@ -416,7 +417,7 @@ fun VerifiedAccountSheet(
                 val cleanAffil = affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
                 if (cleanAffil != null) {
                     VerifiedInfoRow(
-                        leading = { KruzAffiliateBadge(orgName = cleanAffil, size = 21.dp) },
+                        leading = { KruzAffiliateBadge(orgName = cleanAffil, avatarUrl = affiliatedOrgAvatarUrl, size = 21.dp) },
                         title = "Affiliated with $cleanAffil",
                         subtitle = "Official campus community badge",
                     )

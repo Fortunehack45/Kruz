@@ -17,6 +17,7 @@ struct VerifiedAccountSheet: View {
     var isGov: Bool = false
     var isSelf: Bool = true
     var affiliatedOrg: String? = nil
+    var affiliatedOrgAvatarUrl: String? = nil
     var verifiedSince: String = "March 2026"
     var onOpenPremium: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -65,14 +66,8 @@ struct VerifiedAccountSheet: View {
                     subtitle: "Identity confirmed · Active campus verification"
                 )
                 if let org = affiliatedOrg, !org.isEmpty {
-                    let mono = org.split(separator: " ").compactMap { $0.first }.prefix(2).map(String.init).joined().uppercased()
                     HStack(alignment: .top, spacing: 14) {
-                        Text(mono.isEmpty ? "KZ" : mono)
-                            .font(.system(size: 9, weight: .heavy))
-                            .foregroundColor(palette.brand)
-                            .frame(width: 22, height: 22)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(palette.bgCard))
-                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(palette.borderStrong, lineWidth: 1))
+                        KruzAffiliateBadge(orgName: org, avatarUrl: affiliatedOrgAvatarUrl, size: 22, palette: palette)
                             .padding(.top, 1)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Affiliated with \(org)")
@@ -146,6 +141,10 @@ struct ProfileView: View {
     let campus: String
     var userName: String = ""
     var userHandle: String = ""
+    var isSelf: Bool = true
+    var verified: Bool = false
+    var affiliatedOrg: String? = nil
+    var affiliatedOrgAvatarUrl: String? = nil
     let posts: [PulsePostItem]
     var onBack: (() -> Void)? = nil
     var onOpenPremium: () -> Void = {}
@@ -157,6 +156,9 @@ struct ProfileView: View {
     @State private var lastScrollY: CGFloat = 0
     @State private var showVerifiedSheet = false
     @State private var showAboutAccount = false
+    @State private var showNotifSheet = false
+    @State private var postNotifMode: String = "off"
+    @State private var isFollowing = false
     @State private var connectionsTab: String? = nil
     @State private var followedHandles: Set<String> = []
     @Environment(\.dismiss) private var dismiss
@@ -216,17 +218,49 @@ struct ProfileView: View {
                             Spacer()
                         }
 
-                        HStack {
+                        HStack(spacing: 8) {
                             Spacer()
-                            Button("Edit profile") {
-                                onToast?("Edit profile")
+                            if isSelf {
+                                Button("Edit profile") {
+                                    onToast?("Edit profile")
+                                }
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(palette.bgCard))
+                                .padding(.top, 12)
+                            } else {
+                                Button {
+                                    showNotifSheet = true
+                                } label: {
+                                    Image(systemName: postNotifMode == "off" ? "bell.slash" : "bell.fill")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(postNotifMode == "off" ? palette.inkPrimary : palette.brand)
+                                        .frame(width: 34, height: 34)
+                                        .background(Circle().fill(postNotifMode == "off" ? palette.bgCard : palette.brand.opacity(0.14)))
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, 12)
+                                Button(isFollowing ? "Following" : "Follow") {
+                                    let prev = isFollowing
+                                    isFollowing.toggle()
+                                    Task {
+                                        if let res = await KruzBackendClient.shared.toggleFollow(handle: userHandle),
+                                           let nowFol = res["following"] as? Bool {
+                                            await MainActor.run { isFollowing = nowFol }
+                                        } else {
+                                            await MainActor.run { isFollowing = prev }
+                                        }
+                                    }
+                                }
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(isFollowing ? palette.inkPrimary : palette.btnSolidInk)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(isFollowing ? palette.bgCard : palette.btnSolidBg))
+                                .padding(.top, 12)
                             }
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(palette.inkPrimary)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(palette.bgCard))
-                            .padding(.top, 12)
                         }
                     }
                     .frame(height: 56)
@@ -239,13 +273,21 @@ struct ProfileView: View {
                                 Text(userName.isEmpty ? "Kruz User" : userName)
                                     .font(.system(size: 21, weight: .heavy))
                                     .foregroundColor(palette.inkPrimary)
-                                Button { showVerifiedSheet = true } label: {
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .font(.system(size: 16))
-                                        .foregroundColor(palette.brand)
+                                if verified {
+                                    Button { showVerifiedSheet = true } label: {
+                                        Image(systemName: "checkmark.seal.fill")
+                                            .font(.system(size: 16))
+                                            .foregroundColor(palette.brand)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("About this verified account")
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("About this verified account")
+                                if let org = affiliatedOrg, !org.isEmpty {
+                                    Button { showVerifiedSheet = true } label: {
+                                        KruzAffiliateBadge(orgName: org, avatarUrl: affiliatedOrgAvatarUrl, size: 16, palette: palette)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                             Text(userHandle.isEmpty ? campus : "@\(userHandle)")
                                 .font(.system(size: 13.5))
@@ -452,10 +494,69 @@ struct ProfileView: View {
                 handle: userHandle,
                 tierLabel: "Kruz Premium Pro",
                 isOrg: false,
-                isSelf: true,
+                isSelf: isSelf,
                 affiliatedOrg: affiliatedOrg,
+                affiliatedOrgAvatarUrl: affiliatedOrgAvatarUrl,
                 onOpenPremium: onOpenPremium
             )
+        }
+        .sheet(isPresented: $showNotifSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Don't miss a thing")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                    Text("Get notified when @\(userHandle) posts.")
+                        .font(.system(size: 13.5))
+                        .foregroundColor(palette.inkMuted)
+                }
+                Divider().overlay(palette.borderHairline)
+                ForEach([
+                    ("all_posts", "All Posts", "Receive notifications for all new posts"),
+                    ("all_posts_and_replies", "All Posts & Replies", "Receive notifications for posts and replies"),
+                    ("live_only", "Only live video", "Receive notifications only when going live"),
+                    ("off", "Off", "Turn off post notifications"),
+                ], id: \.0) { mode, label, desc in
+                    let selected = postNotifMode == mode
+                    Button {
+                        let prev = postNotifMode
+                        postNotifMode = mode
+                        showNotifSheet = false
+                        Task {
+                            let ok = await KruzBackendClient.shared.setPostNotificationMode(handle: userHandle, mode: mode)
+                            if !ok {
+                                await MainActor.run { postNotifMode = prev }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(label).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                Text(desc).font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                            }
+                            Spacer()
+                            ZStack {
+                                Circle()
+                                    .fill(selected ? palette.brand : Color.clear)
+                                    .frame(width: 22, height: 22)
+                                    .overlay(Circle().stroke(selected ? palette.brand : palette.borderStrong, lineWidth: 2))
+                                if selected {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundColor(.white)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(selected ? palette.bgCard : Color.clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding(20)
+            .background(palette.sheetBg.ignoresSafeArea())
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showAboutAccount) {
             AboutAccountView(
