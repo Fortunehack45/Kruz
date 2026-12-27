@@ -213,11 +213,10 @@ fun KruzChatLocationSheet(
         }
     }
 
-    KruzDraggableSheet(onDismiss = onDismiss, defaultHeightFraction = 0.65f) {
+    KruzDraggableSheet(onDismiss = onDismiss, defaultHeightFraction = null, allowExpand = false) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .kruzImeNavPadding()
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

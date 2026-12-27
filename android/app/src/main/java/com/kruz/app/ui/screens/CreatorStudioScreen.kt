@@ -135,6 +135,7 @@ fun CreatorStudioScreen(
     inspiration: List<InspirationTrendItem>,
     kzBalance: Double,
     monetizationStatus: MonetizationStatusModel? = null,
+    onRefreshMonetization: () -> Unit = {},
     onTradeMarket: (String, String, Double, Double, Double) -> Unit,
     onSendTraderChat: (String, String) -> Unit,
     onOpenWallet: () -> Unit,
@@ -143,6 +144,7 @@ fun CreatorStudioScreen(
     onClose: () -> Unit,
     onToast: (String) -> Unit,
 ) {
+    LaunchedEffect(Unit) { onRefreshMonetization() }
     val p = LocalKruzPalette.current
     var view by remember { mutableStateOf(initialView) }
     var range by remember { mutableStateOf("28D") }
@@ -986,13 +988,34 @@ fun CreatorStudioScreen(
                                 }
                             }
                         }
+                        if (ms.tier1Gates.isNotEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bgSubtle).padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text("Tier 1 · Tips Milestones", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    ms.tier1Gates.forEach { g ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(g.label, color = if (g.met) p.inkPrimary else p.inkSecondary, fontSize = 12.5.sp)
+                                            Text(
+                                                if (g.target == 1L) (if (g.met) "Done" else "Required") else "${String.format("%,d", g.current)} / ${String.format("%,d", g.target)}",
+                                                color = if (g.met) p.emerald else p.inkMuted,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if (ms.tier2Gates.isNotEmpty()) {
                             item {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bgSubtle).border(1.dp, p.borderHairline, RoundedCornerShape(18.dp)).padding(16.dp),
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bgSubtle).padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text("Rewards Milestones", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("Tier 2 · Rewards Milestones", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     ms.tier2Gates.forEach { g ->
                                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                             Text(g.label, color = if (g.met) p.inkPrimary else p.inkSecondary, fontSize = 12.5.sp)
@@ -1033,7 +1056,27 @@ fun CreatorStudioScreen(
                                         Text("Creator Subscriptions", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                                         Text("Keep 90% of monthly revenue (10% fee)", color = p.inkMuted, fontSize = 12.sp)
                                     }
-                                    com.kruz.app.ui.components.KruzSwitch(checked = subEnabled, onCheckedChange = { subEnabled = it })
+                                    val subsEligible = monetizationStatus?.rewardsEnabled == true
+                                    com.kruz.app.ui.components.KruzSwitch(
+                                        checked = subsEligible && subEnabled,
+                                        onCheckedChange = {
+                                            if (!subsEligible) onToast("Complete Tier 2 Creator Rewards milestones first")
+                                            else subEnabled = it
+                                        },
+                                    )
+                                }
+                                if (monetizationStatus?.rewardsEnabled != true) {
+                                    Text(
+                                        "Locked · Complete Tier 2 Creator Rewards milestones in Content Rewards to enable Subscriptions.",
+                                        color = p.brand,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(p.brand.copy(alpha = 0.12f))
+                                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                                    )
                                 }
                                 BasicTextField(
                                     value = subTitle,

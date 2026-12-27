@@ -94,8 +94,8 @@ fun SetWalletPinSheet(
     var confirmPin by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
-    KruzDraggableSheet(defaultHeightFraction = 0.56f, onDismiss = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
@@ -153,8 +153,8 @@ fun DepositCashSheet(
     var busy by remember { mutableStateOf(false) }
     var infoMsg by remember { mutableStateOf("") }
 
-    KruzDraggableSheet(defaultHeightFraction = 0.65f, onDismiss = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Icon(KruzIcons.Bank, contentDescription = null, tint = p.emerald, modifier = Modifier.size(18.dp))
@@ -268,8 +268,8 @@ fun SendMoneySheet(
 
     val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
 
-    KruzDraggableSheet(defaultHeightFraction = 0.68f, onDismiss = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+    KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Send Money (₦0 Fee)", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
                 Box(Modifier.size(30.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
@@ -335,8 +335,8 @@ fun TipCreatorSheet(
     var busy by remember { mutableStateOf(false) }
     val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
 
-    KruzDraggableSheet(defaultHeightFraction = 0.65f, onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+    KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Tip @$creatorHandle", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
                 Box(Modifier.size(30.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
@@ -419,8 +419,8 @@ fun CreatorSubscribeSheet(
     var pin by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
-    KruzDraggableSheet(defaultHeightFraction = 0.65f, onDismiss = onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Subscribe to @$creatorHandle", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
                 Box(Modifier.size(30.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {

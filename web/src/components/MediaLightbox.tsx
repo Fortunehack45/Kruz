@@ -502,8 +502,8 @@ export function MediaLightbox({
                     size={30}
                   />
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <span>{payload.authorName}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{payload.authorName}</span>
                       {payload.authorVerified && (
                         <VerifiedSeal size={13} variant={payload.authorIsGov ? 'gov' : payload.authorIsOrg ? 'org' : 'premium'} />
                       )}

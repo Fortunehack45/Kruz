@@ -191,7 +191,21 @@ fun EmbeddedQuoteCard(
         }
         val qMedia = if (quote.mediaItems.isNotEmpty()) quote.mediaItems else quote.imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
         if (qMedia.isNotEmpty()) {
-            KruzMediaGrid(media = qMedia, maxHeightDp = 152.dp)
+            KruzMediaGrid(
+                media = qMedia,
+                maxHeightDp = 152.dp,
+                postId = quote.id,
+                authorName = quote.authorName,
+                authorHandle = quote.handle,
+                authorAvatarUrl = quote.avatarUrl,
+                authorIsSquare = quote.isSquareAvatar,
+                authorVerified = quote.verified,
+                authorIsOrg = quote.isSquareAvatar,
+                authorIsGov = quote.isGov,
+                authorAffiliatedOrg = quote.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = quote.affiliatedOrgAvatarUrl,
+                caption = quote.body,
+            )
         }
     }
 }

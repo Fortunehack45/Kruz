@@ -19,6 +19,7 @@ import { Avatar } from './Avatar';
 import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, VerifiedSeal } from './Icons';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
+import { getCreatorMonetizationPublic } from '../services/monetizationApi';
 
 const QUICK_EMOJIS = ['😂', '❤️', '🔥', '😭', '💀', '👏', '😍'];
 
@@ -84,6 +85,8 @@ export function ReelsView({
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
   const [likedComments, setLikedComments] = useState<Record<string, boolean>>({});
   const [followStage, setFollowStage] = useState<Record<string, 'plus' | 'confirming' | 'gone'>>({});
+  const [tipsEnabledByHandle, setTipsEnabledByHandle] = useState<Record<string, boolean>>({});
+  const requestedTipHandlesRef = useRef<Set<string>>(new Set());
   const [repostCommentTarget, setRepostCommentTarget] = useState<import('../types').ReelComment | null>(null);
   const lastTapRef = useRef<number>(0);
   const commentSheet = useDraggableSheet({
@@ -95,6 +98,23 @@ export function ReelsView({
 
   const visible =
     feedTab === 'for-you' ? reels : reels.filter((r) => (feedTab === 'live' ? r.isLivePk : true));
+
+  useEffect(() => {
+    const handles = Array.from(
+      new Set(
+        visible
+          .map((r) => r.creator.handle.replace(/^@+/, '').toLowerCase())
+          .filter((h) => h && h !== currentUser.handle.toLowerCase()),
+      ),
+    );
+    handles.forEach((h) => {
+      if (requestedTipHandlesRef.current.has(h)) return;
+      requestedTipHandlesRef.current.add(h);
+      void getCreatorMonetizationPublic(h).then((info) => {
+        setTipsEnabledByHandle((prev) => ({ ...prev, [h]: Boolean(info?.tips_enabled) }));
+      });
+    });
+  }, [visible, currentUser.handle]);
 
   const activeReel = reels.find((r) => r.id === commentReelId) || null;
 
@@ -269,13 +289,13 @@ export function ReelsView({
                   {reel.bookmarked ? 'Saved' : 'Save'}
                 </button>
 
-                {onTipCreator && !isSelfReel && (
+                {onTipCreator && !isSelfReel && tipsEnabledByHandle[reel.creator.handle.replace(/^@+/, '').toLowerCase()] === true && (
                   <button
                     className="tk-rail-btn"
                     onClick={() => onTipCreator(reel)}
                     aria-label="Tip creator"
                   >
-                    <Coins size={26} weight="fill" color="#34D399" />
+                    <Coins size={26} weight="fill" color="#FF5A36" />
                     Tip
                   </button>
                 )}

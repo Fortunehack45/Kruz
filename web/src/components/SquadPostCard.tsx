@@ -58,19 +58,7 @@ export interface SquadPostCardProps {
   onOpenMedia?: (
     items: PostMediaItem[],
     initialIndex: number,
-    meta: {
-      postId?: string;
-      authorName: string;
-      authorHandle: string;
-      authorAvatarUrl?: string;
-      authorAvatarShape?: 'circle' | 'square';
-      authorVerified?: boolean;
-      authorIsOrg?: boolean;
-      authorIsGov?: boolean;
-      affiliatedOrg?: string;
-      affiliatedOrgAvatarUrl?: string;
-      caption: string;
-    },
+    meta?: Omit<import('./MediaLightbox').MediaLightboxPayload, 'items' | 'initialIndex'>,
   ) => void;
   onToast?: (msg: string) => void;
 }
@@ -333,9 +321,23 @@ export function SquadPostCard({
             maxHeight={220}
             onOpenMedia={(items, idx) =>
               onOpenMedia?.(items, idx, {
-                authorName: post.community,
-                authorHandle: post.author,
+                postId: post.id,
+                authorName: post.anonymousMask ? 'Anonymous' : post.community,
+                authorHandle: post.anonymousMask ? '' : post.author,
+                authorAvatarUrl: post.anonymousMask ? undefined : (post.authorAvatarUrl || post.communityAvatarUrl),
+                authorAvatarShape: !post.anonymousMask && post.authorAvatarShape === 'square' ? 'square' : 'circle',
+                authorVerified: !post.anonymousMask && Boolean(post.authorVerified),
+                authorIsOrg: !post.anonymousMask && Boolean(post.authorIsOrg),
+                authorIsGov: !post.anonymousMask && Boolean(post.authorIsGov),
+                affiliatedOrg: post.anonymousMask ? undefined : post.affiliatedOrg,
+                affiliatedOrgAvatarUrl: post.anonymousMask ? undefined : post.affiliatedOrgAvatarUrl,
                 caption: post.title,
+                likes: post.score,
+                reposts: post.reposts,
+                replies: post.replyCount || post.comments.length,
+                liked: post.userVote === 1,
+                reposted: Boolean(post.reposted),
+                bookmarked: Boolean(post.bookmarked),
               })
             }
           />

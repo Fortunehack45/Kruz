@@ -553,7 +553,15 @@ fun KruzMediaLightbox(
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(payload.authorName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            payload.authorName,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
                                         if (payload.authorVerified) {
                                             VerifiedBadge(size = 13.5.dp, isOrg = payload.authorIsOrg, isGov = payload.authorIsGov)
                                         }

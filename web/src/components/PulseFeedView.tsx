@@ -78,18 +78,7 @@ interface PulseFeedViewProps {
   onOpenMedia?: (
     items: import('../types').PostMediaItem[],
     initialIndex: number,
-    meta?: {
-      postId?: string;
-      authorName?: string;
-      authorHandle?: string;
-      caption?: string;
-      likes?: number;
-      reposts?: number;
-      replies?: number;
-      liked?: boolean;
-      reposted?: boolean;
-      bookmarked?: boolean;
-    },
+    meta?: Omit<import('./MediaLightbox').MediaLightboxPayload, 'items' | 'initialIndex'>,
   ) => void;
   onOpenUrl?: (url: string) => void;
   onToast: (msg: string) => void;
@@ -703,6 +692,13 @@ export function PulseFeedView({
                       postId: activePost.id,
                       authorName: activePost.author.name,
                       authorHandle: activePost.author.handle,
+                      authorAvatarUrl: activePost.author.avatarUrl,
+                      authorAvatarShape: activePost.author.avatarShape,
+                      authorVerified: activePost.author.verified,
+                      authorIsOrg: Boolean(activePost.author.subscriptionTier?.startsWith('org_') || activePost.author.avatarShape === 'square'),
+                      authorIsGov: activePost.author.isGov,
+                      affiliatedOrg: activePost.author.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: activePost.author.affiliatedOrgAvatarUrl,
                       caption: activePost.body,
                       likes: activePost.likes,
                       reposts: activePost.reposts,

@@ -1328,7 +1328,26 @@ private fun ReplyRow(
             )
             val replyMedia = if (reply.mediaItems.isNotEmpty()) reply.mediaItems else reply.imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList()
             if (replyMedia.isNotEmpty()) {
-                KruzMediaGrid(media = replyMedia, maxHeightDp = 180.dp)
+                KruzMediaGrid(
+                    media = replyMedia,
+                    maxHeightDp = 180.dp,
+                    authorName = reply.authorName,
+                    authorHandle = reply.handle,
+                    authorAvatarUrl = reply.avatarUrl,
+                    authorIsSquare = reply.isSquareAvatar,
+                    authorVerified = reply.verified,
+                    authorIsOrg = reply.isSquareAvatar,
+                    authorIsGov = reply.isGov,
+                    authorAffiliatedOrg = reply.affiliatedOrg,
+                    authorAffiliatedOrgAvatarUrl = reply.affiliatedOrgAvatarUrl,
+                    caption = reply.body,
+                    likes = reply.likes,
+                    reposts = reply.reposts + reply.quotes,
+                    replies = countReplies(reply.replies),
+                    liked = reply.liked,
+                    reposted = reply.reposted,
+                    bookmarked = reply.bookmarked,
+                )
             }
             // De-cluttered Kruz action row: Reply -> Like -> Repost -> Quote | Bookmark
             Row(

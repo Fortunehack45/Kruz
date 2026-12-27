@@ -84,7 +84,7 @@ interface SquadsViewProps {
   onOpenPostMarket?: (post: SquadPost) => void;
   onOpenRepostMenu?: (post: SquadPost) => void;
   onOpenShareSheet?: (post: SquadPost) => void;
-  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
+  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta?: Omit<import('./MediaLightbox').MediaLightboxPayload, 'items' | 'initialIndex'>) => void;
   onOpenUrl?: (url: string) => void;
   onUncrosspost?: (post: SquadPost) => void;
   onCreateCommunity?: (res: EntityEditorResult) => void;
@@ -774,7 +774,25 @@ export function SquadsView({
                   media={activePost.mediaItems}
                   maxHeight={240}
                   onOpenMedia={(items, idx) =>
-                    onOpenMedia?.(items, idx, { authorName: activePost.community, authorHandle: activePost.author, caption: activePost.title })
+                    onOpenMedia?.(items, idx, {
+                      postId: activePost.id,
+                      authorName: activePost.anonymousMask ? 'Anonymous' : activePost.community,
+                      authorHandle: activePost.anonymousMask ? '' : activePost.author,
+                      authorAvatarUrl: activePost.anonymousMask ? undefined : (activePost.authorAvatarUrl || activePost.communityAvatarUrl),
+                      authorAvatarShape: !activePost.anonymousMask && activePost.authorAvatarShape === 'square' ? 'square' : 'circle',
+                      authorVerified: !activePost.anonymousMask && Boolean(activePost.authorVerified),
+                      authorIsOrg: !activePost.anonymousMask && Boolean(activePost.authorIsOrg),
+                      authorIsGov: !activePost.anonymousMask && Boolean(activePost.authorIsGov),
+                      affiliatedOrg: activePost.anonymousMask ? undefined : activePost.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: activePost.anonymousMask ? undefined : activePost.affiliatedOrgAvatarUrl,
+                      caption: activePost.title,
+                      likes: activePost.score,
+                      reposts: activePost.reposts,
+                      replies: totalCount,
+                      liked: activePost.userVote === 1,
+                      reposted: Boolean(activePost.reposted),
+                      bookmarked: Boolean(activePost.bookmarked),
+                    })
                   }
                 />
               </div>
@@ -784,7 +802,25 @@ export function SquadsView({
                 style={{ margin: '2px 0 0', cursor: 'pointer' }}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onOpenMedia?.([{ url: activePost.imageUrl!, type: 'image' }], 0, { authorName: activePost.community, authorHandle: activePost.author, caption: activePost.title });
+                  onOpenMedia?.([{ url: activePost.imageUrl!, type: 'image' }], 0, {
+                    postId: activePost.id,
+                    authorName: activePost.anonymousMask ? 'Anonymous' : activePost.community,
+                    authorHandle: activePost.anonymousMask ? '' : activePost.author,
+                    authorAvatarUrl: activePost.anonymousMask ? undefined : (activePost.authorAvatarUrl || activePost.communityAvatarUrl),
+                    authorAvatarShape: !activePost.anonymousMask && activePost.authorAvatarShape === 'square' ? 'square' : 'circle',
+                    authorVerified: !activePost.anonymousMask && Boolean(activePost.authorVerified),
+                    authorIsOrg: !activePost.anonymousMask && Boolean(activePost.authorIsOrg),
+                    authorIsGov: !activePost.anonymousMask && Boolean(activePost.authorIsGov),
+                    affiliatedOrg: activePost.anonymousMask ? undefined : activePost.affiliatedOrg,
+                    affiliatedOrgAvatarUrl: activePost.anonymousMask ? undefined : activePost.affiliatedOrgAvatarUrl,
+                    caption: activePost.title,
+                    likes: activePost.score,
+                    reposts: activePost.reposts,
+                    replies: totalCount,
+                    liked: activePost.userVote === 1,
+                    reposted: Boolean(activePost.reposted),
+                    bookmarked: Boolean(activePost.bookmarked),
+                  });
                 }}
               >
                 <img src={activePost.imageUrl} alt="" />

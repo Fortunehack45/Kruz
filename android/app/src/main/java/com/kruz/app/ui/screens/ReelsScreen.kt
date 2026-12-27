@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.kruz.app.R
+import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.ReelCommentItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
@@ -114,6 +115,7 @@ fun ReelsScreen(
     var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var deletedCommentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val commentScope = rememberCoroutineScope()
+    var tipsEnabledByHandle by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var feedTab by remember { mutableIntStateOf(1) }
     val quickEmojis = listOf("😂", "❤️", "🔥", "😭", "💀", "👏", "😍")
@@ -169,6 +171,17 @@ fun ReelsScreen(
                 val rFollowed = followedReels.contains(reel.id)
                 val rPaused = pausedReels.contains(reel.id)
                 val isSelfReel = currentUserHandle.isNotBlank() && reel.creatorHandle.equals(currentUserHandle, ignoreCase = true)
+                val creatorKey = reel.creatorHandle.trim().removePrefix("@").lowercase()
+                LaunchedEffect(creatorKey, isSelfReel) {
+                    if (!isSelfReel && creatorKey.isNotBlank() && creatorKey !in tipsEnabledByHandle && KruzSupabaseClient.isSignedIn) {
+                        KruzSupabaseClient.getCreatorMonetizationPublic(creatorKey).onSuccess { obj ->
+                            tipsEnabledByHandle = tipsEnabledByHandle + (creatorKey to obj.optBoolean("tips_enabled", false))
+                        }.onFailure {
+                            tipsEnabledByHandle = tipsEnabledByHandle + (creatorKey to false)
+                        }
+                    }
+                }
+                val canTipReel = !isSelfReel && tipsEnabledByHandle[creatorKey] == true
                 var reelProgress by remember(reel.id) { mutableFloatStateOf(0f) }
 
                 Box(modifier = Modifier.fillMaxSize().clickable {
@@ -472,9 +485,9 @@ fun ReelsScreen(
                         Icon(KruzIcons.BookmarkSimpleFill, contentDescription = "Save", tint = if (rSaved) p.brand else Color.White, modifier = Modifier.size(27.dp))
                         Text(if (rSaved) "Saved" else "Save", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (!isSelfReel) {
+                    if (canTipReel) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.clickable { onTipCreator(reel) }) {
-                            Icon(KruzIcons.Coins, contentDescription = "Tip creator", tint = Color(0xFF34D399), modifier = Modifier.size(25.dp))
+                            Icon(KruzIcons.CoinsFill, contentDescription = "Tip creator", tint = p.brand, modifier = Modifier.size(25.dp))
                             Text("Tip", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }

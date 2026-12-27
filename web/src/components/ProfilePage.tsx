@@ -99,7 +99,7 @@ interface ProfilePageProps {
   onOpenTip?: (target: UserProfile) => void;
   onOpenSubscribe?: (target: UserProfile, plan: import('../types').CreatorSubscriptionPlan) => void;
   onOpenMarketAsset?: (assetId: string) => void;
-  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
+  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta?: Omit<import('./MediaLightbox').MediaLightboxPayload, 'items' | 'initialIndex'>) => void;
   onOpenUrl?: (url: string) => void;
   onNavScroll?: (hidden: boolean) => void;
   onToast: (msg: string) => void;
@@ -959,13 +959,13 @@ export function ProfilePage({
           />
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, paddingTop: 12 }}>
           {isSelf ? (
             <>
               {onOpenMonetization && (
                 <button
                   className="r-chip"
-                  style={{ height: 34, padding: '0 12px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  style={{ height: 34, padding: '0 12px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
                   onClick={onOpenMonetization}
                 >
                   <Coins size={14} weight="fill" color="var(--brand)" /> Earn
@@ -973,7 +973,7 @@ export function ProfilePage({
               )}
               <button
                 className="r-chip"
-                style={{ height: 34, padding: '0 16px', fontSize: 13, fontWeight: 700 }}
+                style={{ height: 34, padding: '0 16px', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}
                 onClick={() => setEditOpen(true)}
               >
                 Edit profile
@@ -981,37 +981,27 @@ export function ProfilePage({
             </>
           ) : (
             <>
-              {onOpenTip && (
-                <button className="top-circle-btn" onClick={() => onOpenTip(profile)} aria-label="Tip creator" title="Tip / Send ₦">
-                  <Coins size={17} color="var(--emerald)" />
-                </button>
-              )}
-              <button className="top-circle-btn" onClick={onMessageUser} aria-label="Message">
-                <ChatCircle size={18} />
-              </button>
-              {creatorMon?.subscription_plan && onOpenSubscribe && (
-                <button
-                  type="button"
-                  className={creatorMon.is_subscribed ? 'r-chip' : 'btn-secondary'}
-                  style={{ height: 34, padding: '0 12px', fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'var(--brand)', color: creatorMon.is_subscribed ? 'var(--emerald)' : 'var(--brand)' }}
-                  onClick={() => onOpenSubscribe(profile, creatorMon.subscription_plan!)}
-                >
-                  <Crown size={13} weight="fill" />
-                  {creatorMon.is_subscribed ? 'Subscribed' : `₦${(creatorMon.subscription_plan.monthly_price_kobo / 100).toLocaleString()}/mo`}
-                </button>
-              )}
               <button
                 type="button"
                 className="top-circle-btn"
                 onClick={() => setShowNotifSheet(true)}
                 aria-label="Post notifications"
-                style={{ width: 34, height: 34, background: postNotifMode !== 'off' ? 'rgba(255,79,4,0.14)' : 'var(--bg-card)', color: postNotifMode !== 'off' ? 'var(--brand)' : 'var(--ink-primary)' }}
+                style={{ width: 34, height: 34, flexShrink: 0, background: postNotifMode !== 'off' ? 'rgba(255,79,4,0.14)' : 'var(--bg-card)', color: postNotifMode !== 'off' ? 'var(--brand)' : 'var(--ink-primary)' }}
               >
                 {postNotifMode !== 'off' ? <Bell size={16} weight="fill" /> : <BellSlash size={16} />}
               </button>
               <button
+                type="button"
+                className="top-circle-btn"
+                onClick={onMessageUser}
+                aria-label="Message"
+                style={{ width: 34, height: 34, flexShrink: 0 }}
+              >
+                <ChatCircle size={17} />
+              </button>
+              <button
                 className={following ? 'r-chip' : 'btn-primary'}
-                style={{ padding: '6px 16px', fontSize: 13 }}
+                style={{ height: 34, padding: '0 15px', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}
                 onClick={async () => {
                   const prev = following;
                   const prevCount = followersLive ?? profile.followers;
@@ -1127,6 +1117,61 @@ export function ProfilePage({
             <strong>0</strong> <span style={{ color: 'var(--ink-muted)' }}>Karma</span>
           </button>
         </div>
+
+        {!isSelf && ((creatorMon?.tips_enabled && onOpenTip) || (creatorMon?.subscription_plan?.enabled && onOpenSubscribe)) && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }}>
+            {creatorMon?.tips_enabled && onOpenTip && (
+              <button
+                type="button"
+                onClick={() => onOpenTip(profile)}
+                style={{
+                  height: 33,
+                  padding: '0 15px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  borderRadius: 999,
+                  border: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  whiteSpace: 'nowrap',
+                  background: 'var(--brand)',
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                }}
+              >
+                <Coins size={15} weight="fill" color="#FFFFFF" />
+                Tip
+              </button>
+            )}
+            {creatorMon?.subscription_plan?.enabled && onOpenSubscribe && (
+              <button
+                type="button"
+                onClick={() => onOpenSubscribe(profile, creatorMon.subscription_plan!)}
+                style={{
+                  height: 33,
+                  padding: '0 14px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  borderRadius: 999,
+                  border: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                  whiteSpace: 'nowrap',
+                  background: creatorMon.is_subscribed ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-card)',
+                  color: creatorMon.is_subscribed ? 'var(--emerald)' : 'var(--ink-primary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <Crown size={14} weight="fill" color={creatorMon.is_subscribed ? 'var(--emerald)' : 'var(--brand)'} />
+                {creatorMon.is_subscribed
+                  ? 'Subscribed'
+                  : `Subscribe · ₦${(creatorMon.subscription_plan.monthly_price_kobo / 100).toLocaleString()}/mo`}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Sticky Kruz rounded pill tabs with soft borderless top edge fade */}

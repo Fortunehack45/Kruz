@@ -72,7 +72,7 @@ export function SearchPage({
   onToggleJoinCommunity?: (slug: string) => void;
   onJoinPublicGroup?: (groupId: string, title: string) => void;
   onOpenProfile: (handle: string) => void;
-  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
+  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta?: Omit<import('./MediaLightbox').MediaLightboxPayload, 'items' | 'initialIndex'>) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -496,7 +496,25 @@ export function SearchPage({
                         media={p.mediaItems?.length ? p.mediaItems : [{ url: p.imageUrl!, type: 'image' }]}
                         maxHeight={160}
                         onOpenMedia={(items, idx) =>
-                          onOpenMedia?.(items, idx, { authorName: p.author.name, authorHandle: p.author.handle, caption: p.body })
+                          onOpenMedia?.(items, idx, {
+                            postId: p.id,
+                            authorName: p.author.name,
+                            authorHandle: p.author.handle,
+                            authorAvatarUrl: p.author.avatarUrl,
+                            authorAvatarShape: p.author.avatarShape,
+                            authorVerified: p.author.verified,
+                            authorIsOrg: Boolean(p.author.subscriptionTier?.startsWith('org_') || p.author.avatarShape === 'square'),
+                            authorIsGov: p.author.isGov,
+                            affiliatedOrg: p.author.affiliatedOrg,
+                            affiliatedOrgAvatarUrl: p.author.affiliatedOrgAvatarUrl,
+                            caption: p.body,
+                            likes: p.likes,
+                            reposts: p.reposts,
+                            replies: p.replies.length,
+                            liked: Boolean(p.liked),
+                            reposted: Boolean(p.reposted),
+                            bookmarked: Boolean(p.bookmarked),
+                          })
                         }
                       />
                     )}

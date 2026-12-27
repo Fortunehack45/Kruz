@@ -212,7 +212,7 @@ fun ProfileScreen(
                 creatorMon = CreatorPublicMonetization(
                     creatorId = obj.optString("creator_id"),
                     handle = obj.optString("handle", handle),
-                    tipsEnabled = obj.optBoolean("tips_enabled", true),
+                    tipsEnabled = obj.optBoolean("tips_enabled", false),
                     subscriptionPlan = parsedPlan,
                     isSubscribed = obj.optBoolean("is_subscribed", false),
                 )
@@ -1291,6 +1291,8 @@ fun ProfileScreen(
                                         color = p.brand,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(p.brand.copy(alpha = 0.14f))
@@ -1302,6 +1304,8 @@ fun ProfileScreen(
                                         color = p.inkPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(p.bgCard)
@@ -1310,34 +1314,7 @@ fun ProfileScreen(
                                     )
                                 }
                             } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    val cMon = creatorMon
-                                    if (cMon != null && cMon.creatorId.isNotBlank()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(p.bgCard)
-                                                .clickable { onOpenTip(cMon.creatorId, cMon.handle) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(KruzIcons.Coins, contentDescription = "Tip creator", tint = p.emerald, modifier = Modifier.size(16.dp))
-                                        }
-                                        val subPlan = cMon.subscriptionPlan
-                                        if (subPlan != null && subPlan.enabled) {
-                                            Text(
-                                                if (cMon.isSubscribed) "Subbed" else "₦${String.format("%,d", subPlan.monthlyPriceKobo / 100L)}/mo",
-                                                color = if (cMon.isSubscribed) p.emerald else p.brand,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background((if (cMon.isSubscribed) p.emerald else p.brand).copy(alpha = 0.14f))
-                                                    .clickable { onOpenSubscribe(cMon.creatorId, cMon.handle, subPlan) }
-                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                            )
-                                        }
-                                    }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     val notifOn = notifMode != "off"
                                     Box(
                                         modifier = Modifier
@@ -1359,11 +1336,13 @@ fun ProfileScreen(
                                         color = p.inkPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(p.bgCard)
                                             .clickable(onClick = onMessageUser)
-                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                     )
                                     Text(
                                         when {
@@ -1374,6 +1353,8 @@ fun ProfileScreen(
                                         color = if (isFollowing) p.inkPrimary else p.btnSolidInk,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(if (isFollowing) p.bgCard else p.btnSolidBg)
@@ -1406,7 +1387,7 @@ fun ProfileScreen(
                                                     onFollowChanged(nextFol, liveFollowersCount, -1)
                                                 }
                                             }
-                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
                                     )
                                 }
                             }
@@ -1540,6 +1521,65 @@ fun ProfileScreen(
                                 val karmaFmt = if (karmaCount >= 1000) String.format(Locale.US, "%.1fK", karmaCount / 1000.0) else "$karmaCount"
                                 Text(karmaFmt, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                 Text("Karma", color = p.inkMuted, fontSize = 13.5.sp)
+                            }
+                        }
+
+                        val cMon = creatorMon
+                        val canTip = cMon != null && cMon.creatorId.isNotBlank() && cMon.tipsEnabled
+                        val subPlan = cMon?.subscriptionPlan?.takeIf { it.enabled }
+                        if (!isSelf && (canTip || subPlan != null)) {
+                            Row(
+                                modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (canTip && cMon != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.brand)
+                                            .clickable { onOpenTip(cMon.creatorId, cMon.handle) }
+                                            .padding(horizontal = 15.dp, vertical = 7.5.dp),
+                                    ) {
+                                        Icon(KruzIcons.CoinsFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                        Text(
+                                            "Tip",
+                                            color = Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                if (subPlan != null && cMon != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (cMon.isSubscribed) Color(0x1F10B981) else p.bgCard)
+                                            .clickable { onOpenSubscribe(cMon.creatorId, cMon.handle, subPlan) }
+                                            .padding(horizontal = 14.dp, vertical = 7.5.dp),
+                                    ) {
+                                        Icon(
+                                            KruzIcons.CrownFill,
+                                            contentDescription = null,
+                                            tint = if (cMon.isSubscribed) p.emerald else p.brand,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            if (cMon.isSubscribed) "Subscribed" else "Subscribe · ₦${String.format(Locale.US, "%,d", subPlan.monthlyPriceKobo / 100L)}/mo",
+                                            color = if (cMon.isSubscribed) p.emerald else p.inkPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

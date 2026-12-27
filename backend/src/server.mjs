@@ -1282,6 +1282,19 @@ const server = http.createServer(async (req, res) => {
         if (amountKobo < MIN_TIP_KOBO || amountKobo > MAX_TIP_KOBO) {
           return sendJson(req, res, 400, { ok: false, error: 'Tip must be between ₦200 and ₦500,000.' });
         }
+        const profRows = await fetchSupabaseTable(
+          'profiles',
+          `id=eq.${encodeURIComponent(targetCreatorId)}&select=handle,is_banned&limit=1`,
+          auth.token,
+        );
+        const creatorProf = Array.isArray(profRows) && profRows.length > 0 ? profRows[0] : null;
+        if (!creatorProf || creatorProf.is_banned) {
+          return sendJson(req, res, 404, { ok: false, error: 'Creator is not available for tips.' });
+        }
+        const monRpc = await callSupabaseRpc('get_creator_monetization_public', { p_handle: creatorProf.handle }, auth.token);
+        if (!monRpc.ok || !monRpc.data?.tips_enabled) {
+          return sendJson(req, res, 403, { ok: false, error: 'Tips are not enabled for this creator yet.' });
+        }
       } else if (kind === 'creator_subscription') {
         purpose = 'creator_subscription';
         billingCycle = 'monthly';
@@ -1289,14 +1302,19 @@ const server = http.createServer(async (req, res) => {
         if (!isUuid(targetCreatorId) || targetCreatorId === auth.user.id) {
           return sendJson(req, res, 400, { ok: false, error: 'Choose a valid creator to subscribe to.' });
         }
-        const planRows = await fetchSupabaseTable(
-          'creator_subscription_plans',
-          `creator_id=eq.${encodeURIComponent(targetCreatorId)}&enabled=eq.true&limit=1`,
+        const profRows = await fetchSupabaseTable(
+          'profiles',
+          `id=eq.${encodeURIComponent(targetCreatorId)}&select=handle,is_banned&limit=1`,
           auth.token,
         );
-        const planRow = Array.isArray(planRows) && planRows.length > 0 ? planRows[0] : null;
+        const creatorProf = Array.isArray(profRows) && profRows.length > 0 ? profRows[0] : null;
+        if (!creatorProf || creatorProf.is_banned) {
+          return sendJson(req, res, 404, { ok: false, error: 'Creator is not available for subscriptions.' });
+        }
+        const monRpc = await callSupabaseRpc('get_creator_monetization_public', { p_handle: creatorProf.handle }, auth.token);
+        const planRow = monRpc.ok && monRpc.data?.subscriptions_eligible ? monRpc.data?.subscription_plan : null;
         if (!planRow) {
-          return sendJson(req, res, 404, { ok: false, error: 'Creator does not have an active subscription tier.' });
+          return sendJson(req, res, 403, { ok: false, error: 'Subscriptions are not available for this creator yet.' });
         }
         amountKobo = Math.floor(Number(planRow.monthly_price_kobo || 0));
       } else {

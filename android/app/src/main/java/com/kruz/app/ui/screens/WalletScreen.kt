@@ -755,7 +755,7 @@ fun WalletScreen(
 
         if (showBankSheet) {
             val filteredBanks = banks.filter { bankQuery.isBlank() || it.name.contains(bankQuery.trim(), ignoreCase = true) }
-            KruzDraggableSheet(defaultHeightFraction = 0.78f, onDismiss = { showBankSheet = false }) {
+            KruzDraggableSheet(defaultHeightFraction = null, onDismiss = { showBankSheet = false }) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Link Nigerian Bank Account", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
@@ -854,7 +854,7 @@ fun WalletScreen(
         if (showWithdrawSheet && defaultAccount != null) {
             val wKobo = ((withdrawNgn.toDoubleOrNull() ?: 0.0) * 100.0).toLong()
             val (tFee, sDuty, netKobo) = calcWithdrawalFees(wKobo)
-            KruzDraggableSheet(defaultHeightFraction = 0.56f, onDismiss = { showWithdrawSheet = false }) {
+            KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = { showWithdrawSheet = false }) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Withdraw to Bank", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
@@ -946,7 +946,7 @@ fun WalletScreen(
             )
         }
         if (showHowEarnings) {
-            KruzDraggableSheet(defaultHeightFraction = 0.62f, onDismiss = { showHowEarnings = false }) {
+            KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = { showHowEarnings = false }) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("How Kruz Earnings Work", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)

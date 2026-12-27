@@ -1957,7 +1957,7 @@ fun StoryComposerOverlay(
             }
 
             KruzDraggableSheet(
-                defaultHeightFraction = 0.62f,
+                defaultHeightFraction = null,
                 allowExpand = true,
                 scrimMaxAlpha = 0.56f,
                 sheetBg = p.sheetBg,

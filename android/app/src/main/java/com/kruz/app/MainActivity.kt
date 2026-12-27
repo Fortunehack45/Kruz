@@ -1327,6 +1327,13 @@ fun KruzAppRoot(
         }
         val uid = KruzSupabaseClient.currentUserId
         val myUid = uid
+        if (!uid.isNullOrBlank()) {
+            launch {
+                KruzSupabaseClient.fetchMonetizationStatus().onSuccess {
+                    monetizationStatus = parseMonetizationStatusJson(it)
+                }
+            }
+        }
         val wave1 = coroutineScope {
             val dProf = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1") else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
             val dTx = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchWalletTransactions(40) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
@@ -5635,6 +5642,15 @@ fun KruzAppRoot(
                             inspiration = emptyList(),
                             kzBalance = kzBalance,
                             monetizationStatus = monetizationStatus,
+                            onRefreshMonetization = {
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        KruzSupabaseClient.fetchMonetizationStatus().onSuccess {
+                                            monetizationStatus = parseMonetizationStatusJson(it)
+                                        }
+                                    }
+                                }
+                            },
                             onTradeMarket = ::handleTradeMarket,
                             onSendTraderChat = ::handleSendTraderChat,
                             onOpenWallet = { activeSheet = "wallet" },

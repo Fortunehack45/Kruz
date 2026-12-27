@@ -842,17 +842,30 @@ export function CreatorStudioPage({
             </div>
 
             {monetizationStatus && (
-              <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <strong style={{ fontSize: 14 }}>Rewards Milestones</strong>
-                {monetizationStatus.tier2_gates.map((g) => (
-                  <div key={g.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-                    <span style={{ color: g.met ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}>{g.label}</span>
-                    <strong style={{ color: g.met ? 'var(--emerald)' : 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                      {g.target === 1 ? (g.met ? 'Done' : 'Required') : `${g.current.toLocaleString()} / ${g.target.toLocaleString()}`}
-                    </strong>
-                  </div>
-                ))}
-              </div>
+              <>
+                <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ fontSize: 14 }}>Tier 1 · Tips Milestones</strong>
+                  {monetizationStatus.tier1_gates.map((g) => (
+                    <div key={g.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                      <span style={{ color: g.met ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}>{g.label}</span>
+                      <strong style={{ color: g.met ? 'var(--emerald)' : 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {g.target === 1 ? (g.met ? 'Done' : 'Required') : `${g.current.toLocaleString()} / ${g.target.toLocaleString()}`}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+                <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <strong style={{ fontSize: 14 }}>Tier 2 · Rewards Milestones</strong>
+                  {monetizationStatus.tier2_gates.map((g) => (
+                    <div key={g.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                      <span style={{ color: g.met ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}>{g.label}</span>
+                      <strong style={{ color: g.met ? 'var(--emerald)' : 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {g.target === 1 ? (g.met ? 'Done' : 'Required') : `${g.current.toLocaleString()} / ${g.target.toLocaleString()}`}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </div>
         )}
@@ -866,14 +879,25 @@ export function CreatorStudioPage({
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Keep 90% of monthly recurring revenue (10% fee)</div>
                 </div>
                 <button
-                  className={`toggle-btn ${subEnabled ? 'on' : ''}`}
-                  onClick={() => setSubEnabled((v) => !v)}
+                  className={`toggle-btn ${monetizationStatus?.enrollment.rewards_enabled && subEnabled ? 'on' : ''}`}
+                  onClick={() => {
+                    if (!monetizationStatus?.enrollment.rewards_enabled) {
+                      onToast('Complete Tier 2 Creator Rewards milestones first');
+                      return;
+                    }
+                    setSubEnabled((v) => !v);
+                  }}
                   aria-label="Enable Creator Subscriptions"
-                  aria-pressed={subEnabled}
+                  aria-pressed={Boolean(monetizationStatus?.enrollment.rewards_enabled && subEnabled)}
                 >
                   <span className="toggle-knob" />
                 </button>
               </div>
+              {!monetizationStatus?.enrollment.rewards_enabled && (
+                <div style={{ padding: '8px 12px', borderRadius: 10, background: 'rgba(255, 90, 54, 0.12)', color: 'var(--brand)', fontSize: 12, fontWeight: 600 }}>
+                  Locked · Complete Tier 2 Creator Rewards milestones in Content Rewards to enable Subscriptions.
+                </div>
+              )}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <div style={{ padding: 10, borderRadius: 12, background: 'var(--bg-card)' }}>
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Active subscribers</div>
