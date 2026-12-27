@@ -206,8 +206,8 @@ function renderAffiliateBadgeSvg(id, dataUri, x, y, size = 26) {
   return `
     <g>
       <defs><clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${rx}" ry="${rx}" /></clipPath></defs>
-      <rect x="${x - 1.5}" y="${y - 1.5}" width="${size + 3}" height="${size + 3}" rx="${rx + 1.5}" ry="${rx + 1.5}" fill="#141419" stroke="#23232C" stroke-width="1.5" />
       <image href="${dataUri}" x="${x}" y="${y}" width="${size}" height="${size}" clip-path="url(#${clipId})" preserveAspectRatio="xMidYMid slice" />
+      <rect x="${x}" y="${y}" width="${size}" height="${size}" rx="${rx}" ry="${rx}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="0.35" />
     </g>
   `;
 }
@@ -300,10 +300,24 @@ export async function renderPostOgPng(post) {
   const bodyText = cleanText(post.body || (titleText ? '' : 'Shared on Kruz'));
 
   const mediaArr = Array.isArray(post.media_json) ? post.media_json : [];
-  const firstImgObj = mediaArr.find((m) => m && m.url && m.type !== 'video');
+  const pickMediaThumb = (m) => {
+    if (!m || typeof m !== 'object') return null;
+    const url = String(m.url || '').trim();
+    const isVid = String(m.type || '').toLowerCase() === 'video' || /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(url);
+    const cover = String(m.thumbnail_url || m.poster_url || m.cover_url || '').trim();
+    if (isVid) return /^https?:\/\//i.test(cover) ? cover : null;
+    return /^https?:\/\//i.test(url) ? url : (/^https?:\/\//i.test(cover) ? cover : null);
+  };
+  let firstMediaUrl = mediaArr.length > 0 ? pickMediaThumb(mediaArr[0]) : null;
+  if (!firstMediaUrl) {
+    for (let i = 1; i < mediaArr.length; i += 1) {
+      const candidate = pickMediaThumb(mediaArr[i]);
+      if (candidate) { firstMediaUrl = candidate; break; }
+    }
+  }
   const [avatarUri, mediaUri, affUri] = await Promise.all([
     author.avatar_url ? fetchRemoteImageAsDataUri(author.avatar_url) : Promise.resolve(null),
-    firstImgObj ? fetchRemoteImageAsDataUri(firstImgObj.url) : Promise.resolve(null),
+    firstMediaUrl ? fetchRemoteImageAsDataUri(firstMediaUrl) : Promise.resolve(null),
     author.affiliated_org_avatar_url ? fetchRemoteImageAsDataUri(author.affiliated_org_avatar_url) : Promise.resolve(null),
   ]);
 

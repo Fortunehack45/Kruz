@@ -4,6 +4,7 @@ import {
   Bell,
   CaretRight,
   Check,
+  Copy,
   Info,
   LockSimple,
   MagnifyingGlass,
@@ -14,11 +15,18 @@ import {
   User,
 } from '@phosphor-icons/react';
 import { BRAND } from '../config/brand';
-import type { AiAgentSwitch, AvatarShape, ThemeMode, UserProfile } from '../types';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type AiAgentSwitch,
+  type AvatarShape,
+  type NotificationPrefs,
+  type ThemeMode,
+  type UserProfile,
+} from '../types';
 import { Avatar } from './Avatar';
-import { VerifiedSeal } from './Icons';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
 
-type SettingsSection = null | 'account' | 'privacy' | 'notifications' | 'display' | 'about';
+export type SettingsSection = null | 'account' | 'privacy' | 'notifications' | 'display' | 'about';
 
 const AI_HUMAN_LABELS: Record<string, string> = {
   allow_post_media: 'Post media',
@@ -28,52 +36,91 @@ const AI_HUMAN_LABELS: Record<string, string> = {
   allow_user_location: 'Campus location',
 };
 
+const TIER_LABELS: Record<string, string> = {
+  free: 'Standard (Free)',
+  premium: 'Premium',
+  premium_pro: 'Premium Pro',
+  gov_school: 'Official School / Gov',
+  org_starter: 'Organization Starter',
+  org_growth: 'Organization Growth',
+  org_scale: 'Organization Scale',
+  org_custom: 'Organization Custom',
+};
+
+const NOTIF_TOGGLE_ITEMS: Array<{ key: keyof NotificationPrefs; title: string; sub: string }> = [
+  { key: 'push_enabled', title: 'Push notifications', sub: 'Master switch for live alerts across devices' },
+  { key: 'mentions_replies', title: 'Mentions & replies', sub: 'When someone mentions you or replies to your post' },
+  { key: 'likes_reposts', title: 'Likes, reposts & quotes', sub: 'Reactions and quote activity on your posts' },
+  { key: 'new_followers', title: 'New followers', sub: 'When someone starts following your account' },
+  { key: 'direct_messages', title: 'Direct & group messages', sub: 'New DMs and group chat messages' },
+  { key: 'vibe_calls', title: 'VibeMatch & calls', sub: 'Incoming voice/video calls and new matches' },
+  { key: 'live_spaces', title: 'Live Spaces', sub: 'When people you follow start hosting audio' },
+  { key: 'campus_highlights', title: 'Campus highlights', sub: 'New posts and trending Squad threads' },
+  { key: 'account_alerts', title: 'Account & verification', sub: 'Verification updates, affiliations & security alerts' },
+];
+
 interface ProfileAndHubSheetProps {
   user: UserProfile;
+  userEmail?: string;
+  karmaCount?: number;
+  kzBalance?: number;
+  bookmarkedCount: number;
+  initialSection?: SettingsSection;
   theme: ThemeMode;
   dataSaver: boolean;
   aiSwitches: AiAgentSwitch[];
-  bookmarkedCount: number;
+  notifPrefs?: NotificationPrefs;
+  onUpdateNotifPrefs?: (next: NotificationPrefs) => void;
+  onEditProfile?: () => void;
+  onSendPasswordReset?: () => void;
   onChangeTheme: (mode: ThemeMode) => void;
   onToggleDataSaver: () => void;
   onChangeAvatarShape: (shape: AvatarShape) => void;
   onToggleAiSwitch: (key: string) => void;
   onLogout?: () => void;
+  onToast?: (msg: string) => void;
   onClose: () => void;
 }
 
 /** Full-Screen X-Style Settings & Privacy Page (no floating modal). */
 export function ProfileAndHubSheet({
   user,
+  userEmail,
+  karmaCount = 0,
+  kzBalance = 0,
+  bookmarkedCount,
+  initialSection = null,
   theme,
   dataSaver,
   aiSwitches,
-  bookmarkedCount,
+  notifPrefs = DEFAULT_NOTIFICATION_PREFS,
+  onUpdateNotifPrefs,
+  onEditProfile,
+  onSendPasswordReset,
   onChangeTheme,
   onToggleDataSaver,
   onChangeAvatarShape,
   onToggleAiSwitch,
   onLogout,
+  onToast,
   onClose,
 }: ProfileAndHubSheetProps) {
-  const [section, setSection] = useState<SettingsSection>(null);
+  const [section, setSection] = useState<SettingsSection>(initialSection);
   const [query, setQuery] = useState('');
-  const [notifPrefs, setNotifPrefs] = useState({
-    mentions: true,
-    vibe: true,
-    spaces: true,
-    campus: false,
-  });
 
   const aiEnabledCount = aiSwitches.filter((s) => s.enabled).length;
   const themeLabel = theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light';
+  const emailDisplay = userEmail || user.email || 'Not linked';
+  const isOrg = Boolean(user.subscriptionTier?.startsWith('org_'));
+  const isGov = user.subscriptionTier === 'gov_school';
+  const tierLabel = TIER_LABELS[user.subscriptionTier || 'free'] || 'Standard (Free)';
 
   const categories = [
     {
       id: 'account' as const,
       icon: User,
       title: 'Your account',
-      subtitle: 'See account details, campus & avatar style',
+      subtitle: 'Email, username, campus, verification & account actions',
     },
     {
       id: 'privacy' as const,
@@ -85,7 +132,7 @@ export function ProfileAndHubSheet({
       id: 'notifications' as const,
       icon: Bell,
       title: 'Notifications',
-      subtitle: 'Select the alerts you receive on Kruz',
+      subtitle: `Push alerts ${notifPrefs.push_enabled ? 'ON' : 'OFF'} · Manage every category`,
     },
     {
       id: 'display' as const,
@@ -120,6 +167,22 @@ export function ProfileAndHubSheet({
             : section === 'about'
               ? 'Additional resources'
               : 'Settings';
+
+  const accountRows: Array<{ label: string; value: string; copyValue?: string }> = [
+    { label: 'Display name', value: user.name || '—' },
+    { label: 'Username', value: user.handle ? `@${user.handle}` : '—' },
+    { label: 'Email', value: emailDisplay },
+    { label: 'Campus', value: user.campus || 'ALL' },
+    ...(user.department || user.level ? [{ label: 'Department & level', value: [user.department, user.level].filter(Boolean).join(' · ') }] : []),
+    ...(user.bio ? [{ label: 'Bio', value: user.bio }] : []),
+    ...(user.location ? [{ label: 'Location', value: user.location }] : []),
+    ...(user.website ? [{ label: 'Website', value: user.website }] : []),
+    { label: 'Account tier', value: tierLabel },
+    ...(user.verified && user.verifiedSince ? [{ label: 'Verified since', value: user.verifiedSince }] : []),
+    ...(user.affiliatedOrg ? [{ label: 'Affiliated with', value: user.affiliatedOrg }] : []),
+    ...(user.joinedDate ? [{ label: 'Joined', value: user.joinedDate }] : []),
+    { label: 'Account ID', value: user.id || '—', copyValue: user.id || undefined },
+  ];
 
   return (
     <div className="full-page-overlay">
@@ -191,41 +254,136 @@ export function ProfileAndHubSheet({
         )}
 
         {section === 'account' && (
-          <div className="settings-sub-wrap">
+          <div className="settings-sub-wrap" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="settings-account-card">
-              <Avatar initials={user.initials} color={user.accentColor} src={user.avatarUrl} shape={user.avatarShape} size={52} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <Avatar initials={user.initials} color={user.accentColor} src={user.avatarUrl} shape={user.avatarShape} size={54} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 16 }}>{user.name}</strong>
-                  {user.verified && <VerifiedSeal size={14} />}
+                  {user.verified && <VerifiedSeal size={14} variant={isGov ? 'gov' : isOrg ? 'org' : 'premium'} />}
+                  {user.affiliatedOrg && (
+                    <AffiliateBadge orgName={user.affiliatedOrg} avatarUrl={user.affiliatedOrgAvatarUrl} size={14} />
+                  )}
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                   @{user.handle} · {user.campus}
                 </div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 2 }}>
-                  {user.department} ({user.level}) · {bookmarkedCount} saved
+                <div style={{ fontSize: 12, color: 'var(--ink-secondary)', marginTop: 2 }}>
+                  {emailDisplay}
                 </div>
               </div>
             </div>
 
-            <div className="settings-toggle-row">
-              <div>
-                <div className="settings-row-title">Avatar shape</div>
-                <div className="settings-row-sub">Choose how your avatar appears across Kruz</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, padding: '0 16px' }}>
+              {[
+                { label: 'Followers', val: user.followers },
+                { label: 'Following', val: user.following },
+                { label: 'Karma', val: karmaCount },
+                { label: 'Saved', val: bookmarkedCount },
+                { label: 'KZ', val: kzBalance.toFixed(0) },
+              ].map((st) => (
+                <div
+                  key={st.label}
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 12,
+                    padding: '10px 4px',
+                    textAlign: 'center',
+                  }}
+                >
+                  <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--ink-primary)' }}>{st.val}</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>{st.label}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ margin: '0 16px', background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', borderRadius: 16, overflow: 'hidden' }}>
+              {accountRows.map((row, idx) => (
+                <div
+                  key={row.label}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '12px 14px',
+                    borderTop: idx > 0 ? '1px solid var(--border-hairline)' : 'none',
+                  }}
+                >
+                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', flexShrink: 0 }}>{row.label}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span style={{ fontSize: 13, color: 'var(--ink-primary)', fontWeight: 600, textAlign: 'right', wordBreak: 'break-word' }}>
+                      {row.value}
+                    </span>
+                    {row.copyValue && (
+                      <button
+                        type="button"
+                        aria-label={`Copy ${row.label}`}
+                        onClick={() => {
+                          navigator.clipboard?.writeText(row.copyValue!).catch(() => {});
+                          onToast?.('Account ID copied');
+                        }}
+                        style={{ color: 'var(--ink-muted)', padding: 2 }}
+                      >
+                        <Copy size={13} weight="bold" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {isOrg && (
+              <div className="settings-toggle-row">
+                <div>
+                  <div className="settings-row-title">Avatar shape</div>
+                  <div className="settings-row-sub">Organizations can choose square or circle</div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {(['circle', 'square'] as const).map((shape) => (
+                    <button
+                      key={shape}
+                      className={`k-filter-pill ${user.avatarShape === shape ? 'active' : ''}`}
+                      style={{ height: 32, padding: '0 13px', textTransform: 'capitalize', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      onClick={() => onChangeAvatarShape(shape)}
+                    >
+                      {user.avatarShape === shape && <Check size={12} weight="bold" />}
+                      {shape}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {(['circle', 'square'] as const).map((shape) => (
-                  <button
-                    key={shape}
-                    className={`k-filter-pill ${user.avatarShape === shape ? 'active' : ''}`}
-                    style={{ height: 32, padding: '0 13px', textTransform: 'capitalize', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                    onClick={() => onChangeAvatarShape(shape)}
-                  >
-                    {user.avatarShape === shape && <Check size={12} weight="bold" />}
-                    {shape}
-                  </button>
-                ))}
-              </div>
+            )}
+
+            <div style={{ padding: '4px 16px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {onEditProfile && (
+                <button
+                  type="button"
+                  onClick={onEditProfile}
+                  style={{ height: 42, borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontWeight: 700, fontSize: 14 }}
+                >
+                  Edit profile
+                </button>
+              )}
+              {onSendPasswordReset && (
+                <button
+                  type="button"
+                  onClick={onSendPasswordReset}
+                  style={{ height: 42, borderRadius: 99, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontWeight: 700, fontSize: 13.5 }}
+                >
+                  Send password reset email
+                </button>
+              )}
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  style={{ height: 42, borderRadius: 99, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', color: '#FF4F04', fontWeight: 700, fontSize: 13.5 }}
+                >
+                  Log out
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -256,14 +414,10 @@ export function ProfileAndHubSheet({
 
         {section === 'notifications' && (
           <div className="settings-sub-wrap">
-            {(
-              [
-                { key: 'mentions', title: 'Mentions & replies', sub: 'Alerts when someone replies or mentions you' },
-                { key: 'vibe', title: 'VibeMatch alerts', sub: 'New matches and friend requests from calls' },
-                { key: 'spaces', title: 'Live Spaces', sub: 'When people you follow start hosting audio' },
-                { key: 'campus', title: 'Campus highlights', sub: 'Trending Squad threads from your campus' },
-              ] as const
-            ).map((item) => (
+            <div className="settings-note">
+              Your notification preferences sync directly to your Kruz account and apply across Android and Web.
+            </div>
+            {NOTIF_TOGGLE_ITEMS.map((item) => (
               <div key={item.key} className="settings-toggle-row">
                 <div style={{ minWidth: 0, paddingRight: 12 }}>
                   <div className="settings-row-title">{item.title}</div>
@@ -271,7 +425,8 @@ export function ProfileAndHubSheet({
                 </div>
                 <button
                   className={`toggle-btn ${notifPrefs[item.key] ? 'on' : ''}`}
-                  onClick={() => setNotifPrefs((prev) => ({ ...prev, [item.key]: !prev[item.key] }))}
+                  onClick={() => onUpdateNotifPrefs?.({ ...notifPrefs, [item.key]: !notifPrefs[item.key] })}
+                  aria-label={`Toggle ${item.title}`}
                 >
                   <span className="toggle-knob" />
                 </button>

@@ -38,8 +38,10 @@ import {
   listStoryViewers,
   mapProfileRow,
   markConversationRead,
+  markNotificationsReadWeb,
   recordStoryView,
   sendMessage,
+  sendPasswordResetEmailWeb,
   toggleCommentEngagement,
   toggleFollow,
   toggleStoryLike,
@@ -57,30 +59,32 @@ import {
 import { Avatar } from './components/Avatar';
 import { AffiliateBadge, VerifiedSeal } from './components/Icons';
 import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
-import type {
-  AiAgentSwitch,
-  AppTab,
-  AudioSpace,
-  AvatarShape,
-  BookmarkedCommentItem,
-  ChatThread,
-  CommunityItem,
-  DiscordServer,
-  NotificationItem,
-  PostMarketAsset,
-  PostMediaItem,
-  PostReply,
-  PulsePost,
-  ReelItem,
-  SquadComment,
-  SquadPost,
-  StoryGroup,
-  StorySlide,
-  SubscriptionTier,
-  ThemeMode,
-  UserProfile,
-  VibePeer,
-  WalletTransaction,
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  type AiAgentSwitch,
+  type AppTab,
+  type AudioSpace,
+  type AvatarShape,
+  type BookmarkedCommentItem,
+  type ChatThread,
+  type CommunityItem,
+  type DiscordServer,
+  type NotificationItem,
+  type NotificationPrefs,
+  type PostMarketAsset,
+  type PostMediaItem,
+  type PostReply,
+  type PulsePost,
+  type ReelItem,
+  type SquadComment,
+  type SquadPost,
+  type StoryGroup,
+  type StorySlide,
+  type SubscriptionTier,
+  type ThemeMode,
+  type UserProfile,
+  type VibePeer,
+  type WalletTransaction,
 } from './types';
 import { BookmarksPage } from './components/BookmarksPage';
 import { BottomTabBar } from './components/BottomTabBar';
@@ -94,7 +98,7 @@ import { OnboardingAuth } from './components/OnboardingAuth';
 import { KruzPullToRefresh, KruzSplashOverlay } from './components/KruzBrandMotion';
 import { PostMarketSheet } from './components/PostMarketSheet';
 import { PremiumPage } from './components/PremiumPage';
-import { ProfileAndHubSheet } from './components/ProfileAndHubSheet';
+import { ProfileAndHubSheet, type SettingsSection } from './components/ProfileAndHubSheet';
 import { ProfilePage } from './components/ProfilePage';
 import { PulseFeedView } from './components/PulseFeedView';
 import { ReelsView } from './components/ReelsView';
@@ -260,6 +264,9 @@ export function App() {
   const [incomingCall, setIncomingCall] = useState<CallRecordWeb | null>(null);
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<SavedWebAccount[]>(() => listSavedWebAccounts());
+  const [userEmail, setUserEmail] = useState('');
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>(null);
 
   const refreshCallsAndFriends = async () => {
     const [cRes, fRes] = await Promise.all([
@@ -279,6 +286,9 @@ export function App() {
 
   const resetAccountUiState = () => {
     setUser(EMPTY_PROFILE);
+    setUserEmail('');
+    setNotifPrefs(DEFAULT_NOTIFICATION_PREFS);
+    setSettingsInitialSection(null);
     setPinnedPostId(null);
     setProfileViewUser(null);
     setProfileInitialEdit(false);
@@ -419,7 +429,38 @@ export function App() {
           );
         }
       }
-      if (uid) void refreshCallsAndFriends();
+      if (uid) {
+        void refreshCallsAndFriends();
+        supabase.auth.getUser().then(({ data: authData }) => {
+          if (authData?.user?.email) setUserEmail(authData.user.email);
+        }).catch(() => {});
+        supabase
+          .from('profiles')
+          .select('notification_preferences,ai_preferences,data_saver,theme_mode,created_at,verified_since')
+          .eq('id', uid)
+          .maybeSingle()
+          .then(({ data: prof }) => {
+            if (!prof) return;
+            if (prof.notification_preferences && typeof prof.notification_preferences === 'object') {
+              setNotifPrefs({ ...DEFAULT_NOTIFICATION_PREFS, ...(prof.notification_preferences as Partial<NotificationPrefs>) });
+            }
+            if (prof.ai_preferences && typeof prof.ai_preferences === 'object') {
+              const ap = prof.ai_preferences as Record<string, boolean>;
+              setAiSwitches((prev) => prev.map((sw) => (typeof ap[sw.key] === 'boolean' ? { ...sw, enabled: ap[sw.key] } : sw)));
+            }
+            if (typeof prof.data_saver === 'boolean') setDataSaver(prof.data_saver);
+            if (prof.theme_mode === 'dark' || prof.theme_mode === 'oled' || prof.theme_mode === 'light') {
+              setTheme(prof.theme_mode);
+            }
+            if (prof.created_at || prof.verified_since) {
+              setUser((u) => ({
+                ...u,
+                joinedDate: prof.created_at ? new Date(prof.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : u.joinedDate,
+                verifiedSince: prof.verified_since ? new Date(prof.verified_since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : u.verifiedSince,
+              }));
+            }
+          });
+      }
       setPosts(data.posts);
       setSquadPosts(data.squadPosts);
       setCommunities(commList);
@@ -1393,7 +1434,6 @@ export function App() {
             offsetPx={autoHideChrome ? headerOffsetPx : undefined}
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenNotifications={() => {
-              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
               setSheet('notifications');
             }}
             onOpenCompose={() => openComposer(activeTab === 'squads' ? 'squad' : 'post')}
@@ -3207,14 +3247,61 @@ export function App() {
         {sheet === 'settings' && (
           <ProfileAndHubSheet
             user={user}
+            userEmail={userEmail}
+            kzBalance={kzBalance}
+            initialSection={settingsInitialSection}
             theme={theme}
             dataSaver={dataSaver}
             aiSwitches={aiSwitches}
+            notifPrefs={notifPrefs}
             bookmarkedCount={bookmarkedCount}
-            onChangeTheme={(mode) => { setTheme(mode); showToast(`Theme: ${mode === 'dark' ? 'Black' : mode === 'oled' ? 'Dim' : 'Light'}`); }}
-            onToggleDataSaver={() => setDataSaver((v) => !v)}
-            onChangeAvatarShape={(shape: AvatarShape) => setUser((u) => ({ ...u, avatarShape: shape }))}
-            onToggleAiSwitch={(key) => setAiSwitches((prev) => prev.map((s) => (s.key === key ? { ...s, enabled: !s.enabled } : s)))}
+            onUpdateNotifPrefs={(next) => {
+              setNotifPrefs(next);
+              if (authUserId) {
+                void supabase.from('profiles').update({ notification_preferences: next }).eq('id', authUserId);
+              }
+            }}
+            onEditProfile={() => {
+              setSettingsInitialSection(null);
+              setSheet(null);
+              setProfileInitialEdit(true);
+              setProfileInitialTab('posts');
+              setProfileViewUser(user);
+            }}
+            onSendPasswordReset={() => {
+              void sendPasswordResetEmailWeb(userEmail).then((ok) => {
+                showToast(ok ? `Password reset link sent to ${userEmail}` : 'Could not send reset email');
+              });
+            }}
+            onChangeTheme={(mode) => {
+              setTheme(mode);
+              showToast(`Theme: ${mode === 'dark' ? 'Black' : mode === 'oled' ? 'Dim' : 'Light'}`);
+              if (authUserId) {
+                void supabase.from('profiles').update({ theme_mode: mode }).eq('id', authUserId);
+              }
+            }}
+            onToggleDataSaver={() => {
+              setDataSaver((v) => {
+                const next = !v;
+                if (authUserId) void supabase.from('profiles').update({ data_saver: next }).eq('id', authUserId);
+                return next;
+              });
+            }}
+            onChangeAvatarShape={(shape: AvatarShape) => {
+              setUser((u) => ({ ...u, avatarShape: shape }));
+              if (authUserId) void supabase.from('profiles').update({ avatar_shape: shape }).eq('id', authUserId);
+            }}
+            onToggleAiSwitch={(key) => {
+              setAiSwitches((prev) => {
+                const next = prev.map((s) => (s.key === key ? { ...s, enabled: !s.enabled } : s));
+                if (authUserId) {
+                  const map: Record<string, boolean> = {};
+                  next.forEach((s) => { map[s.key] = s.enabled; });
+                  void supabase.from('profiles').update({ ai_preferences: map }).eq('id', authUserId);
+                }
+                return next;
+              });
+            }}
             onLogout={() => {
               if (authUserId) {
                 try { window.sessionStorage.removeItem(`kruz_web_snap_${authUserId}`); } catch { /* ignore */ }
@@ -3228,7 +3315,8 @@ export function App() {
               setMarketAssets([]);
               setAuthStage('welcome');
             }}
-            onClose={() => setSheet(null)}
+            onToast={showToast}
+            onClose={() => { setSettingsInitialSection(null); setSheet(null); }}
           />
         )}
 
@@ -3237,12 +3325,16 @@ export function App() {
             notifications={notifications}
             onMarkAllRead={() => {
               setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+              if (authUserId) void markNotificationsReadWeb(null);
               showToast('All caught up');
             }}
             onSelectNotification={(n) => {
               setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
+              if (authUserId) void markNotificationsReadWeb(n.id);
               setSheet(null);
-              if (n.type === 'space' && spaces[0]) {
+              if (n.type === 'follow' && n.actorHandle) {
+                openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
+              } else if (n.type === 'space' && spaces[0]) {
                 setSpaceInitialExpanded(true);
                 setActiveSpace(spaces[0]);
               } else if (n.targetTab === 'squads') {
@@ -3250,10 +3342,18 @@ export function App() {
                 if (n.targetPostId) setOpenSquadPostId(n.targetPostId);
               } else if (n.targetTab === 'chat') {
                 setActiveTab('chat');
+              } else if (n.targetPostId) {
+                setActiveTab('pulse');
+                setOpenPulsePostId(n.targetPostId);
+              } else if (n.actorHandle) {
+                openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
               } else {
                 setActiveTab('pulse');
-                if (n.targetPostId) setOpenPulsePostId(n.targetPostId);
               }
+            }}
+            onOpenSettings={() => {
+              setSettingsInitialSection('notifications');
+              setSheet('settings');
             }}
             onBack={() => setSheet(null)}
           />
@@ -3628,9 +3728,7 @@ export function App() {
                       // fallback to original
                     }
                   }
-                  const locStyle = slide.locationStyle === 1 ? 'dark' : slide.locationStyle === 2 ? 'coral' : 'white';
-                  const txtStyle = slide.textStyle === 1 ? 'white' : slide.textStyle === 2 ? 'coral' : 'bold';
-                  const { data: ins } = await supabase
+                  const { data: ins, error: storyErr } = await supabase
                     .from('stories')
                     .insert({
                       author_id: authUserId,
@@ -3638,9 +3736,9 @@ export function App() {
                       media_url: finalMediaUrl,
                       caption: slide.caption || '',
                       text_overlay: slide.textOverlay || '',
-                      text_style: txtStyle,
+                      text_style: slide.textStyle ?? 0,
                       location_label: slide.campusSticker || null,
-                      location_style: locStyle,
+                      location_style: slide.locationStyle ?? 0,
                       location_offset_x: slide.locationOffsetX ?? 0,
                       location_offset_y: slide.locationOffsetY ?? 0,
                       music_tag: slide.musicTag || null,
@@ -3649,17 +3747,24 @@ export function App() {
                     })
                     .select('id')
                     .maybeSingle();
-                  if (ins?.id) {
-                    const realId = String(ins.id);
-                    setSelfStory((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            slides: prev.slides.map((s) => (s.id === slide.id ? { ...s, id: realId, mediaUrl: finalMediaUrl || s.mediaUrl } : s)),
-                          }
-                        : prev,
-                    );
+                  if (storyErr || !ins?.id) {
+                    setSelfStory((prev) => {
+                      if (!prev) return prev;
+                      const rem = prev.slides.filter((s) => s.id !== slide.id);
+                      return rem.length === 0 ? null : { ...prev, slides: rem };
+                    });
+                    showToast('Story failed to save — please try again');
+                    return;
                   }
+                  const realId = String(ins.id);
+                  setSelfStory((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          slides: prev.slides.map((s) => (s.id === slide.id ? { ...s, id: realId, mediaUrl: finalMediaUrl || s.mediaUrl } : s)),
+                        }
+                      : prev,
+                  );
                 })();
               }
               setShowStoryComposer(false);

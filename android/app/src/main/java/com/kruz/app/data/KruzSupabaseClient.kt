@@ -770,6 +770,50 @@ object KruzSupabaseClient {
                 .put("p_mode", mode),
         ).mapCatching { JSONObject(it) }
 
+    suspend fun fetchNotifications(limit: Int = 50): JSONArray = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext JSONArray()
+        runCatching {
+            val select = URLEncoder.encode(
+                "*,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)",
+                "UTF-8",
+            )
+            fetchTable(
+                "notifications",
+                "select=$select&user_id=eq.$uid&order=created_at.desc&limit=${limit.coerceIn(1, 100)}",
+            )
+        }.getOrDefault(JSONArray())
+    }
+
+    suspend fun markNotificationsRead(notificationId: String? = null): Boolean = withContext(Dispatchers.IO) {
+        if (!isSignedIn) return@withContext false
+        val body = JSONObject().put(
+            "p_notification_id",
+            if (!notificationId.isNullOrBlank() && Regex("^[0-9a-fA-F-]{36}$").matches(notificationId)) notificationId else JSONObject.NULL,
+        )
+        rpc("mark_notifications_read", body).isSuccess
+    }
+
+    suspend fun fetchCurrentAuthEmail(context: Context? = null): String? = withContext(Dispatchers.IO) {
+        val token = accessToken ?: return@withContext currentEmail
+        runCatching {
+            val res = request("GET", "$SUPABASE_URL/auth/v1/user", null, token)
+            if (res.first in 200..299) {
+                val email = optClean(JSONObject(res.second), "email")
+                if (!email.isNullOrBlank()) {
+                    currentEmail = email
+                    if (context != null) {
+                        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(KEY_EMAIL, email)
+                            .apply()
+                    }
+                    return@runCatching email
+                }
+            }
+            currentEmail
+        }.getOrDefault(currentEmail)
+    }
+
     suspend fun fetchProfilesByIds(userIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
         runCatching {
             val clean = userIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(40)
@@ -815,6 +859,21 @@ object KruzSupabaseClient {
         }
     }
 
+    suspend fun fetchJoinedCommunityRoles(): Map<String, String> = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext emptyMap()
+        runCatching {
+            val arr = fetchTable("community_members", "select=community_slug,role&user_id=eq.$uid")
+            buildMap {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val slug = optClean(o, "community_slug") ?: continue
+                    val role = optClean(o, "role") ?: "member"
+                    put(slug.lowercase(), role.lowercase())
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
     suspend fun listCommunityMembers(slug: String, limit: Int = 50): JSONArray =
         rpc(
             "list_community_members",
@@ -822,6 +881,42 @@ object KruzSupabaseClient {
                 .put("p_slug", slug.trim())
                 .put("p_limit", limit),
         ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun setCommunityMemberRole(slug: String, targetUserId: String, role: String): Result<JSONObject> =
+        rpc(
+            "set_community_member_role",
+            JSONObject()
+                .put("p_slug", slug.trim())
+                .put("p_target_user_id", targetUserId)
+                .put("p_role", role.trim().lowercase()),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun listGroupMembers(conversationId: String, limit: Int = 60): JSONArray =
+        rpc(
+            "list_group_members",
+            JSONObject()
+                .put("p_conversation_id", conversationId.trim())
+                .put("p_limit", limit),
+        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun setGroupMemberRole(conversationId: String, targetUserId: String, role: String): Result<JSONObject> =
+        rpc(
+            "set_group_member_role",
+            JSONObject()
+                .put("p_conversation_id", conversationId.trim())
+                .put("p_target_user_id", targetUserId)
+                .put("p_role", role.trim().lowercase()),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun sendPasswordResetEmail(email: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = email.trim()
+        if (clean.isBlank() || !clean.contains("@")) return@withContext false
+        runCatching {
+            val body = JSONObject().put("email", clean).toString()
+            val res = request("POST", "$SUPABASE_URL/auth/v1/recover", body, null)
+            res.first in 200..299
+        }.getOrDefault(false)
+    }
 
     suspend fun deleteOwnCommentAny(
         commentId: String? = null,

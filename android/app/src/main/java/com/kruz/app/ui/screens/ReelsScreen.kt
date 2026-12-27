@@ -663,7 +663,7 @@ fun ReelsScreen(
                         )
                     }
                     HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
-                    Column(modifier = Modifier.fillMaxWidth().background(p.sheetBg).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().background(p.sheetBg).navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (editingCommentId != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),

@@ -25,7 +25,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
-import { listCommunityMembers } from '../services/kruzApi';
+import { listCommunityMembers, setCommunityMemberRole } from '../services/kruzApi';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
@@ -1227,57 +1227,105 @@ export function SquadsView({
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No members listed yet.</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '4px 14px 0' }}>
-              {communityMembers.map((m) => (
-                <button
-                  key={m.userId || m.handle}
-                  type="button"
-                  onClick={() => onOpenProfile?.(m.handle)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                    padding: 12,
-                    borderRadius: 16,
-                    background: 'var(--bg-subtle)',
-                    border: '1px solid var(--border-hairline)',
-                    textAlign: 'left',
-                    width: '100%',
-                  }}
-                >
-                  <Avatar
-                    initials={m.displayName.slice(0, 2).toUpperCase()}
-                    color="#2C2C32"
-                    src={m.avatarUrl}
-                    shape={m.isOrg ? 'square' : 'circle'}
-                    size={42}
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{m.displayName}</strong>
-                      {m.verified && <VerifiedSeal size={13.5} variant={m.isOrg ? 'org' : m.isGov ? 'gov' : 'premium'} />}
-                      {m.affiliatedOrg && (
-                        <AffiliateBadge orgName={m.affiliatedOrg} avatarUrl={m.affiliatedOrgAvatarUrl} size={13} />
+              {communityMembers.map((m) => {
+                const canManage = Boolean(
+                  comm?.isAdmin &&
+                  m.role !== 'owner' &&
+                  m.userId &&
+                  (!currentUserHandle || m.handle.toLowerCase() !== currentUserHandle.toLowerCase()),
+                );
+                return (
+                  <div
+                    key={m.userId || m.handle}
+                    onClick={() => onOpenProfile?.(m.handle)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: 12,
+                      borderRadius: 16,
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-hairline)',
+                      textAlign: 'left',
+                      width: '100%',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Avatar
+                      initials={m.displayName.slice(0, 2).toUpperCase()}
+                      color="#2C2C32"
+                      src={m.avatarUrl}
+                      shape={m.isOrg ? 'square' : 'circle'}
+                      size={42}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{m.displayName}</strong>
+                        {m.verified && <VerifiedSeal size={13.5} variant={m.isOrg ? 'org' : m.isGov ? 'gov' : 'premium'} />}
+                        {m.affiliatedOrg && (
+                          <AffiliateBadge orgName={m.affiliatedOrg} avatarUrl={m.affiliatedOrgAvatarUrl} size={13} />
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{m.handle}</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }} onClick={(e) => e.stopPropagation()}>
+                      {m.role && m.role !== 'member' && (
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                            color: 'var(--brand)',
+                            background: 'rgba(255,79,4,0.12)',
+                            padding: '3px 9px',
+                            borderRadius: 99,
+                          }}
+                        >
+                          {m.role}
+                        </span>
+                      )}
+                      {canManage && (
+                        <select
+                          aria-label={`Change role for @${m.handle}`}
+                          value={m.role || 'member'}
+                          onChange={async (e) => {
+                            const nextRole = e.target.value as 'admin' | 'mod' | 'vip' | 'member' | 'remove';
+                            if (nextRole === 'remove' && !window.confirm(`Remove @${m.handle} from ${openCommunitySlug}?`)) return;
+                            const res = await setCommunityMemberRole(openCommunitySlug, m.userId, nextRole);
+                            if (res.ok) {
+                              setCommunityMembers((prev) =>
+                                nextRole === 'remove'
+                                  ? prev.filter((row) => row.userId !== m.userId)
+                                  : prev.map((row) => (row.userId === m.userId ? { ...row, role: nextRole } : row)),
+                              );
+                              onToast?.(nextRole === 'remove' ? `Removed @${m.handle}` : `@${m.handle} is now ${nextRole}`);
+                            } else {
+                              onToast?.(res.error || 'Could not update role');
+                            }
+                          }}
+                          style={{
+                            height: 26,
+                            padding: '0 8px',
+                            borderRadius: 99,
+                            background: 'var(--bg-input)',
+                            color: 'var(--ink-primary)',
+                            border: '1px solid var(--border-hairline)',
+                            fontSize: 11,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <option value="admin">Admin</option>
+                          <option value="mod">Mod</option>
+                          <option value="vip">VIP</option>
+                          <option value="member">Member</option>
+                          <option value="remove">Remove</option>
+                        </select>
                       )}
                     </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{m.handle}</div>
                   </div>
-                  {m.role && m.role !== 'member' && (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        textTransform: 'capitalize',
-                        color: 'var(--brand)',
-                        background: 'rgba(255,79,4,0.12)',
-                        padding: '3px 9px',
-                        borderRadius: 99,
-                      }}
-                    >
-                      {m.role}
-                    </span>
-                  )}
-                </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

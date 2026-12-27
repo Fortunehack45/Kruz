@@ -193,3 +193,38 @@ export function startPushOutboxWorker() {
 
   setInterval(tick, 5000);
 }
+
+/**
+ * Background worker that physically deletes expired stories (expires_at <= now())
+ * every 5 minutes using the Supabase service-role key.
+ */
+export function startExpiredStoriesCleanupWorker() {
+  const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!supabaseUrl || !serviceKey) return;
+
+  let running = false;
+  const purge = async () => {
+    if (running) return;
+    running = true;
+    try {
+      const headers = {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+      };
+      const cutoff = encodeURIComponent(new Date().toISOString());
+      await fetch(`${supabaseUrl}/rest/v1/stories?expires_at=lte.${cutoff}`, {
+        method: 'DELETE',
+        headers,
+      });
+    } catch {
+      // retry on next interval
+    } finally {
+      running = false;
+    }
+  };
+
+  setTimeout(purge, 10_000);
+  setInterval(purge, 5 * 60 * 1000);
+}

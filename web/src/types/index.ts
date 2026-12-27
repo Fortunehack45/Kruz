@@ -35,6 +35,9 @@ export interface UserProfile {
   followers: number;
   following: number;
   followsMe?: boolean;
+  email?: string;
+  joinedDate?: string;
+  verifiedSince?: string;
 }
 
 export interface PollOption {
@@ -545,14 +548,60 @@ export interface AiAgentSwitch {
   enabled: boolean;
 }
 
+export interface NotificationPrefs {
+  push_enabled: boolean;
+  mentions_replies: boolean;
+  likes_reposts: boolean;
+  new_followers: boolean;
+  direct_messages: boolean;
+  vibe_calls: boolean;
+  live_spaces: boolean;
+  campus_highlights: boolean;
+  account_alerts: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  push_enabled: true,
+  mentions_replies: true,
+  likes_reposts: true,
+  new_followers: true,
+  direct_messages: true,
+  vibe_calls: true,
+  live_spaces: true,
+  campus_highlights: true,
+  account_alerts: true,
+};
+
 export interface NotificationItem {
   id: string;
-  type: 'like' | 'reply' | 'vibe' | 'space' | 'repost' | 'campus';
-  category: 'mention' | 'reply' | 'campus' | 'like' | 'vibe' | 'space';
+  type:
+    | 'like'
+    | 'reply'
+    | 'comment'
+    | 'mention'
+    | 'quote'
+    | 'follow'
+    | 'message'
+    | 'call'
+    | 'vibe'
+    | 'space'
+    | 'live'
+    | 'repost'
+    | 'post'
+    | 'campus'
+    | 'verification'
+    | 'affiliate'
+    | 'system';
+  category: 'mention' | 'reply' | 'follow' | 'campus' | 'like' | 'vibe' | 'space' | 'chat' | 'account' | 'social';
   actorName: string;
   actorHandle: string;
   actorInitials: string;
   actorAvatarUrl?: string;
+  actorIsSquare?: boolean;
+  actorVerified?: boolean;
+  actorIsGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   actorColor: string;
   title: string;
   body: string;

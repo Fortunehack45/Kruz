@@ -37,6 +37,7 @@ import {
 } from '@phosphor-icons/react';
 import type { ChatMessage, ChatThread, DiscordServer } from '../types';
 import { supabase } from '../services/supabase';
+import { listGroupMembers, setGroupMemberRole } from '../services/kruzApi';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
@@ -135,6 +136,34 @@ export function ChatHubView({
   const [dmSearchQuery, setDmSearchQuery] = useState('');
   const [dmUsers, setDmUsers] = useState<{ id: string; name: string; handle: string }[]>([]);
   const [dragState, setDragState] = useState<{ id: string; startX: number; startY: number; dx: number; locked: boolean } | null>(null);
+  const [groupMembers, setGroupMembers] = useState<Awaited<ReturnType<typeof listGroupMembers>>>([]);
+  const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
+  const [myAuthUid, setMyAuthUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      if (data?.user?.id) setMyAuthUid(data.user.id);
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const t = threads.find((x) => x.id === openThreadId) || null;
+    if (!showRoomInfo || !t || t.type !== 'group') return;
+    let active = true;
+    setLoadingGroupMembers(true);
+    listGroupMembers(t.id, 60)
+      .then((rows) => {
+        if (!active) return;
+        setGroupMembers(rows);
+        setLoadingGroupMembers(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setGroupMembers([]);
+        setLoadingGroupMembers(false);
+      });
+    return () => { active = false; };
+  }, [showRoomInfo, openThreadId, threads]);
 
   useEffect(() => {
     if (!showJoinSheet) return;
@@ -355,6 +384,101 @@ export function ChatHubView({
               {openThread.rules.map((r, i) => (
                 <div key={i} style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>{i + 1}. {r}</div>
               ))}
+            </div>
+          )}
+
+          {openThread?.type === 'group' && (
+            <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 14.5 }}>Members & roles</strong>
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 600 }}>
+                  {groupMembers.length || openThread.memberCount || 1}
+                </span>
+              </div>
+              {loadingGroupMembers && groupMembers.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Loading members…</div>
+              ) : groupMembers.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No members loaded yet.</div>
+              ) : (
+                groupMembers.map((m) => {
+                  const canManage = Boolean(
+                    openThread.isAdmin &&
+                    m.role !== 'owner' &&
+                    m.userId &&
+                    (!myAuthUid || m.userId !== myAuthUid),
+                  );
+                  return (
+                    <div
+                      key={m.userId || m.handle}
+                      onClick={() => { setShowRoomInfo(false); onOpenProfile?.(m.handle, m.displayName, m.avatarUrl); }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0', cursor: 'pointer' }}
+                    >
+                      <Avatar
+                        initials={m.displayName.slice(0, 2).toUpperCase()}
+                        color="#2C2C32"
+                        src={m.avatarUrl}
+                        shape={m.isOrg ? 'square' : 'circle'}
+                        size={36}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{m.displayName}</strong>
+                          {m.verified && <VerifiedSeal size={12.5} variant={m.isOrg ? 'org' : m.isGov ? 'gov' : 'premium'} />}
+                          {m.affiliatedOrg && (
+                            <AffiliateBadge orgName={m.affiliatedOrg} avatarUrl={m.affiliatedOrgAvatarUrl} size={12.5} />
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{m.handle}</div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }} onClick={(e) => e.stopPropagation()}>
+                        {m.role && m.role !== 'member' && (
+                          <span style={{ fontSize: 10.5, fontWeight: 700, textTransform: 'capitalize', color: 'var(--brand)', background: 'rgba(255,79,4,0.12)', padding: '2px 8px', borderRadius: 99 }}>
+                            {m.role}
+                          </span>
+                        )}
+                        {canManage && (
+                          <select
+                            aria-label={`Change role for @${m.handle}`}
+                            value={m.role || 'member'}
+                            onChange={async (e) => {
+                              const nextRole = e.target.value as 'admin' | 'mod' | 'vip' | 'member' | 'remove';
+                              if (nextRole === 'remove' && !window.confirm(`Remove @${m.handle} from ${openThread.name}?`)) return;
+                              const res = await setGroupMemberRole(openThread.id, m.userId, nextRole);
+                              if (res.ok) {
+                                setGroupMembers((prev) =>
+                                  nextRole === 'remove'
+                                    ? prev.filter((row) => row.userId !== m.userId)
+                                    : prev.map((row) => (row.userId === m.userId ? { ...row, role: nextRole } : row)),
+                                );
+                                onToast?.(nextRole === 'remove' ? `Removed @${m.handle}` : `@${m.handle} is now ${nextRole}`);
+                              } else {
+                                onToast?.(res.error || 'Could not update role');
+                              }
+                            }}
+                            style={{
+                              height: 24,
+                              padding: '0 6px',
+                              borderRadius: 99,
+                              background: 'var(--bg-input)',
+                              color: 'var(--ink-primary)',
+                              border: '1px solid var(--border-hairline)',
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <option value="admin">Admin</option>
+                            <option value="mod">Mod</option>
+                            <option value="vip">VIP</option>
+                            <option value="member">Member</option>
+                            <option value="remove">Remove</option>
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           )}
 

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="kruz_shortcut_search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search_short"
+        android:shortcutLongLabel="@string/shortcut_search_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_msg">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.kruz.app"
+            android:targetClass="com.kruz.app.MainActivity"
+            android:data="kruz://shortcut/search" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="kruz_shortcut_post"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_post"
+        android:shortcutShortLabel="@string/shortcut_post_short"
+        android:shortcutLongLabel="@string/shortcut_post_long"
+        android:shortcutDisabledMessage="@string/shortcut_disabled_msg">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.kruz.app"
+            android:targetClass="com.kruz.app.MainActivity"
+            android:data="kruz://shortcut/post" />
+    </shortcut>
+</shortcuts>

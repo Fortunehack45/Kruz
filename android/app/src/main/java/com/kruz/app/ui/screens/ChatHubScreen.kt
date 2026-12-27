@@ -92,6 +92,19 @@ private val SNOOZE_CYCLE = listOf("Off", "1 hour", "8 hours", "24 hours")
 
 private val QUICK_REACTIONS = listOf("❤️", "😂", "🔥", "😮", "😢", "👍")
 
+private data class GroupMemberRow(
+    val userId: String,
+    val handle: String,
+    val displayName: String,
+    val avatarUrl: String?,
+    val role: String,
+    val isVerified: Boolean,
+    val isOrg: Boolean,
+    val isGov: Boolean,
+    val affiliatedOrg: String?,
+    val affiliatedOrgAvatarUrl: String?,
+)
+
 /**
  * Kruz Breathe Chat & Messaging UI — primarily Kruz's warm, rounded, card-based design language
  * with subtle Discord touches (hub pill switcher, collapsible #channels, reply quotes, reactions).
@@ -313,6 +326,42 @@ fun ChatHubScreen(
             if (q.isEmpty()) emptyList()
             else messages.filter { it.sender != "system" && it.text.contains(q, ignoreCase = true) }
         }
+        var groupMembers by remember(roomKey) { mutableStateOf<List<GroupMemberRow>>(emptyList()) }
+        var groupMembersLoading by remember(roomKey) { mutableStateOf(false) }
+        var groupRoleTarget by remember(roomKey) { mutableStateOf<GroupMemberRow?>(null) }
+        val groupScope = rememberCoroutineScope()
+        LaunchedEffect(roomKey, showRoomInfo, openThread?.memberCount) {
+            if (openThread?.type == "group" && KruzSupabaseClient.isSignedIn) {
+                groupMembersLoading = true
+                runCatching {
+                    val arr = KruzSupabaseClient.listGroupMembers(openThread.id, 60)
+                    val parsed = buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
+                            val tier = KruzSupabaseClient.optClean(o, "account_tier") ?: "free"
+                            val shape = KruzSupabaseClient.optClean(o, "avatar_shape") ?: "circle"
+                            add(
+                                GroupMemberRow(
+                                    userId = o.optString("user_id"),
+                                    handle = h,
+                                    displayName = KruzSupabaseClient.optClean(o, "display_name") ?: h,
+                                    avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
+                                    role = (KruzSupabaseClient.optClean(o, "role") ?: "member").lowercase(),
+                                    isVerified = tier != "free" && tier.isNotBlank(),
+                                    isOrg = shape == "square" || tier.startsWith("org_"),
+                                    isGov = tier == "gov",
+                                    affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
+                                    affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                                ),
+                            )
+                        }
+                    }
+                    groupMembers = parsed
+                }
+                groupMembersLoading = false
+            }
+        }
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
             Column(
@@ -522,6 +571,106 @@ fun ChatHubScreen(
                             Text("Group rules", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                             openThread.rules.forEachIndexed { idx, r ->
                                 Text("${idx + 1}. $r", color = p.inkSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+                }
+
+                if (openThread?.type == "group") {
+                    item(key = "info-group-members") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(p.bgSubtle)
+                                .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Members & roles", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${if (groupMembers.isNotEmpty()) groupMembers.size else openThread.memberCount}",
+                                    color = p.inkMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            if (groupMembersLoading && groupMembers.isEmpty()) {
+                                Text("Loading members…", color = p.inkMuted, fontSize = 12.5.sp)
+                            } else if (groupMembers.isEmpty()) {
+                                Text("No members loaded yet.", color = p.inkMuted, fontSize = 12.5.sp)
+                            } else {
+                                groupMembers.forEach { member ->
+                                    val canManage = openThread.isAdmin &&
+                                        member.role != "owner" &&
+                                        member.userId.isNotBlank() &&
+                                        member.userId != KruzSupabaseClient.currentUserId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                showRoomInfo = false
+                                                onOpenProfile(member.handle)
+                                            }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        KruzAvatar(
+                                            initials = member.displayName.take(2),
+                                            colorHex = 0xFF2E323B,
+                                            drawableRes = null,
+                                            avatarUrl = member.avatarUrl,
+                                            size = 36.dp,
+                                            isSquare = member.isOrg,
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(member.displayName, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (member.isVerified) VerifiedBadge(size = 12.dp, isOrg = member.isOrg, isGov = member.isGov)
+                                                if (!member.affiliatedOrg.isNullOrBlank()) {
+                                                    KruzAffiliateBadge(orgName = member.affiliatedOrg, avatarUrl = member.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                                                }
+                                            }
+                                            Text("@${member.handle}", color = p.inkMuted, fontSize = 12.sp)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (member.role != "member" && member.role.isNotBlank()) {
+                                                Text(
+                                                    member.role.replaceFirstChar { it.uppercase() },
+                                                    color = p.brand,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(p.brand.copy(alpha = 0.14f))
+                                                        .let { m -> if (canManage) m.clickable { groupRoleTarget = member } else m }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                            if (canManage) {
+                                                Text(
+                                                    "Role",
+                                                    color = p.inkPrimary,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(p.bgCard)
+                                                        .border(1.dp, p.borderHairline, CircleShape)
+                                                        .clickable { groupRoleTarget = member }
+                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -883,6 +1032,77 @@ fun ChatHubScreen(
                     }
                 }
             }
+        groupRoleTarget?.let { target ->
+            val roleOptions = listOf(
+                Triple("admin", "Admin", "Can edit group details and manage moderators"),
+                Triple("mod", "Moderator", "Can edit group details and rules"),
+                Triple("vip", "VIP", "Highlighted group member"),
+                Triple("member", "Member", "Standard group member"),
+                Triple("remove", "Remove from group", "Remove this user from $roomTitle"),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { groupRoleTarget = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .background(p.sheetBg)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {}
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Manage @${target.handle}", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Current role: ${target.role.replaceFirstChar { it.uppercase() }}", color = p.inkMuted, fontSize = 12.5.sp)
+                    Spacer(Modifier.height(4.dp))
+                    roleOptions.forEach { (key, label, sub) ->
+                        val isDestructive = key == "remove"
+                        val isSelected = target.role == key
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) p.brand.copy(alpha = 0.14f) else p.bgSubtle)
+                                .border(1.dp, if (isSelected) p.brand else p.borderHairline, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    groupRoleTarget = null
+                                    val convId = openThread?.id ?: return@clickable
+                                    groupScope.launch {
+                                        val res = KruzSupabaseClient.setGroupMemberRole(convId, target.userId, key)
+                                        res.onSuccess {
+                                            groupMembers = if (key == "remove") {
+                                                groupMembers.filterNot { it.userId == target.userId }
+                                            } else {
+                                                groupMembers.map { if (it.userId == target.userId) it.copy(role = key) else it }
+                                            }
+                                            onToast(if (key == "remove") "Removed @${target.handle}" else "@${target.handle} is now $label")
+                                        }.onFailure { err ->
+                                            onToast(err.message ?: "Could not update role")
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(label, color = if (isDestructive) p.crimson else p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(sub, color = p.inkMuted, fontSize = 11.5.sp)
+                            }
+                            if (isSelected) {
+                                Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         }
         return
     }

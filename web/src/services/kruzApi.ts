@@ -611,8 +611,28 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 
     notifications = (notifRows || []).map((n: any) => {
       const actor = n.actor ? mapProfileRow(n.actor) : null;
-      const kind = (['like', 'reply', 'vibe', 'space', 'repost', 'campus'].includes(n.kind) ? n.kind : 'like') as NotificationItem['type'];
-      const cat = (kind === 'repost' ? 'mention' : kind) as NotificationItem['category'];
+      const rawKind = String(n.kind || 'system').toLowerCase();
+      const allowedKinds: NotificationItem['type'][] = [
+        'like', 'reply', 'comment', 'mention', 'quote', 'follow', 'message', 'call',
+        'vibe', 'space', 'live', 'repost', 'post', 'campus', 'verification', 'affiliate', 'system',
+      ];
+      const kind = (allowedKinds.includes(rawKind as NotificationItem['type']) ? rawKind : 'system') as NotificationItem['type'];
+      const cat: NotificationItem['category'] =
+        kind === 'mention' || kind === 'quote'
+          ? 'mention'
+          : kind === 'reply' || kind === 'comment'
+            ? 'reply'
+            : kind === 'follow'
+              ? 'follow'
+              : kind === 'space' || kind === 'live'
+                ? 'space'
+                : kind === 'post' || kind === 'campus'
+                  ? 'campus'
+                  : kind === 'verification' || kind === 'affiliate' || kind === 'system'
+                    ? 'account'
+                    : kind === 'message' || kind === 'call' || kind === 'vibe'
+                      ? 'chat'
+                      : 'like';
       return {
         id: n.id,
         type: kind,
@@ -621,12 +641,17 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         actorHandle: actor?.handle || 'kruz',
         actorInitials: actor?.initials || 'K',
         actorAvatarUrl: actor?.avatarUrl,
-        actorColor: actor?.accentColor || '#2E323B',
+        actorIsSquare: actor?.avatarShape === 'square',
+        actorVerified: Boolean(actor?.verified),
+        actorIsGov: Boolean(actor?.isGov),
+        affiliatedOrg: actor?.affiliatedOrg,
+        affiliatedOrgAvatarUrl: actor?.affiliatedOrgAvatarUrl,
+        actorColor: actor?.accentColor || (cat === 'account' ? '#FF4F04' : '#2E323B'),
         title: n.title || '',
         body: n.body || '',
         timeAgo: relativeTime(n.created_at),
         read: Boolean(n.read_at),
-        targetTab: (n.target_tab || 'pulse') as NotificationItem['targetTab'],
+        targetTab: (n.target_tab || (kind === 'message' || kind === 'call' ? 'chat' : 'pulse')) as NotificationItem['targetTab'],
         targetPostId: n.target_post_id || undefined,
       };
     });
@@ -715,7 +740,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           rules: isGroup && Array.isArray(conv?.rules) ? conv.rules.map(String) : undefined,
           inviteCode: isGroup ? (conv?.invite_code || undefined) : undefined,
           isPublic: isGroup ? Boolean(conv?.is_public) : undefined,
-          isAdmin: isGroup ? (m.role === 'admin' || conv?.created_by === currentUserId) : false,
+          isAdmin: isGroup ? (['owner', 'admin', 'mod'].includes(String(m.role || '').toLowerCase()) || conv?.created_by === currentUserId) : false,
           creatorId: conv?.created_by || undefined,
           peerUserId: !isGroup && peerProfile?.id ? String(peerProfile.id) : undefined,
           peerHandle: !isGroup && peerProfile?.handle ? String(peerProfile.handle) : undefined,
@@ -759,25 +784,33 @@ export async function fetchCommunities(currentUserId?: string) {
     .order('members_count', { ascending: false })
     .limit(60);
   let joinedSet = new Set<string>();
+  const roleMap = new Map<string, string>();
   if (currentUserId) {
-    const { data: mem } = await supabase.from('community_members').select('community_slug').eq('user_id', currentUserId);
+    const { data: mem } = await supabase.from('community_members').select('community_slug,role').eq('user_id', currentUserId);
     joinedSet = new Set((mem || []).map((m: any) => String(m.community_slug)));
+    (mem || []).forEach((m: any) => {
+      roleMap.set(String(m.community_slug).toLowerCase(), String(m.role || 'member').toLowerCase());
+    });
   }
-  return (rows || []).map((c: any) => ({
-    slug: String(c.slug),
-    name: String(c.name || c.slug),
-    description: String(c.description || ''),
-    rules: Array.isArray(c.rules) ? c.rules.map(String) : [],
-    campus: String(c.campus || 'ALL'),
-    accentColor: String(c.accent_color || '#FF4F04'),
-    avatarUrl: c.icon_url || undefined,
-    bannerUrl: c.banner_url || undefined,
-    creatorId: c.creator_id || undefined,
-    membersCount: Number(c.members_count || 0),
-    joined: joinedSet.has(String(c.slug)),
-    isAdmin: Boolean(currentUserId && c.creator_id === currentUserId),
-    isPrivate: Boolean(c.is_private),
-  }));
+  return (rows || []).map((c: any) => {
+    const slug = String(c.slug);
+    const myRole = roleMap.get(slug.toLowerCase()) || '';
+    return {
+      slug,
+      name: String(c.name || slug),
+      description: String(c.description || ''),
+      rules: Array.isArray(c.rules) ? c.rules.map(String) : [],
+      campus: String(c.campus || 'ALL'),
+      accentColor: String(c.accent_color || '#FF4F04'),
+      avatarUrl: c.icon_url || undefined,
+      bannerUrl: c.banner_url || undefined,
+      creatorId: c.creator_id || undefined,
+      membersCount: Number(c.members_count || 0),
+      joined: joinedSet.has(slug),
+      isAdmin: Boolean(currentUserId && (c.creator_id === currentUserId || ['owner', 'admin', 'mod'].includes(myRole))),
+      isPrivate: Boolean(c.is_private),
+    };
+  });
 }
 
 export async function updateUserProfile(userId: string, patch: Record<string, any>) {
@@ -934,6 +967,92 @@ export async function listCommunityMembers(slug: string, limit = 60): Promise<Ar
       affiliatedOrgAvatarUrl: o.affiliated_org_avatar_url || undefined,
     };
   });
+}
+
+export async function setCommunityMemberRole(
+  slug: string,
+  targetUserId: string,
+  role: 'admin' | 'mod' | 'vip' | 'member' | 'remove',
+): Promise<{ ok: boolean; error?: string }> {
+  const norm = slug.startsWith('k/') ? slug : `k/${slug}`;
+  const { error } = await supabase.rpc('set_community_member_role', {
+    p_slug: norm,
+    p_target_user_id: targetUserId,
+    p_role: role,
+  });
+  return { ok: !error, error: error?.message };
+}
+
+export async function listGroupMembers(conversationId: string, limit = 60): Promise<Array<{
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  role: string;
+  verified: boolean;
+  isOrg: boolean;
+  isGov: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+}>> {
+  const { data, error } = await supabase.rpc('list_group_members', {
+    p_conversation_id: conversationId,
+    p_limit: limit,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data.map((o: any) => {
+    const tier = String(o.account_tier || 'free');
+    return {
+      userId: String(o.user_id || ''),
+      handle: String(o.handle || ''),
+      displayName: String(o.display_name || o.handle || ''),
+      avatarUrl: o.avatar_url || undefined,
+      role: String(o.role || 'member').toLowerCase(),
+      verified: tier !== 'free' && tier !== '',
+      isOrg: tier.startsWith('org_') || o.avatar_shape === 'square',
+      isGov: tier === 'gov' || tier === 'gov_school',
+      affiliatedOrg: o.affiliated_org || undefined,
+      affiliatedOrgAvatarUrl: o.affiliated_org_avatar_url || undefined,
+    };
+  });
+}
+
+export async function setGroupMemberRole(
+  conversationId: string,
+  targetUserId: string,
+  role: 'admin' | 'mod' | 'vip' | 'member' | 'remove',
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('set_group_member_role', {
+    p_conversation_id: conversationId,
+    p_target_user_id: targetUserId,
+    p_role: role,
+  });
+  return { ok: !error, error: error?.message };
+}
+
+export async function fetchNotificationsWeb(userId: string, limit = 60): Promise<any[]> {
+  const { data, error } = await supabase
+    .from('notifications')
+    .select('id,kind,title,body,target_post_id,target_tab,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+export async function markNotificationsReadWeb(notificationId: string | null = null): Promise<boolean> {
+  const { error } = await supabase.rpc('mark_notifications_read', {
+    p_notification_id: notificationId,
+  });
+  return !error;
+}
+
+export async function sendPasswordResetEmailWeb(email: string): Promise<boolean> {
+  const clean = email.trim();
+  if (!clean || !clean.includes('@')) return false;
+  const { error } = await supabase.auth.resetPasswordForEmail(clean);
+  return !error;
 }
 
 export async function listProfileConnections(

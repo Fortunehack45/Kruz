@@ -24,27 +24,31 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.NotificationItem
+import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
 
-/** Full-Screen Notifications Page — exact 1:1 parity with web NotificationsPage.tsx. */
+/** Full-Screen Notifications Page — full real Supabase support across all kinds. */
 @Composable
 fun NotificationsScreen(
     notifications: List<NotificationItem>,
     onMarkAllRead: () -> Unit,
     onSelectNotification: (NotificationItem) -> Unit,
+    onOpenSettings: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val filters = listOf("All", "Mentions", "Replies", "Campus")
+    val filters = listOf("All", "Mentions", "Replies", "Follows", "Campus")
     var selectedFilter by remember { mutableStateOf("All") }
 
     val filtered = notifications.filter { n ->
         when (selectedFilter) {
-            "Mentions" -> n.category == "mention"
-            "Replies" -> n.category == "reply"
-            "Campus" -> n.category == "campus" || n.category == "space"
+            "Mentions" -> n.category == "mention" || n.type == "mention" || n.type == "quote"
+            "Replies" -> n.category == "reply" || n.type == "reply" || n.type == "comment"
+            "Follows" -> n.category == "follow" || n.type == "follow"
+            "Campus" -> n.category == "campus" || n.category == "space" || n.type == "post" || n.type == "live" || n.type == "space"
             else -> true
         }
     }
@@ -72,13 +76,27 @@ fun NotificationsScreen(
                     }
                     Text("Notifications", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
                 }
-                Text(
-                    "Mark all read",
-                    color = p.brand,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable(onClick = onMarkAllRead),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (unread.isNotEmpty() || notifications.any { !it.read }) {
+                        Text(
+                            "Mark all read",
+                            color = p.brand,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable(onClick = onMarkAllRead),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable(onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.GearSix, contentDescription = "Notification settings", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
+                    }
+                }
             }
         }
 
@@ -111,8 +129,14 @@ fun NotificationsScreen(
         LazyColumn(modifier = Modifier.weight(1f)) {
             if (filtered.isEmpty()) {
                 item {
-                    Box(modifier = Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
-                        Text("Nothing here yet.", color = p.inkMuted, fontSize = 14.sp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(KruzIcons.Bell, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(28.dp))
+                        Text("No notifications yet", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("Likes, replies, mentions, follows, and messages will show up here.", color = p.inkMuted, fontSize = 13.sp)
                     }
                 }
             } else {
@@ -157,20 +181,34 @@ private fun NotificationRow(
     onClick: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val badgeBg = when (n.type) {
-        "like", "reply", "space" -> p.brand
-        "repost" -> p.emerald
-        "vibe" -> p.downvote
+    val badgeBg = when (n.type.lowercase()) {
+        "like" -> p.brand
+        "reply", "comment" -> p.brand
+        "repost", "quote" -> p.emerald
+        "follow" -> Color(0xFF3B82F6)
+        "mention" -> p.brand
+        "message" -> Color(0xFF0EA5E9)
+        "vibe", "call" -> p.downvote
+        "space", "live" -> p.brand
+        "verification", "affiliate", "account" -> p.emerald
         else -> p.amber
     }
-    val badgeIcon = when (n.type) {
+    val badgeIcon = when (n.type.lowercase()) {
         "like" -> KruzIcons.HeartFill
-        "reply" -> KruzIcons.ChatCircleFill
+        "reply", "comment" -> KruzIcons.ChatCircleFill
         "repost" -> KruzIcons.RepeatBold
-        "vibe" -> KruzIcons.VideoCameraFill
-        "space" -> KruzIcons.Broadcast
+        "quote" -> KruzIcons.PencilSimpleLine
+        "follow" -> KruzIcons.User
+        "mention" -> KruzIcons.At
+        "message" -> KruzIcons.ChatCircleDotsFill
+        "vibe", "call" -> KruzIcons.VideoCameraFill
+        "space", "live" -> KruzIcons.Broadcast
+        "verification", "affiliate", "account" -> KruzIcons.ShieldCheckFill
         else -> KruzIcons.MapPin
     }
+
+    val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account")
+    val titleHasActor = n.actorName.isNotBlank() && n.title.startsWith(n.actorName, ignoreCase = true)
 
     Column(
         modifier = Modifier
@@ -184,7 +222,14 @@ private fun NotificationRow(
             verticalAlignment = Alignment.Top,
         ) {
             Box {
-                KruzAvatar(n.actorInitials, n.accentHex, n.avatarRes, size = 42.dp)
+                KruzAvatar(
+                    initials = n.actorInitials.ifBlank { "K" },
+                    colorHex = n.accentHex,
+                    drawableRes = n.avatarRes,
+                    imageUrl = n.actorAvatarUrl,
+                    size = 42.dp,
+                    isSquare = n.actorIsSquare,
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -200,23 +245,52 @@ private fun NotificationRow(
             }
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) { append(n.actorName) }
-                        append(" ")
-                        withStyle(SpanStyle(color = p.inkSecondary)) { append(n.title) }
-                    },
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
-                )
-                Text(
-                    n.body,
-                    color = p.inkSecondary,
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        buildAnnotatedString {
+                            when {
+                                isSystemAlert || titleHasActor -> {
+                                    withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                        append(n.title.ifBlank { n.actorName })
+                                    }
+                                }
+                                else -> {
+                                    withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                        append(n.actorName)
+                                    }
+                                    if (n.title.isNotBlank()) {
+                                        append(" ")
+                                        withStyle(SpanStyle(color = p.inkSecondary)) { append(n.title) }
+                                    }
+                                }
+                            }
+                        },
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!isSystemAlert && n.actorVerified) {
+                        VerifiedBadge(size = 12.5.dp, isOrg = n.actorIsSquare, isGov = n.actorIsGov)
+                    }
+                    if (!isSystemAlert && !n.affiliatedOrg.isNullOrBlank()) {
+                        KruzAffiliateBadge(orgName = n.affiliatedOrg, avatarUrl = n.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                    }
+                }
+                if (n.body.isNotBlank()) {
+                    Text(
+                        n.body,
+                        color = p.inkSecondary,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(n.timeAgo, color = p.inkMuted, fontSize = 11.5.sp)
             }
 

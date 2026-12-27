@@ -121,7 +121,7 @@ private data class ComposeThreadDraft(
     val field: TextFieldValue = TextFieldValue(""),
     val mediaItems: List<PostMediaItem> = emptyList(),
 ) {
-    val text: String get() = field.text
+    val text: String get() = this.field.text
 }
 
 private val RICH_INPUT_REGEX = Regex("(^|[\\s(\\[\"'])(([@#])[A-Za-z0-9_]{1,32})")

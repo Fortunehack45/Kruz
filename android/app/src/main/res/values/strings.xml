@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kruz</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search Kruz</string>
+    <string name="shortcut_post_short">Post</string>
+    <string name="shortcut_post_long">New Post</string>
+    <string name="shortcut_squads_short">Popular</string>
+    <string name="shortcut_squads_long">Popular Squads</string>
+    <string name="shortcut_chat_short">Messages</string>
+    <string name="shortcut_chat_long">Open Messages</string>
+    <string name="shortcut_disabled_msg">Shortcut unavailable</string>
+</resources>

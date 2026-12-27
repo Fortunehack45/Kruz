@@ -30,7 +30,7 @@ import {
   renderPostOgPng,
   renderProfileOgPng,
 } from './ogRenderer.mjs';
-import { startPushOutboxWorker } from './fcmPush.mjs';
+import { startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
@@ -126,6 +126,28 @@ function sendShareHtml(res, { title, description, canonicalUrl, imageUrl, ogType
     'Cache-Control': 'public, max-age=120, s-maxage=300',
   });
   res.end(html);
+}
+
+function resolvePostPreviewMediaUrl(post) {
+  const arr = Array.isArray(post?.media_json) ? post.media_json : [];
+  const pick = (m) => {
+    if (!m || typeof m !== 'object') return null;
+    const url = String(m.url || '').trim();
+    const isVid = String(m.type || '').toLowerCase() === 'video' || /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(url);
+    const cover = String(m.thumbnail_url || m.poster_url || m.cover_url || '').trim();
+    if (isVid) return /^https?:\/\//i.test(cover) ? cover : null;
+    if (/^https?:\/\//i.test(url)) return url;
+    return /^https?:\/\//i.test(cover) ? cover : null;
+  };
+  if (arr.length > 0) {
+    const first = pick(arr[0]);
+    if (first) return first;
+    for (let i = 1; i < arr.length; i += 1) {
+      const candidate = pick(arr[i]);
+      if (candidate) return candidate;
+    }
+  }
+  return null;
 }
 
 function readJsonBody(req) {
@@ -361,14 +383,12 @@ const server = http.createServer(async (req, res) => {
       const aName = author.display_name || author.handle || 'Kruz User';
       const aHandle = author.handle || 'kruz_user';
       const desc = String(post.title ? `${post.title}: ${post.body || ''}` : post.body || 'Shared on Kruz').slice(0, 200);
-      const firstImg = Array.isArray(post.media_json)
-        ? post.media_json.find((m) => m?.url && m.type !== 'video')?.url
-        : null;
+      const previewMedia = resolvePostPreviewMediaUrl(post);
       return sendShareHtml(res, {
         title: `${aName} (@${aHandle}) on Kruz`,
         description: desc,
         canonicalUrl: `${PUBLIC_APP_URL}/post/${encodeURIComponent(post.id)}`,
-        imageUrl: firstImg || author.avatar_url || `${PUBLIC_APP_URL}/og-preview.png`,
+        imageUrl: previewMedia || author.avatar_url || `${PUBLIC_API_URL}/og/post/${encodeURIComponent(post.id)}.png`,
         ogType: 'article',
       });
     }
@@ -390,7 +410,7 @@ const server = http.createServer(async (req, res) => {
         title: `${pName} (@${profile.handle}) on Kruz`,
         description: String(profile.bio || `${pName} on Kruz · ${profile.followers_count || 0} followers`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/u/${encodeURIComponent(profile.handle)}`,
-        imageUrl: profile.avatar_url || profile.banner_url || `${PUBLIC_APP_URL}/og-preview.png`,
+        imageUrl: profile.avatar_url || profile.banner_url || `${PUBLIC_API_URL}/og/u/${encodeURIComponent(profile.handle)}.png`,
         ogType: 'profile',
       });
     }
@@ -412,7 +432,7 @@ const server = http.createServer(async (req, res) => {
         title: `${comm.name} (${comm.slug}) on Kruz`,
         description: String(comm.description || `Join ${comm.slug} · ${commMemberCount} ${commMemberCount === 1 ? 'member' : 'members'}`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/k/${encodeURIComponent(cleanSlug)}`,
-        imageUrl: comm.banner_url || comm.icon_url || `${PUBLIC_APP_URL}/og-preview.png`,
+        imageUrl: comm.banner_url || comm.icon_url || `${PUBLIC_API_URL}/og/k/${encodeURIComponent(cleanSlug)}.png`,
       });
     }
 
@@ -433,7 +453,7 @@ const server = http.createServer(async (req, res) => {
         title: `${group.title} on Kruz`,
         description: String(group.description || `Join this group chat · ${groupMemberCount} ${groupMemberCount === 1 ? 'member' : 'members'}`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/g/${encodeURIComponent(ref)}`,
-        imageUrl: group.banner_url || group.avatar_url || `${PUBLIC_APP_URL}/og-preview.png`,
+        imageUrl: group.banner_url || group.avatar_url || `${PUBLIC_API_URL}/og/g/${encodeURIComponent(ref)}.png`,
       });
     }
 
@@ -964,6 +984,67 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/communities/members') {
+      const slug = url.searchParams.get('slug') || '';
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 60)));
+      const token = (req.headers.authorization || '').startsWith('Bearer ') ? (req.headers.authorization || '').slice(7).trim() : '';
+      const rpc = await callSupabaseRpc('list_community_members', { p_slug: slug, p_limit: limit }, token || undefined);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/communities/role') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'set_community_member_role',
+        {
+          p_slug: body.slug,
+          p_target_user_id: body.targetUserId || body.userId,
+          p_role: body.role,
+        },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/groups/members') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const conversationId = url.searchParams.get('conversationId') || url.searchParams.get('id') || '';
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 60)));
+      const rpc = await callSupabaseRpc('list_group_members', { p_conversation_id: conversationId, p_limit: limit }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/groups/role') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'set_group_member_role',
+        {
+          p_conversation_id: body.conversationId,
+          p_target_user_id: body.targetUserId || body.userId,
+          p_role: body.role,
+        },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/notifications/read') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req).catch(() => ({}));
+      const rpc = await callSupabaseRpc(
+        'mark_notifications_read',
+        { p_notification_id: body.notificationId || body.id || null },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
     if (req.method === 'PATCH' && url.pathname === '/v1/profile') {
       const auth = await requireUser(req, res);
       if (!auth) return;
@@ -982,6 +1063,10 @@ const server = http.createServer(async (req, res) => {
           avatar_url: body.avatarUrl ?? body.avatar_url,
           banner_url: body.bannerUrl ?? body.banner_url,
           avatar_shape: body.avatarShape ?? body.avatar_shape,
+          ai_preferences: body.aiPreferences ?? body.ai_preferences,
+          notification_preferences: body.notificationPreferences ?? body.notification_preferences,
+          data_saver: body.dataSaver ?? body.data_saver,
+          theme_mode: body.themeMode ?? body.theme_mode,
         },
         userBearerToken: auth.token,
       });
@@ -1105,6 +1190,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 startPushOutboxWorker();
+startExpiredStoriesCleanupWorker();
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`kruz-backend listening on http://0.0.0.0:${PORT} (wasm v${getEngineVersion()}, app=${PUBLIC_APP_URL}, supabase=${isSupabaseConfigured()})`);

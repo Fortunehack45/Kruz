@@ -601,6 +601,58 @@ data class AiAgentSwitchItem(
     val enabled: Boolean = false,
 )
 
+data class NotificationPrefs(
+    val pushEnabled: Boolean = true,
+    val mentionsReplies: Boolean = true,
+    val likesReposts: Boolean = true,
+    val newFollowers: Boolean = true,
+    val directMessages: Boolean = true,
+    val vibeCalls: Boolean = true,
+    val liveSpaces: Boolean = true,
+    val campusHighlights: Boolean = true,
+    val accountAlerts: Boolean = true,
+) {
+    fun allowsKind(kind: String): Boolean = when (kind.lowercase()) {
+        "mention", "reply", "comment" -> mentionsReplies
+        "like", "repost", "quote" -> likesReposts
+        "follow" -> newFollowers
+        "message" -> directMessages
+        "vibe", "call" -> vibeCalls
+        "live", "space" -> liveSpaces
+        "post", "campus" -> campusHighlights
+        "verification", "affiliate", "account" -> accountAlerts
+        else -> true
+    }
+
+    fun toJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("push_enabled", pushEnabled)
+        .put("mentions_replies", mentionsReplies)
+        .put("likes_reposts", likesReposts)
+        .put("new_followers", newFollowers)
+        .put("direct_messages", directMessages)
+        .put("vibe_calls", vibeCalls)
+        .put("live_spaces", liveSpaces)
+        .put("campus_highlights", campusHighlights)
+        .put("account_alerts", accountAlerts)
+
+    companion object {
+        fun fromJson(obj: org.json.JSONObject?): NotificationPrefs {
+            if (obj == null) return NotificationPrefs()
+            return NotificationPrefs(
+                pushEnabled = obj.optBoolean("push_enabled", true),
+                mentionsReplies = obj.optBoolean("mentions_replies", true),
+                likesReposts = obj.optBoolean("likes_reposts", true),
+                newFollowers = obj.optBoolean("new_followers", true),
+                directMessages = obj.optBoolean("direct_messages", true),
+                vibeCalls = obj.optBoolean("vibe_calls", true),
+                liveSpaces = obj.optBoolean("live_spaces", true),
+                campusHighlights = obj.optBoolean("campus_highlights", true),
+                accountAlerts = obj.optBoolean("account_alerts", true),
+            )
+        }
+    }
+}
+
 data class NotificationItem(
     val id: String,
     val type: String,
@@ -610,6 +662,12 @@ data class NotificationItem(
     val actorInitials: String,
     val accentHex: Long,
     @DrawableRes val avatarRes: Int? = null,
+    val actorAvatarUrl: String? = null,
+    val actorIsSquare: Boolean = false,
+    val actorVerified: Boolean = false,
+    val actorIsGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
     val title: String,
     val body: String,
     val timeAgo: String,

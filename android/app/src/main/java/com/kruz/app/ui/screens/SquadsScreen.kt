@@ -65,6 +65,7 @@ import com.kruz.app.ui.components.insertMentionHandle
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.components.squadTotalComments
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.launch
 
 private data class CommunityMemberRow(
     val userId: String,
@@ -787,6 +788,8 @@ fun SquadsScreen(
         var commRulesOpen by remember(normSlug) { mutableStateOf(false) }
         var membersList by remember(normSlug) { mutableStateOf<List<CommunityMemberRow>>(emptyList()) }
         var membersLoading by remember(normSlug) { mutableStateOf(false) }
+        var rolePickerMember by remember(normSlug) { mutableStateOf<CommunityMemberRow?>(null) }
+        val commScope = rememberCoroutineScope()
         val commCtx = LocalContext.current
 
         LaunchedEffect(normSlug, commTab, comm?.membersCount) {
@@ -798,15 +801,17 @@ fun SquadsScreen(
                         for (i in 0 until arr.length()) {
                             val o = arr.optJSONObject(i) ?: continue
                             val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
-                            val tier = o.optString("account_tier", "free")
-                            val shape = o.optString("badge_shape", "circle")
+                            val tier = KruzSupabaseClient.optClean(o, "account_tier") ?: "free"
+                            val shape = KruzSupabaseClient.optClean(o, "avatar_shape")
+                                ?: KruzSupabaseClient.optClean(o, "badge_shape")
+                                ?: "circle"
                             add(
                                 CommunityMemberRow(
                                     userId = o.optString("user_id"),
                                     handle = h,
                                     displayName = KruzSupabaseClient.optClean(o, "display_name") ?: h,
                                     avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
-                                    role = o.optString("role", "member"),
+                                    role = (KruzSupabaseClient.optClean(o, "role") ?: "member").lowercase(),
                                     isVerified = tier != "free" && tier.isNotBlank(),
                                     isOrg = shape == "square" || tier.startsWith("org_"),
                                     isGov = tier == "gov",
@@ -829,6 +834,7 @@ fun SquadsScreen(
         val cCount = comm?.membersCount ?: membersList.size
         val cJoined = comm?.joined ?: commPosts.any { it.joined }
 
+        Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
         Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
             // Sticky top bar
             Row(
@@ -1133,23 +1139,124 @@ fun SquadsScreen(
                                     }
                                     Text("@${member.handle}", color = p.inkMuted, fontSize = 12.5.sp)
                                 }
-                                if (member.role != "member" && member.role.isNotBlank()) {
-                                    Text(
-                                        member.role.replaceFirstChar { it.uppercase() },
-                                        color = p.brand,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(p.brand.copy(alpha = 0.14f))
-                                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                                    )
+                                val canManageRole = comm?.isAdmin == true &&
+                                    member.role != "owner" &&
+                                    member.userId.isNotBlank() &&
+                                    member.userId != KruzSupabaseClient.currentUserId
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (member.role != "member" && member.role.isNotBlank()) {
+                                        Text(
+                                            member.role.replaceFirstChar { it.uppercase() },
+                                            color = p.brand,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.brand.copy(alpha = 0.14f))
+                                                .let { m -> if (canManageRole) m.clickable { rolePickerMember = member } else m }
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                    if (canManageRole) {
+                                        Text(
+                                            "Role",
+                                            color = p.inkPrimary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.bgCard)
+                                                .border(1.dp, p.borderHairline, CircleShape)
+                                                .clickable { rolePickerMember = member }
+                                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+        rolePickerMember?.let { target ->
+            val roleOptions = listOf(
+                Triple("admin", "Admin", "Can edit community and manage moderators"),
+                Triple("mod", "Moderator", "Can edit rules and moderate content"),
+                Triple("vip", "VIP", "Highlighted community member"),
+                Triple("member", "Member", "Standard community member"),
+                Triple("remove", "Remove from community", "Remove this user from $normSlug"),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { rolePickerMember = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .background(p.sheetBg)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .navigationBarsPadding()
+                        .clickable(enabled = false) {}
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Manage @${target.handle}",
+                        color = p.inkPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        "Current role: ${target.role.replaceFirstChar { it.uppercase() }}",
+                        color = p.inkMuted,
+                        fontSize = 12.5.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    roleOptions.forEach { (key, label, sub) ->
+                        val isDestructive = key == "remove"
+                        val isSelected = target.role == key
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isSelected) p.brand.copy(alpha = 0.14f) else p.bgSubtle)
+                                .border(1.dp, if (isSelected) p.brand else p.borderHairline, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    rolePickerMember = null
+                                    commScope.launch {
+                                        val res = KruzSupabaseClient.setCommunityMemberRole(normSlug, target.userId, key)
+                                        res.onSuccess {
+                                            membersList = if (key == "remove") {
+                                                membersList.filterNot { it.userId == target.userId }
+                                            } else {
+                                                membersList.map { if (it.userId == target.userId) it.copy(role = key) else it }
+                                            }
+                                            onToast(if (key == "remove") "Removed @${target.handle}" else "@${target.handle} is now $label")
+                                        }.onFailure { err ->
+                                            onToast(err.message ?: "Could not update role")
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(label, color = if (isDestructive) p.crimson else p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(sub, color = p.inkMuted, fontSize = 11.5.sp)
+                            }
+                            if (isSelected) {
+                                Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         }
         return
     }

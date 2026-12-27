@@ -159,8 +159,8 @@ export async function fetchGroupForOg(codeOrId) {
     ? `id=eq.${encodeURIComponent(clean)}`
     : `invite_code=ilike.${encodeURIComponent(clean)}`;
   const qs =
-    `${filter}&kind=eq.group&is_public=eq.true` +
-    `&select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count` +
+    `${filter}&kind=eq.group` +
+    `&select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count,is_public` +
     `&limit=1`;
   const rows = await fetchSupabaseTable('conversations', qs);
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
@@ -213,6 +213,16 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   if (typeof fields.avatar_url === 'string' && /^https?:\/\//i.test(fields.avatar_url)) allowed.avatar_url = fields.avatar_url;
   if (typeof fields.banner_url === 'string' && /^https?:\/\//i.test(fields.banner_url)) allowed.banner_url = fields.banner_url;
   if (fields.avatar_shape === 'circle' || fields.avatar_shape === 'square') allowed.avatar_shape = fields.avatar_shape;
+  if (fields.ai_preferences && typeof fields.ai_preferences === 'object' && !Array.isArray(fields.ai_preferences)) {
+    allowed.ai_preferences = fields.ai_preferences;
+  }
+  if (fields.notification_preferences && typeof fields.notification_preferences === 'object' && !Array.isArray(fields.notification_preferences)) {
+    allowed.notification_preferences = fields.notification_preferences;
+  }
+  if (typeof fields.data_saver === 'boolean') allowed.data_saver = fields.data_saver;
+  if (fields.theme_mode === 'dark' || fields.theme_mode === 'oled' || fields.theme_mode === 'light') {
+    allowed.theme_mode = fields.theme_mode;
+  }
 
   const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
   const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(id)}`, {

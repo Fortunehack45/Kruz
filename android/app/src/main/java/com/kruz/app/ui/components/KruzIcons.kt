@@ -22,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -44,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.R
+import com.kruz.app.ui.theme.DesignTokens
 import com.kruz.app.ui.theme.LocalKruzPalette
 
 /**
@@ -936,12 +939,25 @@ fun KruzAffiliateBadge(
     val visual = remember(orgName) { affiliateVisualFor(orgName) }
     val resolvedRes = avatarRes ?: visual.thumbRes
     val cleanUrl = avatarUrl?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    val borderColor = when {
+        !p.isDark -> Color(0xFF0C0C0E).copy(alpha = 0.08f)
+        p.bgCanvas == DesignTokens.Oled.bgCanvas -> Color(0xFF9AA3B5).copy(alpha = 0.14f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.10f)
+    }
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
             .background(visual.bgColor)
-            .border(0.25.dp, p.borderStrong.copy(alpha = 0.45f), shape)
+            .drawWithContent {
+                drawContent()
+                val r = (size * 0.24f).toPx()
+                drawRoundRect(
+                    color = borderColor,
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.5f),
+                )
+            }
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {

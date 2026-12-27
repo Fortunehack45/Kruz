@@ -1,13 +1,18 @@
 package com.kruz.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -16,15 +21,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kruz.app.R
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.AiAgentSwitchItem
+import com.kruz.app.model.NotificationPrefs
+import com.kruz.app.model.SubscriptionTier
+import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzSwitch
@@ -33,6 +43,7 @@ import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.KruzThemeMode
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 private data class SettingsCategory(
     val id: String,
@@ -49,47 +60,94 @@ private val AI_HUMAN_LABELS = mapOf(
     "allow_user_location" to "Campus location",
 )
 
-/** Full-Screen X-Style Settings & Privacy Page (no floating sheet). */
+private fun fmtTierLabel(tier: SubscriptionTier): String = when (tier) {
+    SubscriptionTier.FREE -> "Standard (Free)"
+    SubscriptionTier.PREMIUM -> "Premium"
+    SubscriptionTier.PREMIUM_PRO -> "Premium Pro"
+    SubscriptionTier.GOV_SCHOOL -> "Official School / Gov"
+    SubscriptionTier.ORG_STARTER -> "Organization Starter"
+    SubscriptionTier.ORG_GROWTH -> "Organization Growth"
+    SubscriptionTier.ORG_SCALE -> "Organization Scale"
+    SubscriptionTier.ORG_CUSTOM -> "Organization Custom"
+}
+
+/** Full-Screen X-Style Settings & Privacy Page with full Account info & live Notification Preferences. */
 @Composable
 fun SettingsPrivacySheet(
     campus: String,
     userName: String = "Kruz User",
     userHandle: String = "",
+    userEmail: String = "",
+    userId: String = "",
+    userBio: String = "",
     userDept: String = "",
     userLevel: String = "",
+    userLocation: String = "",
+    userWebsite: String = "",
     @DrawableRes userAvatarRes: Int? = null,
+    userAvatarUrl: String? = null,
+    joinedDate: String = "",
+    verifiedSince: String = "",
+    subscriptionTier: SubscriptionTier = SubscriptionTier.FREE,
+    affiliatedOrg: String? = null,
+    affiliatedOrgAvatarUrl: String? = null,
+    followersCount: Int = 0,
+    followingCount: Int = 0,
+    karmaCount: Int = 0,
+    kzBalance: Double = 0.0,
+    initialSection: String? = null,
     themeMode: KruzThemeMode,
     dataSaver: Boolean,
     isSquareAvatar: Boolean,
     isOrgAccount: Boolean = false,
     bookmarkedCount: Int,
     aiSwitches: List<AiAgentSwitchItem>,
+    notifPrefs: NotificationPrefs = NotificationPrefs(),
+    osNotificationsEnabled: Boolean = true,
+    onRequestOsNotifications: () -> Unit = {},
+    onUpdateNotifPrefs: (NotificationPrefs) -> Unit = {},
+    onSendTestNotification: () -> Unit = {},
+    onEditProfile: () -> Unit = {},
+    onOpenPremium: () -> Unit = {},
+    onSwitchAccount: () -> Unit = {},
+    onSendPasswordReset: () -> Unit = {},
     onChangeTheme: (KruzThemeMode) -> Unit,
     onToggleDataSaver: (Boolean) -> Unit,
     onChangeAvatarShape: (Boolean) -> Unit,
     onToggleAiSwitch: (String) -> Unit,
     onLogout: () -> Unit = {},
+    onToast: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    var section by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    var section by remember(initialSection) { mutableStateOf(initialSection) }
     var query by remember { mutableStateOf("") }
-    var notifMentions by remember { mutableStateOf(true) }
-    var notifVibe by remember { mutableStateOf(true) }
-    var notifSpaces by remember { mutableStateOf(true) }
-    var notifCampus by remember { mutableStateOf(false) }
 
     BackHandler(enabled = section != null) { section = null }
 
     val aiEnabled = aiSwitches.count { it.enabled }
     val showOrgAffiliates = isOrgAccount || isSquareAvatar
+    val isVerified = subscriptionTier != SubscriptionTier.FREE
+    val notifSummary = if (!osNotificationsEnabled) {
+        "Device alerts turned off · Tap to enable"
+    } else if (!notifPrefs.pushEnabled) {
+        "Push alerts paused"
+    } else {
+        "Manage alerts, push & notification types"
+    }
+    val accountSummary = listOfNotNull(
+        userEmail.takeIf { it.isNotBlank() },
+        userHandle.takeIf { it.isNotBlank() }?.let { "@$it" },
+    ).joinToString(" · ").ifBlank { "Email, username, campus & account details" }
+
     val categories = buildList {
-        add(SettingsCategory("account", KruzIcons.User, "Your account", "See account details, campus & avatar style"))
+        add(SettingsCategory("account", KruzIcons.User, "Your account", accountSummary))
         if (showOrgAffiliates) {
             add(SettingsCategory("affiliates", KruzIcons.UsersThreeFill, "Organization affiliates", "Invite accounts to affiliate with your organization"))
         }
         add(SettingsCategory("privacy", KruzIcons.LockSimpleFill, "Privacy & AI permissions", "Manage what AI agents can access · $aiEnabled/${aiSwitches.size} ON"))
-        add(SettingsCategory("notifications", KruzIcons.Bell, "Notifications", "Select the alerts you receive on Kruz"))
+        add(SettingsCategory("notifications", KruzIcons.Bell, "Notifications", notifSummary))
         add(SettingsCategory("display", KruzIcons.PaintBrush, "Display & data saver", "${themeMode.label} theme · Data Saver ${if (dataSaver) "ON" else "OFF"}"))
         add(SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version 1.0 · Campus terms"))
     }
@@ -177,7 +235,7 @@ fun SettingsPrivacySheet(
                                 Icon(cat.icon, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(22.dp))
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(cat.title, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                    Text(cat.subtitle, color = p.inkMuted, fontSize = 13.sp, lineHeight = 18.sp)
+                                    Text(cat.subtitle, color = p.inkMuted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
                             }
@@ -206,68 +264,181 @@ fun SettingsPrivacySheet(
             }
 
             "account" -> {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        KruzAvatar(
-                            initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
-                            colorHex = 0xFF2E323B,
-                            drawableRes = userAvatarRes,
-                            size = 52.dp,
-                            isSquare = isSquareAvatar,
-                            isSelfAvatar = true,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(userName.ifBlank { "Kruz User" }, color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                VerifiedBadge(size = 14.dp)
-                            }
-                            Text(if (userHandle.isNotBlank()) "@$userHandle · $campus" else campus, color = p.inkMuted, fontSize = 13.sp)
-                            Text(
-                                listOfNotNull(
-                                    listOf(userDept, userLevel).filter { it.isNotBlank() }.joinToString(" ").ifBlank { null },
-                                    "$bookmarkedCount saved",
-                                ).joinToString(" · "),
-                                color = p.inkSecondary,
-                                fontSize = 12.5.sp,
-                            )
-                        }
-                    }
-                    if (isOrgAccount) {
-                        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                LazyColumn(modifier = Modifier.weight(1f)) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(p.bgSubtle)
+                                .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                Text("Avatar shape", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                Text("Square frame is exclusive to verified organizations", color = p.inkMuted, fontSize = 13.sp)
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(false to "Circle", true to "Square").forEach { (sq, label) ->
-                                    val active = isSquareAvatar == sq
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (active) p.btnSolidBg else p.bgCard)
-                                            .clickable { onChangeAvatarShape(sq) }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (active) Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.btnSolidInk, modifier = Modifier.size(12.dp))
-                                        Text(label, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KruzAvatar(
+                                    initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
+                                    colorHex = 0xFF2E323B,
+                                    drawableRes = userAvatarRes,
+                                    imageUrl = userAvatarUrl,
+                                    size = 56.dp,
+                                    isSquare = isSquareAvatar,
+                                    isSelfAvatar = true,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(
+                                            userName.ifBlank { "Kruz User" },
+                                            color = p.inkPrimary,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (isVerified) {
+                                            VerifiedBadge(size = 15.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
+                                        }
+                                        if (!affiliatedOrg.isNullOrBlank()) {
+                                            KruzAffiliateBadge(orgName = affiliatedOrg, avatarUrl = affiliatedOrgAvatarUrl, size = 14.dp)
+                                        }
+                                    }
+                                    if (userHandle.isNotBlank()) {
+                                        Text("@$userHandle", color = p.inkMuted, fontSize = 13.5.sp)
+                                    }
+                                    if (userEmail.isNotBlank()) {
+                                        Text(userEmail, color = p.inkSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                AccountStatCell("Followers", "$followersCount")
+                                AccountStatCell("Following", "$followingCount")
+                                AccountStatCell("Karma", "$karmaCount")
+                                AccountStatCell("Saved", "$bookmarkedCount")
+                                AccountStatCell("KZ", String.format(Locale.US, "%.0f", kzBalance))
+                            }
                         }
                     }
-                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+
+                    item {
+                        SectionHeading("Account information")
+                        AccountDetailRow("Display name", userName.ifBlank { "Not set" })
+                        AccountDetailRow("Username", if (userHandle.isNotBlank()) "@$userHandle" else "Not set")
+                        AccountDetailRow("Email", userEmail.ifBlank { "Not linked" })
+                        AccountDetailRow("Campus / School", campus.ifBlank { "Not set" })
+                        AccountDetailRow(
+                            "Department & level",
+                            listOf(userDept, userLevel).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Not set" },
+                        )
+                        AccountDetailRow("Bio", userBio.ifBlank { "No bio added yet" })
+                        AccountDetailRow("Location", userLocation.ifBlank { "Not set" })
+                        AccountDetailRow("Website", userWebsite.ifBlank { "Not set" })
+                        AccountDetailRow(
+                            "Account tier & verification",
+                            buildString {
+                                append(fmtTierLabel(subscriptionTier))
+                                if (isVerified && verifiedSince.isNotBlank()) append(" · Verified since $verifiedSince")
+                            },
+                            onClick = onOpenPremium,
+                            showArrow = true,
+                        )
+                        if (!affiliatedOrg.isNullOrBlank()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("Affiliated organization", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            KruzAffiliateBadge(orgName = affiliatedOrg, avatarUrl = affiliatedOrgAvatarUrl, size = 15.dp)
+                                            Text(affiliatedOrg, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                            }
+                        }
+                        if (joinedDate.isNotBlank()) {
+                            AccountDetailRow("Joined", joinedDate)
+                        }
+                        if (userId.isNotBlank()) {
+                            AccountDetailRow(
+                                "Account ID",
+                                userId,
+                                subtitle = "Tap to copy",
+                                onClick = {
+                                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Kruz Account ID", userId))
+                                    onToast("Account ID copied")
+                                },
+                            )
+                        }
+                    }
+
+                    if (isOrgAccount) {
+                        item {
+                            SectionHeading("Appearance")
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                    Text("Avatar shape", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Square frame is exclusive to verified organizations", color = p.inkMuted, fontSize = 13.sp)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(false to "Circle", true to "Square").forEach { (sq, label) ->
+                                        val active = isSquareAvatar == sq
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (active) p.btnSolidBg else p.bgCard)
+                                                .clickable { onChangeAvatarShape(sq) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            if (active) Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.btnSolidInk, modifier = Modifier.size(12.dp))
+                                            Text(label, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                        }
+                    }
+
+                    item {
+                        SectionHeading("Account actions")
+                        AccountActionRow("Edit profile", "Update name, photo, banner, bio & campus", onEditProfile)
+                        AccountActionRow("Switch or add account", "Manage up to 10 signed-in Kruz accounts", onSwitchAccount)
+                        AccountActionRow(
+                            "Reset password via email",
+                            if (userEmail.isNotBlank()) "Send reset link to $userEmail" else "No email linked to this account",
+                            onClick = { if (userEmail.isNotBlank()) onSendPasswordReset() else onToast("No email linked") },
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onLogout)
+                                .padding(horizontal = 16.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text("Log out", color = p.crimson, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
             }
 
@@ -304,11 +475,87 @@ fun SettingsPrivacySheet(
             }
 
             "notifications" -> {
-                Column(modifier = Modifier.weight(1f)) {
-                    SettingsToggleItem("Mentions & replies", "Alerts when someone replies or mentions you", notifMentions) { notifMentions = it }
-                    SettingsToggleItem("VibeMatch alerts", "New matches and friend requests from calls", notifVibe) { notifVibe = it }
-                    SettingsToggleItem("Live Spaces", "When people you follow start hosting audio", notifSpaces) { notifSpaces = it }
-                    SettingsToggleItem("Campus highlights", "Trending Squad threads from your campus", notifCampus) { notifCampus = it }
+                LazyColumn(modifier = Modifier.weight(1f)) {
+                    if (!osNotificationsEnabled) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(p.brand.copy(alpha = 0.12f))
+                                    .border(1.dp, p.brand.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                    .clickable(onClick = onRequestOsNotifications)
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text("Device notifications are off", color = p.brand, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Tap to allow Kruz to deliver push alerts for replies, messages, follows, and calls.", color = p.inkSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
+                            }
+                        }
+                    }
+                    item {
+                        SettingsToggleItem(
+                            "Push notifications",
+                            "Show alerts in your device notification shade",
+                            notifPrefs.pushEnabled,
+                        ) { checked ->
+                            if (checked && !osNotificationsEnabled) onRequestOsNotifications()
+                            onUpdateNotifPrefs(notifPrefs.copy(pushEnabled = checked))
+                        }
+                        SectionHeading("Alert types")
+                        SettingsToggleItem(
+                            "Mentions & replies",
+                            "When someone mentions you, replies, or comments",
+                            notifPrefs.mentionsReplies,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(mentionsReplies = it)) }
+                        SettingsToggleItem(
+                            "Likes, reposts & quotes",
+                            "Reactions and quotes on your posts or comments",
+                            notifPrefs.likesReposts,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(likesReposts = it)) }
+                        SettingsToggleItem(
+                            "New followers",
+                            "When someone starts following your account",
+                            notifPrefs.newFollowers,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(newFollowers = it)) }
+                        SettingsToggleItem(
+                            "Direct & group messages",
+                            "New chat messages and group replies",
+                            notifPrefs.directMessages,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(directMessages = it)) }
+                        SettingsToggleItem(
+                            "VibeMatch & calls",
+                            "Incoming calls, scheduled calls & matches",
+                            notifPrefs.vibeCalls,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(vibeCalls = it)) }
+                        SettingsToggleItem(
+                            "Live Spaces & live streams",
+                            "When people you follow go live",
+                            notifPrefs.liveSpaces,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(liveSpaces = it)) }
+                        SettingsToggleItem(
+                            "Posts & campus highlights",
+                            "Post notifications from subscribed accounts",
+                            notifPrefs.campusHighlights,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(campusHighlights = it)) }
+                        SettingsToggleItem(
+                            "Verification & affiliate alerts",
+                            "Account status, verification & organization badges",
+                            notifPrefs.accountAlerts,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(accountAlerts = it)) }
+
+                        SectionHeading("Diagnostics")
+                        AccountActionRow(
+                            "Send test notification",
+                            "Verify alerts appear immediately on this device",
+                            onClick = {
+                                if (!osNotificationsEnabled) onRequestOsNotifications()
+                                onSendTestNotification()
+                            },
+                        )
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
             }
 
@@ -405,7 +652,7 @@ fun SettingsPrivacySheet(
                                 ) {
                                     Text(
                                         if (inviteBusy) "Sending..." else "Invite",
-                                        color = if (inviteHandle.isNotBlank() && !inviteBusy) androidx.compose.ui.graphics.Color.White else p.inkMuted,
+                                        color = if (inviteHandle.isNotBlank() && !inviteBusy) Color.White else p.inkMuted,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -542,6 +789,85 @@ fun SettingsPrivacySheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SectionHeading(label: String) {
+    val p = LocalKruzPalette.current
+    Text(
+        label.uppercase(Locale.US),
+        color = p.inkMuted,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.6.sp,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+private fun AccountStatCell(label: String, value: String) {
+    val p = LocalKruzPalette.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
+        Text(label, color = p.inkMuted, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun AccountDetailRow(
+    label: String,
+    value: String,
+    subtitle: String? = null,
+    showArrow: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(value, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(subtitle, color = p.brand, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (showArrow) {
+                Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+    }
+}
+
+@Composable
+private fun AccountActionRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, color = p.inkMuted, fontSize = 12.5.sp)
+            }
+            Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+        }
+        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
     }
 }
 
