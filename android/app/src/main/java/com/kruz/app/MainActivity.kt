@@ -4212,6 +4212,7 @@ fun KruzAppRoot(
                         )
                     }
 
+                    val renderComposerAndStory: @Composable BoxScope.() -> Unit = {
                     if (showCompose) {
                         ComposeScreen(
                             campus = campus,
@@ -4872,7 +4873,10 @@ fun KruzAppRoot(
                             onClose = { showStoryComposer = false },
                         )
                     }
+                    }
+                    renderComposerAndStory()
 
+                    val renderActiveSheets: @Composable BoxScope.() -> Unit = {
                     when (activeSheet) {
                         "premium", "premium_org" -> PremiumScreen(
                             currentTier = subscriptionTier,
@@ -5277,7 +5281,10 @@ fun KruzAppRoot(
                             onBack = { activeSheet = null },
                         )
                     }
+                    }
+                    renderActiveSheets()
 
+                    val renderModalsAndSync: @Composable BoxScope.() -> Unit = {
                     if (showCampusPicker) {
                         CampusPickerSheet(
                             campuses = KruzConfig.campusDirectory,
@@ -6314,6 +6321,8 @@ fun KruzAppRoot(
                             onApply = { _ -> },
                         )
                     }
+                    }
+                    renderModalsAndSync()
                 }
             }
             }
