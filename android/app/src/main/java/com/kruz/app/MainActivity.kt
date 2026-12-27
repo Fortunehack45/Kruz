@@ -265,6 +265,8 @@ private fun parseChatAttachment(obj: org.json.JSONObject?): ChatAttachment? {
         authorIsSquare = obj.optBoolean("author_is_square", false),
         authorVerified = obj.optBoolean("author_verified", false),
         authorIsGov = obj.optBoolean("author_is_gov", false),
+        authorAffiliatedOrg = KruzSupabaseClient.optClean(obj, "author_affiliated_org") ?: KruzSupabaseClient.optClean(obj, "authorAffiliatedOrg"),
+        authorAffiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(obj, "author_affiliated_org_avatar_url") ?: KruzSupabaseClient.optClean(obj, "authorAffiliatedOrgAvatarUrl"),
         body = KruzSupabaseClient.optClean(obj, "body"),
         mediaUrl = KruzSupabaseClient.optClean(obj, "media_url") ?: KruzSupabaseClient.optClean(obj, "mediaUrl"),
         isVideo = obj.optBoolean("is_video", false),
@@ -293,6 +295,8 @@ private fun chatAttachmentToJson(att: ChatAttachment): org.json.JSONObject =
         put("author_is_square", att.authorIsSquare)
         put("author_verified", att.authorVerified)
         put("author_is_gov", att.authorIsGov)
+        att.authorAffiliatedOrg?.takeIf { it.isNotBlank() }?.let { put("author_affiliated_org", it) }
+        att.authorAffiliatedOrgAvatarUrl?.takeIf { it.isNotBlank() }?.let { put("author_affiliated_org_avatar_url", it) }
         att.body?.let { put("body", it) }
         att.mediaUrl?.let { put("media_url", it) }
         put("is_video", att.isVideo)

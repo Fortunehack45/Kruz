@@ -1295,6 +1295,18 @@ fun ChatHubScreen(
                                                 }
                                             } else if (m.attachment?.kind == "post") {
                                                 val pa = m.attachment
+                                                val fallbackPost = if (pa.authorAffiliatedOrg.isNullOrBlank()) {
+                                                    feedPosts.firstOrNull { (!pa.postId.isNullOrBlank() && it.id == pa.postId) || (!pa.authorHandle.isNullOrBlank() && it.handle.equals(pa.authorHandle.removePrefix("@"), ignoreCase = true)) }
+                                                } else null
+                                                val fallbackSquad = if (pa.authorAffiliatedOrg.isNullOrBlank() && fallbackPost == null) {
+                                                    feedSquads.firstOrNull { !it.anonymousMask && ((!pa.postId.isNullOrBlank() && it.id == pa.postId) || (!pa.authorHandle.isNullOrBlank() && it.author.equals(pa.authorHandle.removePrefix("@"), ignoreCase = true))) }
+                                                } else null
+                                                val resolvedAffOrg = pa.authorAffiliatedOrg?.takeIf { it.isNotBlank() }
+                                                    ?: fallbackPost?.affiliatedOrg?.takeIf { it.isNotBlank() }
+                                                    ?: fallbackSquad?.affiliatedOrg?.takeIf { it.isNotBlank() }
+                                                val resolvedAffUrl = pa.authorAffiliatedOrgAvatarUrl?.takeIf { it.isNotBlank() }
+                                                    ?: fallbackPost?.affiliatedOrgAvatarUrl?.takeIf { it.isNotBlank() }
+                                                    ?: fallbackSquad?.affiliatedOrgAvatarUrl?.takeIf { it.isNotBlank() }
                                                 Column(
                                                     modifier = Modifier
                                                         .widthIn(min = 200.dp, max = 248.dp)
@@ -1308,7 +1320,7 @@ fun ChatHubScreen(
                                                         .padding(10.dp),
                                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                         KruzAvatar(
                                                             initials = (pa.authorName ?: "K").take(2).uppercase(),
                                                             colorHex = 0xFF2E323B,
@@ -1317,9 +1329,17 @@ fun ChatHubScreen(
                                                             size = 20.dp,
                                                             isSquare = pa.authorIsSquare,
                                                         )
-                                                        Text(pa.authorName ?: "Post", color = textInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                        if (pa.authorVerified) VerifiedBadge(size = 11.dp, isOrg = pa.authorIsSquare, isGov = pa.authorIsGov)
-                                                        if (!pa.authorAffiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = pa.authorAffiliatedOrg, avatarUrl = pa.authorAffiliatedOrgAvatarUrl, size = 11.5.dp)
+                                                        Text(
+                                                            pa.authorName ?: "Post",
+                                                            color = textInk,
+                                                            fontSize = 12.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false),
+                                                        )
+                                                        if (pa.authorVerified) VerifiedBadge(size = 12.dp, isOrg = pa.authorIsSquare, isGov = pa.authorIsGov)
+                                                        if (!resolvedAffOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = resolvedAffOrg, avatarUrl = resolvedAffUrl, size = 12.dp)
                                                     }
                                                     if (!pa.body.isNullOrBlank()) {
                                                         Text(pa.body, color = textInk, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)

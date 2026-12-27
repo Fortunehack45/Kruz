@@ -1233,22 +1233,40 @@ export function ChatHubView({
                                       {m.attachment.note && <span style={{ fontSize: 12, opacity: 0.9 }}>{m.attachment.note}</span>}
                                       <span style={{ fontSize: 10.5, opacity: 0.78 }}>Instant · Tap to view wallet →</span>
                                     </div>
-                                  ) : m.attachment?.kind === 'post' ? (
-                                    <div
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (m.attachment?.postId) onOpenSharedPost?.(m.attachment.postId, m.attachment.postKind || 'pulse');
-                                      }}
-                                      style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 195, maxWidth: 240, textAlign: 'left', cursor: 'pointer' }}
-                                    >
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                        <Avatar initials={(m.attachment.authorName || 'K').slice(0, 2).toUpperCase()} color="#2E323B" src={m.attachment.authorAvatarUrl} shape={m.attachment.authorIsSquare ? 'square' : 'circle'} size={18} />
-                                        <strong style={{ fontSize: 12.5 }}>{m.attachment.authorName || 'Post'}</strong>
+                                  ) : m.attachment?.kind === 'post' ? (() => {
+                                    const att = m.attachment;
+                                    const normHandle = (att.authorHandle || '').replace(/^@+/, '').toLowerCase();
+                                    const fallbackPost = !att.authorAffiliatedOrg
+                                      ? feedPosts.find((fp) => (att.postId && fp.id === att.postId) || (normHandle && fp.author.handle.replace(/^@+/, '').toLowerCase() === normHandle))
+                                      : undefined;
+                                    const fallbackSquad = !att.authorAffiliatedOrg && !fallbackPost
+                                      ? feedSquads.find((fs) => !fs.anonymousMask && ((att.postId && fs.id === att.postId) || (normHandle && fs.author.replace(/^@+/, '').toLowerCase() === normHandle)))
+                                      : undefined;
+                                    const resolvedAffOrg = att.authorAffiliatedOrg || fallbackPost?.author.affiliatedOrg || fallbackSquad?.affiliatedOrg;
+                                    const resolvedAffUrl = att.authorAffiliatedOrgAvatarUrl || fallbackPost?.author.affiliatedOrgAvatarUrl || fallbackSquad?.affiliatedOrgAvatarUrl;
+                                    return (
+                                      <div
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (att.postId) onOpenSharedPost?.(att.postId, att.postKind || 'pulse');
+                                        }}
+                                        style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 195, maxWidth: 240, textAlign: 'left', cursor: 'pointer' }}
+                                      >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                                          <Avatar initials={(att.authorName || 'K').slice(0, 2).toUpperCase()} color="#2E323B" src={att.authorAvatarUrl} shape={att.authorIsSquare ? 'square' : 'circle'} size={18} />
+                                          <strong style={{ fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.authorName || 'Post'}</strong>
+                                          {att.authorVerified && (
+                                            <VerifiedSeal size={12} variant={att.authorIsGov ? 'gov' : att.authorIsSquare ? 'org' : 'premium'} />
+                                          )}
+                                          {resolvedAffOrg && (
+                                            <AffiliateBadge orgName={resolvedAffOrg} avatarUrl={resolvedAffUrl} size={12} />
+                                          )}
+                                        </div>
+                                        {att.body && <span style={{ fontSize: 12.5, opacity: 0.92 }}>{att.body}</span>}
+                                        {att.mediaUrl && <img src={att.mediaUrl} alt="" style={{ width: '100%', height: 104, objectFit: 'cover', borderRadius: 8 }} />}
                                       </div>
-                                      {m.attachment.body && <span style={{ fontSize: 12.5, opacity: 0.92 }}>{m.attachment.body}</span>}
-                                      {m.attachment.mediaUrl && <img src={m.attachment.mediaUrl} alt="" style={{ width: '100%', height: 104, objectFit: 'cover', borderRadius: 8 }} />}
-                                    </div>
-                                  ) : (
+                                    );
+                                  })() : (
                                     <span>{displayText || m.text}</span>
                                   )}
                                 </button>

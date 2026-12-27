@@ -747,6 +747,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               authorIsSquare: Boolean(attRaw.author_is_square ?? attRaw.authorIsSquare),
               authorVerified: Boolean(attRaw.author_verified ?? attRaw.authorVerified),
               authorIsGov: Boolean(attRaw.author_is_gov ?? attRaw.authorIsGov),
+              authorAffiliatedOrg: attRaw.author_affiliated_org || attRaw.authorAffiliatedOrg || undefined,
+              authorAffiliatedOrgAvatarUrl: attRaw.author_affiliated_org_avatar_url || attRaw.authorAffiliatedOrgAvatarUrl || undefined,
               body: attRaw.body || undefined,
               mediaUrl: attRaw.media_url || attRaw.mediaUrl || undefined,
               isVideo: Boolean(attRaw.is_video ?? attRaw.isVideo),
