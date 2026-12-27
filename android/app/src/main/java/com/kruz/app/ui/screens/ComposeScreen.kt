@@ -56,6 +56,7 @@ import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PostMediaItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.QuotedPostSnapshot
+import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons

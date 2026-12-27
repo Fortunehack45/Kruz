@@ -2786,12 +2786,12 @@ fun KruzAppRoot(
                                             }
                                             if (KruzSupabaseClient.isSignedIn) {
                                                 scope.launch {
-                                                    val ok = KruzSupabaseClient.editOwnComment(commentId, newText)
-                                                    if (!ok) showToast("Could not update comment")
+                                                    val res = KruzSupabaseClient.editOwnComment(commentId, newText)
+                                                    if (res.isFailure) showToast("Could not update comment")
                                                 }
                                             }
                                         },
-                                        onDeleteComment = { reelId, commentId ->
+                                        onDeleteComment = { reelId, commentId, _ ->
                                             val prevReels = reels
                                             reels = reels.map { r ->
                                                 if (r.id != reelId) r
@@ -3374,8 +3374,8 @@ fun KruzAppRoot(
                                 openCommunityPageSlug = norm
                                 activeTab = KruzTab.SQUADS
                             },
-                            onFollowChanged = { nowFollowing ->
-                                followingCount = (followingCount + if (nowFollowing) 1 else -1).coerceAtLeast(0)
+                            onFollowChanged = { nowFollowing, _, selfFollowing ->
+                                followingCount = if (selfFollowing >= 0) selfFollowing else (followingCount + if (nowFollowing) 1 else -1).coerceAtLeast(0)
                             },
                             subscriptionTier = if (viewingSelf) subscriptionTier else if (authorSample?.isGov == true || chatPeerSample?.isGov == true) SubscriptionTier.GOV_SCHOOL else if (authorSample?.isSquareAvatar == true || chatPeerSample?.isSquareAvatar == true) SubscriptionTier.ORG_STARTER else SubscriptionTier.FREE,
                             affiliatedOrg = if (viewingSelf) userAffiliatedOrg else (authorSample?.affiliatedOrg ?: chatPeerSample?.affiliatedOrg ?: vibePeerSample?.affiliatedOrg),

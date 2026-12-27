@@ -671,11 +671,12 @@ fun SearchScreen(
                                         if (KruzSupabaseClient.isSignedIn) {
                                             scope.launch {
                                                 val res = KruzSupabaseClient.toggleFollow(user.handle)
-                                                if (res == null) {
+                                                val body = res.getOrNull()
+                                                if (res.isFailure || body == null) {
                                                     followedHandles = if (wasFollowing) followedHandles + user.handle else followedHandles - user.handle
                                                     onToast("Could not update follow")
                                                 } else {
-                                                    val nowFollowing = res.optBoolean("following", !wasFollowing)
+                                                    val nowFollowing = body.optBoolean("following", !wasFollowing)
                                                     followedHandles = if (nowFollowing) followedHandles + user.handle else followedHandles - user.handle
                                                 }
                                             }
