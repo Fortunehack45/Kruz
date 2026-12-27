@@ -108,23 +108,35 @@ export async function callSupabaseRpc(fnName, params, userBearerToken) {
   return { ok: res.ok, status: res.status, data };
 }
 
+function isJwtLike(token) {
+  const s = String(token || '').trim();
+  return s.startsWith('eyJ') && s.split('.').length === 3;
+}
+
 export async function callSupabaseRpcService(fnName, params) {
   if (!hasServiceRoleKey()) {
     return { ok: false, configured: false, status: 503, error: 'SUPABASE_SERVICE_ROLE_KEY not configured on server' };
   }
+  const headers = {
+    'Content-Type': 'application/json',
+    apikey: SUPABASE_SERVICE_KEY,
+  };
+  // Legacy service_role JWTs work in Authorization: Bearer; new sb_secret_... keys must use apikey only.
+  if (isJwtLike(SUPABASE_SERVICE_KEY)) {
+    headers.Authorization = `Bearer ${SUPABASE_SERVICE_KEY}`;
+  }
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SUPABASE_SERVICE_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`,
-    },
+    headers,
     body: JSON.stringify(params || {}),
   });
   const text = await res.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  return { ok: res.ok, status: res.status, data };
+  const error = !res.ok
+    ? (data && typeof data === 'object' ? (data.message || data.error || data.hint || data.details) : String(data || '')) || `Supabase RPC ${fnName} failed (${res.status})`
+    : undefined;
+  return { ok: res.ok, status: res.status, data, ...(error ? { error } : {}) };
 }
 
 export async function fetchSupabaseTable(table, queryString = '', userBearerToken = '') {

@@ -1354,7 +1354,9 @@ const server = http.createServer(async (req, res) => {
         p_metadata: { source: String(body.source || 'app').slice(0, 32) },
       });
       if (!created.ok) {
-        return sendJson(req, res, created.status || 500, { ok: false, error: 'Could not record pending payment.', detail: created.data });
+        const msg = created.error || 'Could not record pending payment.';
+        console.error('[paystack/initialize] service_create_pending_payment failed:', created.status, msg);
+        return sendJson(req, res, created.status || 500, { ok: false, error: msg });
       }
 
       const sep = callbackUrl.includes('?') ? '&' : '?';
@@ -1514,7 +1516,11 @@ const server = http.createServer(async (req, res) => {
         p_verification_request_id: null,
         p_metadata: { source: String(body.source || 'app').slice(0, 32) },
       });
-      if (!created.ok) return sendJson(req, res, created.status || 500, { ok: false, error: 'Could not initialize deposit.' });
+      if (!created.ok) {
+        const msg = created.error || 'Could not initialize deposit.';
+        console.error('[wallet/deposit/initialize] service_create_pending_payment failed:', created.status, msg);
+        return sendJson(req, res, created.status || 500, { ok: false, error: msg });
+      }
       const sep = callbackUrl.includes('?') ? '&' : '?';
       const initRes = await initializeTransaction({
         email,
