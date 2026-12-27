@@ -580,28 +580,73 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp)
-                                        .clip(RoundedCornerShape(18.dp))
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(p.bgSubtle)
-                                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
                                         .clickable { onOpenPost(post.id) }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(11.dp),
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                        KruzAvatar(post.initials, post.accentHex, post.avatarRes, size = 34.dp, isSquare = post.isSquareAvatar)
-                                        Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                                        KruzAvatar(
+                                            initials = post.initials,
+                                            colorHex = post.accentHex,
+                                            drawableRes = post.avatarRes,
+                                            avatarUrl = post.avatarUrl,
+                                            size = 38.dp,
+                                            isSquare = post.isSquareAvatar,
+                                        )
+                                        Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(post.handle) }) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Text(post.authorName, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                                if (post.verified) VerifiedBadge(size = 12.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
-                                                if (!post.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(post.affiliatedOrg, size = 13.dp)
+                                                Text(post.authorName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
+                                                if (!post.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(post.affiliatedOrg, size = 14.dp)
                                             }
-                                            Text("@${post.handle} · ${post.campus} · ${post.timeAgo}", color = p.inkMuted, fontSize = 11.5.sp)
+                                            Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp)
                                         }
                                     }
-                                    KruzRichText(text = post.body, color = p.inkPrimary, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    KruzRichText(
+                                        text = post.body,
+                                        color = p.inkPrimary,
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp,
+                                        onMentionClick = { onOpenProfile(it) },
+                                        onTextClick = { onOpenPost(post.id) },
+                                    )
                                     val media = post.effectiveMedia
                                     if (media.isNotEmpty()) {
-                                        KruzMediaGrid(media = media, maxHeightDp = 160.dp)
+                                        KruzMediaGrid(
+                                            media = media,
+                                            maxHeightDp = 236.dp,
+                                            postId = post.id,
+                                            authorName = post.authorName,
+                                            authorHandle = post.handle,
+                                            caption = post.body,
+                                            likes = post.likes,
+                                            reposts = post.reposts,
+                                            replies = post.replies.size,
+                                            liked = post.liked,
+                                            reposted = post.reposted,
+                                            bookmarked = post.bookmarked,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(22.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Icon(KruzIcons.ChatCircle, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                                            Text("${post.replies.size}", color = p.inkMuted, fontSize = 12.5.sp)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Icon(if (post.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = null, tint = if (post.liked) p.brand else p.inkMuted, modifier = Modifier.size(16.dp))
+                                            Text("${post.likes}", color = if (post.liked) p.brand else p.inkMuted, fontSize = 12.5.sp)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Icon(KruzIcons.Repeat, contentDescription = null, tint = if (post.reposted) p.emerald else p.inkMuted, modifier = Modifier.size(16.dp))
+                                            Text("${post.reposts}", color = if (post.reposted) p.emerald else p.inkMuted, fontSize = 12.5.sp)
+                                        }
                                     }
                                 }
                             }

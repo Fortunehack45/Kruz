@@ -94,6 +94,7 @@ private fun findReplyChain(list: List<PulseReplyItem>, targetId: String): List<P
 fun PulseFeedScreen(
     campus: String,
     posts: List<PulsePostItem>,
+    isLoading: Boolean = false,
     stories: List<StoryUserGroup> = emptyList(),
     selfStory: StoryUserGroup? = null,
     spaces: List<SpaceItem> = emptyList(),
@@ -108,6 +109,7 @@ fun PulseFeedScreen(
     onOpenStoryComposer: () -> Unit = {},
     onJoinSpace: (SpaceItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenRepostMenu: (PulsePostItem) -> Unit = {},
     onQuotePost: (PulsePostItem) -> Unit = {},
@@ -1004,7 +1006,11 @@ fun PulseFeedScreen(
             }
         }
 
-        if (filtered.isEmpty()) {
+        if (isLoading && filtered.isEmpty()) {
+            item(key = "pulse-skel-1") { com.kruz.app.ui.components.PulsePostSkeletonCard(withMedia = true) }
+            item(key = "pulse-skel-2") { com.kruz.app.ui.components.PulsePostSkeletonCard(withMedia = false) }
+            item(key = "pulse-skel-3") { com.kruz.app.ui.components.PulsePostSkeletonCard(withMedia = true) }
+        } else if (filtered.isEmpty()) {
             item(key = "pulse-empty") {
                 Column(
                     modifier = Modifier
@@ -1076,7 +1082,8 @@ fun PulseFeedScreen(
                     fontSize = 15.sp,
                     lineHeight = 22.sp,
                     onMentionClick = { onOpenProfile(it) },
-                    onHashtagClick = { onToast("#$it") },
+                    onHashtagClick = { onSearchHashtag("#$it") },
+                    onTextClick = { onOpenPost(post.id) },
                 )
 
                 val media = post.effectiveMedia

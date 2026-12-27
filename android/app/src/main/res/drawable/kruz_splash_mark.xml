@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="240dp"
+    android:viewportWidth="240"
+    android:viewportHeight="240">
+    <!-- Bare Kruz orange triangle mascot (no container box), centered inside safe zone -->
+    <path
+        android:fillColor="#FF4F04"
+        android:pathData="M114.6,76.8 C117.1,72.4 122.9,72.4 125.4,76.8 L161.2,139.6 C163.7,144.0 160.6,149.4 155.6,149.4 L84.4,149.4 C79.4,149.4 76.3,144.0 78.8,139.6 Z" />
+    <!-- Left angled eye -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M111.5,103.5 C113.0,102.7 114.8,103.3 115.5,104.8 L112.1,113.2 C111.4,114.7 109.6,115.3 108.1,114.5 C106.6,113.8 106.0,112.0 106.7,110.5 L110.1,102.1 C110.4,101.5 110.9,103.8 111.5,103.5 Z" />
+    <!-- Right angled eye -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M128.5,103.5 C127.0,102.7 125.2,103.3 124.5,104.8 L127.9,113.2 C128.6,114.7 130.4,115.3 131.9,114.5 C133.4,113.8 134.0,112.0 133.3,110.5 L129.9,102.1 C129.6,101.5 129.1,103.8 128.5,103.5 Z" />
+</vector>

@@ -231,6 +231,18 @@ fun KruzAppRoot(
     var userAvatarUrl by remember { mutableStateOf<String?>(KruzSupabaseClient.optClean(cachedProf, "avatar_url")) }
     var userBannerUrl by remember { mutableStateOf<String?>(KruzSupabaseClient.optClean(cachedProf, "banner_url")) }
     var userAffiliatedOrg by remember { mutableStateOf(previewData?.affiliatedOrg ?: KruzSupabaseClient.optClean(cachedProf, "affiliated_org")) }
+    fun fmtIsoDayMonthYear(iso: String?): String {
+        if (iso.isNullOrBlank()) return ""
+        return runCatching {
+            val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }
+            val d = parser.parse(iso.take(19))
+            if (d != null) java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US).format(d) else ""
+        }.getOrDefault("")
+    }
+    var userJoinedDate by remember { mutableStateOf(fmtIsoDayMonthYear(KruzSupabaseClient.optClean(cachedProf, "created_at"))) }
+    var userVerifiedSince by remember { mutableStateOf(fmtIsoDayMonthYear(KruzSupabaseClient.optClean(cachedProf, "verified_since"))) }
     var followingCount by remember { mutableIntStateOf(previewData?.followingCount ?: 0) }
     var followersCount by remember { mutableIntStateOf(previewData?.followersCount ?: 0) }
     var karmaCount by remember { mutableIntStateOf(previewData?.karmaCount ?: 0) }
@@ -244,6 +256,7 @@ fun KruzAppRoot(
     var dataSaver by remember { mutableStateOf(true) }
     var expandSpacesNonce by remember { mutableIntStateOf(0) }
 
+    var isHydratingFeed by remember { mutableStateOf(previewData == null && initialPreviewRoute == null && !isRobolectric) }
     var posts by remember { mutableStateOf(previewData?.posts ?: emptyList()) }
     var threads by remember { mutableStateOf(previewData?.threads ?: emptyList()) }
     var reels by remember { mutableStateOf(previewData?.reels ?: emptyList()) }
@@ -281,6 +294,7 @@ fun KruzAppRoot(
     var lastNotifId by remember { mutableStateOf<String?>(null) }
     var showSearch by remember { mutableStateOf(initialPreviewRoute == "search_explore" || initialPreviewRoute == "search_results") }
     var searchInitialTab by remember { mutableIntStateOf(0) }
+    var searchInitialQuery by remember { mutableStateOf("") }
     var chats by remember { mutableStateOf(previewData?.chats ?: emptyList()) }
     var discordServers by remember { mutableStateOf(previewData?.discordServers ?: emptyList()) }
     var subscriptionTier by remember { mutableStateOf(previewData?.subscriptionTier ?: SubscriptionTier.FREE) }
@@ -450,6 +464,8 @@ fun KruzAppRoot(
                 userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
                 userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
                 userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                userJoinedDate = fmtIsoDayMonthYear(KruzSupabaseClient.optClean(row, "created_at")).ifBlank { userJoinedDate }
+                userVerifiedSince = fmtIsoDayMonthYear(KruzSupabaseClient.optClean(row, "verified_since")).ifBlank { userVerifiedSince }
                 pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
                 val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
                 subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
@@ -502,7 +518,16 @@ fun KruzAppRoot(
                         isGov = aTier.isGov,
                         affiliatedOrg = a?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
                         timeAgo = "now",
-                        timestampFull = r.optString("created_at"),
+                        timestampFull = run {
+                            val rawTs = r.optString("created_at")
+                            runCatching {
+                                val parser = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                }
+                                val d = parser.parse(rawTs.take(19))
+                                if (d != null) java.text.SimpleDateFormat("MMM d, yyyy · h:mm a", java.util.Locale.US).format(d) else "Just now"
+                            }.getOrDefault("Just now")
+                        },
                         body = r.optString("body"),
                         mediaItems = mediaList,
                         views = r.optInt("views_count", 0),
@@ -558,6 +583,7 @@ fun KruzAppRoot(
         posts = loadedPulse
         threads = loadedSquad
         if (loadedReels.isNotEmpty()) reels = loadedReels
+        isHydratingFeed = false
 
         val commArr = KruzSupabaseClient.fetchCommunities(60)
         val joinedSlugs = KruzSupabaseClient.fetchJoinedCommunitySlugs()
@@ -1079,6 +1105,8 @@ fun KruzAppRoot(
         LocalKruzPalette provides palette,
         LocalIndication provides KruzNoIndication,
         LocalUserAvatarBitmap provides userAvatarBitmap,
+        LocalUserAvatarUrl provides userAvatarUrl,
+        LocalUserIsSquareAvatar provides isSquareAvatar,
         LocalUserBannerBitmap provides userBannerCropped,
         LocalOpenMediaViewer provides { payload -> openMediaPayload = payload },
         LocalOpenInAppBrowser provides { url -> browserUrl = url },
@@ -1089,6 +1117,7 @@ fun KruzAppRoot(
                 OnboardingAuthScreen(
                     initialStage = curAuthStage,
                     initialCampus = campus,
+                    onCancelToApp = if (KruzSupabaseClient.isSignedIn) ({ authStage = null }) else null,
                     onComplete = { name, chosenHandle, chosenCampus, chosenAvatar, chosenUri, chosenAvatarUrl, isNew ->
                         userName = name.take(16)
                         if (chosenHandle.isNotBlank()) {
@@ -1190,6 +1219,7 @@ fun KruzAppRoot(
                                             .background(palette.bgCard)
                                             .clickable {
                                                 savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+                                                scope.launch { drawerState.close() }
                                                 showAccountSwitcher = true
                                             },
                                         contentAlignment = Alignment.Center,
@@ -1368,6 +1398,7 @@ fun KruzAppRoot(
                         PulseFeedScreen(
                             campus = campus,
                             posts = posts,
+                            isLoading = isHydratingFeed,
                             stories = stories,
                             selfStory = selfStory,
                             spaces = spaces,
@@ -1386,6 +1417,11 @@ fun KruzAppRoot(
                                 profileInitialTab = 0
                                 profileInitialEdit = false
                                 showProfile = true
+                            },
+                            onSearchHashtag = { tag ->
+                                searchInitialQuery = tag
+                                searchInitialTab = 0
+                                showSearch = true
                             },
                             onOpenPostMarket = ::openMarketForPulsePost,
                             onOpenRepostMenu = { post -> repostSheetPulse = post },
@@ -2290,6 +2326,8 @@ fun KruzAppRoot(
                             karmaCount = if (viewingSelf) karmaCount else 0,
                             userAvatarUrl = if (viewingSelf) userAvatarUrl else authorSample?.avatarUrl,
                             userBannerUrl = if (viewingSelf) userBannerUrl else null,
+                            joinedDate = if (viewingSelf) userJoinedDate else "",
+                            verifiedSince = if (viewingSelf) userVerifiedSince else "",
                             initialTab = profileInitialTab,
                             initialEditOpen = profileInitialEdit && viewingSelf,
                             initialVerifiedSheetOpen = initialPreviewRoute == "verified_sheet",
@@ -3340,51 +3378,57 @@ fun KruzAppRoot(
                         )
                     }
 
-                    // Live background sync loop every 8s while signed in (instant verification, badges, notifications & incoming calls!)
+                    // Live background sync loop every 8s while signed in (crash-proof on background/resume!)
                     LaunchedEffect(authStage, accountSwitchNonce) {
                         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
                         while (true) {
                             kotlinx.coroutines.delay(8000)
-                            val uid = KruzSupabaseClient.currentUserId ?: continue
-                            val pArr = KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1")
-                            pArr.optJSONObject(0)?.let { row ->
-                                KruzSupabaseClient.saveCachedProfile(ctx, row)
-                                userName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
-                                selfHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
-                                userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
-                                userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
-                                userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
-                                pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
-                                val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
-                                subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
-                                isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
-                                followersCount = row.optInt("followers_count", followersCount)
-                                followingCount = row.optInt("following_count", followingCount)
-                                kzBalance = row.optDouble("kz_balance", kzBalance)
-                            }
-                            val nArr = KruzSupabaseClient.fetchTable("notifications", "user_id=eq.$uid&order=created_at.desc&limit=10")
-                            val latest = nArr.optJSONObject(0)
-                            val latestId = latest?.optString("id")?.takeIf { it.isNotBlank() }
-                            if (latestId != null && latestId != lastNotifId) {
-                                if (lastNotifId != null && latest != null) {
-                                    val nTitle = KruzSupabaseClient.optClean(latest, "title") ?: "Kruz"
-                                    val nBody = KruzSupabaseClient.optClean(latest, "body").orEmpty()
-                                    val nKind = latest.optString("kind", "social")
-                                    val ch = when (nKind) {
-                                        "call" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_CALLS
-                                        "message" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_MESSAGES
-                                        "verification", "affiliate" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_ACCOUNT
-                                        else -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_SOCIAL
-                                    }
-                                    com.kruz.app.push.KruzNotificationHelper.showNotification(ctx, nTitle, nBody, ch)
+                            try {
+                                val uid = KruzSupabaseClient.currentUserId ?: continue
+                                val pArr = KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1")
+                                pArr.optJSONObject(0)?.let { row ->
+                                    KruzSupabaseClient.saveCachedProfile(ctx, row)
+                                    userName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
+                                    selfHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
+                                    userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
+                                    userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
+                                    userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                                    pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
+                                    val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
+                                    subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                                    isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
+                                    followersCount = row.optInt("followers_count", followersCount)
+                                    followingCount = row.optInt("following_count", followingCount)
+                                    kzBalance = row.optDouble("kz_balance", kzBalance)
                                 }
-                                lastNotifId = latestId
-                            }
-                            val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
-                            myCalls = liveCalls
-                            val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
-                            if (ringing != null && activeCall == null) {
-                                incomingCall = ringing
+                                val nArr = KruzSupabaseClient.fetchTable("notifications", "user_id=eq.$uid&order=created_at.desc&limit=10")
+                                val latest = nArr.optJSONObject(0)
+                                val latestId = latest?.optString("id")?.takeIf { it.isNotBlank() }
+                                if (latestId != null && latestId != lastNotifId) {
+                                    if (lastNotifId != null && latest != null) {
+                                        val nTitle = KruzSupabaseClient.optClean(latest, "title") ?: "Kruz"
+                                        val nBody = KruzSupabaseClient.optClean(latest, "body").orEmpty()
+                                        val nKind = latest.optString("kind", "social")
+                                        val ch = when (nKind) {
+                                            "call" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_CALLS
+                                            "message" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_MESSAGES
+                                            "verification", "affiliate" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_ACCOUNT
+                                            else -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_SOCIAL
+                                        }
+                                        com.kruz.app.push.KruzNotificationHelper.showNotification(ctx, nTitle, nBody, ch)
+                                    }
+                                    lastNotifId = latestId
+                                }
+                                val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                myCalls = liveCalls
+                                val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
+                                if (ringing != null && activeCall == null) {
+                                    incomingCall = ringing
+                                }
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                // Ignore transient network/background errors so app never crashes on resume
                             }
                         }
                     }
@@ -3583,6 +3627,12 @@ fun KruzAppRoot(
                         val syncedPost = curMedia.postId?.let { pid -> posts.find { it.id == pid } }
                         val livePayload = if (syncedPost != null) {
                             curMedia.copy(
+                                authorAvatarUrl = syncedPost.avatarUrl ?: if (syncedPost.handle == selfHandle) userAvatarUrl else null,
+                                authorIsSquare = syncedPost.isSquareAvatar,
+                                authorVerified = syncedPost.verified,
+                                authorIsOrg = syncedPost.isSquareAvatar,
+                                authorIsGov = syncedPost.isGov,
+                                authorAffiliatedOrg = syncedPost.affiliatedOrg,
                                 likes = syncedPost.likes,
                                 reposts = syncedPost.reposts,
                                 replies = syncedPost.replies.size,

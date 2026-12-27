@@ -10,6 +10,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -38,9 +39,29 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 
+private class Camera2StateHolder {
+    @Volatile var cameraDevice: CameraDevice? = null
+    @Volatile var session: CameraCaptureSession? = null
+    @Volatile var thread: HandlerThread? = null
+    @Volatile var handler: Handler? = null
+    @Volatile var surface: Surface? = null
+
+    fun closeAll() {
+        runCatching { session?.close() }
+        runCatching { cameraDevice?.close() }
+        runCatching { surface?.release() }
+        runCatching { thread?.quitSafely() }
+        session = null
+        cameraDevice = null
+        surface = null
+        thread = null
+        handler = null
+    }
+}
+
 /**
- * Native Camera2 highest-quality live viewfinder (selects the largest supported SurfaceTexture
- * output resolution for the requested front/back lens with zero distortion).
+ * Native Camera2 highest-quality live viewfinder (1080p guaranteed preview stream on all Android devices,
+ * continuous autofocus, front/rear lens switching, and automatic permission request).
  */
 @SuppressLint("MissingPermission")
 @Composable
@@ -57,6 +78,12 @@ fun KruzLiveCameraView(
     }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPerm = granted
+    }
+
+    LaunchedEffect(Unit) {
+        if (!isRobolectric && !hasPerm) {
+            permLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
     if (isRobolectric || !hasPerm) {
@@ -81,7 +108,7 @@ fun KruzLiveCameraView(
                 }
                 Text("Enable Camera", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    "Allow Kruz to access your camera at full HD / 4K quality.",
+                    "Allow Kruz to access your device camera in high definition.",
                     color = Color(0xFF9CA3AF),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
@@ -104,24 +131,11 @@ fun KruzLiveCameraView(
         return
     }
 
-    val stateHolder = remember {
-        object {
-            var cameraDevice: CameraDevice? = null
-            var session: CameraCaptureSession? = null
-            var thread: HandlerThread? = null
-            var handler: Handler? = null
-        }
-    }
+    val stateHolder = remember { Camera2StateHolder() }
 
     DisposableEffect(frontCamera) {
         onDispose {
-            runCatching { stateHolder.session?.close() }
-            runCatching { stateHolder.cameraDevice?.close() }
-            runCatching { stateHolder.thread?.quitSafely() }
-            stateHolder.session = null
-            stateHolder.cameraDevice = null
-            stateHolder.thread = null
-            stateHolder.handler = null
+            stateHolder.closeAll()
         }
     }
 
@@ -134,10 +148,11 @@ fun KruzLiveCameraView(
                         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                             openBestCamera(context, this@apply, surface, width, height, frontCamera, stateHolder)
                         }
-                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {}
+                        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+                            applyPreviewTransform(this@apply, width, height, 1920, 1080)
+                        }
                         override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                            runCatching { stateHolder.session?.close() }
-                            runCatching { stateHolder.cameraDevice?.close() }
+                            stateHolder.closeAll()
                             return true
                         }
                         override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
@@ -148,6 +163,19 @@ fun KruzLiveCameraView(
     }
 }
 
+private fun applyPreviewTransform(tv: TextureView, viewW: Int, viewH: Int, camW: Int, camH: Int) {
+    if (viewW <= 0 || viewH <= 0 || camW <= 0 || camH <= 0) return
+    val matrix = Matrix()
+    // Sensor is landscape (camW > camH), portrait view swaps axes
+    val bufW = minOf(camW, camH).toFloat()
+    val bufH = maxOf(camW, camH).toFloat()
+    val scale = maxOf(viewW / bufW, viewH / bufH)
+    val sx = (bufW * scale) / viewW
+    val sy = (bufH * scale) / viewH
+    matrix.setScale(sx, sy, viewW / 2f, viewH / 2f)
+    tv.post { tv.setTransform(matrix) }
+}
+
 @SuppressLint("MissingPermission")
 private fun openBestCamera(
     context: Context,
@@ -156,9 +184,10 @@ private fun openBestCamera(
     viewW: Int,
     viewH: Int,
     frontCamera: Boolean,
-    holder: Any,
+    holder: Camera2StateHolder,
 ) {
     runCatching {
+        holder.closeAll()
         val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
         val desiredFacing = if (frontCamera) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
         val camId = mgr.cameraIdList.firstOrNull { id ->
@@ -168,43 +197,40 @@ private fun openBestCamera(
         val chars = mgr.getCameraCharacteristics(camId)
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val sizes = map?.getOutputSizes(SurfaceTexture::class.java) ?: emptyArray()
-        // Pick highest resolution up to 3840x2160 (4K)
+        // Pick highest supported preview resolution up to Full HD 1920x1080 (guaranteed across all Camera2 HALs)
         val best: Size = sizes
-            .filter { it.width <= 3840 && it.height <= 2160 }
+            .filter { it.width <= 1920 && it.height <= 1080 }
             .maxByOrNull { it.width.toLong() * it.height.toLong() }
-            ?: Size(1920, 1080)
+            ?: sizes.minByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: Size(1280, 720)
 
         st.setDefaultBufferSize(best.width, best.height)
-
-        // Center-crop transform for full-bleed distortion-free preview
-        if (viewW > 0 && viewH > 0) {
-            val matrix = Matrix()
-            val bufW = best.height.toFloat()
-            val bufH = best.width.toFloat()
-            val scale = maxOf(viewW / bufW, viewH / bufH)
-            val sx = (bufW * scale) / viewW
-            val sy = (bufH * scale) / viewH
-            matrix.setScale(sx, sy, viewW / 2f, viewH / 2f)
-            tv.post { tv.setTransform(matrix) }
-        }
+        applyPreviewTransform(tv, viewW, viewH, best.width, best.height)
 
         val thread = HandlerThread("kruz-cam2").apply { start() }
         val handler = Handler(thread.looper)
+        holder.thread = thread
+        holder.handler = handler
 
         mgr.openCamera(
             camId,
             object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    holder.cameraDevice = camera
                     runCatching {
                         val surf = Surface(st)
+                        holder.surface = surf
                         val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(surf)
+                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                         }
                         @Suppress("DEPRECATION")
                         camera.createCaptureSession(
                             listOf(surf),
                             object : CameraCaptureSession.StateCallback() {
                                 override fun onConfigured(session: CameraCaptureSession) {
+                                    holder.session = session
                                     runCatching { session.setRepeatingRequest(req.build(), null, handler) }
                                 }
                                 override fun onConfigureFailed(session: CameraCaptureSession) {}
@@ -213,8 +239,8 @@ private fun openBestCamera(
                         )
                     }
                 }
-                override fun onDisconnected(camera: CameraDevice) { runCatching { camera.close() } }
-                override fun onError(camera: CameraDevice, error: Int) { runCatching { camera.close() } }
+                override fun onDisconnected(camera: CameraDevice) { holder.closeAll() }
+                override fun onError(camera: CameraDevice, error: Int) { holder.closeAll() }
             },
             handler,
         )

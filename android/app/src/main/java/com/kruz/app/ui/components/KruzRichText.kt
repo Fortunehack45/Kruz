@@ -74,6 +74,7 @@ fun KruzRichText(
     onHashtagClick: ((String) -> Unit)? = null,
     onCommunityClick: ((String) -> Unit)? = null,
     onUrlClick: ((String) -> Unit)? = null,
+    onTextClick: (() -> Unit)? = null,
 ) {
     val p = LocalKruzPalette.current
     val openBrowser = LocalOpenInAppBrowser.current
@@ -108,7 +109,7 @@ fun KruzRichText(
     }
 
     val hasLinks = annotated.getStringAnnotations("URL", 0, annotated.length).isNotEmpty()
-    if (onMentionClick == null && onHashtagClick == null && onCommunityClick == null && onUrlClick == null && !hasLinks) {
+    if (onMentionClick == null && onHashtagClick == null && onCommunityClick == null && onUrlClick == null && onTextClick == null && !hasLinks) {
         Text(
             text = annotated,
             color = baseColor,
@@ -146,7 +147,9 @@ fun KruzRichText(
                 }
                 annotated.getStringAnnotations("HASHTAG", offset, offset).firstOrNull()?.let {
                     onHashtagClick?.invoke(it.item)
+                    return@ClickableText
                 }
+                onTextClick?.invoke()
             },
         )
     }

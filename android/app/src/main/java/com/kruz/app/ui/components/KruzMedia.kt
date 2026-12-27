@@ -61,6 +61,12 @@ import kotlinx.coroutines.withContext
 /** Holds the user's real picked profile picture bitmap (when selected via Photo Picker). */
 val LocalUserAvatarBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
+/** Holds the user's synced remote profile picture URL so every self avatar renders everywhere. */
+val LocalUserAvatarUrl = staticCompositionLocalOf<String?> { null }
+
+/** Holds whether the current user has an organization square avatar frame. */
+val LocalUserIsSquareAvatar = staticCompositionLocalOf { false }
+
 /** Holds the user's real picked cover banner bitmap (when selected via Photo Picker). */
 val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
@@ -199,8 +205,10 @@ fun KruzAvatar(
     customBitmap: ImageBitmap? = null,
     modifier: Modifier = Modifier,
 ) {
-    val shape = if (isSquare) RoundedCornerShape(size * 0.24f) else CircleShape
+    val effectiveSquare = isSquare || (isSelfAvatar && LocalUserIsSquareAvatar.current)
+    val shape = if (effectiveSquare) RoundedCornerShape(size * 0.24f) else CircleShape
     val resolvedBmp = customBitmap ?: if (isSelfAvatar) LocalUserAvatarBitmap.current else null
+    val resolvedUrl = avatarUrl?.takeIf { it.isNotBlank() } ?: if (isSelfAvatar) LocalUserAvatarUrl.current else null
     Box(
         modifier = modifier
             .size(size)
@@ -215,10 +223,10 @@ fun KruzAvatar(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else if (!avatarUrl.isNullOrBlank()) {
+        } else if (!resolvedUrl.isNullOrBlank()) {
             KruzMediaImage(
                 resId = drawableRes,
-                url = avatarUrl,
+                url = resolvedUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

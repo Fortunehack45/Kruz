@@ -329,7 +329,7 @@ fun VerifiedAccountSheet(
     tier: SubscriptionTier,
     isSelf: Boolean,
     affiliatedOrg: String? = null,
-    verifiedSince: String = "March 2026",
+    verifiedSince: String = "Recently",
     onOpenPremium: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -390,7 +390,7 @@ fun VerifiedAccountSheet(
                     leading = { KruzVerifiedSeal(size = 21.dp, isOrg = isOrg, isGov = isGov) },
                     title = when {
                         isGov -> "This account is verified as an official Nigerian university, faculty, or SUG organization on Kruz."
-                        isOrg -> "This account is verified as an official organization on Kruz ($tierDisplay)."
+                        isOrg -> "This account is verified as an official organization on Kruz."
                         else -> "This account is verified because it's subscribed to $tierDisplay."
                     },
                     subtitle = if (isGov) {

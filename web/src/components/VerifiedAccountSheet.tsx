@@ -31,7 +31,7 @@ export function VerifiedAccountSheet({
   tier = 'premium',
   isSelf = false,
   affiliatedOrg,
-  verifiedSince = 'March 2026',
+  verifiedSince = 'Recently',
   onOpenPremium,
   onDismiss,
 }: VerifiedAccountSheetProps) {
@@ -80,7 +80,7 @@ export function VerifiedAccountSheet({
                   {isGov
                     ? 'This account is verified as an official Nigerian university, faculty, or SUG organization on Kruz.'
                     : isOrg
-                      ? `This account is verified as an official organization on Kruz (${tierLabel}).`
+                      ? 'This account is verified as an official organization on Kruz.'
                       : `This account is verified because it's subscribed to ${tierLabel}.`}
                 </div>
                 <div className="verified-sheet-row-sub">

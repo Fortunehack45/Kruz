@@ -180,11 +180,13 @@ export type AuthStage =
 export function OnboardingAuth({
   initialStage = 'welcome',
   initialCampus = 'Lagos',
+  onCancelToApp,
   onComplete,
   onOpenUrl,
 }: {
   initialStage?: AuthStage;
   initialCampus?: string;
+  onCancelToApp?: () => void;
   onComplete: (name: string, handle: string, campus: string, avatarUrl: string, isNewSignup: boolean) => void;
   onOpenUrl?: (url: string) => void;
 }) {
@@ -507,7 +509,7 @@ export function OnboardingAuth({
     return (
       <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '44px 24px 24px' }}>
         <div style={{ height: 48, position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <button className="top-circle-btn" onClick={() => setStage('welcome')} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
+          <button className="top-circle-btn" onClick={() => (onCancelToApp ? onCancelToApp() : setStage('welcome'))} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
           <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)' }}>
             <KruzLogoMark size={34} eyeBlinkY={blinkY} />
           </div>

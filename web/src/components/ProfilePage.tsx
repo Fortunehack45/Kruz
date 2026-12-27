@@ -45,7 +45,7 @@ interface ProfilePageProps {
   reels: ReelItem[];
   marketAssets?: PostMarketAsset[];
   kzBalance?: number;
-  initialTab?: 'posts' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz';
+  initialTab?: 'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz';
   initialEditOpen?: boolean;
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
@@ -88,7 +88,7 @@ export function ProfilePage({
   onNavScroll,
   onToast,
 }: ProfilePageProps) {
-  const [tab, setTab] = useState<'posts' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
+  const [tab, setTab] = useState<'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
   const [following, setFollowing] = useState(false);
   const [editOpen, setEditOpen] = useState(initialEditOpen);
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
@@ -842,7 +842,7 @@ export function ProfilePage({
             onClick={() => setShowAboutAccount(true)}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)', fontSize: 12.5, padding: 0 }}
           >
-            <CalendarBlank size={14} /> Joined 2026
+            <CalendarBlank size={14} /> Joined {(profile as any).joinedDate || new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
           </button>
         </div>
 
@@ -860,19 +860,64 @@ export function ProfilePage({
       </div>
 
       {/* Sticky Kruz rounded pill tabs with soft borderless top edge fade */}
-      <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`} style={{ overflowX: 'auto', scrollbarWidth: 'none' }}>
-        {(['posts', 'squads', 'reels', 'reposts', 'replies', ...(isSelf ? ['likes'] : []), 'kz'] as const).map((t) => (
-          <button
-            key={t}
-            type="button"
-            className={`profile-pill-tab ${tab === t ? 'active' : ''}`}
-            style={{ flex: '0 0 auto', padding: '0 15px' }}
-            onClick={() => setTab(t as typeof tab)}
-          >
-            {t === 'kz' ? 'KZ' : t.charAt(0).toUpperCase() + t.slice(1)}
-          </button>
-        ))}
-      </div>
+      {(() => {
+        const orgAffiliates = isOrg
+          ? Array.from(
+              new Map(
+                posts
+                  .filter((p) => {
+                    const aff = (p.author.affiliatedOrg || '').trim().toLowerCase();
+                    return aff && (aff === profile.name.toLowerCase() || aff === profile.handle.toLowerCase());
+                  })
+                  .map((p) => [p.author.handle, p.author]),
+              ).values(),
+            )
+          : [];
+        const profileTabs = [
+          'posts',
+          ...(orgAffiliates.length > 0 ? ['affiliates'] : []),
+          'squads',
+          'reels',
+          'reposts',
+          'replies',
+          ...(isSelf ? ['likes'] : []),
+          'kz',
+        ] as const;
+        return (
+          <>
+            <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`} style={{ overflowX: 'auto', scrollbarWidth: 'none' }}>
+              {profileTabs.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`profile-pill-tab ${tab === t ? 'active' : ''}`}
+                  style={{ flex: '0 0 auto', padding: '0 15px' }}
+                  onClick={() => setTab(t as typeof tab)}
+                >
+                  {t === 'kz' ? 'KZ' : t.charAt(0).toUpperCase() + t.slice(1)}
+                </button>
+              ))}
+            </div>
+            {tab === 'affiliates' && orgAffiliates.length > 0 && (
+              <div style={{ padding: '6px 14px 88px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {orgAffiliates.map((aff) => (
+                  <div key={aff.handle} className="k-card" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <Avatar initials={aff.initials} color={aff.accentColor} src={aff.avatarUrl} shape={aff.avatarShape} size={42} />
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{aff.name}</strong>
+                        {aff.verified && <VerifiedSeal size={13.5} />}
+                        {aff.affiliatedOrg && <AffiliateBadge orgName={aff.affiliatedOrg} size={14} />}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{aff.handle}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       <div style={{ flex: 1, paddingTop: 6, paddingBottom: 88 }}>
         {tab === 'posts' && (

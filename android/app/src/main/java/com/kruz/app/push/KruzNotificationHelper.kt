@@ -56,6 +56,13 @@ object KruzNotificationHelper {
         notifId: Int = (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
     ) {
         runCatching {
+            if (Build.VERSION.SDK_INT >= 33) {
+                val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS,
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (!granted) return
+            }
             ensureChannels(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val intent = Intent(context, MainActivity::class.java).apply {

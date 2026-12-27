@@ -156,6 +156,7 @@ export function App() {
   });
   const [showSplash, setShowSplash] = useState<boolean>(false);
 
+  const [isHydratingFeed, setIsHydratingFeed] = useState(true);
   const [posts, setPosts] = useState<PulsePost[]>([]);
   const [squadPosts, setSquadPosts] = useState<SquadPost[]>([]);
   const [communities, setCommunities] = useState<CommunityItem[]>([]);
@@ -293,6 +294,8 @@ export function App() {
       setClaimedToday(data.claimedToday);
     } catch {
       // Keep calm empty state if offline
+    } finally {
+      setIsHydratingFeed(false);
     }
   };
 
@@ -1034,6 +1037,7 @@ export function App() {
           <OnboardingAuth
             initialStage={authStage}
             initialCampus={campus}
+            onCancelToApp={authUserId ? () => setAuthStage(null) : undefined}
             onOpenUrl={(url) => setBrowserUrl(url)}
             onComplete={(name, handle, chosenCampus, chosenAvatarUrl, isNewSignup) => {
               setUser((u) => ({
@@ -1228,6 +1232,7 @@ export function App() {
                 <KruzPullToRefresh onRefresh={() => showToast('Pulse refreshed')}>
                 <PulseFeedView
                   posts={posts}
+                  isLoading={isHydratingFeed}
                   spaces={spaces}
                   stories={stories}
                   selfStory={selfStory}

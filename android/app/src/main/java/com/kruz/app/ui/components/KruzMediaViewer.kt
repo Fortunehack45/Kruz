@@ -43,6 +43,12 @@ data class KruzMediaViewerPayload(
     val postId: String = "",
     val authorName: String = "",
     val authorHandle: String = "",
+    val authorAvatarUrl: String? = null,
+    val authorIsSquare: Boolean = false,
+    val authorVerified: Boolean = false,
+    val authorIsOrg: Boolean = false,
+    val authorIsGov: Boolean = false,
+    val authorAffiliatedOrg: String? = null,
     val caption: String = "",
     val likes: Int = 0,
     val reposts: Int = 0,
@@ -344,12 +350,30 @@ fun KruzMediaLightbox(
                 }
 
                 if (payload.authorName.isNotBlank() || payload.caption.isNotBlank()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (payload.authorName.isNotBlank()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(payload.authorName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                if (payload.authorHandle.isNotBlank()) {
-                                    Text("@${payload.authorHandle}", color = Color.White.copy(alpha = 0.68f), fontSize = 12.5.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                KruzAvatar(
+                                    initials = payload.authorName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                                    colorHex = 0xFF2E323B,
+                                    drawableRes = null,
+                                    avatarUrl = payload.authorAvatarUrl,
+                                    size = 32.dp,
+                                    isSquare = payload.authorIsSquare,
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(payload.authorName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        if (payload.authorVerified) {
+                                            VerifiedBadge(size = 13.5.dp, isOrg = payload.authorIsOrg, isGov = payload.authorIsGov)
+                                        }
+                                        if (!payload.authorAffiliatedOrg.isNullOrBlank()) {
+                                            KruzAffiliateBadge(orgName = payload.authorAffiliatedOrg, size = 14.dp)
+                                        }
+                                    }
+                                    if (payload.authorHandle.isNotBlank()) {
+                                        Text("@${payload.authorHandle}", color = Color.White.copy(alpha = 0.68f), fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }

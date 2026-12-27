@@ -261,6 +261,7 @@ private fun blinkCurve(t: Float): Float {
 fun OnboardingAuthScreen(
     initialStage: String = "welcome", // "welcome" | "login" | "signup_1" .. "signup_6"
     initialCampus: String = "Lagos",
+    onCancelToApp: (() -> Unit)? = null,
     onComplete: (name: String, handle: String, campus: String, avatarRes: Int?, avatarUri: Uri?, avatarUrl: String?, isNewSignup: Boolean) -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -505,7 +506,9 @@ fun OnboardingAuthScreen(
                         }
                     }
                 },
-                onBack = { stage = "welcome" },
+                onBack = {
+                    if (onCancelToApp != null) onCancelToApp() else stage = "welcome"
+                },
                 onSwitchToSignup = { stage = "signup_1" },
                 onSocialLogin = {
                     loginError = "Google and Apple sign-in are not enabled yet. Sign in with email."
@@ -548,7 +551,11 @@ fun OnboardingAuthScreen(
                     totalSteps = 6,
                     showSkip = step in 4..5,
                     onBack = {
-                        stage = if (step <= 1) "welcome" else "signup_${step - 1}"
+                        if (step <= 1) {
+                            if (onCancelToApp != null) onCancelToApp() else stage = "welcome"
+                        } else {
+                            stage = "signup_${step - 1}"
+                        }
                     },
                     onSkip = {
                         if (step in 4..5) {

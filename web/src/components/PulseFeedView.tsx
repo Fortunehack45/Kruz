@@ -19,6 +19,7 @@ import type { AudioSpace, PostReply, PulsePost, StoryGroup, UserProfile } from '
 import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
+import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 import { StoriesRail } from './StoriesRail';
 import { VerifiedAccountSheet } from './VerifiedAccountSheet';
@@ -35,6 +36,7 @@ import {
 
 interface PulseFeedViewProps {
   posts: PulsePost[];
+  isLoading?: boolean;
   spaces: AudioSpace[];
   stories?: StoryGroup[];
   selfStory?: StoryGroup | null;
@@ -107,6 +109,7 @@ type ReplySort = 'relevant' | 'recent' | 'likes';
 
 export function PulseFeedView({
   posts,
+  isLoading = false,
   spaces,
   stories = [],
   selfStory = null,

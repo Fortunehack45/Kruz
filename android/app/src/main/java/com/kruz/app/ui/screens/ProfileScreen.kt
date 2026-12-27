@@ -107,6 +107,8 @@ fun ProfileScreen(
     userBannerUrl: String? = null,
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
+    joinedDate: String = "",
+    verifiedSince: String = "",
     followingCount: Int = 0,
     followersCount: Int = 0,
     karmaCount: Int = 0,
@@ -206,9 +208,26 @@ fun ProfileScreen(
             .fold(onSuccess = { if (it) "available" else "taken" }, onFailure = { "current" })
     }
 
-    val tabs = remember(isSelf) {
-        if (isSelf) listOf("Posts", "Squads", "Reels", "Reposts", "Replies", "Likes", "KZ")
-        else listOf("Posts", "Squads", "Reels", "Reposts", "Replies", "KZ")
+    val orgAffiliates = remember(subscriptionTier, allPosts, userName, handle) {
+        if (!subscriptionTier.isOrg) emptyList()
+        else allPosts
+            .filter { pItem ->
+                val aff = pItem.affiliatedOrg?.trim().orEmpty()
+                aff.isNotBlank() && (aff.equals(userName, ignoreCase = true) || aff.equals(handle, ignoreCase = true))
+            }
+            .distinctBy { it.handle }
+    }
+    val tabs = remember(isSelf, orgAffiliates.size) {
+        buildList {
+            add("Posts")
+            if (orgAffiliates.isNotEmpty()) add("Affiliates")
+            add("Squads")
+            add("Reels")
+            add("Reposts")
+            add("Replies")
+            if (isSelf) add("Likes")
+            add("KZ")
+        }
     }
     val activeTabLabel = tabs.getOrElse(tab) { "Posts" }
     val profileInitials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase()
@@ -1064,6 +1083,25 @@ fun ProfileScreen(
                                 )
                             } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    var notifyPosts by remember(handle) { mutableStateOf(false) }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(if (notifyPosts) p.brand.copy(alpha = 0.16f) else p.bgCard)
+                                            .clickable {
+                                                notifyPosts = !notifyPosts
+                                                onToast(if (notifyPosts) "Post notifications on for @$handle" else "Post notifications off")
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            KruzIcons.Bell,
+                                            contentDescription = "Post notifications",
+                                            tint = if (notifyPosts) p.brand else p.inkPrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                     Text(
                                         "Message",
                                         color = p.inkPrimary,
@@ -1167,7 +1205,7 @@ fun ProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
-                                Text("Joined 2026", color = p.inkMuted, fontSize = 12.5.sp)
+                                Text(if (joinedDate.isNotBlank()) "Joined $joinedDate" else "Joined recently", color = p.inkMuted, fontSize = 12.5.sp)
                             }
                         }
 
@@ -1312,6 +1350,38 @@ fun ProfileScreen(
                                         Icon(if (post.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple, contentDescription = null, tint = if (post.bookmarked) p.brand else p.inkSecondary, modifier = Modifier.size(16.dp).clickable { onToggleBookmark(post.id) })
                                         Icon(KruzIcons.Export, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp).clickable { onToast("Link copied") })
                                     }
+                                }
+                            }
+                        }
+                    }
+                    "Affiliates" -> {
+                        items(orgAffiliates, key = { "aff-${it.handle}" }) { aff ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .clickable { onOpenPost(aff.id) }
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                KruzAvatar(
+                                    initials = aff.initials,
+                                    colorHex = aff.accentHex,
+                                    drawableRes = aff.avatarRes,
+                                    avatarUrl = aff.avatarUrl,
+                                    size = 42.dp,
+                                    isSquare = aff.isSquareAvatar,
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(aff.authorName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                        if (aff.verified) VerifiedBadge(size = 13.5.dp, isOrg = aff.isSquareAvatar, isGov = aff.isGov)
+                                        if (!aff.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = aff.affiliatedOrg, size = 14.dp)
+                                    }
+                                    Text("@${aff.handle}", color = p.inkMuted, fontSize = 12.5.sp)
                                 }
                             }
                         }
@@ -1789,6 +1859,7 @@ fun ProfileScreen(
                 tier = subscriptionTier,
                 isSelf = isSelf,
                 affiliatedOrg = affiliatedOrg,
+                verifiedSince = verifiedSince.ifBlank { joinedDate.ifBlank { "Recently" } },
                 onOpenPremium = onOpenPremium,
                 onDismiss = { showVerifiedSheet = false },
             )

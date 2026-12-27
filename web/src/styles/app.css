@@ -4214,3 +4214,15 @@ img { display: block; }
     overflow-y: auto;
   }
 }
+
+/* Shape-exact Kruz Skeleton Shimmer */
+@keyframes kruzSkelSweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.k-skel {
+  background: linear-gradient(90deg, var(--bg-input) 25%, var(--border-strong) 50%, var(--bg-input) 75%);
+  background-size: 200% 100%;
+  animation: kruzSkelSweep 1.25s linear infinite;
+}
