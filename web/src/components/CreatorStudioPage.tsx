@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -19,7 +19,8 @@ import {
   kzSpotPrice,
   rustEngagementRatePct,
 } from '../engine/rustCore';
-import type { InspirationItem, PostMarketAsset, SubscriptionTier } from '../types';
+import { supabase } from '../services/supabase';
+import type { InspirationItem, PostMarketAsset, PulsePost, SubscriptionTier } from '../types';
 import { Avatar } from './Avatar';
 import { KzCoinMark, VerifiedSeal } from './Icons';
 import { AreaLineChart, PostMarketSheet } from './PostMarketSheet';
@@ -29,6 +30,8 @@ export type StudioView = 'home' | 'analytics' | 'market' | 'inspiration' | 'acad
 interface CreatorStudioPageProps {
   initialView?: StudioView;
   currentTier: SubscriptionTier;
+  posts?: PulsePost[];
+  followersCount?: number;
   marketAssets: PostMarketAsset[];
   inspiration: InspirationItem[];
   kzBalance: number;
@@ -122,6 +125,8 @@ function BarSeriesChart({ points, height = 122 }: { points: number[]; height?: n
 export function CreatorStudioPage({
   initialView = 'home',
   currentTier,
+  posts = [],
+  followersCount = 0,
   marketAssets,
   inspiration,
   kzBalance,
@@ -160,26 +165,75 @@ export function CreatorStudioPage({
     return catOk && qOk;
   });
 
-  const views = 0;
-  const likes = 0;
-  const replies = 0;
-  const reposts = 0;
+  const [remoteTotals, setRemoteTotals] = useState<{
+    views?: number;
+    likes?: number;
+    replies?: number;
+    reposts?: number;
+    bookmarks?: number;
+    followers?: number;
+  } | null>(null);
+  const [remoteSeries, setRemoteSeries] = useState<Array<{ label: string; views: number; engagements: number }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    void supabase.rpc('fetch_my_analytics', { p_range: range }).then(({ data }) => {
+      if (!active || !data || typeof data !== 'object') return;
+      const d = data as Record<string, any>;
+      if (d.totals && typeof d.totals === 'object') setRemoteTotals(d.totals);
+      if (Array.isArray(d.series)) {
+        setRemoteSeries(
+          d.series.map((pt: any) => ({
+            label: String(pt.label ?? ''),
+            views: Number(pt.views ?? 0),
+            engagements: Number(pt.engagements ?? 0),
+          })),
+        );
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [range, posts.length]);
+
+  const localViews = posts.reduce((s, p) => s + (p.views || 0), 0);
+  const localLikes = posts.reduce((s, p) => s + (p.likes || 0), 0);
+  const localReplies = posts.reduce((s, p) => s + (p.replies?.length || 0), 0);
+  const localReposts = posts.reduce((s, p) => s + (p.reposts || 0), 0);
+  const localBookmarks = posts.filter((p) => p.bookmarked).length;
+
+  const views = remoteTotals?.views ?? localViews;
+  const likes = remoteTotals?.likes ?? localLikes;
+  const replies = remoteTotals?.replies ?? localReplies;
+  const reposts = remoteTotals?.reposts ?? localReposts;
   const visits = 0;
-  const followers = 0;
-  const bookmarks = 0;
+  const followers = remoteTotals?.followers ?? followersCount;
+  const bookmarks = remoteTotals?.bookmarks ?? localBookmarks;
   const engTotal = likes + replies + reposts;
   const engPct = views > 0 ? rustEngagementRatePct(likes, replies, reposts, views) : 0;
 
-  const reachCurve = [0, 0, 0, 0, 0, 0];
+  const bucketCount = range === '7D' ? 7 : range === '28D' ? 14 : 12;
+  const reachCurve =
+    remoteSeries.length >= 2
+      ? remoteSeries.map((pt) => pt.views)
+      : Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? localViews : 0));
 
   const activeSeries =
-    analyticsMetric === 'engagements'
-      ? reachCurve.map((v) => v * 0.14)
-      : analyticsMetric === 'visits'
-        ? reachCurve.map((v, i) => v * (0.09 + (i % 2) * 0.015))
-        : analyticsMetric === 'followers'
-          ? reachCurve.map((v, i) => v * 0.04 + i * 0.4)
-          : reachCurve;
+    remoteSeries.length >= 2
+      ? analyticsMetric === 'engagements'
+        ? remoteSeries.map((pt) => pt.engagements)
+        : analyticsMetric === 'visits'
+          ? remoteSeries.map(() => 0)
+          : analyticsMetric === 'followers'
+            ? remoteSeries.map(() => followers)
+            : remoteSeries.map((pt) => pt.views)
+      : analyticsMetric === 'engagements'
+        ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? engTotal : 0))
+        : analyticsMetric === 'visits'
+          ? Array.from({ length: bucketCount }, () => 0)
+          : analyticsMetric === 'followers'
+            ? Array.from({ length: bucketCount }, () => followers)
+            : reachCurve;
 
   const activeHeadline =
     analyticsMetric === 'engagements'
@@ -187,22 +241,47 @@ export function CreatorStudioPage({
       : analyticsMetric === 'visits'
         ? visits.toLocaleString()
         : analyticsMetric === 'followers'
-          ? `+${followers.toLocaleString()}`
+          ? followers.toLocaleString()
           : views >= 1_000_000
             ? `${(views / 1_000_000).toFixed(2)}M`
-            : `${(views / 1000).toFixed(1)}K`;
+            : views >= 1_000
+              ? `${(views / 1000).toFixed(1)}K`
+              : views.toLocaleString();
 
-  const activeDelta =
-    analyticsMetric === 'engagements' ? '+19.4%' : analyticsMetric === 'visits' ? '+16.2%' : analyticsMetric === 'followers' ? '+11.8%' : '+24.8%';
+  const activeDelta = views > 0 || engTotal > 0 ? range : 'No data yet';
+
+  const fallbackXLabels = (): [string, string, string] => {
+    const now = new Date();
+    const fmt = (d: Date) =>
+      range === '1Y'
+        ? d.toLocaleDateString('en-US', { month: 'short' })
+        : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const mid = new Date(now);
+    const start = new Date(now);
+    if (range === '7D') {
+      mid.setDate(mid.getDate() - 3);
+      start.setDate(start.getDate() - 6);
+    } else if (range === '28D') {
+      mid.setDate(mid.getDate() - 14);
+      start.setDate(start.getDate() - 27);
+    } else if (range === '90D') {
+      mid.setDate(mid.getDate() - 45);
+      start.setDate(start.getDate() - 89);
+    } else {
+      mid.setMonth(mid.getMonth() - 6);
+      start.setMonth(start.getMonth() - 11);
+    }
+    return [fmt(start), fmt(mid), fmt(now)];
+  };
 
   const xLabels: [string, string, string] =
-    range === '7D'
-      ? ['7d ago', '4d ago', 'Today']
-      : range === '28D'
-        ? ['Day 1', 'Day 14', 'Today']
-        : range === '90D'
-          ? ['90d ago', '45d ago', 'Today']
-          : ['1y ago', '6m ago', 'Today'];
+    remoteSeries.length >= 3
+      ? [
+          remoteSeries[0].label,
+          remoteSeries[Math.floor(remoteSeries.length / 2)].label,
+          remoteSeries[remoteSeries.length - 1].label,
+        ]
+      : fallbackXLabels();
 
   const titleMap: Record<StudioView, string> = {
     home: 'Creator Studio',

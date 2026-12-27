@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.core.KruzRustEngine
+import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.InspirationTrendItem
 import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.PulsePostItem
@@ -153,29 +154,113 @@ fun CreatorStudioScreen(
         if (selectedAssetId != null) selectedAssetId = null else view = "home"
     }
 
-    val views = remember(posts) { posts.sumOf { it.views } }
-    val likes = remember(posts) { posts.sumOf { it.likes } }
-    val replies = remember(posts) { posts.sumOf { it.replies.size } }
-    val reposts = remember(posts) { posts.sumOf { it.reposts } }
+    val localViews = remember(posts) { posts.sumOf { it.views } }
+    val localLikes = remember(posts) { posts.sumOf { it.likes } }
+    val localReplies = remember(posts) { posts.sumOf { it.replies.size } }
+    val localReposts = remember(posts) { posts.sumOf { it.reposts } }
+    val localBookmarks = remember(posts) { posts.count { it.bookmarked } }
+
+    var remoteTotals by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var remoteSeries by remember { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+
+    LaunchedEffect(range, posts.size) {
+        if (KruzSupabaseClient.isSignedIn) {
+            val res = KruzSupabaseClient.fetchMyAnalytics(range).getOrNull()
+            if (res != null) {
+                remoteTotals = res.optJSONObject("totals")
+                val arr = res.optJSONArray("series")
+                remoteSeries = buildList {
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(it) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val views = remoteTotals?.optInt("views", localViews) ?: localViews
+    val likes = remoteTotals?.optInt("likes", localLikes) ?: localLikes
+    val replies = remoteTotals?.optInt("replies", localReplies) ?: localReplies
+    val reposts = remoteTotals?.optInt("reposts", localReposts) ?: localReposts
     val visits = 0
-    val followers = followersCount
-    val bookmarks = remember(posts) { posts.count { it.bookmarked } }
+    val followers = remoteTotals?.optInt("followers", followersCount) ?: followersCount
+    val bookmarks = remoteTotals?.optInt("bookmarks", localBookmarks) ?: localBookmarks
     val engTotal = likes + replies + reposts
     val engPct = if (views > 0) KruzRustEngine.engagementRatePct(likes, replies, reposts, views) else 0.0
     val verified = currentTier != SubscriptionTier.FREE
 
-    val reachCurve = remember(posts) {
-        if (posts.isEmpty()) listOf(0f, 0f, 0f, 0f, 0f, 0f)
-        else posts.take(10).reversed().map { it.views.toFloat().coerceAtLeast(0f) }.let {
-            if (it.size >= 2) it else listOf(0f, it.first())
+    val bucketCount = when (range) {
+        "7D" -> 7
+        "28D" -> 14
+        "90D" -> 12
+        else -> 12
+    }
+
+    val fallbackLabels = remember(range) {
+        val cal = java.util.Calendar.getInstance()
+        val fmt = java.text.SimpleDateFormat(if (range == "1Y") "MMM" else "MMM d", java.util.Locale.US)
+        val endLabel = fmt.format(cal.time)
+        val midCal = (cal.clone() as java.util.Calendar).apply {
+            when (range) {
+                "7D" -> add(java.util.Calendar.DAY_OF_YEAR, -3)
+                "28D" -> add(java.util.Calendar.DAY_OF_YEAR, -14)
+                "90D" -> add(java.util.Calendar.DAY_OF_YEAR, -45)
+                else -> add(java.util.Calendar.MONTH, -6)
+            }
+        }
+        val startCal = (cal.clone() as java.util.Calendar).apply {
+            when (range) {
+                "7D" -> add(java.util.Calendar.DAY_OF_YEAR, -6)
+                "28D" -> add(java.util.Calendar.DAY_OF_YEAR, -27)
+                "90D" -> add(java.util.Calendar.DAY_OF_YEAR, -89)
+                else -> add(java.util.Calendar.MONTH, -11)
+            }
+        }
+        Triple(fmt.format(startCal.time), fmt.format(midCal.time), endLabel)
+    }
+
+    val xLabels = remember(remoteSeries, fallbackLabels) {
+        if (remoteSeries.size >= 3) {
+            Triple(
+                remoteSeries.first().optString("label", fallbackLabels.first),
+                remoteSeries[remoteSeries.size / 2].optString("label", fallbackLabels.second),
+                remoteSeries.last().optString("label", fallbackLabels.third),
+            )
+        } else {
+            fallbackLabels
         }
     }
 
-    val activeSeries = when (analyticsMetric) {
-        "engagements" -> if (posts.isEmpty()) listOf(0f, 0f) else posts.take(10).reversed().map { (it.likes + it.reposts + it.replies.size).toFloat() }
-        "visits" -> List(reachCurve.size) { 0f }
-        "followers" -> List(reachCurve.size) { followers.toFloat() }
-        else -> reachCurve
+    val reachCurve = remember(remoteSeries, posts, bucketCount, range) {
+        if (remoteSeries.size >= 2) {
+            remoteSeries.map { it.optDouble("views", 0.0).toFloat() }
+        } else {
+            val out = MutableList(bucketCount) { 0f }
+            if (posts.isNotEmpty()) {
+                out[bucketCount - 1] = posts.sumOf { it.views }.toFloat()
+            }
+            out
+        }
+    }
+
+    val activeSeries = remember(remoteSeries, analyticsMetric, reachCurve, posts, followers, bucketCount) {
+        if (remoteSeries.size >= 2) {
+            when (analyticsMetric) {
+                "engagements" -> remoteSeries.map { it.optDouble("engagements", 0.0).toFloat() }
+                "visits" -> List(remoteSeries.size) { 0f }
+                "followers" -> List(remoteSeries.size) { followers.toFloat() }
+                else -> remoteSeries.map { it.optDouble("views", 0.0).toFloat() }
+            }
+        } else {
+            when (analyticsMetric) {
+                "engagements" -> MutableList(bucketCount) { 0f }.also { if (posts.isNotEmpty()) it[bucketCount - 1] = engTotal.toFloat() }
+                "visits" -> List(bucketCount) { 0f }
+                "followers" -> List(bucketCount) { followers.toFloat() }
+                else -> reachCurve
+            }
+        }
     }
     val activeHeadline = when (analyticsMetric) {
         "engagements" -> String.format("%,d", engTotal)
@@ -187,13 +272,7 @@ fun CreatorStudioScreen(
             else -> String.format("%,d", views)
         }
     }
-    val activeDelta = if (views > 0 || engTotal > 0) "Live" else "No data yet"
-    val xLabels = when (range) {
-        "7D" -> Triple("7d ago", "4d ago", "Today")
-        "28D" -> Triple("Day 1", "Day 14", "Today")
-        "90D" -> Triple("90d ago", "45d ago", "Today")
-        else -> Triple("1y ago", "6m ago", "Today")
-    }
+    val activeDelta = if (views > 0 || engTotal > 0) range else "No data yet"
 
     val title = when (view) {
         "analytics" -> "Account Analytics"
@@ -509,12 +588,12 @@ fun CreatorStudioScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    BentoMetricCard("Engagement rate", String.format("%.1f%%", engPct), "+3.1%", Modifier.weight(1f))
-                                    BentoMetricCard("Engagements", String.format("%,d", engTotal), "+19.4%", Modifier.weight(1f))
+                                    BentoMetricCard("Engagement rate", String.format("%.1f%%", engPct), range, Modifier.weight(1f))
+                                    BentoMetricCard("Engagements", String.format("%,d", engTotal), range, Modifier.weight(1f))
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    BentoMetricCard("Profile visits", String.format("%,d", visits), "+16.2%", Modifier.weight(1f))
-                                    BentoMetricCard("New followers", "+${String.format("%,d", followers)}", "+11.8%", Modifier.weight(1f))
+                                    BentoMetricCard("Profile visits", String.format("%,d", visits), range, Modifier.weight(1f))
+                                    BentoMetricCard("Followers", String.format("%,d", followers), range, Modifier.weight(1f))
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(

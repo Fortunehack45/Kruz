@@ -40,7 +40,7 @@ data class KruzMentionUser(
 
 val KRUZ_MENTION_USERS: List<KruzMentionUser> = emptyList()
 
-private val RICH_TOKEN_REGEX = Regex("(^|[\\s(\\[\"'])((https?://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+)|([@#])[A-Za-z0-9_]{1,32})")
+private val RICH_TOKEN_REGEX = Regex("(^|[\\s(\\[\"'])((https?://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+)|([@#])[A-Za-z0-9_]{1,32}|(k/[A-Za-z0-9_-]{2,32}))")
 private val TRAILING_MENTION_REGEX = Regex("(?:^|\\s)@([A-Za-z0-9_]*)$")
 
 /** Returns the active trailing `@query` (possibly empty string when just typed `@`) or null. */
@@ -72,6 +72,7 @@ fun KruzRichText(
     modifier: Modifier = Modifier,
     onMentionClick: ((String) -> Unit)? = null,
     onHashtagClick: ((String) -> Unit)? = null,
+    onCommunityClick: ((String) -> Unit)? = null,
     onUrlClick: ((String) -> Unit)? = null,
 ) {
     val p = LocalKruzPalette.current
@@ -99,13 +100,15 @@ fun KruzRichText(
                     addStringAnnotation("MENTION", token.drop(1), start, end)
                 } else if (token.startsWith("#")) {
                     addStringAnnotation("HASHTAG", token.drop(1), start, end)
+                } else if (token.startsWith("k/", ignoreCase = true)) {
+                    addStringAnnotation("COMMUNITY", token.lowercase(), start, end)
                 }
             }
         }
     }
 
     val hasLinks = annotated.getStringAnnotations("URL", 0, annotated.length).isNotEmpty()
-    if (onMentionClick == null && onHashtagClick == null && onUrlClick == null && !hasLinks) {
+    if (onMentionClick == null && onHashtagClick == null && onCommunityClick == null && onUrlClick == null && !hasLinks) {
         Text(
             text = annotated,
             color = baseColor,
@@ -135,6 +138,10 @@ fun KruzRichText(
                 }
                 annotated.getStringAnnotations("MENTION", offset, offset).firstOrNull()?.let {
                     onMentionClick?.invoke(it.item)
+                    return@ClickableText
+                }
+                annotated.getStringAnnotations("COMMUNITY", offset, offset).firstOrNull()?.let {
+                    onCommunityClick?.invoke(it.item)
                     return@ClickableText
                 }
                 annotated.getStringAnnotations("HASHTAG", offset, offset).firstOrNull()?.let {

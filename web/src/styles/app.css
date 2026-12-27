@@ -2020,7 +2020,7 @@ img { display: block; }
 }
 
 .composer-toolbar {
-  padding: 8px 14px calc(10px + var(--safe-bottom));
+  padding: 8px 14px calc(10px + var(--safe-bottom) + var(--kruz-kbd-inset, 0px));
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   display: flex;
@@ -2071,6 +2071,7 @@ img { display: block; }
 .full-page-overlay {
   position: absolute;
   inset: 0;
+  bottom: var(--kruz-kbd-inset, 0px);
   z-index: 88;
   background: var(--bg-canvas);
   display: flex;
@@ -3762,3 +3763,220 @@ img { display: block; }
   color: var(--crimson);
 }
 
+
+
+/* ============================================================================
+   KRUZ DESKTOP RESPONSIVE 3-COLUMN LAYOUT (>= 1024px) — X × Reddit × TikTok
+   ============================================================================ */
+.desktop-rail-left,
+.desktop-rail-right {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .app-outer {
+    background: var(--bg-canvas);
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    gap: 0;
+    padding: 0 16px;
+    min-height: 100dvh;
+  }
+
+  .mobile-shell {
+    width: 100%;
+    max-width: 620px;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    border-left: 1px solid var(--border-hairline);
+    border-right: 1px solid var(--border-hairline);
+    box-shadow: none;
+  }
+
+  .bottom-nav {
+    display: none !important;
+  }
+
+  .desktop-rail-left {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    width: 244px;
+    flex-shrink: 0;
+    height: 100dvh;
+    position: sticky;
+    top: 0;
+    padding: 14px 14px 18px 4px;
+    overflow-y: auto;
+  }
+
+  .desktop-nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-secondary);
+    text-align: left;
+    transition: background 120ms ease, color 120ms ease;
+  }
+
+  .desktop-nav-item:hover {
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+  }
+
+  .desktop-nav-item.active {
+    background: var(--bg-subtle);
+    color: var(--ink-primary);
+    font-weight: 800;
+  }
+
+  .desktop-nav-badge {
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .desktop-compose-cta {
+    margin-top: 10px;
+    width: 100%;
+    height: 44px;
+    border-radius: 999px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+  }
+
+  .desktop-account-pill {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    margin-top: 12px;
+  }
+
+  .desktop-account-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--bg-input);
+    color: var(--ink-primary);
+    font-size: 12px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+
+  .desktop-account-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+@media (min-width: 1260px) {
+  .desktop-rail-right {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 310px;
+    flex-shrink: 0;
+    height: 100dvh;
+    position: sticky;
+    top: 0;
+    padding: 16px 4px 20px 20px;
+    overflow-y: auto;
+  }
+
+  .desktop-search-btn {
+    width: 100%;
+    height: 42px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--ink-muted);
+    font-size: 14px;
+    text-align: left;
+    padding: 0 16px;
+  }
+
+  .desktop-side-card {
+    border-radius: 18px;
+    background: var(--bg-subtle);
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .desktop-side-title {
+    font-size: 14.5px;
+    font-weight: 800;
+    color: var(--ink-primary);
+  }
+
+  .desktop-comm-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 0;
+    text-align: left;
+  }
+
+  .desktop-side-btn {
+    height: 36px;
+    border-radius: 999px;
+    background: var(--btn-solid-bg);
+    color: var(--btn-solid-ink);
+    font-size: 13px;
+    font-weight: 700;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-outer.is-auth-stage {
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-outer);
+    padding: 24px;
+  }
+
+  .app-outer.is-auth-stage .mobile-shell {
+    max-width: 480px;
+    height: min(760px, calc(100dvh - 48px));
+    max-height: 760px;
+    border-radius: 28px;
+    border: 1px solid var(--border-hairline);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+  }
+
+  .mobile-shell.is-wide-stage {
+    max-width: 880px;
+  }
+
+  .mobile-shell .full-page-overlay,
+  .mobile-shell .edit-profile-page {
+    border-radius: 0;
+  }
+}

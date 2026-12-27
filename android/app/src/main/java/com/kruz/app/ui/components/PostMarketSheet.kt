@@ -293,7 +293,7 @@ fun PostMarketSheet(
                             .background(if (watchlisted) p.brand.copy(alpha = 0.14f) else p.bgCard)
                             .clickable {
                                 watchlisted = !watchlisted
-                                onToast(if (watchlisted) "Added ${asset.ticker} to watchlist" else "Removed from watchlist")
+                                onToast(if (watchlisted) "Added Post ${asset.ticker.removePrefix("$")} to watchlist" else "Removed from watchlist")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -313,16 +313,15 @@ fun PostMarketSheet(
                 }
             }
 
-            // Row 2: Clean Editorial Post Preview Card with crisp Media Thumbnail + tap-to-expand
+            // Row 2: Clean Borderless Editorial Post Preview Card with crisp Media Thumbnail + tap-to-expand
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp)
-                    .padding(bottom = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(p.chatCardBg)
-                    .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-                    .padding(10.dp),
+                    .padding(bottom = 12.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(p.bgSubtle)
+                    .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(

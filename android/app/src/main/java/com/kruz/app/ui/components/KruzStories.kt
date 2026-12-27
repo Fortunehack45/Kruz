@@ -80,6 +80,8 @@ fun KruzStoriesRail(
     stories: List<StoryUserGroup>,
     selfStory: StoryUserGroup?,
     @DrawableRes userAvatarRes: Int? = null,
+    userAvatarUrl: String? = null,
+    userInitials: String = "K",
     onOpenStory: (Int) -> Unit,
     onOpenComposer: () -> Unit,
 ) {
@@ -114,10 +116,10 @@ fun KruzStoriesRail(
                                 .border(2.2.dp, STORY_UNSEEN_BRUSH, CircleShape)
                                 .padding(3.5.dp),
                         ) {
-                            KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 57.dp, modifier = Modifier.fillMaxSize())
+                            KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = userAvatarUrl, isSelfAvatar = true, size = 57.dp, modifier = Modifier.fillMaxSize())
                         }
                     } else {
-                        KruzAvatar("K", 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 58.dp)
+                        KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = userAvatarUrl, isSelfAvatar = true, size = 58.dp)
                     }
                     Box(
                         modifier = Modifier

@@ -6,40 +6,56 @@ import {
   CaretRight,
   Export,
   Heart,
-  Play,
   Repeat,
   X,
 } from '@phosphor-icons/react';
 import type { PostMediaItem } from '../types';
+import { nativeShareUrl, postShareUrl } from '../services/shareLinks';
 
 export interface MediaLightboxPayload {
   items: PostMediaItem[];
   initialIndex: number;
+  postId?: string;
   authorName?: string;
   authorHandle?: string;
   caption?: string;
   likes?: number;
   reposts?: number;
   replies?: number;
+  liked?: boolean;
+  reposted?: boolean;
+  bookmarked?: boolean;
 }
 
 export function MediaLightbox({
   payload,
+  onToggleLike,
+  onToggleRepost,
+  onToggleBookmark,
   onClose,
   onToast,
 }: {
   payload: MediaLightboxPayload;
+  onToggleLike?: (postId: string) => void;
+  onToggleRepost?: (postId: string) => void;
+  onToggleBookmark?: (postId: string) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
   const [idx, setIdx] = useState(Math.max(0, Math.min(payload.items.length - 1, payload.initialIndex)));
   const [showChrome, setShowChrome] = useState(true);
   const [zoom, setZoom] = useState(1);
-  const [liked, setLiked] = useState(false);
-  const [reposted, setReposted] = useState(false);
-  const [bookmarked, setBookmarked] = useState(false);
+  const [liked, setLiked] = useState(Boolean(payload.liked));
+  const [reposted, setReposted] = useState(Boolean(payload.reposted));
+  const [bookmarked, setBookmarked] = useState(Boolean(payload.bookmarked));
   const [dragY, setDragY] = useState(0);
   const [startDrag, setStartDrag] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    setLiked(Boolean(payload.liked));
+    setReposted(Boolean(payload.reposted));
+    setBookmarked(Boolean(payload.bookmarked));
+  }, [payload.postId, payload.liked, payload.reposted, payload.bookmarked]);
 
   const cur = payload.items[idx];
   const total = payload.items.length;
@@ -55,6 +71,9 @@ export function MediaLightbox({
   }, [idx, total, onClose]);
 
   const scrimOpacity = Math.max(0.25, 1 - Math.abs(dragY) / 400);
+  const liveLikes = Math.max(0, (payload.likes ?? 0) + (liked && !payload.liked ? 1 : !liked && payload.liked ? -1 : 0));
+  const liveReposts = Math.max(0, (payload.reposts ?? 0) + (reposted && !payload.reposted ? 1 : !reposted && payload.reposted ? -1 : 0));
+  const liveReplies = Math.max(0, payload.replies ?? 0);
 
   return (
     <div
@@ -119,18 +138,26 @@ export function MediaLightbox({
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
-              style={iconCircleStyle}
-              onClick={() => { navigator.clipboard?.writeText(cur.url).catch(() => {}); onToast('Link copied'); }}
-              aria-label="Save link"
+              style={{ ...iconCircleStyle, color: bookmarked ? '#FF4F04' : '#FFFFFF' }}
+              onClick={() => {
+                setBookmarked((v) => !v);
+                if (payload.postId) onToggleBookmark?.(payload.postId);
+              }}
+              aria-label="Save"
             >
-              <BookmarkSimple size={17} />
+              <BookmarkSimple size={17} weight={bookmarked ? 'fill' : 'regular'} />
             </button>
             <button
               type="button"
               style={iconCircleStyle}
               onClick={() => {
-                if (navigator.share) navigator.share({ url: cur.url, text: payload.caption || 'Kruz media' }).catch(() => {});
-                else { navigator.clipboard?.writeText(cur.url).catch(() => {}); onToast('Copied media link'); }
+                const shareUrl = payload.postId ? postShareUrl(payload.postId) : cur.url;
+                void nativeShareUrl({
+                  title: payload.authorName || 'Kruz',
+                  text: payload.caption || '',
+                  url: shareUrl,
+                  onToast,
+                });
               }}
               aria-label="Share"
             >
@@ -140,7 +167,7 @@ export function MediaLightbox({
         </div>
       )}
 
-      {/* Main slide */}
+      {/* Main slide — preserves ANY video or image aspect ratio cleanly without cropping */}
       <div
         style={{
           position: 'relative',
@@ -152,22 +179,30 @@ export function MediaLightbox({
           transform: `translateY(${dragY}px) scale(${zoom})`,
           transition: startDrag ? 'none' : 'transform 180ms ease-out',
         }}
-        onClick={() => setShowChrome((v) => !v)}
+        onClick={() => { if (cur.type !== 'video') setShowChrome((v) => !v); }}
         onDoubleClick={(e) => {
+          if (cur.type === 'video') return;
           e.stopPropagation();
           setZoom((z) => (z > 1.2 ? 1 : 2.25));
         }}
       >
-        <img
-          src={cur.url}
-          alt={cur.alt || `Media ${idx + 1}`}
-          style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', userSelect: 'none' }}
-          draggable={false}
-        />
-        {cur.type === 'video' && (
-          <div style={{ position: 'absolute', width: 58, height: 58, borderRadius: '50%', background: 'rgba(0,0,0,0.68)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Play size={26} weight="fill" />
-          </div>
+        {cur.type === 'video' ? (
+          <video
+            src={cur.url}
+            controls
+            autoPlay
+            playsInline
+            loop
+            style={{ maxWidth: '100%', maxHeight: '82vh', width: 'auto', height: 'auto', objectFit: 'contain', background: '#000' }}
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <img
+            src={cur.url}
+            alt={cur.alt || `Media ${idx + 1}`}
+            style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', userSelect: 'none' }}
+            draggable={false}
+          />
         )}
       </div>
 
@@ -182,7 +217,7 @@ export function MediaLightbox({
         </button>
       )}
 
-      {/* Bottom chrome */}
+      {/* Bottom chrome with live synced state & engagement counts */}
       {showChrome && (
         <div
           style={{
@@ -219,14 +254,40 @@ export function MediaLightbox({
             </div>
           )}
           <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'center', color: '#fff' }}>
-            <button type="button" onClick={onClose} style={actStyle}><ArrowBendUpLeft size={19} /></button>
-            <button type="button" onClick={() => setLiked((v) => !v)} style={{ ...actStyle, color: liked ? '#FF3040' : '#fff' }}>
+            <button type="button" onClick={onClose} style={actStyle}>
+              <ArrowBendUpLeft size={19} />
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>{liveReplies}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLiked((v) => !v);
+                if (payload.postId) onToggleLike?.(payload.postId);
+              }}
+              style={{ ...actStyle, color: liked ? '#FF4F04' : '#fff' }}
+            >
               <Heart size={19} weight={liked ? 'fill' : 'regular'} />
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>{liveLikes}</span>
             </button>
-            <button type="button" onClick={() => setReposted((v) => !v)} style={{ ...actStyle, color: reposted ? '#10B981' : '#fff' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setReposted((v) => !v);
+                if (payload.postId) onToggleRepost?.(payload.postId);
+              }}
+              style={{ ...actStyle, color: reposted ? '#10B981' : '#fff' }}
+            >
               <Repeat size={19} weight={reposted ? 'bold' : 'regular'} />
+              <span style={{ fontSize: 12.5, fontWeight: 600 }}>{liveReposts}</span>
             </button>
-            <button type="button" onClick={() => setBookmarked((v) => !v)} style={{ ...actStyle, color: bookmarked ? '#FF4F04' : '#fff' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setBookmarked((v) => !v);
+                if (payload.postId) onToggleBookmark?.(payload.postId);
+              }}
+              style={{ ...actStyle, color: bookmarked ? '#FF4F04' : '#fff' }}
+            >
               <BookmarkSimple size={19} weight={bookmarked ? 'fill' : 'regular'} />
             </button>
           </div>

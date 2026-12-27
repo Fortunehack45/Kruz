@@ -291,11 +291,7 @@ fun OnboardingAuthScreen(
     var dobYear by remember { mutableIntStateOf(2004) }
     var password by remember { mutableStateOf("") }
     var signupShowPw by remember { mutableStateOf(false) }
-    var selectedHub by remember {
-        mutableStateOf(
-            if (HOME_HUBS.any { it.id.equals(initialCampus, ignoreCase = true) }) initialCampus else "Lagos",
-        )
-    }
+    var selectedHub by remember { mutableStateOf("") }
     var hubQuery by remember { mutableStateOf("") }
     var handle by remember { mutableStateOf("") }
     var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
@@ -1659,7 +1655,7 @@ private fun ColumnScope.SignupUsernameStep(
             letterSpacing = (-0.8).sp,
         )
         Text(
-            "Your @username is unique. You can change it anytime.",
+            "Your @username is unique. You can change it up to twice every 14 days.",
             color = p.inkMuted,
             fontSize = 13.5.sp,
             modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
@@ -1895,9 +1891,10 @@ private fun ColumnScope.SignupHomeHubStep(
         letterSpacing = (-0.8).sp,
     )
     Text(
-        "Follow local trends in your city, campus, or community.",
+        "Follow local trends in your city, campus, or community. You can only change your school or hub once every 14 days.",
         color = p.inkMuted,
-        fontSize = 14.sp,
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp,
         modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
     )
 
@@ -1993,7 +1990,11 @@ private fun ColumnScope.SignupHomeHubStep(
     }
 
     Spacer(Modifier.height(10.dp))
-    AuthPrimaryButton("Continue with $selectedHub", enabled = true, onClick = onNext)
+    AuthPrimaryButton(
+        label = if (selectedHub.isNotBlank()) "Continue with $selectedHub" else "Choose your school or hub",
+        enabled = selectedHub.isNotBlank(),
+        onClick = onNext,
+    )
     Spacer(Modifier.height(18.dp))
 }
 

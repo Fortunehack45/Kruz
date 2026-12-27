@@ -29,12 +29,13 @@ interface RichTextProps {
   className?: string;
   onMentionClick?: (handle: string) => void;
   onHashtagClick?: (tag: string) => void;
+  onCommunityClick?: (slug: string) => void;
   onUrlClick?: (url: string) => void;
 }
 
-/** Highlights `#hashtags`, `@mentions`, and `https://` URLs in Kruz orange (`var(--brand)`). */
-export function RichText({ text, style, className, onMentionClick, onHashtagClick, onUrlClick }: RichTextProps) {
-  const parts = text.split(/(https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+|[@#][A-Za-z0-9_]{1,32})/g);
+/** Highlights `#hashtags`, `@mentions`, `k/communities`, and `https://` URLs in Kruz orange (`var(--brand)`). */
+export function RichText({ text, style, className, onMentionClick, onHashtagClick, onCommunityClick, onUrlClick }: RichTextProps) {
+  const parts = text.split(/(https?:\/\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+|[@#][A-Za-z0-9_]{1,32}|k\/[A-Za-z0-9_-]{2,32})/g);
   return (
     <span className={className} style={style}>
       {parts.map((part, i) => {
@@ -64,6 +65,25 @@ export function RichText({ text, style, className, onMentionClick, onHashtagClic
                   ? (e) => {
                       e.stopPropagation();
                       onMentionClick(handle);
+                    }
+                  : undefined
+              }
+            >
+              {part}
+            </span>
+          );
+        }
+        if (/^k\/[A-Za-z0-9_-]{2,32}$/i.test(part)) {
+          const slug = part.toLowerCase();
+          return (
+            <span
+              key={i}
+              style={{ color: 'var(--brand)', fontWeight: 600, cursor: onCommunityClick ? 'pointer' : 'inherit' }}
+              onClick={
+                onCommunityClick
+                  ? (e) => {
+                      e.stopPropagation();
+                      onCommunityClick(slug);
                     }
                   : undefined
               }

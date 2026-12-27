@@ -70,6 +70,7 @@ private fun squadAvatarFor(author: String, anonymousMask: Boolean): Int? = null
 fun SquadsScreen(
     threads: List<SquadThreadItem>,
     communities: List<CommunityItem> = emptyList(),
+    currentUserHandle: String = "",
     showSearch: Boolean,
     openPostId: String?,
     initialEditorMode: String? = null, // null | "create" | "edit"
@@ -78,6 +79,7 @@ fun SquadsScreen(
     onToggleJoin: (String) -> Unit,
     onAddComment: (String, String, Boolean, String?) -> Unit,
     onToggleBookmarkSquad: (String) -> Unit = {},
+    onDeletePost: (String) -> Unit = {},
     onOpenPostMarket: (SquadThreadItem) -> Unit = {},
     onOpenRepostMenu: (SquadThreadItem) -> Unit = {},
     onOpenShareSheet: (SquadThreadItem) -> Unit = {},
@@ -115,6 +117,15 @@ fun SquadsScreen(
     var mutedCommunities by remember { mutableStateOf(setOf<String>()) }
 
     fun squadMenuActions(post: SquadThreadItem): List<KruzMenuAction> = buildList {
+        val isMine = currentUserHandle.isNotBlank() && post.author.equals(currentUserHandle, ignoreCase = true)
+        if (isMine) {
+            add(
+                KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) {
+                    onDeletePost(post.id)
+                    if (openPostId == post.id) onOpenPost(null)
+                },
+            )
+        }
         if (post.crosspostedTo != null || post.crosspostSourceId != null) {
             add(
                 KruzMenuAction(
@@ -703,7 +714,6 @@ fun SquadsScreen(
                                 .height(34.dp)
                                 .clip(CircleShape)
                                 .background(p.bgCard)
-                                .border(1.dp, if (showSortMenu) p.borderStrong else Color.Transparent, CircleShape)
                                 .clickable { showSortMenu = true }
                                 .padding(horizontal = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -721,12 +731,13 @@ fun SquadsScreen(
                         DropdownMenu(
                             expanded = showSortMenu,
                             onDismissRequest = { showSortMenu = false },
+                            offset = androidx.compose.ui.unit.DpOffset(0.dp, 8.dp),
                             shape = RoundedCornerShape(16.dp),
                             containerColor = p.sheetBg,
-                            border = BorderStroke(1.dp, p.borderStrong),
+                            border = null,
                             tonalElevation = 0.dp,
                             shadowElevation = 10.dp,
-                            modifier = Modifier.widthIn(min = 172.dp),
+                            modifier = Modifier.widthIn(min = 176.dp),
                         ) {
                             listOf(
                                 Triple("Hot", "Trending now", KruzIcons.FlameFill),
@@ -798,8 +809,7 @@ fun SquadsScreen(
                         modifier = Modifier
                             .height(34.dp)
                             .clip(CircleShape)
-                            .background(p.bgSubtle)
-                            .border(1.dp, p.borderHairline, CircleShape)
+                            .background(p.bgCard)
                             .clickable { onRequestCreateCommunity() }
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,

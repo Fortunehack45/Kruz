@@ -18,6 +18,7 @@ import {
   Repeat,
   ShareFat,
   Sparkle,
+  Trash,
   TrendUp,
   X,
 } from '@phosphor-icons/react';
@@ -49,6 +50,7 @@ const FEED_SORT_OPTIONS = [
 interface SquadsViewProps {
   posts: SquadPost[];
   communities?: CommunityItem[];
+  currentUserHandle?: string;
   showSearch: boolean;
   openPostId: string | null;
   onOpenPost: (postId: string | null) => void;
@@ -56,6 +58,7 @@ interface SquadsViewProps {
   onToggleJoin: (postId: string) => void;
   onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string) => void;
   onToggleBookmarkSquad?: (postId: string) => void;
+  onDeletePost?: (postId: string) => void;
   onOpenPostMarket?: (post: SquadPost) => void;
   onOpenRepostMenu?: (post: SquadPost) => void;
   onOpenShareSheet?: (post: SquadPost) => void;
@@ -258,6 +261,7 @@ function CommentNode({
 export function SquadsView({
   posts,
   communities = [],
+  currentUserHandle = '',
   showSearch,
   openPostId,
   onOpenPost,
@@ -265,6 +269,7 @@ export function SquadsView({
   onToggleJoin,
   onAddComment,
   onToggleBookmarkSquad,
+  onDeletePost,
   onOpenPostMarket,
   onOpenRepostMenu,
   onOpenShareSheet,
@@ -313,6 +318,19 @@ export function SquadsView({
             onClick: () => {
               onUncrosspost?.(post);
               if (post.crosspostSourceId && openPostId === post.id) onOpenPost(null);
+            },
+          },
+        ]
+      : []),
+    ...(currentUserHandle && post.author.toLowerCase() === currentUserHandle.toLowerCase() && onDeletePost
+      ? [
+          {
+            label: 'Delete post',
+            icon: <Trash size={17} />,
+            destructive: true,
+            onClick: () => {
+              onDeletePost(post.id);
+              if (openPostId === post.id) onOpenPost(null);
             },
           },
         ]
@@ -805,7 +823,7 @@ export function SquadsView({
           <button
             type="button"
             className="r-chip"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--border-hairline)' }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: 'none' }}
             onClick={() => setShowCreateCommunity(true)}
           >
             <Plus size={12} weight="bold" color="var(--brand)" /> Create
@@ -819,13 +837,13 @@ export function SquadsView({
               role="menu"
               style={{
                 position: 'absolute',
-                top: 44,
+                top: 50,
                 left: 14,
                 zIndex: 45,
                 minWidth: 186,
                 borderRadius: 16,
                 background: 'var(--bg-sheet, var(--bg-subtle))',
-                border: '1px solid var(--border-strong)',
+                border: 'none',
                 boxShadow: '0 12px 28px rgba(0,0,0,0.34)',
                 padding: '6px',
                 display: 'flex',

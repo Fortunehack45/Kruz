@@ -63,7 +63,22 @@ interface PulseFeedViewProps {
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
   onOpenPremium?: () => void;
-  onOpenMedia?: (items: import('../types').PostMediaItem[], initialIndex: number, meta?: { authorName?: string; authorHandle?: string; caption?: string }) => void;
+  onOpenMedia?: (
+    items: import('../types').PostMediaItem[],
+    initialIndex: number,
+    meta?: {
+      postId?: string;
+      authorName?: string;
+      authorHandle?: string;
+      caption?: string;
+      likes?: number;
+      reposts?: number;
+      replies?: number;
+      liked?: boolean;
+      reposted?: boolean;
+      bookmarked?: boolean;
+    },
+  ) => void;
   onOpenUrl?: (url: string) => void;
   onToast: (msg: string) => void;
 }
@@ -689,9 +704,16 @@ export function PulseFeedView({
                   maxHeight={260}
                   onOpenMedia={(items, idx) =>
                     onOpenMedia?.(items, idx, {
+                      postId: activePost.id,
                       authorName: activePost.author.name,
                       authorHandle: activePost.author.handle,
                       caption: activePost.body,
+                      likes: activePost.likes,
+                      reposts: activePost.reposts,
+                      replies: totalRepliesCount(activePost.replies),
+                      liked: Boolean(activePost.liked),
+                      reposted: Boolean(activePost.reposted),
+                      bookmarked: Boolean(activePost.bookmarked),
                     })
                   }
                 />
@@ -1096,9 +1118,16 @@ export function PulseFeedView({
                   maxHeight={236}
                   onOpenMedia={(items, idx) =>
                     onOpenMedia?.(items, idx, {
+                      postId: post.id,
                       authorName: post.author.name,
                       authorHandle: post.author.handle,
                       caption: post.body,
+                      likes: post.likes,
+                      reposts: post.reposts,
+                      replies: totalRepliesCount(post.replies),
+                      liked: Boolean(post.liked),
+                      reposted: Boolean(post.reposted),
+                      bookmarked: Boolean(post.bookmarked),
                     })
                   }
                 />

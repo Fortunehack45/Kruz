@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +60,8 @@ import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.ReelCardItem
+import com.kruz.app.model.SquadThreadItem
 import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.CampusPickerSheet
 import com.kruz.app.ui.components.KruzAffiliateBadge
@@ -73,6 +76,7 @@ import com.kruz.app.ui.components.KruzMediaGrid
 import com.kruz.app.ui.components.LocalOpenInAppBrowser
 import com.kruz.app.ui.components.KruzMenuAction
 import com.kruz.app.ui.components.KruzMoreMenu
+import com.kruz.app.ui.components.KruzPullToRefreshOverlay
 import com.kruz.app.ui.components.KruzRichText
 import com.kruz.app.ui.components.KzCoinMark
 import com.kruz.app.ui.components.MediaFrame
@@ -111,6 +115,8 @@ fun ProfileScreen(
     onPickAvatarCropped: (ImageBitmap, ByteArray) -> Unit = { _, _ -> },
     onPickBannerCropped: (ImageBitmap, ByteArray) -> Unit = { _, _ -> },
     allPosts: List<PulsePostItem> = emptyList(),
+    squads: List<SquadThreadItem> = emptyList(),
+    reels: List<ReelCardItem> = emptyList(),
     marketAssets: List<PostMarketAssetItem> = emptyList(),
     kzBalance: Double = 0.0,
     pinnedPostId: String? = null,
@@ -118,6 +124,8 @@ fun ProfileScreen(
     affiliatedOrg: String? = null,
     initialTab: Int = 0,
     initialEditOpen: Boolean = false,
+    onOpenSquad: (String) -> Unit = {},
+    onOpenReels: () -> Unit = {},
     initialVerifiedSheetOpen: Boolean = false,
     initialAboutOpen: Boolean = false,
     initialConnectionsTab: String? = null,
@@ -198,7 +206,11 @@ fun ProfileScreen(
             .fold(onSuccess = { if (it) "available" else "taken" }, onFailure = { "current" })
     }
 
-    val tabs = listOf("Posts", "Replies", "KZ", "Saved")
+    val tabs = remember(isSelf) {
+        if (isSelf) listOf("Posts", "Squads", "Reels", "Reposts", "Replies", "Likes", "KZ")
+        else listOf("Posts", "Squads", "Reels", "Reposts", "Replies", "KZ")
+    }
+    val activeTabLabel = tabs.getOrElse(tab) { "Posts" }
     val profileInitials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase()
         .ifBlank { handle.take(2).uppercase().ifBlank { "K" } }
     val bannerPicker = rememberLauncherForActivityResult(
@@ -946,6 +958,11 @@ fun ProfileScreen(
             .background(p.bgCanvas)
             .nestedScroll(profileNavNestedScroll),
     ) {
+        KruzPullToRefreshOverlay(
+            topOffsetDp = 64.dp,
+            onRefresh = { onToast("Profile refreshed") },
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().background(p.bgCanvas),
@@ -1105,7 +1122,14 @@ fun ProfileScreen(
                         }
 
                         if (userBio.isNotBlank()) {
-                            Text(userBio, color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.5.sp)
+                            KruzRichText(
+                                text = userBio,
+                                color = p.inkPrimary,
+                                fontSize = 14.5.sp,
+                                lineHeight = 20.5.sp,
+                                onMentionClick = { onToast("@$it") },
+                                onHashtagClick = { onToast("#$it") },
+                            )
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1192,10 +1216,16 @@ fun ProfileScreen(
                 )
             }
 
-                when (tab) {
-                    0 -> {
+                when (activeTabLabel) {
+                    "Posts" -> {
                         val sortedPosts = posts.sortedBy { if (it.id == pinnedPostId) 0 else 1 }
-                        items(sortedPosts, key = { it.id }) { post ->
+                        if (sortedPosts.isEmpty()) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                                    Text("No posts yet.", color = p.inkMuted, fontSize = 14.sp)
+                                }
+                            }
+                        } else items(sortedPosts, key = { it.id }) { post ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1286,7 +1316,97 @@ fun ProfileScreen(
                             }
                         }
                     }
-                    1 -> {
+                    "Squads" -> {
+                        val userSquads = squads.filter { handle.isNotBlank() && it.author.equals(handle, ignoreCase = true) }
+                        if (userSquads.isEmpty()) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                                    Text("No Squad posts yet.", color = p.inkMuted, fontSize = 14.sp)
+                                }
+                            }
+                        } else {
+                            items(userSquads, key = { "psq-${it.id}" }) { sq ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(p.bgSubtle)
+                                        .clickable { onOpenSquad(sq.id) }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text("${sq.community} · ${sq.timeAgo}", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(sq.title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    if (sq.body.isNotBlank()) {
+                                        Text(sq.body, color = p.inkSecondary, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "Reels" -> {
+                        val userReels = reels.filter { handle.isNotBlank() && it.creatorHandle.equals(handle, ignoreCase = true) }
+                        if (userReels.isEmpty()) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                                    Text("No Reels yet.", color = p.inkMuted, fontSize = 14.sp)
+                                }
+                            }
+                        } else {
+                            items(userReels, key = { "prl-${it.id}" }) { rl ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(p.bgSubtle)
+                                        .clickable { onOpenReels() }
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(p.bgCard),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(KruzIcons.PlayFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(20.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(rl.caption.ifBlank { "Reel" }, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text("${rl.likes} likes · ${rl.soundTitle}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "Reposts" -> {
+                        val repostedPosts = allPosts.filter { it.reposted && isSelf }
+                        if (repostedPosts.isEmpty()) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                                    Text("Reposts appear here.", color = p.inkMuted, fontSize = 14.sp)
+                                }
+                            }
+                        } else {
+                            items(repostedPosts, key = { "prp-${it.id}" }) { rp ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(p.bgSubtle)
+                                        .clickable { onOpenPost(rp.id) }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text("Reposted · @${rp.handle}", color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(rp.body, color = p.inkPrimary, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                    "Replies" -> {
                         val authored = allPosts.flatMap { post ->
                             post.replies.filter { it.handle == handle }.map { post to it }
                         }
@@ -1315,7 +1435,7 @@ fun ProfileScreen(
                             }
                         }
                     }
-                    2 -> {
+                    "KZ" -> {
                         val investedAssets = marketAssets.filter { it.ownedShares > 0.0 }
                         val pricedEntries = investedAssets.map { asset ->
                             val livePrice = KruzRustEngine.kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours)
@@ -1427,7 +1547,7 @@ fun ProfileScreen(
                                             }
                                         }
                                         Text(
-                                            asset.ticker,
+                                            asset.ticker.removePrefix("$"),
                                             color = p.brand,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.ExtraBold,
@@ -1500,34 +1620,48 @@ fun ProfileScreen(
                             }
                         }
                     }
-                    else -> {
-                        if (savedPosts.isEmpty()) {
+                    "Likes" -> {
+                        val likedPosts = if (isSelf) allPosts.filter { it.liked } else emptyList()
+                        if (isSelf) {
+                            item(key = "likes_private_note") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+                                    Text("Only you can see posts you've liked", color = p.inkMuted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        if (likedPosts.isEmpty()) {
                             item {
                                 Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                                    Text("No saved posts yet.", color = p.inkMuted, fontSize = 14.sp)
+                                    Text("No liked posts yet.", color = p.inkMuted, fontSize = 14.sp)
                                 }
                             }
                         } else {
-                            items(savedPosts, key = { it.id }) { sp ->
+                            items(likedPosts, key = { "plk-${it.id}" }) { sp ->
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp)
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(p.bgSubtle)
-                                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
                                         .clickable { onOpenPost(sp.id) }
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(sp.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                    Text(sp.body, color = p.inkSecondary, fontSize = 14.sp)
+                                    Text("${sp.authorName} · @${sp.handle}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text(sp.body, color = p.inkSecondary, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
                     }
+                    else -> {}
                 }
             }
+        }
 
         // Sticky X-style collapsing top header overlay + pinned Kruz pill tabs
         Column(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
@@ -1673,6 +1807,7 @@ private fun ProfilePillTabs(
         modifier = Modifier
             .fillMaxWidth()
             .background(p.bgCanvas)
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1680,11 +1815,11 @@ private fun ProfilePillTabs(
             val active = selectedIndex == idx
             Box(
                 modifier = Modifier
-                    .weight(1f)
                     .height(34.dp)
                     .clip(CircleShape)
                     .background(if (active) p.btnSolidBg else p.bgCard)
-                    .clickable { onSelect(idx) },
+                    .clickable { onSelect(idx) }
+                    .padding(horizontal = 15.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1692,6 +1827,7 @@ private fun ProfilePillTabs(
                     color = if (active) p.btnSolidInk else p.inkSecondary,
                     fontSize = 13.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
         }

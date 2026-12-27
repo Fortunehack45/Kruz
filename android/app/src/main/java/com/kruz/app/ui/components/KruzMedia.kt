@@ -320,10 +320,17 @@ fun MediaFrame(
 fun KruzMediaGrid(
     media: List<PostMediaItem>,
     modifier: Modifier = Modifier,
-    maxHeightDp: Dp = 224.dp,
+    maxHeightDp: Dp = 280.dp,
+    postId: String = "",
     authorName: String = "",
     authorHandle: String = "",
     caption: String = "",
+    likes: Int = 0,
+    reposts: Int = 0,
+    replies: Int = 0,
+    liked: Boolean = false,
+    reposted: Boolean = false,
+    bookmarked: Boolean = false,
     onRemoveAt: ((Int) -> Unit)? = null,
     onItemClick: ((Int) -> Unit)? = null,
 ) {
@@ -338,9 +345,16 @@ fun KruzMediaGrid(
                 KruzMediaViewerPayload(
                     items = media,
                     initialIndex = idx,
+                    postId = postId,
                     authorName = authorName,
                     authorHandle = authorHandle,
                     caption = caption,
+                    likes = likes,
+                    reposts = reposts,
+                    replies = replies,
+                    liked = liked,
+                    reposted = reposted,
+                    bookmarked = bookmarked,
                 ),
             )
         }
@@ -350,52 +364,43 @@ fun KruzMediaGrid(
         val clip = media[0]
         var playing by remember(clip.resId, clip.url) { mutableStateOf(false) }
         var muted by remember(clip.resId, clip.url) { mutableStateOf(true) }
-        var progress by remember(clip.resId, clip.url) { mutableFloatStateOf(0.28f) }
-
-        LaunchedEffect(playing) {
-            while (playing) {
-                delay(120)
-                progress = if (progress >= 1f) 0f else progress + 0.025f
-            }
-        }
+        var progress by remember(clip.resId, clip.url) { mutableFloatStateOf(0f) }
 
         Box(
             modifier = modifier
                 .fillMaxWidth()
-                .heightIn(min = 148.dp, max = maxHeightDp)
-                .aspectRatio(16f / 10f)
+                .heightIn(min = 190.dp, max = maxHeightDp)
                 .clip(outerShape)
                 .background(Color.Black)
                 .border(1.dp, p.borderHairline, outerShape)
                 .clickable { playing = !playing },
         ) {
-            KruzMediaImage(
-                resId = clip.resId,
-                url = clip.url,
-                contentDescription = clip.altText.ifBlank { "Video attachment" },
-                contentScale = ContentScale.Crop,
+            KruzVideoPlayer(
+                videoUrl = clip.url,
+                fallbackResId = clip.resId,
+                isPlaying = playing,
+                isMuted = muted,
+                looping = true,
+                onProgress = { progress = it },
                 modifier = Modifier.fillMaxSize(),
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (playing) 0.10f else 0.24f)),
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xBB000000))
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (playing) KruzIcons.PauseFill else KruzIcons.PlayFill,
-                    contentDescription = if (playing) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
+            if (!playing) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xBB000000))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = KruzIcons.PlayFill,
+                        contentDescription = "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             if (clip.durationLabel.isNotBlank()) {
                 Box(
@@ -407,29 +412,47 @@ fun KruzMediaGrid(
                         .padding(horizontal = 7.dp, vertical = 3.dp),
                 ) {
                     Text(
-                        text = if (playing) "Playing · ${clip.durationLabel}" else clip.durationLabel,
+                        text = clip.durationLabel,
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                     )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xCC000000))
-                    .clickable { muted = !muted },
-                contentAlignment = Alignment.Center,
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    imageVector = if (muted) KruzIcons.SpeakerSimpleHigh else KruzIcons.SpeakerHighFill,
-                    contentDescription = if (muted) "Unmute" else "Mute",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp),
-                )
+                if (onRemoveAt == null) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xCC000000))
+                            .clickable {
+                                playing = false
+                                handleTileTap(0)
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.Export, contentDescription = "Expand video", tint = Color.White, modifier = Modifier.size(13.dp))
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC000000))
+                        .clickable { muted = !muted },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (muted) KruzIcons.SpeakerSimpleHigh else KruzIcons.SpeakerHighFill,
+                        contentDescription = if (muted) "Unmute" else "Mute",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
             if (playing) {
                 Box(

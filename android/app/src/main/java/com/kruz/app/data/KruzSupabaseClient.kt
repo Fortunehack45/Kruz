@@ -28,6 +28,7 @@ object KruzSupabaseClient {
     private const val KEY_REFRESH = "refresh_token"
     private const val KEY_USER_ID = "user_id"
     private const val KEY_EMAIL = "email"
+    private const val KEY_CACHED_PROFILE = "cached_profile_json"
 
     @Volatile var accessToken: String? = null
     @Volatile var refreshToken: String? = null
@@ -35,6 +36,20 @@ object KruzSupabaseClient {
     @Volatile var currentEmail: String? = null
 
     val isSignedIn: Boolean get() = !accessToken.isNullOrBlank() && !currentUserId.isNullOrBlank()
+
+    fun saveCachedProfile(context: Context, profile: JSONObject) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CACHED_PROFILE, profile.toString())
+            .apply()
+    }
+
+    fun loadCachedProfile(context: Context): JSONObject? {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CACHED_PROFILE, null)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching { JSONObject(raw) }.getOrNull()
+    }
 
     fun restoreSession(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -77,7 +92,8 @@ object KruzSupabaseClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject().put("email", email.trim()).put("password", password)
-                val res = request("POST", "$SUPABASE_URL/auth/v1/signup", body.toString(), null)
+                val redirect = URLEncoder.encode("https://app.kruzsocial.xyz", "UTF-8")
+                val res = request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
                 if (res.first !in 200..299) {
                     throw IllegalStateException(parseErrorMessage(res.second, "Sign up failed (${res.first})"))
                 }
@@ -101,14 +117,35 @@ object KruzSupabaseClient {
             }
         }
 
+    suspend fun refreshSession(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val rt = refreshToken
+        if (rt.isNullOrBlank()) return@withContext false
+        runCatching {
+            val body = JSONObject().put("refresh_token", rt).toString()
+            val res = request("POST", "$SUPABASE_URL/auth/v1/token?grant_type=refresh_token", body, null)
+            if (res.first in 200..299) {
+                val json = JSONObject(res.second)
+                saveSession(context, json)
+                isSignedIn
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    }
+
     suspend fun validateSession(context: Context): Boolean = withContext(Dispatchers.IO) {
         val token = accessToken
         if (token.isNullOrBlank()) return@withContext false
         runCatching {
             val res = request("GET", "$SUPABASE_URL/auth/v1/user", null, token)
             if (res.first == 401 || res.first == 403) {
-                signOut(context)
-                false
+                // Attempt silent refresh with refresh_token before signing out
+                if (refreshSession(context)) {
+                    true
+                } else {
+                    signOut(context)
+                    false
+                }
             } else {
                 res.first in 200..299
             }
@@ -118,9 +155,21 @@ object KruzSupabaseClient {
     suspend fun resetPassword(email: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject().put("email", email.trim())
-            val res = request("POST", "$SUPABASE_URL/auth/v1/recover", body.toString(), null)
+            val redirect = URLEncoder.encode("https://app.kruzsocial.xyz?reset_password=1", "UTF-8")
+            val res = request("POST", "$SUPABASE_URL/auth/v1/recover?redirect_to=$redirect", body.toString(), null)
             if (res.first !in 200..299) {
                 throw IllegalStateException(parseErrorMessage(res.second, "Could not send reset email (${res.first})"))
+            }
+        }
+    }
+
+    suspend fun resendConfirmationEmail(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("type", "signup").put("email", email.trim())
+            val redirect = URLEncoder.encode("https://app.kruzsocial.xyz", "UTF-8")
+            val res = request("POST", "$SUPABASE_URL/auth/v1/resend?redirect_to=$redirect", body.toString(), null)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not resend confirmation (${res.first})"))
             }
         }
     }
@@ -496,6 +545,42 @@ object KruzSupabaseClient {
             .put("p_shares_to_sell", sharesToSell ?: JSONObject.NULL)
             .put("p_idempotency_key", idempotencyKey),
     ).mapCatching { JSONObject(it) }
+
+    suspend fun deleteOwnPost(postId: String): Result<JSONObject> = rpc(
+        "delete_own_post",
+        JSONObject().put("p_post_id", postId),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun fetchMyAnalytics(range: String = "28D"): Result<JSONObject> = rpc(
+        "fetch_my_analytics",
+        JSONObject().put("p_range", range),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun uploadMediaUri(
+        context: Context,
+        folder: String,
+        uriString: String,
+        isVideo: Boolean,
+    ): String? = withContext(Dispatchers.IO) {
+        if (uriString.startsWith("http://") || uriString.startsWith("https://")) return@withContext uriString
+        runCatching {
+            val uri = android.net.Uri.parse(uriString)
+            val mime = context.contentResolver.getType(uri)
+                ?: if (isVideo) "video/mp4" else "image/jpeg"
+            val ext = when {
+                mime.contains("webm") -> "webm"
+                mime.contains("quicktime") -> "mov"
+                mime.contains("mp4") -> "mp4"
+                mime.contains("png") -> "png"
+                mime.contains("webp") -> "webp"
+                isVideo -> "mp4"
+                else -> "jpg"
+            }
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes == null || bytes.isEmpty()) return@runCatching null
+            uploadMedia(folder, "media.$ext", bytes, mime)
+        }.getOrNull()
+    }
 
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {

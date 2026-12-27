@@ -34,6 +34,7 @@ interface ReelsViewProps {
   onOpenPostMarket?: (reel: ReelItem) => void;
   onOpenShareSheet?: (reel: ReelItem) => void;
   onOpenRepostNote?: (reel: ReelItem) => void;
+  onDeleteReel?: (id: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -54,6 +55,7 @@ export function ReelsView({
   onOpenPostMarket,
   onOpenShareSheet,
   onOpenRepostNote,
+  onDeleteReel,
   onToast,
 }: ReelsViewProps) {
   const [feedTab, setFeedTab] = useState<'following' | 'for-you' | 'live'>('for-you');
@@ -132,16 +134,31 @@ export function ReelsView({
           const totalPk = (reel.pkHostScore ?? 0) + (reel.pkOpponent?.score ?? 0);
           const hostPct = totalPk ? Math.round(((reel.pkHostScore ?? 0) / totalPk) * 100) : 50;
           const totalComments = (reel.commentCount ?? 0) || reel.comments.length;
+          const isSelfReel = Boolean(currentUser.handle && reel.creator.handle.toLowerCase() === currentUser.handle.toLowerCase());
+          const isOrgCreator = Boolean(reel.creator.subscriptionTier?.startsWith('org_'));
+          const isGovCreator = Boolean(reel.creator.isGov || reel.creator.subscriptionTier === 'gov_school');
+          const creatorShape = isOrgCreator ? 'square' : 'circle';
 
           return (
-            <section key={reel.id} className="reel-slide" onClick={() => handleStageTap(reel)}>
+            <section key={reel.id} className="reel-slide" onClick={() => handleStageTap(reel)} style={{ background: '#000' }}>
               {reel.isLivePk && reel.pkOpponent ? (
                 <div className="pk-split-grid">
-                  <img src={reel.videoPosterUrl} alt={reel.creator.name} />
-                  {reel.pkOpponent.avatarUrl ? <img src={reel.pkOpponent.avatarUrl} alt={reel.pkOpponent.name} /> : <span>{reel.pkOpponent.name.slice(0, 2).toUpperCase()}</span>}
+                  <video src={reel.videoPosterUrl} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
+                  {reel.pkOpponent.avatarUrl ? <img src={reel.pkOpponent.avatarUrl} alt={reel.pkOpponent.name} style={{ objectFit: 'contain', background: '#000' }} /> : <span>{reel.pkOpponent.name.slice(0, 2).toUpperCase()}</span>}
                 </div>
               ) : (
-                <img src={reel.videoPosterUrl} alt={reel.caption} className="reel-bg" />
+                <video
+                  src={reel.videoPosterUrl}
+                  autoPlay={!paused}
+                  loop
+                  playsInline
+                  ref={(el) => {
+                    if (!el) return;
+                    if (paused && !el.paused) el.pause();
+                    else if (!paused && el.paused) el.play().catch(() => {});
+                  }}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+                />
               )}
 
               <div className="reel-scrim-top" />
@@ -176,6 +193,7 @@ export function ReelsView({
                 <button
                   className="tk-avatar-wrap"
                   onClick={() => {
+                    if (isSelfReel) return;
                     const willFollow = !reel.followingCreator;
                     onToggleFollow(reel.id);
                     if (willFollow) {
@@ -187,12 +205,18 @@ export function ReelsView({
                       setFollowStage((prev) => ({ ...prev, [reel.id]: 'plus' }));
                     }
                   }}
-                  aria-label="Follow creator"
+                  aria-label={isSelfReel ? 'Your profile' : 'Follow creator'}
                 >
-                  <div style={{ border: '2px solid #FFFFFF', borderRadius: '50%' }}>
-                    <Avatar initials={reel.creator.initials} color={reel.creator.accentColor} src={reel.creator.avatarUrl} size={44} />
+                  <div style={{ border: '2px solid #FFFFFF', borderRadius: creatorShape === 'square' ? 12 : '50%' }}>
+                    <Avatar
+                      initials={reel.creator.initials}
+                      color={reel.creator.accentColor}
+                      src={reel.creator.avatarUrl || (isSelfReel ? currentUser.avatarUrl : undefined)}
+                      shape={creatorShape}
+                      size={44}
+                    />
                   </div>
-                  {(() => {
+                  {!isSelfReel && (() => {
                     const st = followStage[reel.id] ?? (reel.followingCreator ? 'gone' : 'plus');
                     if (st === 'gone') return null;
                     return (
@@ -233,6 +257,12 @@ export function ReelsView({
                   <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#F5B82E' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
+                {isSelfReel && onDeleteReel && (
+                  <button className="tk-rail-btn" onClick={() => onDeleteReel(reel.id)} aria-label="Delete reel" style={{ color: '#F87171' }}>
+                    <X size={22} weight="bold" />
+                    Delete
+                  </button>
+                )}
               </div>
 
               <div className="reel-info">
@@ -308,10 +338,15 @@ export function ReelsView({
                     </span>
                   </button>
                 ) : null}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4 }}>
-                  <span style={{ fontSize: 15, fontWeight: 700 }}>@{reel.creator.handle}</span>
-                  {reel.creator.verified && <VerifiedSeal size={13.5} />}
-                  {reel.creator.affiliatedOrg && <AffiliateBadge orgName={reel.creator.affiliatedOrg} size={14} />}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 4, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 15, fontWeight: 700 }}>{reel.creator.name || `@${reel.creator.handle}`}</span>
+                  {reel.creator.name && <span style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.72)' }}>@{reel.creator.handle}</span>}
+                  {(reel.creator.verified || isOrgCreator || isGovCreator) && (
+                    <VerifiedSeal size={13.5} variant={isOrgCreator ? 'org' : isGovCreator ? 'gov' : 'premium'} />
+                  )}
+                  {reel.creator.affiliatedOrg && reel.creator.affiliatedOrg.toLowerCase() !== 'null' && (
+                    <AffiliateBadge orgName={reel.creator.affiliatedOrg} size={14} />
+                  )}
                   <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 99, background: 'rgba(12,12,14,0.62)', color: '#FFFFFF' }}>
                     {reel.creator.campus}
                   </span>

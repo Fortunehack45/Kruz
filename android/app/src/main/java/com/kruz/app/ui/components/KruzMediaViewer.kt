@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -30,17 +29,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.PostMediaItem
+import com.kruz.app.util.KruzShareHelper
 import kotlin.math.abs
 
 data class KruzMediaViewerPayload(
     val items: List<PostMediaItem>,
     val initialIndex: Int = 0,
+    val postId: String = "",
     val authorName: String = "",
     val authorHandle: String = "",
     val caption: String = "",
@@ -56,13 +56,16 @@ data class KruzMediaViewerPayload(
 val LocalOpenMediaViewer = staticCompositionLocalOf<(KruzMediaViewerPayload) -> Unit> { {} }
 
 /**
- * Full-screen X/Reddit-style Media Lightbox with HorizontalPager swiping, pinch-to-zoom,
- * double-tap zoom, vertical drag-to-dismiss, tap-to-toggle chrome, Save/Share & action bar.
+ * Full-screen X/Reddit-style Media Lightbox with HorizontalPager swiping, real aspect-ratio-safe
+ * video playback, pinch-to-zoom, vertical drag-to-dismiss, and live synced engagement state & counts.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KruzMediaLightbox(
     payload: KruzMediaViewerPayload,
+    onToggleLike: ((String) -> Unit)? = null,
+    onToggleRepost: ((String) -> Unit)? = null,
+    onToggleBookmark: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onToast: (String) -> Unit = {},
 ) {
@@ -77,9 +80,11 @@ fun KruzMediaLightbox(
     var showChrome by remember { mutableStateOf(true) }
     var dragDismissY by remember { mutableFloatStateOf(0f) }
     var currentScale by remember { mutableFloatStateOf(1f) }
-    var liked by remember(payload) { mutableStateOf(payload.liked) }
-    var reposted by remember(payload) { mutableStateOf(payload.reposted) }
-    var bookmarked by remember(payload) { mutableStateOf(payload.bookmarked) }
+    var liked by remember(payload.postId, payload.liked) { mutableStateOf(payload.liked) }
+    var reposted by remember(payload.postId, payload.reposted) { mutableStateOf(payload.reposted) }
+    var bookmarked by remember(payload.postId, payload.bookmarked) { mutableStateOf(payload.bookmarked) }
+    var videoPaused by remember { mutableStateOf(false) }
+    var videoMuted by remember { mutableStateOf(false) }
 
     val scrimAlpha = (1f - (abs(dragDismissY) / 420f)).coerceIn(0.25f, 1f)
 
@@ -94,9 +99,7 @@ fun KruzMediaLightbox(
                             if (abs(dragDismissY) > 130f) onDismiss() else dragDismissY = 0f
                         },
                         onDragCancel = { dragDismissY = 0f },
-                        onVerticalDrag = { _, dy ->
-                            dragDismissY += dy
-                        },
+                        onVerticalDrag = { _, dy -> dragDismissY += dy },
                     )
                 }
             },
@@ -125,20 +128,28 @@ fun KruzMediaLightbox(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(page) {
+                    .pointerInput(page, media.isVideo) {
                         detectTapGestures(
-                            onTap = { showChrome = !showChrome },
-                            onDoubleTap = {
-                                if (scale > 1.2f) {
-                                    scale = 1f; offsetX = 0f; offsetY = 0f
+                            onTap = {
+                                if (media.isVideo) {
+                                    videoPaused = !videoPaused
                                 } else {
-                                    scale = 2.3f
+                                    showChrome = !showChrome
+                                }
+                            },
+                            onDoubleTap = {
+                                if (!media.isVideo) {
+                                    if (scale > 1.2f) {
+                                        scale = 1f; offsetX = 0f; offsetY = 0f
+                                    } else {
+                                        scale = 2.3f
+                                    }
                                 }
                             },
                         )
                     }
                     .pointerInput(page, scale) {
-                        if (scale > 1.02f) {
+                        if (scale > 1.02f && !media.isVideo) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val nextScale = (scale * zoom).coerceIn(1f, 3.5f)
                                 scale = nextScale
@@ -153,36 +164,64 @@ fun KruzMediaLightbox(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                KruzMediaImage(
-                    resId = media.resId,
-                    url = media.url,
-                    contentDescription = media.altText.ifBlank { "Media ${page + 1} of ${items.size}" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offsetX
-                            translationY = offsetY
-                        },
-                )
                 if (media.isVideo) {
+                    KruzVideoPlayer(
+                        videoUrl = media.url,
+                        fallbackResId = media.resId,
+                        isPlaying = !videoPaused && pagerState.currentPage == page,
+                        isMuted = videoMuted,
+                        looping = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (videoPaused) {
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xAA000000)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.PlayFill, contentDescription = "Resume video", tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 110.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xAA000000)),
+                            .background(Color(0xAA16161B))
+                            .clickable { videoMuted = !videoMuted },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(KruzIcons.PlayFill, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(24.dp))
+                        Icon(
+                            imageVector = if (videoMuted) KruzIcons.SpeakerSimpleHigh else KruzIcons.SpeakerHighFill,
+                            contentDescription = if (videoMuted) "Unmute" else "Mute",
+                            tint = Color.White,
+                            modifier = Modifier.size(17.dp),
+                        )
                     }
+                } else {
+                    KruzMediaImage(
+                        resId = media.resId,
+                        url = media.url,
+                        contentDescription = media.altText.ifBlank { "Media ${page + 1} of ${items.size}" },
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offsetX
+                                translationY = offsetY
+                            },
+                    )
                 }
             }
         }
 
-        // Top overlay chrome (X close, 1 / N index pill, Share / Copy)
+        // Top overlay chrome
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
@@ -231,13 +270,19 @@ fun KruzMediaLightbox(
                             .clip(CircleShape)
                             .background(Color(0x88202228))
                             .clickable {
-                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cm?.setPrimaryClip(ClipData.newPlainText("media", payload.caption.ifBlank { "Kruz media" }))
-                                onToast("Saved to clipboard")
+                                val next = !bookmarked
+                                bookmarked = next
+                                if (payload.postId.isNotBlank()) onToggleBookmark?.invoke(payload.postId)
+                                else onToast(if (next) "Saved" else "Removed from saved")
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(KruzIcons.BookmarkSimple, contentDescription = "Save", tint = Color.White, modifier = Modifier.size(17.dp))
+                        Icon(
+                            if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                            contentDescription = "Save",
+                            tint = if (bookmarked) Color(0xFFFF4F04) else Color.White,
+                            modifier = Modifier.size(17.dp),
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -245,12 +290,14 @@ fun KruzMediaLightbox(
                             .clip(CircleShape)
                             .background(Color(0x88202228))
                             .clickable {
-                                runCatching {
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, payload.caption.ifBlank { "Check this out on Kruz" })
-                                    }
-                                    ctx.startActivity(Intent.createChooser(share, "Share media"))
+                                val url = if (payload.postId.isNotBlank()) KruzShareHelper.postUrl(payload.postId) else items[pagerState.currentPage].url.orEmpty()
+                                if (url.isNotBlank()) {
+                                    KruzShareHelper.shareLink(
+                                        ctx,
+                                        payload.authorName.ifBlank { "Kruz" },
+                                        payload.caption,
+                                        url,
+                                    )
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -261,7 +308,7 @@ fun KruzMediaLightbox(
             }
         }
 
-        // Bottom overlay chrome (pager dots + caption + actions)
+        // Bottom overlay chrome with live counts & synced states
         AnimatedVisibility(
             visible = showChrome,
             enter = fadeIn(),
@@ -318,6 +365,9 @@ fun KruzMediaLightbox(
                     }
                 }
 
+                val liveLikes = (payload.likes + (if (liked && !payload.liked) 1 else if (!liked && payload.liked) -1 else 0)).coerceAtLeast(0)
+                val liveReposts = (payload.reposts + (if (reposted && !payload.reposted) 1 else if (!reposted && payload.reposted) -1 else 0)).coerceAtLeast(0)
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceAround,
@@ -329,26 +379,31 @@ fun KruzMediaLightbox(
                         modifier = Modifier.clickable { onDismiss() },
                     ) {
                         Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = Color.White, modifier = Modifier.size(20.dp))
-                        if (payload.replies > 0) Text("${payload.replies}", color = Color.White, fontSize = 12.5.sp)
+                        Text("${payload.replies}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable { liked = !liked },
+                        modifier = Modifier.clickable {
+                            liked = !liked
+                            if (payload.postId.isNotBlank()) onToggleLike?.invoke(payload.postId)
+                        },
                     ) {
                         Icon(
                             if (liked) KruzIcons.HeartFill else KruzIcons.Heart,
                             contentDescription = "Like",
-                            tint = if (liked) Color(0xFFFF3040) else Color.White,
+                            tint = if (liked) Color(0xFFFF4F04) else Color.White,
                             modifier = Modifier.size(20.dp),
                         )
-                        val lc = payload.likes + (if (liked && !payload.liked) 1 else if (!liked && payload.liked) -1 else 0)
-                        if (lc > 0) Text("$lc", color = if (liked) Color(0xFFFF3040) else Color.White, fontSize = 12.5.sp)
+                        Text("$liveLikes", color = if (liked) Color(0xFFFF4F04) else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable { reposted = !reposted },
+                        modifier = Modifier.clickable {
+                            reposted = !reposted
+                            if (payload.postId.isNotBlank()) onToggleRepost?.invoke(payload.postId)
+                        },
                     ) {
                         Icon(
                             KruzIcons.RepeatBold,
@@ -356,14 +411,16 @@ fun KruzMediaLightbox(
                             tint = if (reposted) Color(0xFF10B981) else Color.White,
                             modifier = Modifier.size(20.dp),
                         )
-                        val rc = payload.reposts + (if (reposted && !payload.reposted) 1 else if (!reposted && payload.reposted) -1 else 0)
-                        if (rc > 0) Text("$rc", color = if (reposted) Color(0xFF10B981) else Color.White, fontSize = 12.5.sp)
+                        Text("$liveReposts", color = if (reposted) Color(0xFF10B981) else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Icon(
                         if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
                         contentDescription = "Bookmark",
                         tint = if (bookmarked) Color(0xFFFF4F04) else Color.White,
-                        modifier = Modifier.size(20.dp).clickable { bookmarked = !bookmarked },
+                        modifier = Modifier.size(20.dp).clickable {
+                            bookmarked = !bookmarked
+                            if (payload.postId.isNotBlank()) onToggleBookmark?.invoke(payload.postId)
+                        },
                     )
                 }
             }

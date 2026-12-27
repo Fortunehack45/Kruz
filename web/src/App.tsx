@@ -196,6 +196,12 @@ export function App() {
     };
   }, []);
 
+  const [showResetPassword, setShowResetPassword] = useState(
+    () => typeof window !== 'undefined' && (window.location.search.includes('reset_password=1') || window.location.hash.includes('type=recovery')),
+  );
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [resetBusy, setResetBusy] = useState(false);
+
   const hydrateLiveData = async (uid?: string | null) => {
     try {
       const [data, commList] = await Promise.all([
@@ -240,7 +246,10 @@ export function App() {
         void hydrateLiveData(null);
       }
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setShowResetPassword(true);
+      }
       const uid = session?.user?.id ?? null;
       setAuthUserId(uid);
       if (uid) void hydrateLiveData(uid);
@@ -382,20 +391,80 @@ export function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncViewport = () => {
+      const kbdInset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty('--kruz-kbd-inset', `${kbdInset}px`);
+      document.documentElement.style.setProperty('--kruz-vv-height', `${Math.round(vv.height)}px`);
+      if (kbdInset > 80) {
+        const ae = document.activeElement as HTMLElement | null;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+          window.setTimeout(() => ae.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+        }
+      }
+    };
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2400);
   };
 
+  const deletePostEverywhere = (postId: string) => {
+    setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setSquadPosts((prev) => prev.filter((s) => s.id !== postId));
+    setReels((prev) => prev.filter((r) => r.id !== postId));
+    setOpenPulsePostId((cur) => (cur === postId ? null : cur));
+    setOpenSquadPostId((cur) => (cur === postId ? null : cur));
+    if (authUserId && isUuid(postId)) {
+      void supabase.rpc('delete_own_post', { p_post_id: postId }).then(({ error }) => {
+        if (error) showToast(error.message || 'Could not delete post');
+      });
+    }
+    showToast('Post deleted');
+  };
+
   const handlePost = async (mode: 'pulse' | 'squad' | 'reel', payload: Record<string, any>) => {
     if (!authUserId) return;
+    const finalPayload = { ...payload };
+    if (Array.isArray(finalPayload.media_json) && finalPayload.media_json.length > 0) {
+      const uploaded: Array<{ url: string; type: string }> = [];
+      for (const item of finalPayload.media_json) {
+        let u = String(item?.url || '');
+        const t = item?.type === 'video' ? 'video' : 'image';
+        if (u && (u.startsWith('blob:') || u.startsWith('data:'))) {
+          try {
+            const resp = await fetch(u);
+            const blob = await resp.blob();
+            const ext = t === 'video' ? (blob.type.includes('webm') ? 'webm' : 'mp4') : (blob.type.includes('png') ? 'png' : 'jpg');
+            const file = new File([blob], `media_${Date.now()}.${ext}`, { type: blob.type || (t === 'video' ? 'video/mp4' : 'image/jpeg') });
+            const folder = mode === 'reel' ? 'reels' : mode === 'squad' ? 'squads' : 'posts';
+            const pubUrl = await uploadKruzMedia(authUserId, file, folder);
+            if (pubUrl) u = pubUrl;
+          } catch {
+            // keep original if fetch fails
+          }
+        }
+        if (u) uploaded.push({ url: u, type: t });
+      }
+      finalPayload.media_json = uploaded;
+    }
     const { data, error } = await supabase
       .from('posts')
       .insert({
         author_id: authUserId,
         kind: mode,
         campus,
-        ...payload,
+        ...finalPayload,
       })
       .select('id')
       .maybeSingle();
@@ -740,9 +809,69 @@ export function App() {
   };
 
   return (
-    <div className="app-outer">
+    <div className={`app-outer ${authStage ? 'is-auth-stage' : ''}`}>
+      {!authStage && (
+        <aside className="desktop-rail-left" aria-label="Primary navigation">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+            <button
+              type="button"
+              onClick={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px 14px', textAlign: 'left' }}
+            >
+              <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-1px', color: 'var(--ink-primary)' }}>
+                kruz<span style={{ color: 'var(--brand)' }}>.</span>
+              </span>
+            </button>
+            {[
+              { id: 'pulse', label: 'Home', active: !profileViewUser && activeTab === 'pulse', onClick: () => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
+              { id: 'squads', label: 'Squads', active: !profileViewUser && activeTab === 'squads', onClick: () => { setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
+              { id: 'vibe', label: 'VibeMatch', active: !profileViewUser && activeTab === 'vibe', onClick: () => { setProfileViewUser(null); setActiveTab('vibe'); } },
+              { id: 'reels', label: 'Reels', active: !profileViewUser && activeTab === 'reels', onClick: () => { setProfileViewUser(null); setActiveTab('reels'); } },
+              { id: 'chat', label: 'Messages', badge: unreadMessages, active: !profileViewUser && activeTab === 'chat', onClick: () => { setProfileViewUser(null); setActiveTab('chat'); } },
+              { id: 'search', label: 'Explore', active: showSearch, onClick: () => setShowSearch(true) },
+              { id: 'notifs', label: 'Notifications', badge: unreadNotifs, active: sheet === 'notifications', onClick: () => setSheet('notifications') },
+              { id: 'bookmarks', label: 'Bookmarks', active: sheet === 'bookmarks', onClick: () => setSheet('bookmarks') },
+              { id: 'market', label: 'Post Market', active: sheet === 'post-market', onClick: () => setSheet('post-market') },
+              { id: 'studio', label: 'Creator Studio', active: sheet === 'creator-studio', onClick: () => setSheet('creator-studio') },
+              { id: 'wallet', label: 'KZ Wallet', active: sheet === 'wallet', onClick: () => setSheet('wallet') },
+              { id: 'profile', label: 'Profile', active: Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
+              { id: 'settings', label: 'Settings', active: sheet === 'settings', onClick: () => setSheet('settings') },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`desktop-nav-item ${item.active ? 'active' : ''}`}
+                onClick={item.onClick}
+              >
+                <span>{item.label}</span>
+                {item.badge ? <span className="desktop-nav-badge">{item.badge}</span> : null}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="desktop-compose-cta"
+              onClick={() => openComposer(activeTab === 'squads' ? 'squad' : 'post')}
+            >
+              Post
+            </button>
+          </div>
+          <button
+            type="button"
+            className="desktop-account-pill"
+            onClick={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); }}
+          >
+            <span className="desktop-account-avatar">
+              {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : user.initials}
+            </span>
+            <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+              <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
+              <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
+            </span>
+          </button>
+        </aside>
+      )}
       <div
-        className="mobile-shell"
+        className={`mobile-shell ${!authStage && !profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe') ? 'is-wide-stage' : ''}`}
         onTouchStart={(e) => {
           if (!drawerAllowed || drawerOpen || e.touches.length !== 1) return;
           const rect = e.currentTarget.getBoundingClientRect();
@@ -889,18 +1018,26 @@ export function App() {
               profile={profileViewUser.id === user.id ? user : profileViewUser}
               isSelf={profileViewUser.id === user.id}
               posts={posts}
+              squads={squadPosts}
               reels={reels}
               marketAssets={marketAssets}
               kzBalance={kzBalance}
-              initialTab={profileInitialTab}
+              initialTab={profileInitialTab === 'saved' ? 'likes' : profileInitialTab}
               initialEditOpen={profileInitialEdit}
               pinnedPostId={pinnedPostId}
               onTogglePinPost={(id) => setPinnedPostId((cur) => (cur === id ? null : id))}
-              onDeletePost={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
+              onDeletePost={deletePostEverywhere}
+              onOpenSquad={(sqId) => {
+                setProfileViewUser(null);
+                setActiveTab('squads');
+                setOpenSquadPostId(sqId);
+              }}
+              onOpenReels={() => {
+                setProfileViewUser(null);
+                setActiveTab('reels');
+              }}
               onBack={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(null); }}
               onUpdateProfile={(patch) => {
-                setUser((prev) => ({ ...prev, ...patch }));
-                setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
                 if (authUserId) {
                   void supabase.from('profiles').update({
                     ...(patch.name !== undefined ? { display_name: patch.name.slice(0, 16) } : {}),
@@ -914,7 +1051,17 @@ export function App() {
                     ...(patch.avatarUrl !== undefined ? { avatar_url: patch.avatarUrl || null } : {}),
                     ...(patch.bannerUrl !== undefined ? { banner_url: patch.bannerUrl || null } : {}),
                     ...(patch.avatarShape !== undefined ? { avatar_shape: patch.avatarShape } : {}),
-                  }).eq('id', authUserId);
+                  }).eq('id', authUserId).then(({ error }) => {
+                    if (error) {
+                      showToast(error.message || 'Could not update profile');
+                    } else {
+                      setUser((prev) => ({ ...prev, ...patch }));
+                      setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
+                    }
+                  });
+                } else {
+                  setUser((prev) => ({ ...prev, ...patch }));
+                  setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
                 }
               }}
               onMessageUser={() => {
@@ -961,7 +1108,7 @@ export function App() {
                     setComposeMode('post');
                     setSheet('compose');
                   }}
-                  onDeletePost={(id) => setPosts((prev) => prev.filter((p) => p.id !== id))}
+                  onDeletePost={deletePostEverywhere}
                   pinnedPostId={pinnedPostId}
                   onTogglePinPost={(id) => setPinnedPostId((cur) => (cur === id ? null : id))}
                   onOpenPremium={() => { setOpenPulsePostId(null); setSheet('premium'); }}
@@ -1120,9 +1267,11 @@ export function App() {
                 <SquadsView
                   posts={squadPosts}
                   communities={communities}
+                  currentUserHandle={user.handle}
                   showSearch={squadSearchOpen}
                   openPostId={openSquadPostId}
                   onOpenPost={setOpenSquadPostId}
+                  onDeletePost={deletePostEverywhere}
                   onCreateCommunity={async (form) => {
                     if (!authUserId) { showToast('Sign in to create a community'); return; }
                     const iconUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'communities') : null;
@@ -1343,6 +1492,7 @@ export function App() {
                   onOpenPostMarket={openMarketForReel}
                   onOpenShareSheet={(r) => setShareSheetReelId(r.id)}
                   onOpenRepostNote={(r) => setRepostNoteReelId(r.id)}
+                  onDeleteReel={deletePostEverywhere}
                   onToast={showToast}
                 />
               )}
@@ -1721,6 +1871,8 @@ export function App() {
           <CreatorStudioPage
             initialView={sheet === 'post-market' ? 'market' : sheet === 'analytics' ? 'analytics' : 'home'}
             currentTier={user.subscriptionTier || 'free'}
+            posts={posts}
+            followersCount={user.followers ?? 0}
             marketAssets={marketAssets}
             inspiration={[]}
             kzBalance={kzBalance}
@@ -2389,15 +2541,134 @@ export function App() {
         )}
 
         {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
-        {lightbox && (
-          <MediaLightbox payload={lightbox} onClose={() => setLightbox(null)} onToast={showToast} />
-        )}
+        {lightbox && (() => {
+          const synced = lightbox.postId ? posts.find((p) => p.id === lightbox.postId) : null;
+          const livePayload = synced
+            ? {
+                ...lightbox,
+                likes: synced.likes,
+                reposts: synced.reposts,
+                replies: synced.replies.length,
+                liked: Boolean(synced.liked),
+                reposted: Boolean(synced.reposted),
+                bookmarked: Boolean(synced.bookmarked),
+              }
+            : lightbox;
+          return (
+            <MediaLightbox
+              payload={livePayload}
+              onClose={() => setLightbox(null)}
+              onToggleLike={(pid) => {
+                const target = posts.find((p) => p.id === pid);
+                const nextActive = !target?.liked;
+                setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, liked: !p.liked, likes: p.likes + (p.liked ? -1 : 1) } : p)));
+                if (isUuid(pid)) syncEngagement(pid, 'like', nextActive);
+              }}
+              onToggleRepost={(pid) => {
+                const target = posts.find((p) => p.id === pid);
+                const nextActive = !target?.reposted;
+                setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+                if (isUuid(pid)) syncEngagement(pid, 'repost', nextActive);
+              }}
+              onToggleBookmark={(pid) => {
+                const target = posts.find((p) => p.id === pid);
+                const nextActive = !target?.bookmarked;
+                setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, bookmarked: !p.bookmarked } : p)));
+                if (isUuid(pid)) syncEngagement(pid, 'bookmark', nextActive);
+                showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+              }}
+              onToast={showToast}
+            />
+          );
+        })()}
         {browserUrl && (
           <InAppBrowserSheet url={browserUrl} onClose={() => setBrowserUrl(null)} onToast={showToast} />
+        )}
+        {showResetPassword && (
+          <div className="sheet-backdrop" style={{ zIndex: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+            <div style={{ width: '100%', maxWidth: 380, borderRadius: 20, background: 'var(--bg-subtle)', padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: 'var(--ink-primary)' }}>Set new password</h2>
+              <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)' }}>Choose a new password (at least 8 characters) for your Kruz account.</p>
+              <input
+                type="password"
+                value={newPasswordInput}
+                onChange={(e) => setNewPasswordInput(e.target.value)}
+                placeholder="New password"
+                style={{ width: '100%', height: 44, borderRadius: 12, border: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', color: 'var(--ink-primary)', padding: '0 14px', fontSize: 14.5 }}
+              />
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" className="r-chip" style={{ flex: 1, height: 42 }} onClick={() => setShowResetPassword(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ flex: 1, height: 42 }}
+                  disabled={resetBusy || newPasswordInput.length < 8}
+                  onClick={async () => {
+                    setResetBusy(true);
+                    const { error } = await supabase.auth.updateUser({ password: newPasswordInput });
+                    setResetBusy(false);
+                    if (error) {
+                      showToast(error.message || 'Could not update password');
+                    } else {
+                      setNewPasswordInput('');
+                      setShowResetPassword(false);
+                      window.history.replaceState({}, '', '/');
+                      showToast('Password updated');
+                    }
+                  }}
+                >
+                  {resetBusy ? 'Saving...' : 'Update'}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
         </>
         )}
       </div>
+
+      {!authStage && !(!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe')) && (
+        <aside className="desktop-rail-right" aria-label="Discover and market">
+          <button type="button" className="desktop-search-btn" onClick={() => setShowSearch(true)}>
+            Search Kruz...
+          </button>
+
+          <div className="desktop-side-card">
+            <div className="desktop-side-title">Active Communities</div>
+            {communities.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>No communities yet. Create one in Squads.</div>
+            ) : (
+              communities.slice(0, 5).map((c) => (
+                <button
+                  key={c.slug}
+                  type="button"
+                  className="desktop-comm-row"
+                  onClick={() => { setProfileViewUser(null); setActiveTab('squads'); }}
+                >
+                  <span style={{ fontWeight: 700, color: 'var(--ink-primary)', fontSize: 13.5 }}>{c.slug}</span>
+                  <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.membersCount} members</span>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="desktop-side-card">
+            <div className="desktop-side-title">Post Market (KZ)</div>
+            <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+              Balance: <strong style={{ color: 'var(--ink-primary)' }}>{kzBalance.toFixed(2)} KZ</strong>
+            </div>
+            <button type="button" className="desktop-side-btn" onClick={() => setSheet('post-market')}>
+              Open Post Market
+            </button>
+          </div>
+
+          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '0 8px' }}>
+            © 2026 Kruz · app.kruzsocial.xyz
+          </div>
+        </aside>
+      )}
     </div>
   );
 }

@@ -37,6 +37,8 @@ fun TopHeaderBar(
     isSquareAvatar: Boolean = false,
     isScrolled: Boolean = false,
     @DrawableRes userAvatarRes: Int? = null,
+    userAvatarUrl: String? = null,
+    userInitials: String = "K",
     onOpenDrawer: () -> Unit,
     onCompose: () -> Unit,
     onSearch: () -> Unit = {},
@@ -221,9 +223,10 @@ fun TopHeaderBar(
 
                 Box(modifier = Modifier.clickable(onClick = onOpenDrawer)) {
                     KruzAvatar(
-                        initials = "K",
+                        initials = userInitials.ifBlank { "K" },
                         colorHex = 0xFF2E323B,
                         drawableRes = userAvatarRes,
+                        avatarUrl = userAvatarUrl,
                         isSelfAvatar = true,
                         size = 34.dp,
                         isSquare = isSquareAvatar,

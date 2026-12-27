@@ -101,6 +101,8 @@ fun PulseFeedScreen(
     openPostId: String?,
     expandSpacesNonce: Int = 0,
     @DrawableRes userAvatarRes: Int? = null,
+    userAvatarUrl: String? = null,
+    userInitials: String = "K",
     onOpenPost: (String?) -> Unit,
     onOpenStory: (Int) -> Unit = {},
     onOpenStoryComposer: () -> Unit = {},
@@ -230,8 +232,10 @@ fun PulseFeedScreen(
         val focalInitials = focalReply?.initials ?: activePost.initials
         val focalAccent = focalReply?.accentHex ?: activePost.accentHex
         val focalAvatar = focalReply?.avatarRes ?: activePost.avatarRes
+        val focalAvatarUrl = if (focalReply == null) activePost.avatarUrl else null
         val focalSquare = focalReply?.isSquareAvatar ?: activePost.isSquareAvatar
         val focalVerified = focalReply?.verified ?: activePost.verified
+        val focalIsGov = if (focalReply == null) activePost.isGov else false
         val focalBody = focalReply?.body ?: activePost.body
         val focalImage = focalReply?.imageRes ?: activePost.imageRes
         val focalTime = focalReply?.timeAgo ?: activePost.timestampFull
@@ -382,18 +386,27 @@ fun PulseFeedScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(11.dp),
                             ) {
-                                KruzAvatar(focalInitials, focalAccent, focalAvatar, size = 44.dp, isSquare = focalSquare)
+                                val focalIsSelf = currentUserHandle.isNotBlank() && focalHandle.equals(currentUserHandle, ignoreCase = true)
+                                KruzAvatar(
+                                    initials = focalInitials,
+                                    colorHex = focalAccent,
+                                    drawableRes = focalAvatar,
+                                    avatarUrl = focalAvatarUrl,
+                                    isSelfAvatar = focalIsSelf,
+                                    size = 44.dp,
+                                    isSquare = focalSquare,
+                                )
                                 Column {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(focalName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (focalVerified) {
+                                        if (focalVerified || focalIsGov) {
                                             Box(
                                                 modifier = Modifier
                                                     .clip(CircleShape)
                                                     .clickable { showVerifiedSheet = true }
                                                     .padding(1.dp),
                                             ) {
-                                                VerifiedBadge(size = 14.5.dp, isOrg = focalSquare)
+                                                VerifiedBadge(size = 14.5.dp, isOrg = focalSquare, isGov = focalIsGov)
                                             }
                                         }
                                         val focalOrg = focalReply?.affiliatedOrg ?: activePost.affiliatedOrg
@@ -452,7 +465,20 @@ fun PulseFeedScreen(
                             if (r.mediaItems.isNotEmpty()) r.mediaItems else r.imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList()
                         } ?: activePost.effectiveMedia
                         if (focalMedia.isNotEmpty()) {
-                            KruzMediaGrid(media = focalMedia, maxHeightDp = 248.dp)
+                            KruzMediaGrid(
+                                media = focalMedia,
+                                maxHeightDp = 260.dp,
+                                postId = activePost.id,
+                                authorName = focalName,
+                                authorHandle = focalHandle,
+                                caption = focalBody,
+                                likes = focalLikes,
+                                reposts = focalReposts,
+                                replies = countReplies(focalRepliesRaw),
+                                liked = focalLiked,
+                                reposted = focalReposted,
+                                bookmarked = focalBookmarked,
+                            )
                         } else if (focalReply == null && activePost.poll != null) {
                             PollCard(activePost.poll) { optId -> onVotePoll(activePost.id, optId) }
                         }
@@ -471,7 +497,7 @@ fun PulseFeedScreen(
                             Text(
                                 buildAnnotatedString {
                                     withStyle(SpanStyle(color = p.inkSecondary, fontWeight = FontWeight.Bold)) { append(fmtCount(focalViews)) }
-                                    withStyle(SpanStyle(color = p.inkMuted)) { append(" views") }
+                                    withStyle(SpanStyle(color = p.inkMuted)) { append(if (focalViews == 1) " view" else " views") }
                                 },
                                 fontSize = 12.5.sp,
                             )
@@ -934,6 +960,8 @@ fun PulseFeedScreen(
                 stories = stories,
                 selfStory = selfStory,
                 userAvatarRes = userAvatarRes,
+                userAvatarUrl = userAvatarUrl,
+                userInitials = userInitials,
                 onOpenStory = onOpenStory,
                 onOpenComposer = onOpenStoryComposer,
             )
@@ -1057,8 +1085,15 @@ fun PulseFeedScreen(
                         media = media,
                         maxHeightDp = 236.dp,
                         authorName = post.authorName,
+                        postId = post.id,
                         authorHandle = post.handle,
                         caption = post.body,
+                        likes = post.likes,
+                        reposts = post.reposts,
+                        replies = countReplies(post.replies),
+                        liked = post.liked,
+                        reposted = post.reposted,
+                        bookmarked = post.bookmarked,
                     )
                 } else if (post.poll != null) {
                     PollCard(post.poll) { optId -> onVotePoll(post.id, optId) }

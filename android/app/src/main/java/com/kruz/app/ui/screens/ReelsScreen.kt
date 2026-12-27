@@ -70,13 +70,17 @@ fun ReelsScreen(
     reels: List<ReelCardItem>,
     dataSaver: Boolean,
     initialCommentReelIdx: Int? = null,
+    currentUserHandle: String = "",
     @DrawableRes userAvatarRes: Int? = null,
+    userAvatarUrl: String? = null,
     repostedReelNotes: Map<String, String> = emptyMap(),
     onAddComment: (String, String, String?) -> Unit = { _, _, _ -> },
     onToggleBookmark: (String) -> Unit = {},
     onOpenPostMarket: (ReelCardItem) -> Unit = {},
     onOpenShareSheet: (ReelCardItem) -> Unit = {},
     onOpenRepostNote: (ReelCardItem) -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
+    onDeleteReel: (String) -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -130,33 +134,39 @@ fun ReelsScreen(
                 val rSaved = reel.bookmarked
                 val rFollowed = followedReels.contains(reel.id)
                 val rPaused = pausedReels.contains(reel.id)
+                val isSelfReel = currentUserHandle.isNotBlank() && reel.creatorHandle.equals(currentUserHandle, ignoreCase = true)
+                var reelProgress by remember(reel.id) { mutableFloatStateOf(0f) }
 
                 Box(modifier = Modifier.fillMaxSize().clickable {
                     pausedReels = if (rPaused) pausedReels - reel.id else pausedReels + reel.id
                 }) {
                 if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
                     Row(modifier = Modifier.fillMaxSize()) {
-                        com.kruz.app.ui.components.KruzMediaImage(
-                            resId = reel.posterRes,
-                            url = reel.posterUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
+                        com.kruz.app.ui.components.KruzVideoPlayer(
+                            videoUrl = reel.posterUrl,
+                            fallbackResId = reel.posterRes,
+                            isPlaying = !rPaused && pagerState.currentPage == page,
+                            isMuted = false,
+                            looping = true,
+                            onProgress = { reelProgress = it },
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         com.kruz.app.ui.components.KruzMediaImage(
                             resId = reel.opponentPosterRes,
                             url = reel.opponentPosterUrl,
                             contentDescription = null,
-                            contentScale = ContentScale.Crop,
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
                 } else {
-                    com.kruz.app.ui.components.KruzMediaImage(
-                        resId = reel.posterRes,
-                        url = reel.posterUrl,
-                        contentDescription = reel.caption,
-                        contentScale = ContentScale.Crop,
+                    com.kruz.app.ui.components.KruzVideoPlayer(
+                        videoUrl = reel.posterUrl,
+                        fallbackResId = reel.posterRes,
+                        isPlaying = !rPaused && pagerState.currentPage == page,
+                        isMuted = false,
+                        looping = true,
+                        onProgress = { reelProgress = it },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -301,11 +311,22 @@ fun ReelsScreen(
                             )
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("@${reel.creatorHandle}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        VerifiedBadge(size = 13.5.dp)
-                        if (!reel.affiliatedOrg.isNullOrBlank()) {
-                            KruzAffiliateBadge(orgName = reel.affiliatedOrg, size = 14.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.clickable { onOpenProfile(reel.creatorHandle) },
+                    ) {
+                        val displayCreator = reel.creatorName.ifBlank { "@${reel.creatorHandle}" }
+                        Text(displayCreator, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        if (reel.creatorName.isNotBlank()) {
+                            Text("@${reel.creatorHandle}", color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+                        }
+                        if (reel.creatorVerified || reel.creatorIsOrg || reel.creatorIsGov) {
+                            VerifiedBadge(size = 13.5.dp, isOrg = reel.creatorIsOrg, isGov = reel.creatorIsGov)
+                        }
+                        val cleanAffil = reel.affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                        if (cleanAffil != null) {
+                            KruzAffiliateBadge(orgName = cleanAffil, size = 14.dp)
                         }
                         Text(
                             reel.campus,
@@ -350,6 +371,7 @@ fun ReelsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
+                    val avShape = if (reel.creatorIsSquare && reel.creatorIsOrg) RoundedCornerShape(12.dp) else CircleShape
                     Box(
                         modifier = Modifier
                             .padding(bottom = 6.dp)
@@ -357,20 +379,34 @@ fun ReelsScreen(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                             ) {
-                                followedReels = if (rFollowed) followedReels - reel.id else followedReels + reel.id
-                                onToast(if (rFollowed) "Unfollowed @${reel.creatorHandle}" else "Following @${reel.creatorHandle}")
+                                if (isSelfReel) {
+                                    onOpenProfile(reel.creatorHandle)
+                                } else {
+                                    followedReels = if (rFollowed) followedReels - reel.id else followedReels + reel.id
+                                    onToast(if (rFollowed) "Unfollowed @${reel.creatorHandle}" else "Following @${reel.creatorHandle}")
+                                }
                             },
                     ) {
-                        Box(modifier = Modifier.border(2.dp, Color.White, CircleShape)) {
-                            KruzAvatar(reel.creatorInitials, reel.creatorColor, reel.creatorAvatarRes, size = 44.dp)
+                        Box(modifier = Modifier.border(2.dp, Color.White, avShape)) {
+                            KruzAvatar(
+                                initials = reel.creatorInitials,
+                                colorHex = reel.creatorColor,
+                                drawableRes = reel.creatorAvatarRes,
+                                avatarUrl = reel.creatorAvatarUrl ?: if (isSelfReel) userAvatarUrl else null,
+                                isSelfAvatar = isSelfReel,
+                                isSquare = reel.creatorIsSquare && reel.creatorIsOrg,
+                                size = 44.dp,
+                            )
                         }
-                        TikTokFollowBadge(
-                            followed = rFollowed,
-                            reelId = reel.id,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .offset(y = 8.dp),
-                        )
+                        if (!isSelfReel) {
+                            TikTokFollowBadge(
+                                followed = rFollowed,
+                                reelId = reel.id,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .offset(y = 8.dp),
+                            )
+                        }
                     }
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { likedReels = if (rLiked) likedReels - reel.id else likedReels + reel.id }) {
@@ -393,11 +429,17 @@ fun ReelsScreen(
                         Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFF5B82E) else Color.White, modifier = Modifier.size(26.dp))
                         Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
+                    if (isSelfReel) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onDeleteReel(reel.id) }) {
+                            Icon(KruzIcons.XBold, contentDescription = "Delete reel", tint = p.crimson, modifier = Modifier.size(22.dp))
+                            Text("Delete", color = p.crimson, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
 
                 // Thin bottom progress track
                 Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(Color(0x3DFFFFFF))) {
-                    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(0.35f).background(Color.White))
+                    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(reelProgress).background(Color.White))
                 }
             }
         }

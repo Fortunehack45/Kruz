@@ -897,25 +897,110 @@ fun ComposeScreen(
                             Text("Add to thread", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     } else {
+                        var showCommDropdown by remember { mutableStateOf(false) }
+                        val selectedComm = communities.find { it.slug == selectedCommunitySlug } ?: communities.firstOrNull()
+                        LaunchedEffect(communities) {
+                            if (selectedCommunitySlug.isBlank() && communities.isNotEmpty()) {
+                                selectedCommunitySlug = communities.first().slug
+                            }
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            if (communities.isNotEmpty()) {
+                            // Clear borderless community picker card for Squads
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(p.bgSubtle)
+                                        .clickable { showCommDropdown = !showCommDropdown }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    communities.forEach { comm ->
-                                        val active = selectedCommunitySlug == comm.slug
-                                        Text(
-                                            comm.slug,
-                                            color = if (active) p.btnSolidInk else p.inkSecondary,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (active) p.btnSolidBg else p.bgCard)
-                                                .clickable { selectedCommunitySlug = comm.slug }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        val cMono = selectedComm?.name?.take(2)?.uppercase()
+                                            ?: selectedCommunitySlug.removePrefix("k/").take(2).uppercase().ifBlank { "K/" }
+                                        KruzAvatar(
+                                            initials = cMono,
+                                            colorHex = selectedComm?.accentHex ?: 0xFF2E323B,
+                                            drawableRes = null,
+                                            avatarUrl = selectedComm?.avatarUrl,
+                                            size = 28.dp,
                                         )
+                                        Column {
+                                            Text(
+                                                selectedComm?.slug ?: if (selectedCommunitySlug.isNotBlank()) selectedCommunitySlug else "Choose a community",
+                                                color = p.inkPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            if (selectedComm != null) {
+                                                Text(
+                                                    "${selectedComm.name} · ${selectedComm.membersCount} members",
+                                                    color = p.inkMuted,
+                                                    fontSize = 11.5.sp,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Icon(
+                                        KruzIcons.CaretDownBold,
+                                        contentDescription = "Choose community",
+                                        tint = p.inkMuted,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                if (showCommDropdown) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(p.bgSubtle)
+                                            .padding(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (communities.isEmpty()) {
+                                            Text(
+                                                "No communities yet. Create one in Squads first.",
+                                                color = p.inkMuted,
+                                                fontSize = 13.sp,
+                                                modifier = Modifier.padding(10.dp),
+                                            )
+                                        } else {
+                                            communities.forEach { comm ->
+                                                val isSel = comm.slug == (selectedComm?.slug ?: selectedCommunitySlug)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(if (isSel) p.bgCard else Color.Transparent)
+                                                        .clickable {
+                                                            selectedCommunitySlug = comm.slug
+                                                            showCommDropdown = false
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                                        KruzAvatar(
+                                                            initials = comm.name.take(2).uppercase().ifBlank { "K" },
+                                                            colorHex = comm.accentHex,
+                                                            drawableRes = null,
+                                                            avatarUrl = comm.avatarUrl,
+                                                            size = 26.dp,
+                                                        )
+                                                        Column {
+                                                            Text(comm.slug, color = if (isSel) p.brand else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                                            Text(comm.name, color = p.inkMuted, fontSize = 11.5.sp)
+                                                        }
+                                                    }
+                                                    if (isSel) {
+                                                        Icon(KruzIcons.CheckBold, contentDescription = "Selected", tint = p.brand, modifier = Modifier.size(15.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Shared form data returned by Create/Edit Community & Create/Edit Group Chat screens.
@@ -220,11 +222,13 @@ fun KruzEntityEditorScreen(
             }
         }
 
+        val scrollState = rememberScrollState()
+        val editorScope = rememberCoroutineScope()
         Column(
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
                 .kruzImeNavPadding()
+                .verticalScroll(scrollState)
                 .padding(bottom = 32.dp),
         ) {
             // Interactive 3:1 Banner
@@ -483,7 +487,16 @@ fun KruzEntityEditorScreen(
                                 textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
                                 cursorBrush = SolidColor(p.brand),
                                 singleLine = true,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { f ->
+                                        if (f.isFocused) {
+                                            editorScope.launch {
+                                                delay(220)
+                                                scrollState.animateScrollTo(scrollState.maxValue)
+                                            }
+                                        }
+                                    },
                                 decorationBox = { inner ->
                                     if (ruleDraft.isEmpty()) Text("Add a rule (e.g. Stay respectful)", color = p.inkMuted, fontSize = 13.5.sp)
                                     inner()

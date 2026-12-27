@@ -270,10 +270,16 @@ data class ReelCommentItem(
 @Immutable
 data class ReelCardItem(
     val id: String,
+    val creatorName: String = "",
     val creatorHandle: String,
     val creatorInitials: String,
     val creatorColor: Long,
     @DrawableRes val creatorAvatarRes: Int? = null,
+    val creatorAvatarUrl: String? = null,
+    val creatorVerified: Boolean = false,
+    val creatorIsOrg: Boolean = false,
+    val creatorIsGov: Boolean = false,
+    val creatorIsSquare: Boolean = false,
     val affiliatedOrg: String? = null,
     val campus: String,
     val badge: String,

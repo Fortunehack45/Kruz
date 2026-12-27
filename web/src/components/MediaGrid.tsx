@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Pause, Play, SpeakerHigh, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { useRef, useState } from 'react';
+import { ArrowsOutSimple, Pause, Play, SpeakerHigh, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
 import type { PostMediaItem } from '../types';
 
 interface MediaGridProps {
@@ -9,68 +9,90 @@ interface MediaGridProps {
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number) => void;
 }
 
-/** Adaptive X-style 1-video / 1-4 photo grid matching Android KruzMediaGrid 1:1. */
+/** Adaptive X-style 1-video (any aspect ratio, object-fit: contain) / 1-4 photo grid. */
 export function MediaGrid({
   media,
-  maxHeight = 236,
+  maxHeight = 320,
   onRemoveAt,
   onOpenMedia,
 }: MediaGridProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(true);
-  const [progress, setProgress] = useState(28);
-
-  useEffect(() => {
-    if (!playing) return;
-    const t = window.setInterval(() => {
-      setProgress((p) => (p >= 100 ? 0 : p + 2.5));
-    }, 120);
-    return () => window.clearInterval(t);
-  }, [playing]);
+  const [progress, setProgress] = useState(0);
 
   if (!media.length) return null;
 
   if (media.length === 1 && media[0].type === 'video') {
     const clip = media[0];
+    const togglePlay = () => {
+      const v = videoRef.current;
+      if (!v) return;
+      if (v.paused) {
+        v.play().then(() => setPlaying(true)).catch(() => {});
+      } else {
+        v.pause();
+        setPlaying(false);
+      }
+    };
     return (
       <div
         onClick={(e) => {
           e.stopPropagation();
-          setPlaying((v) => !v);
+          togglePlay();
         }}
         style={{
           position: 'relative',
           width: '100%',
           maxHeight,
-          aspectRatio: '16 / 10',
+          minHeight: 180,
           borderRadius: 14,
           overflow: 'hidden',
           background: '#000',
           border: '1px solid var(--border-hairline)',
           cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
         }}
       >
-        <img src={clip.url} alt={clip.alt || 'Video attachment'} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-        <div style={{ position: 'absolute', inset: 0, background: playing ? 'rgba(0,0,0,0.10)' : 'rgba(0,0,0,0.24)' }} />
-        <div
-          style={{
-            position: 'absolute',
-            top: '50%',
-            left: '50%',
-            transform: 'translate(-50%, -50%)',
-            width: 46,
-            height: 46,
-            borderRadius: '50%',
-            background: 'rgba(0,0,0,0.74)',
-            border: '1px solid rgba(255,255,255,0.28)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#fff',
+        <video
+          ref={videoRef}
+          src={clip.url}
+          playsInline
+          loop
+          muted={muted}
+          preload="metadata"
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget;
+            if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100);
           }}
-        >
-          {playing ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}
-        </div>
+          style={{ width: '100%', maxHeight, height: 'auto', objectFit: 'contain', display: 'block', background: '#000' }}
+        />
+        {!playing && (
+          <div
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              width: 48,
+              height: 48,
+              borderRadius: '50%',
+              background: 'rgba(0,0,0,0.74)',
+              border: '1px solid rgba(255,255,255,0.28)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#fff',
+              pointerEvents: 'none',
+            }}
+          >
+            <Play size={20} weight="fill" />
+          </div>
+        )}
         {clip.durationLabel && (
           <span
             style={{
@@ -85,32 +107,54 @@ export function MediaGrid({
               fontWeight: 700,
             }}
           >
-            {playing ? `Playing · ${clip.durationLabel}` : clip.durationLabel}
+            {clip.durationLabel}
           </span>
         )}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            setMuted((m) => !m);
-          }}
-          style={{
-            position: 'absolute',
-            right: 10,
-            bottom: 10,
-            width: 28,
-            height: 28,
-            borderRadius: '50%',
-            background: 'rgba(0,0,0,0.8)',
-            color: '#fff',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-          aria-label={muted ? 'Unmute' : 'Mute'}
-        >
-          {muted ? <SpeakerSimpleHigh size={14} weight="fill" /> : <SpeakerHigh size={14} weight="fill" />}
-        </button>
+        <div style={{ position: 'absolute', right: 10, bottom: 10, display: 'flex', gap: 6 }}>
+          {onOpenMedia && !onRemoveAt && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                videoRef.current?.pause();
+                onOpenMedia(media, 0);
+              }}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: '50%',
+                background: 'rgba(0,0,0,0.8)',
+                color: '#fff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+              aria-label="Expand video"
+            >
+              <ArrowsOutSimple size={14} weight="bold" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMuted((m) => !m);
+            }}
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: '50%',
+              background: 'rgba(0,0,0,0.8)',
+              color: '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+            aria-label={muted ? 'Unmute' : 'Mute'}
+          >
+            {muted ? <SpeakerSimpleHigh size={14} weight="fill" /> : <SpeakerHigh size={14} weight="fill" />}
+          </button>
+        </div>
         {playing && (
           <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, background: 'rgba(255,255,255,0.28)' }}>
             <div style={{ width: `${progress}%`, height: '100%', background: 'var(--brand)' }} />
@@ -152,10 +196,14 @@ export function MediaGrid({
         ...style,
       }}
     >
-      <img src={item.url} alt={item.alt || `Photo ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-      {item.type === 'video' && item.durationLabel && (
-        <span style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 5, background: 'rgba(0,0,0,0.8)', color: '#fff', padding: '2px 6px', fontSize: 10, fontWeight: 700 }}>
-          {item.durationLabel}
+      {item.type === 'video' ? (
+        <video src={item.url} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000', display: 'block' }} />
+      ) : (
+        <img src={item.url} alt={item.alt || `Photo ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      )}
+      {item.type === 'video' && (
+        <span style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 5, background: 'rgba(0,0,0,0.8)', color: '#fff', padding: '2px 6px', fontSize: 10, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+          <Pause size={9} weight="fill" /> {item.durationLabel || 'Video'}
         </span>
       )}
       {onRemoveAt && (
@@ -218,12 +266,12 @@ export function MediaGrid({
 
 const removeBtnStyle: React.CSSProperties = {
   position: 'absolute',
-  top: 6,
-  right: 6,
+  top: 7,
+  right: 7,
   width: 24,
   height: 24,
   borderRadius: '50%',
-  background: 'rgba(0,0,0,0.78)',
+  background: 'rgba(12,12,14,0.82)',
   color: '#FFFFFF',
   display: 'flex',
   alignItems: 'center',

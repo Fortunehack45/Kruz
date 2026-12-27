@@ -23,13 +23,14 @@ import {
 import { CAMPUS_DIRECTORY } from '../data/constants';
 import { kzSpotPrice } from '../engine/rustCore';
 import { checkHandleAvailableWeb, uploadKruzMedia } from '../services/kruzApi';
-import type { AvatarShape, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, UserProfile } from '../types';
+import type { AvatarShape, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { CampusPickerSheet } from './CampusPickerSheet';
 import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, RepostGlyph, ShareUpGlyph, VerifiedSeal } from './Icons';
 import { nativeShareUrl, profileShareUrl } from '../services/shareLinks';
 import { ImageCropModal, type CropAspect } from './ImageCropModal';
 import { KruzMoreMenu } from './KruzMoreMenu';
+import { KruzPullToRefresh } from './KruzBrandMotion';
 import { MediaGrid } from './MediaGrid';
 import { RichText } from './RichText';
 import { VerifiedAccountSheet } from './VerifiedAccountSheet';
@@ -40,14 +41,17 @@ interface ProfilePageProps {
   profile: UserProfile;
   isSelf: boolean;
   posts: PulsePost[];
+  squads?: SquadPost[];
   reels: ReelItem[];
   marketAssets?: PostMarketAsset[];
   kzBalance?: number;
-  initialTab?: 'posts' | 'replies' | 'kz' | 'saved';
+  initialTab?: 'posts' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz';
   initialEditOpen?: boolean;
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
+  onOpenSquad?: (postId: string) => void;
+  onOpenReels?: () => void;
   onBack: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onMessageUser: () => void;
@@ -63,6 +67,7 @@ export function ProfilePage({
   profile,
   isSelf,
   posts,
+  squads = [],
   reels,
   marketAssets = [],
   kzBalance = 0,
@@ -71,6 +76,8 @@ export function ProfilePage({
   pinnedPostId = null,
   onTogglePinPost,
   onDeletePost,
+  onOpenSquad,
+  onOpenReels,
   onBack,
   onUpdateProfile,
   onMessageUser,
@@ -81,7 +88,7 @@ export function ProfilePage({
   onNavScroll,
   onToast,
 }: ProfilePageProps) {
-  const [tab, setTab] = useState<'posts' | 'replies' | 'kz' | 'saved'>(initialTab);
+  const [tab, setTab] = useState<'posts' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
   const [following, setFollowing] = useState(false);
   const [editOpen, setEditOpen] = useState(initialEditOpen);
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
@@ -627,6 +634,7 @@ export function ProfilePage({
   }
 
   return (
+    <KruzPullToRefresh onRefresh={() => onToast('Profile refreshed')}>
     <div
       ref={scrollRef}
       onScroll={() => {
@@ -807,9 +815,11 @@ export function ProfilePage({
         </div>
         <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
 
-        <p style={{ margin: '10px 0', fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)' }}>
-          {profile.bio}
-        </p>
+        {profile.bio && (
+          <p style={{ margin: '10px 0', fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)' }}>
+            <RichText text={profile.bio} onMentionClick={(h) => onToast(`@${h}`)} onHashtagClick={(t) => onToast(`#${t}`)} />
+          </p>
+        )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -850,12 +860,13 @@ export function ProfilePage({
       </div>
 
       {/* Sticky Kruz rounded pill tabs with soft borderless top edge fade */}
-      <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`}>
-        {(['posts', 'replies', 'kz', ...(isSelf ? ['saved'] : [])] as const).map((t) => (
+      <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`} style={{ overflowX: 'auto', scrollbarWidth: 'none' }}>
+        {(['posts', 'squads', 'reels', 'reposts', 'replies', ...(isSelf ? ['likes'] : []), 'kz'] as const).map((t) => (
           <button
             key={t}
             type="button"
             className={`profile-pill-tab ${tab === t ? 'active' : ''}`}
+            style={{ flex: '0 0 auto', padding: '0 15px' }}
             onClick={() => setTab(t as typeof tab)}
           >
             {t === 'kz' ? 'KZ' : t.charAt(0).toUpperCase() + t.slice(1)}
@@ -944,6 +955,70 @@ export function ProfilePage({
             ))
           )
         )}
+
+        {tab === 'squads' && (() => {
+          const userSquads = squads.filter((s) => s.author.toLowerCase() === profile.handle.toLowerCase());
+          return userSquads.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No Squad posts yet.</div>
+          ) : (
+            userSquads.map((sq) => (
+              <div key={sq.id} className="k-card" style={{ cursor: 'pointer' }} onClick={() => onOpenSquad?.(sq.id)}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', marginBottom: 4 }}>{sq.community} · {sq.timeAgo}</div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 4 }}>{sq.title}</div>
+                {sq.body && <p className="t-body" style={{ color: 'var(--ink-secondary)', margin: 0 }}>{sq.body}</p>}
+              </div>
+            ))
+          );
+        })()}
+
+        {tab === 'reels' && (() => {
+          const userReels = reels.filter((r) => r.creator.handle.toLowerCase() === profile.handle.toLowerCase());
+          return userReels.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No Reels yet.</div>
+          ) : (
+            userReels.map((rl) => (
+              <div key={rl.id} className="k-card" style={{ cursor: 'pointer' }} onClick={() => onOpenReels?.()}>
+                <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{rl.caption || 'Reel'}</div>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>{rl.likes} likes · {rl.soundTitle}</div>
+              </div>
+            ))
+          );
+        })()}
+
+        {tab === 'reposts' && (() => {
+          const reposted = isSelf ? posts.filter((p) => p.reposted) : [];
+          return reposted.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Reposts appear here.</div>
+          ) : (
+            reposted.map((rp) => (
+              <div key={rp.id} className="k-card">
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', marginBottom: 4 }}>Reposted · @{rp.author.handle}</div>
+                <p className="t-body" style={{ margin: 0 }}>{rp.body}</p>
+              </div>
+            ))
+          );
+        })()}
+
+        {tab === 'likes' && isSelf && (() => {
+          const liked = posts.filter((p) => p.liked);
+          return (
+            <>
+              <div style={{ padding: '4px 16px 8px', fontSize: 12, color: 'var(--ink-muted)' }}>
+                Only you can see posts you&apos;ve liked
+              </div>
+              {liked.length === 0 ? (
+                <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No liked posts yet.</div>
+              ) : (
+                liked.map((lp) => (
+                  <div key={lp.id} className="k-card">
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 4 }}>{lp.author.name} · @{lp.author.handle}</div>
+                    <p className="t-body" style={{ margin: 0, color: 'var(--ink-secondary)' }}>{lp.body}</p>
+                  </div>
+                ))
+              )}
+            </>
+          );
+        })()}
 
         {tab === 'replies' && (
           <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
@@ -1047,21 +1122,6 @@ export function ProfilePage({
             </div>
           );
         })()}
-
-        {tab === 'saved' && isSelf && (
-          savedPosts.length === 0 ? (
-            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
-              No saved posts yet.
-            </div>
-          ) : (
-            savedPosts.map((p) => (
-              <div key={p.id} className="k-card">
-                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>{p.author.name}</div>
-                <div style={{ fontSize: 14, color: 'var(--ink-secondary)' }}>{p.body}</div>
-              </div>
-            ))
-          )
-        )}
       </div>
 
       {showVerifiedSheet && (
@@ -1076,5 +1136,6 @@ export function ProfilePage({
         />
       )}
     </div>
+    </KruzPullToRefresh>
   );
 }

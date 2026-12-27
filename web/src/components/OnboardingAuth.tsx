@@ -251,7 +251,7 @@ export function OnboardingAuth({
     reader.readAsDataURL(file);
     e.target.value = '';
   };
-  const [hub, setHub] = useState(HOME_HUBS.some((h) => h.id.toLowerCase() === initialCampus.toLowerCase()) ? initialCampus : 'Lagos');
+  const [hub, setHub] = useState('');
   const [hubQ, setHubQ] = useState('');
   const [hubFilter, setHubFilter] = useState<'All' | 'Cities' | 'Campuses'>('All');
   const [interests, setInterests] = useState<string[]>([]);
@@ -385,7 +385,11 @@ export function OnboardingAuth({
         setStage('signup_3');
         return;
       }
-      const { data, error } = await supabase.auth.signUp({ email, password: pw });
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: pw,
+        options: { emailRedirectTo: 'https://app.kruzsocial.xyz' },
+      });
       if (error) {
         setSignupErr(error.message);
         setSignupBusy(false);
@@ -554,7 +558,9 @@ export function OnboardingAuth({
                   setLoginErr('Enter your account email to receive a reset link.');
                   return;
                 }
-                const { error } = await supabase.auth.resetPasswordForEmail(email);
+                const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                  redirectTo: 'https://app.kruzsocial.xyz?reset_password=1',
+                });
                 if (error) setLoginErr(error.message);
                 else setForgotSent(true);
               }}
@@ -850,7 +856,7 @@ export function OnboardingAuth({
         <>
           <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingBottom: 8 }}>
             <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>What should we call you?</h1>
-            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 18px' }}>Your @username is unique. You can change it anytime.</p>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 18px' }}>Your @username is unique. You can change it up to twice every 14 days.</p>
 
             {/* Hidden real device image picker */}
             <input
@@ -992,7 +998,7 @@ export function OnboardingAuth({
       {step === 4 && (
         <>
           <h1 style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>Pick your home hub</h1>
-          <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Follow local trends in your city, campus, or community.</p>
+          <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Follow local trends in your city, campus, or community. You can only change your school or hub once every 14 days.</p>
 
           <div className="search-pill" style={{ marginBottom: 10, height: 44 }}>
             <MagnifyingGlass size={16} />
@@ -1032,7 +1038,7 @@ export function OnboardingAuth({
               );
             })}
           </div>
-          {primaryBtn(`Continue with ${hub}`, () => setStage('signup_5'))}
+          {primaryBtn(hub ? `Continue with ${hub}` : 'Choose your school or hub', () => setStage('signup_5'), Boolean(hub))}
         </>
       )}
 

@@ -214,7 +214,7 @@ export function PostMarketSheet({
                 onClick={() => {
                   setWatchlisted((v) => {
                     const next = !v;
-                    onToast(next ? `Added ${asset.ticker} to watchlist` : 'Removed from watchlist');
+                    onToast(next ? `Added Post ${asset.ticker.replace(/^\$/, '')} to watchlist` : 'Removed from watchlist');
                     return next;
                   });
                 }}
@@ -260,7 +260,7 @@ export function PostMarketSheet({
                     </span>
                   </div>
                   <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>
-                    {formatViewsShort(asset.views)} views
+                    {formatViewsShort(asset.views)} {asset.views === 1 ? 'view' : 'views'}
                   </span>
                 </div>
                 <div

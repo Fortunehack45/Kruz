@@ -670,6 +670,22 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
+    if (req.method === 'DELETE' && url.pathname.startsWith('/v1/posts/')) {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const postId = decodeURIComponent(url.pathname.slice('/v1/posts/'.length)).trim();
+      const rpc = await callSupabaseRpc('delete_own_post', { p_post_id: postId }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/analytics') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const range = url.searchParams.get('range') || '28D';
+      const rpc = await callSupabaseRpc('fetch_my_analytics', { p_range: range }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
     // ─── Existing Public & User API Routes ─────────────────────────────────────
     if (req.method === 'GET' && url.pathname === '/v1/link-preview') {
       const target = url.searchParams.get('url') || '';
