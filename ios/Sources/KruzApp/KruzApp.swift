@@ -18,6 +18,7 @@ public struct KruzRootView: View {
     @State private var campusCategory = "All"
     @State private var authStage: String? = "welcome"
     @State private var showSplash = false
+    @State private var showColdLaunchSplash = true
     @State private var navBarHidden = false
     @State private var kzBalance: Double = 0.0
     @State private var toastMsg: String? = nil
@@ -541,6 +542,13 @@ public struct KruzRootView: View {
                 }
             }
         }
+            }
+        }
+        .overlay {
+            if showColdLaunchSplash {
+                KruzSplashOverlay(palette: palette) {
+                    showColdLaunchSplash = false
+                }
             }
         }
     }

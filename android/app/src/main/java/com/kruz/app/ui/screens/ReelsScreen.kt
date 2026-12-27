@@ -70,6 +70,8 @@ fun ReelsScreen(
     reels: List<ReelCardItem>,
     dataSaver: Boolean,
     initialCommentReelIdx: Int? = null,
+    initialReelId: String? = null,
+    initialOpenComments: Boolean = false,
     currentUserHandle: String = "",
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
@@ -84,6 +86,7 @@ fun ReelsScreen(
     onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
     onToggleCommentBookmark: (String, String) -> Unit = { _, _ -> },
     onQuoteComment: (ReelCardItem, ReelCommentItem) -> Unit = { _, _ -> },
+    onToggleLike: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
     onOpenPostMarket: (ReelCardItem) -> Unit = {},
     onOpenShareSheet: (ReelCardItem) -> Unit = {},
@@ -102,7 +105,6 @@ fun ReelsScreen(
     DisposableEffect(Unit) { onDispose { onCommentSheetOpenChange(false) } }
     var expandedReplies by remember { mutableStateOf(setOf<String>()) }
     var likedComments by remember { mutableStateOf(setOf<String>()) }
-    var likedReels by remember { mutableStateOf(setOf<String>()) }
     var followedReels by remember { mutableStateOf(setOf<String>()) }
     var pausedReels by remember { mutableStateOf(setOf<String>()) }
     var commentDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
@@ -146,9 +148,20 @@ fun ReelsScreen(
         } else {
         key(feedTab) {
             val pagerState = rememberPagerState(pageCount = { visibleReels.size })
+            LaunchedEffect(initialReelId, initialOpenComments, visibleReels.size) {
+                if (!initialReelId.isNullOrBlank()) {
+                    val targetIdx = visibleReels.indexOfFirst { it.id == initialReelId }
+                    if (targetIdx >= 0) {
+                        pagerState.scrollToPage(targetIdx)
+                        if (initialOpenComments) {
+                            commentReelIdx = reels.indexOfFirst { it.id == initialReelId }.takeIf { it >= 0 } ?: targetIdx
+                        }
+                    }
+                }
+            }
             VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                 val reel = visibleReels[page]
-                val rLiked = likedReels.contains(reel.id)
+                val rLiked = reel.liked
                 val rReposted = repostedReelNotes.containsKey(reel.id)
                 val myRepostNote = repostedReelNotes[reel.id].orEmpty()
                 val rSaved = reel.bookmarked
@@ -446,9 +459,9 @@ fun ReelsScreen(
                         }
                     }
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { likedReels = if (rLiked) likedReels - reel.id else likedReels + reel.id }) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleLike(reel.id) }) {
                         Icon(KruzIcons.HeartFill, contentDescription = "Like", tint = if (rLiked) p.brand else Color.White, modifier = Modifier.size(30.dp))
-                        Text(fmtReel(reel.likes + if (rLiked) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(fmtReel(reel.likes), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { commentReelIdx = reels.indexOfFirst { it.id == reel.id }.coerceAtLeast(0) }) {
                         Icon(KruzIcons.ChatCircleDotsFill, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(28.dp))

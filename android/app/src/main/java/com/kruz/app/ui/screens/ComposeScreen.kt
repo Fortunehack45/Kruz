@@ -60,12 +60,16 @@ import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.QuotedPostSnapshot
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCameraController
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzLiveCameraView
+import com.kruz.app.ui.components.KruzMediaEditToolbar
 import com.kruz.app.ui.components.KruzMediaGrid
 import com.kruz.app.ui.components.KruzMediaImage
 import com.kruz.app.ui.components.KruzVideoPlayer
+import com.kruz.app.ui.components.kruzFilterScrimColor
+import com.kruz.app.ui.components.trimMp4Video
 import com.kruz.app.ui.components.KruzMentionSuggestions
 import com.kruz.app.ui.components.KruzSwitch
 import com.kruz.app.ui.components.VerifiedBadge
@@ -168,6 +172,7 @@ fun ComposeScreen(
     ) -> Unit = { _, _, _, _, _, _ -> },
     onCreateReel: (caption: String, sound: String, isLivePk: Boolean, videoUri: String?) -> Unit = { _, _, _, _ -> },
     onCreateSquad: (String, String, Boolean, List<PostMediaItem>, String) -> Unit = { _, _, _, _, _ -> },
+    onOpenCreateSpace: (() -> Unit)? = null,
     onToast: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
@@ -240,12 +245,56 @@ fun ComposeScreen(
     var showDrafts by remember { mutableStateOf(false) }
     var draftsTab by remember { mutableIntStateOf(0) } // 0 = Drafts, 1 = Scheduled
 
-    // Reel capture state
+    // Reel capture & pre-post edit state
     var soundIdx by remember { mutableIntStateOf(0) }
     var frontCamera by remember { mutableStateOf(false) }
     var reelReady by remember { mutableStateOf(false) }
     var reelCaption by remember { mutableStateOf("") }
     var reelLivePk by remember { mutableStateOf(false) }
+    val reelCamController = remember { KruzCameraController() }
+    var reelRecording by remember { mutableStateOf(false) }
+    var reelRecSecs by remember { mutableIntStateOf(0) }
+    var reelShowEditor by remember { mutableStateOf(false) }
+    var reelFilter by remember { mutableStateOf("Original") }
+    var reelMute by remember { mutableStateOf(false) }
+    var reelSpeed by remember { mutableFloatStateOf(1f) }
+    var reelDurMs by remember { mutableLongStateOf(0L) }
+    var reelTrimStart by remember { mutableFloatStateOf(0f) }
+    var reelTrimEnd by remember { mutableFloatStateOf(1f) }
+    var reelSeekMs by remember { mutableStateOf<Long?>(null) }
+    var reelSeekNonce by remember { mutableIntStateOf(0) }
+    var reelExporting by remember { mutableStateOf(false) }
+
+    val reelMicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (mode == "Reel" && !reelRecording && reelVideoUri == null) {
+            reelCamController.startVideoRecording(
+                ctx,
+                onStarted = { reelRecording = true },
+                onError = { onToast(it) },
+            )
+        }
+    }
+
+    LaunchedEffect(reelRecording) {
+        if (!reelRecording) {
+            reelRecSecs = 0
+            return@LaunchedEffect
+        }
+        reelRecSecs = 0
+        while (reelRecording && reelRecSecs < 60) {
+            kotlinx.coroutines.delay(1000)
+            reelRecSecs += 1
+        }
+        if (reelRecording) {
+            reelRecording = false
+            reelCamController.stopVideoRecording { file ->
+                if (file != null) {
+                    reelVideoUri = Uri.fromFile(file)
+                    reelReady = true
+                }
+            }
+        }
+    }
 
     val safeActiveIdx = activeThreadIdx.coerceIn(0, threadItems.lastIndex)
     val mainItem = threadItems.first()
@@ -288,7 +337,7 @@ fun ComposeScreen(
     }
     val mainText = mainItem.text
     val currentText = activeItem.text
-    val mentionQuery = if (mode == "Post") activeMentionQuery(currentText) else if (mode == "Squad") activeMentionQuery(squadBody) else null
+    val mentionQuery = if (mode == "Post") activeMentionQuery(activeItem.field) else if (mode == "Squad") activeMentionQuery(squadBodyField) else null
     val activePolicy = REPLY_POLICY_OPTIONS.firstOrNull { it.key == replyPolicyKey } ?: REPLY_POLICY_OPTIONS.first()
 
     val canSubmit = when (mode) {
@@ -385,22 +434,58 @@ fun ComposeScreen(
                     KruzVideoPlayer(
                         videoUrl = reelVideoUri.toString(),
                         isPlaying = true,
-                        isMuted = false,
+                        isMuted = reelMute,
                         looping = true,
+                        playbackSpeed = reelSpeed,
+                        seekToMs = reelSeekMs,
+                        seekNonce = reelSeekNonce,
+                        onTimeUpdate = { posMs, durMs ->
+                            if (durMs > 0L && reelDurMs != durMs) reelDurMs = durMs
+                            if (durMs > 1_000L && reelTrimEnd < 0.99f && posMs >= (durMs * reelTrimEnd).toLong()) {
+                                reelSeekMs = (durMs * reelTrimStart).toLong()
+                                reelSeekNonce += 1
+                            }
+                        },
                         modifier = Modifier.fillMaxSize(),
                     )
+                    val rScrim = kruzFilterScrimColor(reelFilter)
+                    if (rScrim != Color.Transparent) {
+                        Box(modifier = Modifier.fillMaxSize().background(rScrim))
+                    }
                 } else {
                     KruzLiveCameraView(
                         frontCamera = frontCamera,
+                        controller = reelCamController,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (reelRecording) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 60.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC0A0B0E))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF4F04)))
+                            Text(
+                                "${reelRecSecs / 60}:${(reelRecSecs % 60).toString().padStart(2, '0')}",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(end = 22.dp, bottom = 128.dp)
                             .clip(CircleShape)
                             .background(Color(0xB8141418))
-                            .clickable {
+                            .clickable(enabled = !reelRecording) {
                                 videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -452,6 +537,28 @@ fun ComposeScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (reelReady) {
+                        if (reelShowEditor && reelVideoUri != null) {
+                            KruzMediaEditToolbar(
+                                isVideo = true,
+                                selectedFilter = reelFilter,
+                                onSelectFilter = { reelFilter = it },
+                                muteVideo = reelMute,
+                                onToggleMute = { reelMute = !reelMute },
+                                videoSpeed = reelSpeed,
+                                onSelectSpeed = { reelSpeed = it },
+                                videoDurationMs = reelDurMs,
+                                trimStartFrac = reelTrimStart,
+                                trimEndFrac = reelTrimEnd,
+                                onTrimChange = { s, e -> reelTrimStart = s; reelTrimEnd = e },
+                            )
+                        }
+                        val reelMentionQuery = activeMentionQuery(reelCaption)
+                        if (reelMentionQuery != null) {
+                            KruzMentionSuggestions(
+                                query = reelMentionQuery,
+                                onSelect = { handle -> reelCaption = insertMentionHandle(reelCaption, handle) },
+                            )
+                        }
                         BasicTextField(
                             value = reelCaption,
                             onValueChange = { reelCaption = it },
@@ -472,19 +579,58 @@ fun ComposeScreen(
                                     .height(44.dp)
                                     .clip(CircleShape)
                                     .border(1.dp, Color(0x55FFFFFF), CircleShape)
-                                    .clickable { reelReady = false }
-                                    .padding(horizontal = 20.dp),
+                                    .clickable(enabled = !reelExporting) {
+                                        reelReady = false
+                                        reelVideoUri = null
+                                        reelShowEditor = false
+                                        reelFilter = "Original"
+                                        reelMute = false
+                                        reelSpeed = 1f
+                                        reelTrimStart = 0f
+                                        reelTrimEnd = 1f
+                                    }
+                                    .padding(horizontal = 18.dp),
                                 contentAlignment = Alignment.Center,
                             ) { Text("Retake", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                            if (reelVideoUri != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (reelShowEditor) p.brand else Color(0x44FFFFFF))
+                                        .clickable(enabled = !reelExporting) { reelShowEditor = !reelShowEditor }
+                                        .padding(horizontal = 16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text("Edit", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                            }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White)
-                                    .clickable { submitAll() },
+                                    .background(if (reelExporting) Color(0x99FFFFFF) else Color.White)
+                                    .clickable(enabled = !reelExporting) {
+                                        val raw = reelVideoUri
+                                        if (raw != null && (reelMute || reelTrimStart > 0.01f || reelTrimEnd < 0.99f)) {
+                                            scope.launch {
+                                                reelExporting = true
+                                                val trimmed = trimMp4Video(
+                                                    ctx,
+                                                    raw,
+                                                    (reelDurMs * reelTrimStart).toLong(),
+                                                    (reelDurMs * reelTrimEnd).toLong(),
+                                                    reelMute,
+                                                ) ?: raw
+                                                reelVideoUri = trimmed
+                                                reelExporting = false
+                                                submitAll()
+                                            }
+                                        } else {
+                                            submitAll()
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
-                            ) { Text("Publish Reel", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                            ) { Text(if (reelExporting) "Saving..." else "Publish Reel", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                         }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -494,7 +640,7 @@ fun ComposeScreen(
                                     color = if (reelLivePk == isLive) Color.White else Color(0x8AFFFFFF),
                                     fontSize = 13.5.sp,
                                     fontWeight = if (reelLivePk == isLive) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier.clickable { reelLivePk = isLive },
+                                    modifier = Modifier.clickable(enabled = !reelRecording) { reelLivePk = isLive },
                                 )
                             }
                         }
@@ -508,16 +654,45 @@ fun ComposeScreen(
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { mode = "Post" },
+                                modifier = Modifier.clickable(enabled = !reelRecording) { mode = "Post" },
                             )
                             Box(
                                 modifier = Modifier
                                     .size(74.dp)
-                                    .border(4.dp, Color.White, CircleShape)
-                                    .clickable { reelReady = true },
+                                    .border(4.dp, if (reelRecording) p.brand else Color.White, CircleShape)
+                                    .clickable {
+                                        if (reelRecording) {
+                                            reelRecording = false
+                                            reelCamController.stopVideoRecording { file ->
+                                                if (file != null) {
+                                                    reelVideoUri = Uri.fromFile(file)
+                                                    reelReady = true
+                                                }
+                                            }
+                                        } else {
+                                            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                                                ctx,
+                                                android.Manifest.permission.RECORD_AUDIO,
+                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                            if (!hasMic) {
+                                                reelMicLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                            } else {
+                                                reelCamController.startVideoRecording(
+                                                    ctx,
+                                                    onStarted = { reelRecording = true },
+                                                    onError = { onToast(it) },
+                                                )
+                                            }
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Box(modifier = Modifier.size(58.dp).clip(CircleShape).background(p.brand))
+                                Box(
+                                    modifier = Modifier
+                                        .size(if (reelRecording) 28.dp else 58.dp)
+                                        .clip(if (reelRecording) RoundedCornerShape(7.dp) else CircleShape)
+                                        .background(p.brand),
+                                )
                             }
                             Text(
                                 "Squad",
@@ -1437,6 +1612,17 @@ fun ComposeScreen(
                                     }
                                 },
                             )
+                            if (onOpenCreateSpace != null) {
+                                Icon(
+                                    KruzIcons.Broadcast,
+                                    contentDescription = "Start or schedule Space",
+                                    tint = p.brand,
+                                    modifier = Modifier.size(20.dp).clickable {
+                                        onClose()
+                                        onOpenCreateSpace()
+                                    },
+                                )
+                            }
                         }
                     }
                     if (mode == "Post") {

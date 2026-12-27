@@ -39,6 +39,27 @@ private fun fmtCardCount(n: Int): String = if (n >= 1000) {
     if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
 } else "$n"
 
+/** Reddit-style compact score formatter: never displays negatives (visual floor at 0), lowercase k, uppercase M, no trailing .0. */
+internal fun formatVoteScore(score: Int): String {
+    val n = score.coerceAtLeast(0)
+    return when {
+        n < 1_000 -> n.toString()
+        n < 100_000 -> {
+            val tenths = (n / 100)
+            val whole = tenths / 10
+            val frac = tenths % 10
+            if (frac == 0) "${whole}k" else "${whole}.${frac}k"
+        }
+        n < 1_000_000 -> "${n / 1_000}k"
+        else -> {
+            val tenths = (n / 100_000)
+            val whole = tenths / 10
+            val frac = tenths % 10
+            if (frac == 0) "${whole}M" else "${whole}.${frac}M"
+        }
+    }
+}
+
 fun pulseReplyTreeCount(list: List<PulseReplyItem>): Int =
     list.sumOf { 1 + pulseReplyTreeCount(it.replies) }
 
@@ -195,6 +216,11 @@ fun KruzPulsePostCard(
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenShareSheet: (PulsePostItem) -> Unit = {},
     onVotePoll: (String, String) -> Unit = { _, _ -> },
+    currentUserId: String? = null,
+    activeSpaceId: String? = null,
+    onJoinSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
+    onStartScheduledSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
+    onToggleSpaceReminder: (com.kruz.app.model.SpaceItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
@@ -214,7 +240,7 @@ fun KruzPulsePostCard(
     ) {
         if (isPinned) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(KruzIcons.MapPin, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
+                Icon(KruzIcons.PushPinFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
                 Text("Pinned", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
         } else if (!repostBannerText.isNullOrBlank()) {
@@ -298,6 +324,18 @@ fun KruzPulsePostCard(
             )
         } else if (post.poll != null) {
             KruzPollCard(post.poll) { optId -> onVotePoll(post.id, optId) }
+        }
+
+        if (post.space != null) {
+            KruzEmbeddedSpaceCard(
+                space = post.space,
+                currentUserId = currentUserId,
+                activeSpaceId = activeSpaceId,
+                onJoin = onJoinSpace,
+                onStartScheduled = onStartScheduledSpace,
+                onToggleReminder = onToggleSpaceReminder,
+                onOpenHost = onOpenProfile,
+            )
         }
 
         if (post.quotedPost != null) {
@@ -545,25 +583,46 @@ fun KruzSquadPostCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier.height(32.dp).clip(CircleShape).background(voteBg).padding(horizontal = 11.dp),
+                modifier = Modifier.width(96.dp).height(32.dp).clip(CircleShape).background(voteBg),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                KruzVoteArrow(
-                    up = true,
-                    filled = item.userVote == 1,
-                    tint = voteInk,
-                    size = 16.dp,
-                    modifier = Modifier.clickable { onVote(item.id, 1) },
-                )
-                Text("${item.score}", color = voteInk, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                KruzVoteArrow(
-                    up = false,
-                    filled = item.userVote == -1,
-                    tint = voteInk,
-                    size = 16.dp,
-                    modifier = Modifier.clickable { onVote(item.id, -1) },
-                )
+                Box(
+                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(item.id, 1) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KruzVoteArrow(
+                        up = true,
+                        filled = item.userVote == 1,
+                        tint = voteInk,
+                        size = 16.dp,
+                    )
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        formatVoteScore(item.score),
+                        color = voteInk,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+                Box(
+                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(item.id, -1) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KruzVoteArrow(
+                        up = false,
+                        filled = item.userVote == -1,
+                        tint = voteInk,
+                        size = 16.dp,
+                    )
+                }
             }
             Row(
                 modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenPost(item.id) }.padding(horizontal = 10.dp),

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   At,
+  Broadcast,
   CalendarBlank,
   CameraRotate,
   CaretDown,
@@ -63,6 +64,7 @@ interface ComposeModalProps {
   ) => void;
   onCreateReel: (caption: string, soundTitle: string, posterUrl: string, isLivePk: boolean) => void;
   onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[]) => void;
+  onOpenCreateSpace?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }
@@ -77,6 +79,7 @@ export function ComposeModal({
   onCreatePulse,
   onCreateReel,
   onCreateSquad,
+  onOpenCreateSpace,
   onClose,
   onToast,
 }: ComposeModalProps) {
@@ -119,10 +122,16 @@ export function ComposeModal({
   const [recPct, setRecPct] = useState(0);
   const [reelReady, setReelReady] = useState(false);
   const [reelCaption, setReelCaption] = useState('');
+  const [reelShowEdit, setReelShowEdit] = useState(false);
+  const [reelMute, setReelMute] = useState(false);
+  const [reelTrimStart, setReelTrimStart] = useState(0);
+  const [reelTrimEnd, setReelTrimEnd] = useState(100);
   const [liveCam, setLiveCam] = useState(false);
   const [reelVideoUrl, setReelVideoUrl] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const reelRecorderRef = useRef<MediaRecorder | null>(null);
+  const reelChunksRef = useRef<Blob[]>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const postTextareaRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
@@ -323,12 +332,18 @@ export function ComposeModal({
           ) : reelVideoUrl ? (
             <video
               src={reelVideoUrl}
-              muted
+              muted={reelMute}
               loop
               autoPlay
               playsInline
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                if (v.duration > 1 && reelTrimEnd < 99 && v.currentTime >= (v.duration * reelTrimEnd) / 100) {
+                  v.currentTime = (v.duration * reelTrimStart) / 100;
+                }
+              }}
               className="reel-bg"
-              style={{ transform: frontCamera ? 'scaleX(-1)' : 'none', filter: filterCss, opacity: reelReady ? 0.8 : 0.96 }}
+              style={{ transform: frontCamera ? 'scaleX(-1)' : 'none', filter: filterCss, opacity: reelReady ? 0.92 : 0.96 }}
             />
           ) : (
             <div className="reel-bg" style={{ background: '#0A0B0E', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
@@ -410,6 +425,34 @@ export function ComposeModal({
           <div style={{ position: 'relative', zIndex: 12, marginTop: 'auto', padding: '0 18px calc(22px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
             {reelReady ? (
               <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {reelShowEdit && (
+                  <div style={{ borderRadius: 16, background: 'rgba(18,18,22,0.9)', border: '1px solid rgba(255,255,255,0.16)', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {(['Natural', 'Warm', 'Moody'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setFilterMode(f)}
+                          style={{ padding: '5px 11px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, background: filterMode === f ? '#FF4F04' : 'rgba(255,255,255,0.16)', color: '#fff' }}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setReelMute((v) => !v)}
+                        style={{ padding: '5px 11px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, background: reelMute ? '#FF4F04' : 'rgba(255,255,255,0.16)', color: '#fff', marginLeft: 'auto' }}
+                      >
+                        {reelMute ? 'Muted' : 'Sound on'}
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>
+                      <span>Trim</span>
+                      <input type="range" min={0} max={Math.max(0, reelTrimEnd - 10)} value={reelTrimStart} onChange={(e) => setReelTrimStart(Number(e.target.value))} style={{ flex: 1 }} />
+                      <input type="range" min={Math.min(100, reelTrimStart + 10)} max={100} value={reelTrimEnd} onChange={(e) => setReelTrimEnd(Number(e.target.value))} style={{ flex: 1 }} />
+                    </div>
+                  </div>
+                )}
                 <input
                   className="input-field"
                   style={{ background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', borderRadius: 12 }}
@@ -421,9 +464,17 @@ export function ComposeModal({
                   <button
                     className="btn-outline"
                     style={{ borderColor: 'rgba(255,255,255,0.3)', color: '#FFFFFF' }}
-                    onClick={() => { setReelReady(false); setRecPct(0); }}
+                    onClick={() => { setReelReady(false); setRecPct(0); setReelShowEdit(false); }}
                   >
                     Retake
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    style={{ borderColor: reelShowEdit ? '#FF4F04' : 'rgba(255,255,255,0.3)', background: reelShowEdit ? '#FF4F04' : 'transparent', color: '#FFFFFF' }}
+                    onClick={() => setReelShowEdit((v) => !v)}
+                  >
+                    Edit
                   </button>
                   <button className="btn-primary" style={{ flex: 1, background: '#FFFFFF', color: '#000000' }} onClick={submit}>
                     Publish Reel
@@ -454,10 +505,29 @@ export function ComposeModal({
                     onClick={() => {
                       if (recording) {
                         setRecording(false);
+                        try { reelRecorderRef.current?.stop(); } catch {}
                         setReelReady(true);
                       } else {
                         setRecPct(4);
                         setRecording(true);
+                        if (streamRef.current && typeof MediaRecorder !== 'undefined') {
+                          try {
+                            reelChunksRef.current = [];
+                            const mr = new MediaRecorder(streamRef.current);
+                            mr.ondataavailable = (ev) => {
+                              if (ev.data && ev.data.size > 0) reelChunksRef.current.push(ev.data);
+                            };
+                            mr.onstop = () => {
+                              const blob = new Blob(reelChunksRef.current, { type: mr.mimeType || 'video/webm' });
+                              if (blob.size > 0) {
+                                setReelVideoUrl(URL.createObjectURL(blob));
+                                setLiveCam(false);
+                              }
+                            };
+                            mr.start();
+                            reelRecorderRef.current = mr;
+                          } catch {}
+                        }
                       }
                     }}
                     aria-label="Record reel"
@@ -1156,6 +1226,19 @@ export function ComposeModal({
                   >
                     <Hash size={20} weight="regular" color="var(--ink-secondary)" />
                   </button>
+                  {onOpenCreateSpace && (
+                    <button
+                      className="icon-btn"
+                      onClick={() => {
+                        onClose();
+                        onOpenCreateSpace();
+                      }}
+                      aria-label="Start or schedule Space"
+                      title="Start or schedule Space"
+                    >
+                      <Broadcast size={20} weight="regular" color="var(--brand)" />
+                    </button>
+                  )}
                 </>
               )}
             </div>

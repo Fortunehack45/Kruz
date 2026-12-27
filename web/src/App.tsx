@@ -26,24 +26,31 @@ import {
 } from './data/constants';
 import { supabase } from './services/supabase';
 import {
+  createSpace,
   deleteOwnCommentAny,
   deleteOwnStory,
+  endSpace,
   fetchAllLiveData,
   fetchCommunities,
   fetchProfileByHandle,
   insertComment,
   joinCommunity,
+  joinSpace,
   leaveCommunity,
+  leaveSpace,
   listBookmarkedComments,
   listStoryViewers,
   mapProfileRow,
+  mapSpaceRow,
   markConversationRead,
   markNotificationsReadWeb,
   recordStoryView,
   sendMessage,
   sendPasswordResetEmailWeb,
+  startScheduledSpace,
   toggleCommentEngagement,
   toggleFollow,
+  toggleSpaceReminder,
   toggleStoryLike,
   uploadKruzMedia,
 } from './services/kruzApi';
@@ -92,6 +99,7 @@ import { CampusPickerSheet } from './components/CampusPickerSheet';
 import { useDraggableSheet } from './components/useDraggableSheet';
 import { ChatHubView } from './components/ChatHubView';
 import { ComposeModal } from './components/ComposeModal';
+import { CreateSpaceModal } from './components/CreateSpaceModal';
 import { CreatorStudioPage } from './components/CreatorStudioPage';
 import { NotificationsPage } from './components/NotificationsPage';
 import { OnboardingAuth } from './components/OnboardingAuth';
@@ -150,13 +158,25 @@ export function App() {
   const [feedScrolled, setFeedScrolled] = useState<boolean>(false);
   const lastScrollTopRef = useRef<number>(0);
   const [showCampusPicker, setShowCampusPicker] = useState<boolean>(false);
-  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    try {
+      const saved = window.localStorage.getItem('kruz_theme_mode');
+      if (saved === 'dark' || saved === 'oled' || saved === 'light') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'dark';
+  });
   const [campus, setCampus] = useState<string>(BRAND.defaultCampus);
   const [dataSaver, setDataSaver] = useState<boolean>(true);
   const [user, setUser] = useState<UserProfile>(EMPTY_PROFILE);
   const [profileViewUser, setProfileViewUser] = useState<UserProfile | null>(null);
   const [profileInitialTab, setProfileInitialTab] = useState<'posts' | 'replies' | 'kz' | 'saved'>('posts');
   const [profileInitialEdit, setProfileInitialEdit] = useState(initialView === 'edit-profile');
+  const [profileInitialVerifiedSheet, setProfileInitialVerifiedSheet] = useState(false);
+  const [showCreateSpace, setShowCreateSpace] = useState(false);
+  const [openReelId, setOpenReelId] = useState<string | null>(null);
+  const [openReelComments, setOpenReelComments] = useState(false);
   const [expandSpacesNonce, setExpandSpacesNonce] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(initialView === 'drawer');
   const [squadSearchOpen, setSquadSearchOpen] = useState(false);
@@ -184,7 +204,9 @@ export function App() {
     if (isDeepLink) return null;
     return initialTabParam || initialView || initialThread || initialCompose || initialSheetParam ? null : 'welcome';
   });
-  const [showSplash, setShowSplash] = useState<boolean>(false);
+  const [showSplash, setShowSplash] = useState<boolean>(
+    () => !initialView && !initialTabParam && !initialThread && !initialCompose && !initialSheetParam,
+  );
 
   const [isHydratingFeed, setIsHydratingFeed] = useState(true);
   const [posts, setPosts] = useState<PulsePost[]>([]);
@@ -449,7 +471,9 @@ export function App() {
               setAiSwitches((prev) => prev.map((sw) => (typeof ap[sw.key] === 'boolean' ? { ...sw, enabled: ap[sw.key] } : sw)));
             }
             if (typeof prof.data_saver === 'boolean') setDataSaver(prof.data_saver);
-            if (prof.theme_mode === 'dark' || prof.theme_mode === 'oled' || prof.theme_mode === 'light') {
+            let hasLocalTheme = false;
+            try { hasLocalTheme = Boolean(window.localStorage.getItem('kruz_theme_mode')); } catch { /* ignore */ }
+            if (!hasLocalTheme && (prof.theme_mode === 'dark' || prof.theme_mode === 'oled' || prof.theme_mode === 'light')) {
               setTheme(prof.theme_mode);
             }
             if (prof.created_at || prof.verified_since) {
@@ -916,7 +940,142 @@ export function App() {
     const order: ThemeMode[] = ['dark', 'oled', 'light'];
     const next = order[(order.indexOf(theme) + 1) % order.length];
     setTheme(next);
+    try { window.localStorage.setItem('kruz_theme_mode', next); } catch { /* ignore */ }
     showToast(`Theme: ${next === 'dark' ? 'Black' : next === 'oled' ? 'Dim' : 'Light'}`);
+  };
+
+  const updateSpaceAcrossState = (sid: string, fn: (sp: AudioSpace) => AudioSpace) => {
+    setSpaces((prev) => prev.map((s) => (s.id === sid ? fn(s) : s)));
+    setPosts((prev) => prev.map((p) => (p.space?.id === sid ? { ...p, space: fn(p.space) } : p)));
+    setActiveSpace((cur) => (cur && cur.id === sid ? fn(cur) : cur));
+  };
+
+  const handleJoinSpace = (sp: AudioSpace) => {
+    setSpaceInitialExpanded(true);
+    setActiveSpace(sp);
+    if (authUserId && isUuid(sp.id)) {
+      void joinSpace(sp.id).then((res) => {
+        if (res.ok && typeof res.listenersCount === 'number') {
+          updateSpaceAcrossState(sp.id, (cur) => ({
+            ...cur,
+            listeners: res.listenersCount!,
+            peakListeners: Math.max(cur.peakListeners ?? 0, res.peakListeners ?? res.listenersCount!),
+          }));
+        }
+      });
+    }
+  };
+
+  const handleStartScheduledSpace = (sp: AudioSpace) => {
+    updateSpaceAcrossState(sp.id, (cur) => ({ ...cur, status: 'live', isLive: true, listeners: Math.max(1, cur.listeners) }));
+    setSpaceInitialExpanded(true);
+    setActiveSpace({ ...sp, status: 'live', isLive: true, listeners: Math.max(1, sp.listeners) });
+    if (authUserId && isUuid(sp.id)) {
+      void startScheduledSpace(sp.id);
+    }
+    showToast('Space is now live');
+  };
+
+  const handleEndSpace = async (sp: AudioSpace) => {
+    updateSpaceAcrossState(sp.id, (cur) => ({ ...cur, status: 'ended', isLive: false, listeners: 0 }));
+    setActiveSpace((cur) => (cur?.id === sp.id ? null : cur));
+    setSpaceInitialExpanded(false);
+    if (authUserId && isUuid(sp.id)) {
+      await endSpace(sp.id);
+    }
+    showToast('Space ended');
+  };
+
+  const handleLeaveSpace = () => {
+    const cur = activeSpace;
+    setActiveSpace(null);
+    setSpaceInitialExpanded(false);
+    if (cur && authUserId && isUuid(cur.id)) {
+      void leaveSpace(cur.id).then((res) => {
+        if (res.ok && typeof res.listenersCount === 'number') {
+          updateSpaceAcrossState(cur.id, (s) => ({ ...s, listeners: res.listenersCount! }));
+        }
+      });
+    }
+  };
+
+  const handleToggleSpaceReminder = (sp: AudioSpace) => {
+    const nextRem = !sp.reminded;
+    updateSpaceAcrossState(sp.id, (cur) => ({
+      ...cur,
+      reminded: nextRem,
+      remindersCount: Math.max(0, (cur.remindersCount ?? 0) + (nextRem ? 1 : -1)),
+    }));
+    if (authUserId && isUuid(sp.id)) {
+      void toggleSpaceReminder(sp.id).then((res) => {
+        if (res.ok) {
+          updateSpaceAcrossState(sp.id, (cur) => ({
+            ...cur,
+            reminded: Boolean(res.reminded),
+            remindersCount: typeof res.remindersCount === 'number' ? res.remindersCount : cur.remindersCount,
+          }));
+        }
+      });
+    }
+    showToast(nextRem ? 'Reminder set for Space' : 'Reminder removed');
+  };
+
+  const handleCreateSpace = async (args: {
+    title: string;
+    topic: string;
+    scheduledForIso: string | null;
+    recordSpace: boolean;
+    postBody: string | null;
+  }) => {
+    setShowCreateSpace(false);
+    if (!authUserId) {
+      showToast('Sign in to host a Space');
+      return;
+    }
+    const created = await createSpace({ ...args, campus });
+    if (!created?.id) {
+      showToast('Could not create Space');
+      return;
+    }
+    const isLiveNow = !args.scheduledForIso;
+    const mapped = mapSpaceRow({
+      ...created,
+      host: {
+        id: authUserId,
+        display_name: user.name,
+        handle: user.handle,
+        avatar_url: user.avatarUrl,
+        account_tier: user.subscriptionTier || 'free',
+        avatar_shape: user.avatarShape,
+        affiliated_org: user.affiliatedOrg,
+        affiliated_org_avatar_url: user.affiliatedOrgAvatarUrl,
+      },
+    });
+    setSpaces((prev) => [mapped, ...prev.filter((s) => s.id !== mapped.id)]);
+    if (mapped.postId) {
+      setPosts((prev) => [
+        {
+          id: mapped.postId!,
+          author: { ...user, campus },
+          timeAgo: 'now',
+          timestampFull: 'Just now',
+          category: 'for-you',
+          body: args.postBody || (isLiveNow ? `Live now on Kruz Spaces: ${args.title}` : `Scheduled a Kruz Space: ${args.title}`),
+          tags: [],
+          space: mapped,
+          views: 1,
+          likes: 0,
+          reposts: 0,
+          replies: [],
+        },
+        ...prev,
+      ]);
+    }
+    if (isLiveNow) {
+      setSpaceInitialExpanded(true);
+      setActiveSpace(mapped);
+    }
+    showToast(isLiveNow ? "You're live!" : 'Space scheduled');
   };
 
   const handleTradeMarket = (
@@ -1483,6 +1642,7 @@ export function App() {
             <ProfilePage
               profile={profileViewUser.id === user.id ? user : profileViewUser}
               isSelf={profileViewUser.id === user.id}
+              isLoading={isHydratingFeed}
               posts={posts}
               squads={squadPosts}
               communities={communities}
@@ -1491,6 +1651,7 @@ export function App() {
               kzBalance={kzBalance}
               initialTab={profileInitialTab === 'saved' ? 'likes' : profileInitialTab}
               initialEditOpen={profileInitialEdit}
+              initialVerifiedSheetOpen={profileInitialVerifiedSheet}
               pinnedPostId={pinnedPostId}
               onTogglePinPost={(id) => {
                 const nextPin = pinnedPostId === id ? null : id;
@@ -1616,7 +1777,7 @@ export function App() {
                 showToast(`Searching ${tag}`);
               }}
               onOpenCommunity={openCommunityPage}
-              onBack={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(null); }}
+              onBack={() => { setProfileInitialEdit(false); setProfileInitialVerifiedSheet(false); setProfileInitialTab('posts'); setProfileViewUser(null); }}
               onUpdateProfile={(patch) => {
                 const prevHandle = user.handle;
                 const applyPatch = () => {
@@ -1729,6 +1890,7 @@ export function App() {
               }}
               onOpenPremium={() => {
                 setProfileInitialEdit(false);
+                setProfileInitialVerifiedSheet(false);
                 setProfileViewUser(null);
                 setSheet('premium');
               }}
@@ -1755,8 +1917,12 @@ export function App() {
                   onOpenPost={setOpenPulsePostId}
                   onOpenStory={(idx) => setOpenStoryIdx(idx)}
                   onOpenStoryComposer={() => setShowStoryComposer(true)}
-                  onJoinSpace={(sp) => { setSpaceInitialExpanded(true); setActiveSpace(sp); }}
-                  onOpenProfile={(p) => { setOpenPulsePostId(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(p); }}
+                  onJoinSpace={handleJoinSpace}
+                  currentUserId={authUserId}
+                  onOpenCreateSpace={() => setShowCreateSpace(true)}
+                  onStartScheduledSpace={handleStartScheduledSpace}
+                  onToggleSpaceReminder={handleToggleSpaceReminder}
+                  onOpenProfile={(p) => { setOpenPulsePostId(null); setProfileInitialEdit(false); setProfileInitialVerifiedSheet(false); setProfileInitialTab('posts'); setProfileViewUser(p); }}
                   onOpenPostMarket={openMarketForPulsePost}
                   onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
                   onOpenUrl={(url) => setBrowserUrl(url)}
@@ -1961,6 +2127,7 @@ export function App() {
                 <SquadsView
                   posts={squadPosts}
                   communities={communities}
+                  isLoading={isHydratingFeed}
                   currentUserHandle={user.handle}
                   showSearch={squadSearchOpen}
                   openPostId={openSquadPostId}
@@ -2243,6 +2410,8 @@ export function App() {
                   reels={reels}
                   currentUser={user}
                   dataSaver={dataSaver}
+                  initialReelId={openReelId}
+                  initialOpenComments={openReelComments}
                   initialCommentReelId={initialThread === 'reel-comments' ? 'rl-1' : null}
                   repostedReelNotes={repostedReelNotes}
                   onToggleLike={(id) => {
@@ -2478,7 +2647,86 @@ export function App() {
                 <ChatHubView
                   threads={threads}
                   servers={servers}
+                  isLoading={isHydratingFeed}
                   initialThreadId={chatInitialThreadId}
+                  feedPosts={posts}
+                  feedSquads={squadPosts}
+                  campus={campus}
+                  onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
+                  onOpenSharedPost={(pid, kind) => {
+                    setChatRoomOpen(false);
+                    if (kind === 'squad') {
+                      setActiveTab('squads');
+                      setOpenSquadPostId(pid);
+                    } else if (kind === 'reel') {
+                      setOpenReelId(pid);
+                      setOpenReelComments(false);
+                      setActiveTab('reels');
+                    } else {
+                      setActiveTab('pulse');
+                      setOpenPulsePostId(pid);
+                    }
+                  }}
+                  onSendRichMessage={(threadId, opts) => {
+                    const msgId = `m-${Date.now()}`;
+                    const previewLabel = opts.isVoiceNote
+                      ? `Voice note (${opts.voiceDuration || '0:01'})`
+                      : opts.mediaType === 'image'
+                        ? 'Photo'
+                        : opts.mediaType === 'video'
+                          ? 'Video'
+                          : opts.attachment?.kind === 'location'
+                            ? `Location: ${opts.attachment.label || 'Pin'}`
+                            : opts.attachment?.kind === 'post'
+                              ? 'Shared a post'
+                              : opts.text;
+                    setThreads((prev) =>
+                      prev.map((t) =>
+                        t.id !== threadId
+                          ? t
+                          : {
+                              ...t,
+                              subtitle: previewLabel,
+                              lastTime: 'now',
+                              messages: [
+                                ...t.messages,
+                                {
+                                  id: msgId,
+                                  sender: 'me',
+                                  senderName: user.name,
+                                  text: opts.text,
+                                  time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                                  mediaUrl: opts.mediaUrl,
+                                  mediaType: opts.mediaType,
+                                  isVoiceNote: opts.isVoiceNote,
+                                  voiceDuration: opts.voiceDuration,
+                                  attachment: opts.attachment,
+                                  status: 'sent',
+                                },
+                              ],
+                            },
+                      ),
+                    );
+                    if (authUserId && isUuid(threadId)) {
+                      void sendMessage(threadId, authUserId, opts.text, null, {
+                        mediaUrl: opts.mediaUrl,
+                        mediaType: opts.mediaType,
+                        isVoiceNote: opts.isVoiceNote,
+                        voiceDuration: opts.voiceDuration,
+                        attachment: opts.attachment as Record<string, any> | undefined,
+                      }).then((res) => {
+                        if (res?.id) {
+                          setThreads((prev) =>
+                            prev.map((t) =>
+                              t.id !== threadId
+                                ? t
+                                : { ...t, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) },
+                            ),
+                          );
+                        }
+                      });
+                    }
+                  }}
                   onCreateGroup={async (form) => {
                     if (!authUserId) { showToast('Sign in to create a group chat'); return; }
                     const avatarUrl = form.avatarFile ? await uploadKruzMedia(authUserId, form.avatarFile, 'groups') : null;
@@ -2772,7 +3020,9 @@ export function App() {
           <SpaceMiniPlayer
             space={activeSpace}
             initialExpanded={spaceInitialExpanded}
-            onLeave={() => { setActiveSpace(null); setSpaceInitialExpanded(false); }}
+            isHost={Boolean(activeSpace.hostId && activeSpace.hostId === authUserId)}
+            onLeave={handleLeaveSpace}
+            onEndSpace={() => void handleEndSpace(activeSpace)}
             onToast={showToast}
           />
         )}
@@ -3275,6 +3525,7 @@ export function App() {
             }}
             onChangeTheme={(mode) => {
               setTheme(mode);
+              try { window.localStorage.setItem('kruz_theme_mode', mode); } catch { /* ignore */ }
               showToast(`Theme: ${mode === 'dark' ? 'Black' : mode === 'oled' ? 'Dim' : 'Light'}`);
               if (authUserId) {
                 void supabase.from('profiles').update({ theme_mode: mode }).eq('id', authUserId);
@@ -3332,14 +3583,54 @@ export function App() {
               setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
               if (authUserId) void markNotificationsReadWeb(n.id);
               setSheet(null);
-              if (n.type === 'follow' && n.actorHandle) {
+              setProfileViewUser(null);
+              setProfileInitialVerifiedSheet(false);
+              if (n.type === 'message') {
+                const exact = n.targetConversationId || threads.find((t) => (n.actorId && t.peerUserId === n.actorId) || (n.actorHandle && t.peerHandle?.toLowerCase() === n.actorHandle.toLowerCase()))?.id;
+                if (exact) {
+                  setChatInitialThreadId(exact);
+                  setActiveTab('chat');
+                } else if (n.actorId && authUserId && isUuid(n.actorId)) {
+                  void supabase.rpc('start_or_get_dm', { p_other_user_id: n.actorId }).then(({ data }) => {
+                    if (data) setChatInitialThreadId(String(data));
+                    setActiveTab('chat');
+                  });
+                } else {
+                  setActiveTab('chat');
+                }
+              } else if (n.type === 'call') {
+                void refreshCallsAndFriends();
+                setShowCallsHub(true);
+              } else if (n.type === 'verification' || n.type === 'affiliate') {
+                setProfileInitialEdit(false);
+                setProfileInitialTab('posts');
+                setProfileInitialVerifiedSheet(true);
+                setProfileViewUser(user);
+              } else if (n.type === 'follow' && n.actorHandle) {
                 openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
-              } else if (n.type === 'space' && spaces[0]) {
-                setSpaceInitialExpanded(true);
-                setActiveSpace(spaces[0]);
+              } else if (n.type === 'space' || n.type === 'live') {
+                const targetSp = spaces.find((s) => s.postId && s.postId === n.targetPostId)
+                  || spaces.find((s) => s.status === 'live' || s.isLive)
+                  || spaces[0];
+                if (targetSp) {
+                  setSpaceInitialExpanded(true);
+                  setActiveSpace(targetSp);
+                } else {
+                  setActiveTab('pulse');
+                  setExpandSpacesNonce((x) => x + 1);
+                }
+              } else if (n.targetTab === 'vibe') {
+                setActiveTab('vibe');
+              } else if (n.targetTab === 'reels') {
+                setOpenReelId(n.targetPostId || null);
+                setOpenReelComments(n.type === 'reply' || n.type === 'comment' || n.type === 'mention');
+                setActiveTab('reels');
               } else if (n.targetTab === 'squads') {
-                setActiveTab('squads');
+                if (n.targetCommunitySlug) openCommunityPage(n.targetCommunitySlug);
+                else setActiveTab('squads');
                 if (n.targetPostId) setOpenSquadPostId(n.targetPostId);
+              } else if (n.targetCommunitySlug) {
+                openCommunityPage(n.targetCommunitySlug);
               } else if (n.targetTab === 'chat') {
                 setActiveTab('chat');
               } else if (n.targetPostId) {
@@ -3366,6 +3657,7 @@ export function App() {
             communities={communities}
             user={user}
             campus={campus}
+            onOpenCreateSpace={() => { setSheet(null); setShowCreateSpace(true); }}
             onCreatePulse={(body, opts) => {
               const tempId = `p-${Date.now()}`;
               const qp = opts?.quotedPost;
@@ -3582,17 +3874,39 @@ export function App() {
                   });
                 }
               }}
-              onSendReply={(group, text) => {
-                const msgText = `Story reply: ${text}`;
-                const existing = threads.find((t) => t.peerUserId === group.id || t.name.toLowerCase().includes(group.authorName.split(' ')[0].toLowerCase()));
-                setThreads((prev) => {
-                  const idx = prev.findIndex((t) => t.peerUserId === group.id || t.name.toLowerCase().includes(group.authorName.split(' ')[0].toLowerCase()));
-                  if (idx >= 0) {
-                    const msg = { id: `m-st-${Date.now()}`, sender: 'me' as const, senderName: user.name, text: msgText, time: 'now' };
-                    return prev.map((t, i) => (i === idx ? { ...t, subtitle: msg.text, lastTime: 'now', messages: [...t.messages, msg] } : t));
-                  }
-                  return prev;
-                });
+              onSendReply={(group, slide, text) => {
+                const storyReply = {
+                  storyId: slide.id,
+                  authorName: group.authorName,
+                  authorHandle: group.handle,
+                  slideType: slide.type,
+                  mediaUrl: slide.mediaUrl,
+                  caption: slide.caption,
+                  textOverlay: slide.textOverlay,
+                  bgHexStart: slide.bgStart,
+                  bgHexEnd: slide.bgEnd,
+                };
+                const existing = threads.find(
+                  (t) =>
+                    (isUuid(group.id) && t.peerUserId === group.id) ||
+                    (group.handle && t.peerHandle?.toLowerCase() === group.handle.toLowerCase()) ||
+                    t.name.toLowerCase() === group.authorName.toLowerCase(),
+                );
+                setThreads((prev) =>
+                  prev.map((t) =>
+                    t.id !== existing?.id
+                      ? t
+                      : {
+                          ...t,
+                          subtitle: `Replied to story: ${text}`,
+                          lastTime: 'now',
+                          messages: [
+                            ...t.messages,
+                            { id: `m-st-${Date.now()}`, sender: 'me' as const, senderName: user.name, text, time: 'now', storyReply },
+                          ],
+                        },
+                  ),
+                );
                 if (authUserId && isUuid(group.id)) {
                   void (async () => {
                     let cid = existing && isUuid(existing.id) ? existing.id : undefined;
@@ -3600,7 +3914,19 @@ export function App() {
                       const { data } = await supabase.rpc('start_or_get_dm', { p_other_user_id: group.id });
                       if (data && isUuid(String(data))) cid = String(data);
                     }
-                    if (cid) await sendMessage(cid, authUserId, msgText);
+                    if (cid) {
+                      await sendMessage(cid, authUserId, text, {
+                        story_id: slide.id,
+                        author_name: group.authorName,
+                        author_handle: group.handle,
+                        slide_type: slide.type,
+                        media_url: slide.mediaUrl || null,
+                        caption: slide.caption || '',
+                        text_overlay: slide.textOverlay || '',
+                        bg_hex_start: slide.bgStart || '#141720',
+                        bg_hex_end: slide.bgEnd || '#281816',
+                      });
+                    }
                   })();
                 }
                 showToast(`Sent reply to ${group.authorName.split(' ')[0]}`);
@@ -3780,6 +4106,7 @@ export function App() {
             reels={reels}
             squads={squadPosts}
             communities={communities}
+            isLoading={isHydratingFeed}
             initialTab={searchInitialTab}
             onOpenPost={(id) => {
               setShowSearch(false);
@@ -3821,7 +4148,13 @@ export function App() {
           />
         )}
 
-        {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
+        {showCreateSpace && (
+          <CreateSpaceModal
+            campus={campus}
+            onCreate={(args) => void handleCreateSpace(args)}
+            onClose={() => setShowCreateSpace(false)}
+          />
+        )}
         {lightbox && (() => {
           const synced = lightbox.postId ? posts.find((p) => p.id === lightbox.postId) : null;
           const syncedSq = !synced && lightbox.postId ? squadPosts.find((s) => s.id === lightbox.postId) : null;
@@ -4161,6 +4494,7 @@ export function App() {
           </div>
         </aside>
       )}
+      {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
     </div>
   );
 }

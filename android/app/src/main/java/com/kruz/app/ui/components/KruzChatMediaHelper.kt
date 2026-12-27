@@ -1,0 +1,477 @@
+package com.kruz.app.ui.components
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.location.Geocoder
+import android.location.LocationManager
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kruz.app.model.ChatAttachment
+import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.SquadThreadItem
+import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+/** Real AAC `.m4a` voice note recorder using Android `MediaRecorder`. */
+class KruzVoiceRecorder(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var outFile: File? = null
+    private var startedAtMs: Long = 0L
+
+    fun start(): Boolean = runCatching {
+        cancel()
+        val f = File(context.cacheDir, "kruz_vn_${System.currentTimeMillis()}.m4a")
+        val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+        mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+        mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        mr.setAudioEncodingBitRate(64_000)
+        mr.setAudioSamplingRate(44_100)
+        mr.setOutputFile(f.absolutePath)
+        mr.prepare()
+        mr.start()
+        recorder = mr
+        outFile = f
+        startedAtMs = System.currentTimeMillis()
+        true
+    }.getOrElse {
+        cancel()
+        false
+    }
+
+    fun elapsedSec(): Int =
+        if (startedAtMs == 0L) 0 else ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(0)
+
+    fun stopAndRead(): Pair<ByteArray, String>? {
+        val mr = recorder ?: return null
+        val f = outFile ?: return null
+        val secs = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt().coerceAtLeast(1)
+        val durLabel = "${secs / 60}:${(secs % 60).toString().padStart(2, '0')}"
+        recorder = null
+        outFile = null
+        startedAtMs = 0L
+        return runCatching {
+            mr.stop()
+            mr.release()
+            val bytes = if (f.exists()) f.readBytes() else ByteArray(0)
+            runCatching { f.delete() }
+            if (bytes.isEmpty()) null else bytes to durLabel
+        }.getOrElse {
+            runCatching { mr.release() }
+            runCatching { f.delete() }
+            null
+        }
+    }
+
+    fun cancel() {
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        runCatching { outFile?.delete() }
+        outFile = null
+        startedAtMs = 0L
+    }
+}
+
+/** Real remote/local voice note player backed by Android `MediaPlayer`. */
+class KruzVoicePlayer {
+    private var mp: MediaPlayer? = null
+    var activeId: String? = null
+        private set
+
+    fun play(msgId: String, url: String, onFinished: () -> Unit) {
+        stop()
+        activeId = msgId
+        runCatching {
+            val player = MediaPlayer().apply {
+                setDataSource(url)
+                setOnPreparedListener { it.start() }
+                setOnCompletionListener {
+                    if (activeId == msgId) activeId = null
+                    onFinished()
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (activeId == msgId) activeId = null
+                    onFinished()
+                    true
+                }
+                prepareAsync()
+            }
+            mp = player
+        }.onFailure {
+            activeId = null
+            onFinished()
+        }
+    }
+
+    fun progress(): Float {
+        val p = mp ?: return 0f
+        return runCatching {
+            if (p.duration <= 0) 0f else (p.currentPosition.toFloat() / p.duration.toFloat()).coerceIn(0f, 1f)
+        }.getOrDefault(0f)
+    }
+
+    fun stop() {
+        runCatching { mp?.stop() }
+        runCatching { mp?.release() }
+        mp = null
+        activeId = null
+    }
+}
+
+@SuppressLint("MissingPermission")
+suspend fun resolveLastKnownLocation(context: Context): Triple<String, String, Pair<Double, Double>>? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@withContext null
+            val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+                ?: return@withContext null
+            val lat = loc.latitude
+            val lng = loc.longitude
+            var label = "Current Location"
+            var address = String.format(Locale.US, "%.4f, %.4f", lat, lng)
+            runCatching {
+                @Suppress("DEPRECATION")
+                val list = Geocoder(context, Locale.getDefault()).getFromLocation(lat, lng, 1)
+                val a = list?.firstOrNull()
+                if (a != null) {
+                    label = a.featureName?.takeIf { it.isNotBlank() && !it.all { c -> c.isDigit() } }
+                        ?: a.subLocality
+                        ?: a.locality
+                        ?: "Current Location"
+                    address = listOfNotNull(a.thoroughfare, a.subLocality, a.locality, a.adminArea)
+                        .distinct()
+                        .joinToString(", ")
+                        .ifBlank { address }
+                }
+            }
+            Triple(label, address, lat to lng)
+        }.getOrNull()
+    }
+
+/** Clean Kruz Location attachment sheet with real GPS lookup & custom campus pin input. */
+@Composable
+fun KruzChatLocationSheet(
+    campus: String,
+    hasLocationPerm: Boolean,
+    onRequestPerm: () -> Unit,
+    onSendLocation: (ChatAttachment) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
+    var label by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var coords by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var loadingGps by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasLocationPerm) {
+        if (hasLocationPerm && coords == null) {
+            loadingGps = true
+            resolveLastKnownLocation(ctx)?.let { (l, a, c) ->
+                if (label.isBlank()) label = l
+                if (address.isBlank()) address = a
+                coords = c
+            }
+            loadingGps = false
+        }
+    }
+
+    KruzDraggableSheet(onDismiss = onDismiss, defaultHeightFraction = 0.65f) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .kruzImeNavPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Share Location", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(p.brand.copy(alpha = 0.12f))
+                    .border(1.dp, p.brand.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                    .clickable {
+                        if (!hasLocationPerm) onRequestPerm()
+                        else coords?.let { (lat, lng) ->
+                            onSendLocation(
+                                ChatAttachment(
+                                    kind = "location",
+                                    label = label.ifBlank { "Current Location" },
+                                    address = address.ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lng) },
+                                    lat = lat,
+                                    lng = lng,
+                                ),
+                            )
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier.size(36.dp).clip(CircleShape).background(p.brand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.MapPin, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            !hasLocationPerm -> "Use current GPS location"
+                            loadingGps -> "Getting location..."
+                            coords != null -> "Send current location (${label.ifBlank { "GPS" }})"
+                            else -> "Enter a place below"
+                        },
+                        color = p.inkPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        if (address.isNotBlank()) address else "Tap to allow location access",
+                        color = p.inkMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            BasicTextField(
+                value = label,
+                onValueChange = { label = it },
+                textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                cursorBrush = SolidColor(p.brand),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.bgCard)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                decorationBox = { inner ->
+                    if (label.isEmpty()) Text("Place name (e.g. Main Library, $campus)", color = p.inkMuted, fontSize = 14.sp)
+                    inner()
+                },
+            )
+
+            BasicTextField(
+                value = address,
+                onValueChange = { address = it },
+                textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                cursorBrush = SolidColor(p.brand),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.bgCard)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                decorationBox = { inner ->
+                    if (address.isEmpty()) Text("Address or landmark (optional)", color = p.inkMuted, fontSize = 13.5.sp)
+                    inner()
+                },
+            )
+
+            val canSend = label.isNotBlank() || coords != null
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .clip(CircleShape)
+                    .background(if (canSend) p.btnSolidBg else p.bgCard)
+                    .clickable(enabled = canSend) {
+                        onSendLocation(
+                            ChatAttachment(
+                                kind = "location",
+                                label = label.trim().ifBlank { "Shared Location" },
+                                address = address.trim().ifBlank { campus },
+                                lat = coords?.first,
+                                lng = coords?.second,
+                            ),
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Send location", color = if (canSend) p.btnSolidInk else p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** Real Post picker sheet letting users share any Pulse or Squad post right into a DM/group chat. */
+@Composable
+fun KruzChatPostPickerSheet(
+    posts: List<PulsePostItem>,
+    squads: List<SquadThreadItem>,
+    onPick: (ChatAttachment) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    var query by remember { mutableStateOf("") }
+    val q = query.trim().lowercase()
+
+    val entries = remember(posts, squads, q) {
+        val pulseItems = posts.filter {
+            q.isEmpty() || it.body.lowercase().contains(q) || it.authorName.lowercase().contains(q) || it.handle.lowercase().contains(q)
+        }.take(25).map { post ->
+            val firstMedia = post.effectiveMedia.firstOrNull()
+            ChatAttachment(
+                kind = "post",
+                postId = post.id,
+                postKind = "pulse",
+                authorName = post.authorName,
+                authorHandle = post.handle,
+                authorAvatarUrl = post.avatarUrl,
+                authorIsSquare = post.isSquareAvatar,
+                authorVerified = post.verified,
+                authorIsGov = post.isGov,
+                body = post.body.ifBlank { post.space?.title ?: "Post" },
+                mediaUrl = firstMedia?.thumbnailUrl ?: firstMedia?.url,
+                isVideo = firstMedia?.isVideo == true,
+            )
+        }
+        val squadItems = squads.filter {
+            q.isEmpty() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) || it.community.lowercase().contains(q)
+        }.take(15).map { sq ->
+            val firstMedia = sq.effectiveMedia.firstOrNull()
+            ChatAttachment(
+                kind = "post",
+                postId = sq.id,
+                postKind = "squad",
+                authorName = sq.community,
+                authorHandle = sq.author,
+                authorAvatarUrl = sq.communityAvatarUrl ?: sq.authorAvatarUrl,
+                authorIsSquare = sq.authorIsSquare,
+                authorVerified = sq.authorVerified,
+                authorIsGov = sq.authorIsGov,
+                body = sq.title.ifBlank { sq.body },
+                mediaUrl = firstMedia?.thumbnailUrl ?: firstMedia?.url,
+                isVideo = firstMedia?.isVideo == true,
+            )
+        }
+        pulseItems + squadItems
+    }
+
+    KruzDraggableSheet(onDismiss = onDismiss, defaultHeightFraction = 0.78f) {
+        Column(modifier = Modifier.fillMaxWidth().kruzImeNavPadding()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Share a post", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                cursorBrush = SolidColor(p.brand),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.bgCard)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                decorationBox = { inner ->
+                    if (query.isEmpty()) Text("Search posts...", color = p.inkMuted, fontSize = 14.sp)
+                    inner()
+                },
+            )
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+            if (entries.isEmpty()) {
+                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text("No posts found", color = p.inkMuted, fontSize = 13.5.sp)
+                }
+            } else {
+                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    items(entries, key = { "${it.postKind}-${it.postId}" }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(item) }
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            KruzAvatar(
+                                initials = (item.authorName ?: "K").take(2).uppercase(),
+                                colorHex = 0xFF2E323B,
+                                drawableRes = null,
+                                avatarUrl = item.authorAvatarUrl,
+                                size = 34.dp,
+                                isSquare = item.authorIsSquare,
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(item.authorName ?: "User", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (item.authorVerified) VerifiedBadge(size = 11.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
+                                    Text(
+                                        if (item.postKind == "squad") "Squad" else "Post",
+                                        color = p.brand,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                Text(item.body.orEmpty(), color = p.inkSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (!item.mediaUrl.isNullOrBlank()) {
+                                KruzMediaImage(
+                                    resId = null,
+                                    url = item.mediaUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+                    }
+                }
+            }
+        }
+    }
+}

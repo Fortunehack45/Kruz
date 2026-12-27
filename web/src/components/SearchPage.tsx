@@ -12,6 +12,7 @@ import { supabase } from '../services/supabase';
 import { searchProfiles, toggleFollow } from '../services/kruzApi';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { PersonRowSkeleton, PulsePostSkeleton, SearchCommunityStripSkeleton, SearchReelGridSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
 import { MediaGrid } from './MediaGrid';
 
 const TRENDS: { topic: string; subtitle: string; count: string }[] = [];
@@ -43,6 +44,7 @@ export function SearchPage({
   reels,
   squads,
   communities = [],
+  isLoading = false,
   initialQuery = '',
   initialTab = 'top',
   onOpenPost,
@@ -60,6 +62,7 @@ export function SearchPage({
   reels: ReelItem[];
   squads: SquadPost[];
   communities?: CommunityItem[];
+  isLoading?: boolean;
   initialQuery?: string;
   initialTab?: 'top' | 'posts' | 'reels' | 'squads' | 'people';
   onOpenPost: (id: string) => void;
@@ -83,6 +86,7 @@ export function SearchPage({
   const [remoteCommunities, setRemoteCommunities] = useState<CommunityItem[]>([]);
   const [publicGroups, setPublicGroups] = useState<{ id: string; title: string; mono: string; bg: string; img?: string; membersCount: number; members: string; desc: string; inviteCode: string }[]>([]);
   const [livePeople, setLivePeople] = useState<{ name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
+  const [isSearchingPeople, setIsSearchingPeople] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -132,8 +136,9 @@ export function SearchPage({
   const q = query.trim().toLowerCase();
 
   useEffect(() => {
-    if (!q) { setLivePeople([]); return; }
+    if (!q) { setLivePeople([]); setIsSearchingPeople(false); return; }
     let active = true;
+    setIsSearchingPeople(true);
     (async () => {
       try {
         const list = await searchProfiles(q, 20);
@@ -152,6 +157,8 @@ export function SearchPage({
         })));
       } catch {
         // ignore offline
+      } finally {
+        if (active) setIsSearchingPeople(false);
       }
     })();
     return () => { active = false; };
@@ -298,7 +305,9 @@ export function SearchPage({
             ))}
 
             <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Explore Squads</strong>
-            {liveCommunities.length === 0 ? (
+            {liveCommunities.length === 0 && isLoading ? (
+              <SearchCommunityStripSkeleton />
+            ) : liveCommunities.length === 0 ? (
               <div style={{ padding: '4px 16px', fontSize: 13, color: 'var(--ink-muted)' }}>No communities yet. Create one in Squads.</div>
             ) : (
             <div style={{ display: 'flex', gap: 10, overflowX: 'auto', padding: '0 16px' }}>
@@ -333,6 +342,9 @@ export function SearchPage({
             )}
 
             <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Trending Reels</strong>
+            {reels.length === 0 && isLoading ? (
+              <SearchReelGridSkeleton />
+            ) : (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '0 14px' }}>
               {reels.slice(0, 2).map((r) => (
                 <button key={r.id} type="button" onClick={() => onOpenReel(r.id)} style={{ position: 'relative', aspectRatio: '9 / 13', borderRadius: 16, overflow: 'hidden', border: '1px solid var(--border-hairline)', textAlign: 'left', padding: 0, background: '#141418' }}>
@@ -348,9 +360,28 @@ export function SearchPage({
                 </button>
               ))}
             </div>
+            )}
           </>
         ) : (
           <>
+            {(tab === 'top' || tab === 'people') && isSearchingPeople && matchedPeople.length === 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 14px' }}>
+                <PersonRowSkeleton />
+                <PersonRowSkeleton />
+                <PersonRowSkeleton />
+              </div>
+            )}
+            {(tab === 'top' || tab === 'posts') && isLoading && matchedPosts.length === 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 12px' }}>
+                <PulsePostSkeleton withMedia />
+                <PulsePostSkeleton />
+              </div>
+            )}
+            {(tab === 'top' || tab === 'squads') && isLoading && matchedSquads.length === 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '0 12px' }}>
+                <SquadThreadSkeleton withMedia />
+              </div>
+            )}
             {(tab === 'top' || tab === 'people') && matchedPeople.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 14.5, padding: '0 16px' }}>People</strong>

@@ -131,6 +131,7 @@ fun ProfileScreen(
     affiliatedOrgAvatarUrl: String? = null,
     initialTab: Int = 0,
     initialEditOpen: Boolean = false,
+    isLoading: Boolean = false,
     onOpenSquad: (String) -> Unit = {},
     onOpenReels: () -> Unit = {},
     onOpenReel: (String) -> Unit = {},
@@ -184,17 +185,23 @@ fun ProfileScreen(
 
     // Live-hydrated fields for viewing other users (never leak self data)
     var remoteProf by remember(handle, isSelf) { mutableStateOf<org.json.JSONObject?>(null) }
+    var remoteLoading by remember(handle, isSelf) { mutableStateOf(!isSelf && KruzSupabaseClient.isSignedIn && handle.isNotBlank()) }
     var liveFollowersCount by remember(handle, followersCount) { mutableIntStateOf(followersCount) }
     var liveFollowingCount by remember(handle, followingCount) { mutableIntStateOf(followingCount) }
     var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
     var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
 
     LaunchedEffect(handle, isSelf) {
-        if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) return@LaunchedEffect
+        if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) {
+            remoteLoading = false
+            return@LaunchedEffect
+        }
         if (!isSelf) {
+            remoteLoading = true
             runCatching {
                 remoteProf = KruzSupabaseClient.fetchProfileByHandle(handle)
             }
+            remoteLoading = false
         }
         runCatching {
             KruzSupabaseClient.getProfileRelationship(handle).onSuccess { rel ->
@@ -984,8 +991,13 @@ fun ProfileScreen(
                     }
                 }
             } else if (connectionsLoading && filteredPeople.isEmpty()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                    Text("Loading…", color = p.inkMuted, fontSize = 14.sp)
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    repeat(6) {
+                        com.kruz.app.ui.components.PersonRowSkeleton()
+                    }
                 }
             } else if (filteredPeople.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
@@ -1149,6 +1161,11 @@ fun ProfileScreen(
             contentPadding = PaddingValues(bottom = if (bottomNavBar != null) navBottomDp + 84.dp else 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if ((isLoading && isSelf && userName.isBlank()) || (!isSelf && remoteLoading && remoteProf == null)) {
+                item(key = "profile_skel") {
+                    com.kruz.app.ui.components.ProfilePageSkeleton(isOrg = effSquare)
+                }
+            } else {
             item(key = "profile_header") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Parallax cover banner (top bar icons float in sticky overlay above)
@@ -1476,7 +1493,7 @@ fun ProfileScreen(
                                 selfAvatarRes = if (isSelf) userAvatarRes else null,
                                 isPinned = post.id == pinnedPostId,
                                 menuActions = if (isSelf) listOf(
-                                    KruzMenuAction(if (post.id == pinnedPostId) "Unpin from profile" else "Pin to profile", KruzIcons.MapPin) {
+                                    KruzMenuAction(if (post.id == pinnedPostId) "Unpin from profile" else "Pin to profile", if (post.id == pinnedPostId) KruzIcons.PushPinFill else KruzIcons.PushPin) {
                                         onTogglePinPost(post.id)
                                         onToast(if (post.id == pinnedPostId) "Unpinned" else "Pinned to profile")
                                     },
@@ -1956,6 +1973,7 @@ fun ProfileScreen(
                     }
                     else -> {}
                 }
+            }
             }
         }
 

@@ -211,7 +211,7 @@ fun StoryViewerOverlay(
     onViewSlide: (String, String) -> Unit = { _, _ -> },
     onLoadViewers: (suspend (String) -> List<StoryViewerItem>)? = null,
     onToggleSlideLike: (String, String) -> Unit,
-    onSendReply: (StoryUserGroup, String) -> Unit,
+    onSendReply: (StoryUserGroup, StorySlideItem, String) -> Unit,
     onOpenComposer: () -> Unit,
     onDeleteSlide: (String, String) -> Unit = { _, _ -> },
     onToast: (String) -> Unit = {},
@@ -576,7 +576,13 @@ fun StoryViewerOverlay(
             }
         }
 
-        // Bottom reply / quick reactions OR own-story viewers dock
+        // Bottom reply / quick reactions OR own-story viewers dock (theme-aware Light/Dark/OLED)
+        val storyPillBg = if (p.isDark) Color(0xCC151821) else Color(0xF5FFFFFF)
+        val storyPillBorder = if (p.isDark) Color.White.copy(alpha = 0.16f) else Color(0x22000000)
+        val storyPillInk = if (p.isDark) Color.White else Color(0xFF0F1419)
+        val storyPillMuted = if (p.isDark) Color.White.copy(alpha = 0.62f) else Color(0xFF536471)
+        val storyAddBg = if (p.isDark) Color.White else Color(0xFF0F1419)
+        val storyAddInk = if (p.isDark) Color(0xFF0A0B0E) else Color.White
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -597,9 +603,10 @@ fun StoryViewerOverlay(
                             fontSize = 24.sp,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0xCC151821))
+                                .background(storyPillBg)
+                                .border(1.dp, storyPillBorder, CircleShape)
                                 .clickable {
-                                    onSendReply(activeGroup, emoji)
+                                    onSendReply(activeGroup, slide, emoji)
                                     replyFocused = false
                                 }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -617,38 +624,39 @@ fun StoryViewerOverlay(
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color(0xCC151821))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .background(storyPillBg)
+                            .border(1.dp, storyPillBorder, CircleShape)
                             .clickable { showViewersSheet = true }
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(KruzIcons.Users, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Icon(KruzIcons.Users, contentDescription = null, tint = storyPillInk, modifier = Modifier.size(15.dp))
                         val displayViews = maxOf(slide.viewsCount, liveViewers.size, slide.viewers.size)
-                        Text("Seen by $displayViews", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Seen by $displayViews", color = storyPillInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0xCC151821))
+                                .background(storyPillBg)
+                                .border(1.dp, storyPillBorder, CircleShape)
                                 .clickable {
                                     onDeleteSlide(activeGroup.id, slide.id)
                                     onToast("Story slide deleted")
                                 }
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         ) {
-                            Text("Delete", color = Color(0xFFEF4444), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Delete", color = p.crimson, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(storyAddBg)
                                 .clickable(onClick = onOpenComposer)
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         ) {
-                            Text("+ Add", color = Color(0xFF0A0B0E), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("+ Add", color = storyAddInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -663,23 +671,23 @@ fun StoryViewerOverlay(
                             .weight(1f)
                             .height(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0xCC141720))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                            .background(storyPillBg)
+                            .border(1.dp, storyPillBorder, CircleShape)
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         BasicTextField(
                             value = replyText,
                             onValueChange = { replyText = it },
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                            cursorBrush = SolidColor(Color(0xFFFF5A36)),
+                            textStyle = TextStyle(color = storyPillInk, fontSize = 14.sp),
+                            cursorBrush = SolidColor(p.brand),
                             singleLine = true,
                             modifier = Modifier
                                 .weight(1f)
                                 .onFocusChanged { replyFocused = it.isFocused },
                             decorationBox = { inner ->
                                 if (replyText.isEmpty()) {
-                                    Text("Reply to ${activeGroup.authorName.substringBefore(" ")}...", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                                    Text("Reply to ${activeGroup.authorName.substringBefore(" ")}...", color = storyPillMuted, fontSize = 14.sp)
                                 }
                                 inner()
                             },
@@ -688,11 +696,11 @@ fun StoryViewerOverlay(
                             Icon(
                                 KruzIcons.PaperPlaneRightFill,
                                 contentDescription = "Send reply",
-                                tint = Color(0xFFFF5A36),
+                                tint = p.brand,
                                 modifier = Modifier
                                     .size(18.dp)
                                     .clickable {
-                                        onSendReply(activeGroup, replyText.trim())
+                                        onSendReply(activeGroup, slide, replyText.trim())
                                         replyText = ""
                                         replyFocused = false
                                     },
@@ -703,15 +711,15 @@ fun StoryViewerOverlay(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0xCC141720))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .background(storyPillBg)
+                            .border(1.dp, storyPillBorder, CircleShape)
                             .clickable { onToggleSlideLike(activeGroup.id, slide.id) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             if (slide.liked) KruzIcons.HeartFill else KruzIcons.Heart,
                             contentDescription = "Like story",
-                            tint = if (slide.liked) Color(0xFFFF5A36) else Color.White,
+                            tint = if (slide.liked) p.brand else storyPillInk,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -719,12 +727,12 @@ fun StoryViewerOverlay(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0xCC141720))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .background(storyPillBg)
+                            .border(1.dp, storyPillBorder, CircleShape)
                             .clickable { onToast("Story link copied") },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(KruzIcons.Export, contentDescription = "Share story", tint = Color.White, modifier = Modifier.size(19.dp))
+                        Icon(KruzIcons.Export, contentDescription = "Share story", tint = storyPillInk, modifier = Modifier.size(19.dp))
                     }
                 }
             }
@@ -840,10 +848,55 @@ fun StoryComposerOverlay(
 ) {
     val p = LocalKruzPalette.current
     val ctx = LocalContext.current
-    var mode by remember { mutableStateOf("photo") } // "photo" | "text"
+    val editorScope = rememberCoroutineScope()
+    val cameraController = remember { KruzCameraController() }
+    var mode by remember { mutableStateOf("photo") } // "photo" | "video" | "text"
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIsVideo by remember { mutableStateOf(false) }
+    var isRecordingVideo by remember { mutableStateOf(false) }
+    var recSeconds by remember { mutableIntStateOf(0) }
+    var showEditor by remember { mutableStateOf(false) }
+    var selectedFilter by remember { mutableStateOf("Original") }
+    var muteVideo by remember { mutableStateOf(false) }
+    var videoSpeed by remember { mutableFloatStateOf(1f) }
+    var videoDurationMs by remember { mutableLongStateOf(0L) }
+    var trimStartFrac by remember { mutableFloatStateOf(0f) }
+    var trimEndFrac by remember { mutableFloatStateOf(1f) }
+    var seekToMs by remember { mutableStateOf<Long?>(null) }
+    var seekNonce by remember { mutableIntStateOf(0) }
+    var isExporting by remember { mutableStateOf(false) }
     var shutterFlash by remember { mutableStateOf(false) }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (mode == "video" && selectedMediaUri == null && !isRecordingVideo) {
+            cameraController.startVideoRecording(
+                ctx,
+                onStarted = { isRecordingVideo = true },
+                onError = {},
+            )
+        }
+    }
+
+    LaunchedEffect(isRecordingVideo) {
+        if (!isRecordingVideo) {
+            recSeconds = 0
+            return@LaunchedEffect
+        }
+        recSeconds = 0
+        while (isRecordingVideo && recSeconds < 60) {
+            delay(1000)
+            recSeconds += 1
+        }
+        if (isRecordingVideo) {
+            isRecordingVideo = false
+            cameraController.stopVideoRecording { file ->
+                if (file != null) {
+                    selectedMediaUri = Uri.fromFile(file)
+                    selectedIsVideo = true
+                }
+            }
+        }
+    }
     var recentMedia by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
     var hasMediaPerm by remember {
         mutableStateOf(
@@ -892,7 +945,11 @@ fun StoryComposerOverlay(
         if (uri != null) {
             selectedMediaUri = uri
             selectedIsVideo = ctx.contentResolver.getType(uri)?.startsWith("video/") == true
-            mode = "photo"
+            mode = if (selectedIsVideo) "video" else "photo"
+            trimStartFrac = 0f
+            trimEndFrac = 1f
+            selectedFilter = "Original"
+            videoDurationMs = 0L
         }
     }
     val (bgStart, bgEnd) = STORY_BG_PRESETS[presetIdx].second
@@ -901,23 +958,38 @@ fun StoryComposerOverlay(
         val canvasW = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
         val canvasH = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        if (mode == "photo") {
+        if (mode == "photo" || mode == "video") {
             if (selectedMediaUri != null) {
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                     if (selectedIsVideo) {
                         KruzVideoPlayer(
                             videoUrl = selectedMediaUri.toString(),
                             isPlaying = true,
-                            isMuted = false,
+                            isMuted = muteVideo,
                             looping = true,
+                            playbackSpeed = videoSpeed,
+                            seekToMs = seekToMs,
+                            seekNonce = seekNonce,
+                            onTimeUpdate = { posMs, durMs ->
+                                if (durMs > 0L && videoDurationMs != durMs) videoDurationMs = durMs
+                                if (durMs > 1_000L && trimEndFrac < 0.99f && posMs >= (durMs * trimEndFrac).toLong()) {
+                                    seekToMs = (durMs * trimStartFrac).toLong()
+                                    seekNonce += 1
+                                }
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
+                        val scrim = kruzFilterScrimColor(selectedFilter)
+                        if (scrim != Color.Transparent) {
+                            Box(modifier = Modifier.fillMaxSize().background(scrim))
+                        }
                     } else {
                         KruzMediaImage(
                             resId = null,
                             url = selectedMediaUri.toString(),
                             contentDescription = "Captured story media",
                             contentScale = ContentScale.Crop,
+                            colorFilter = kruzFilterColorFilter(selectedFilter),
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -925,20 +997,44 @@ fun StoryComposerOverlay(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .statusBarsPadding()
-                            .padding(start = 58.dp, top = 12.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x9912141A))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                            .clickable {
-                                selectedMediaUri = null
-                                selectedIsVideo = false
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            .padding(start = 58.dp, top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(KruzIcons.CameraBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                        Text("Retake", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x9912141A))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable {
+                                    selectedMediaUri = null
+                                    selectedIsVideo = false
+                                    showEditor = false
+                                    selectedFilter = "Original"
+                                    trimStartFrac = 0f
+                                    trimEndFrac = 1f
+                                    muteVideo = false
+                                    videoSpeed = 1f
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(KruzIcons.CameraBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Text("Retake", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (showEditor) Color(0xFFFF4F04) else Color(0x9912141A))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable { showEditor = !showEditor }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(KruzIcons.SlidersHorizontal, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Text("Edit", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             } else {
@@ -946,8 +1042,30 @@ fun StoryComposerOverlay(
                     KruzLiveCameraView(
                         frontCamera = storyFrontCamera,
                         onTextureViewReady = { cameraTextureView = it },
+                        controller = cameraController,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    if (isRecordingVideo) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 60.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC0A0B0E))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF4F04)))
+                            Text(
+                                "${recSeconds / 60}:${(recSeconds % 60).toString().padStart(2, '0')}",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                            )
+                        }
+                    }
                     // Floating camera shutter + flip + gallery controls above bottom strip
                     Row(
                         modifier = Modifier
@@ -965,36 +1083,72 @@ fun StoryComposerOverlay(
                                 .background(Color(0x99000000))
                                 .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                                 .clickable {
-                                    mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    mediaPicker.launch(
+                                        PickVisualMediaRequest(
+                                            if (mode == "video") ActivityResultContracts.PickVisualMedia.VideoOnly
+                                            else ActivityResultContracts.PickVisualMedia.ImageAndVideo,
+                                        ),
+                                    )
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(KruzIcons.Image, contentDescription = "Open Gallery", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(
+                                if (mode == "video") KruzIcons.VideoCamera else KruzIcons.Image,
+                                contentDescription = "Open Gallery",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
 
-                        // Shutter button: captures upright high-res Camera2 frame to JPEG cache file
+                        // Shutter button: captures photo OR records HD MP4 video in Video mode
                         Box(
                             modifier = Modifier
                                 .size(72.dp)
                                 .clip(CircleShape)
-                                .border(4.dp, Color.White, CircleShape)
-                                .padding(5.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
+                                .border(4.dp, if (isRecordingVideo) Color(0xFFFF4F04) else Color.White, CircleShape)
+                                .padding(if (isRecordingVideo) 18.dp else 5.dp)
+                                .clip(if (isRecordingVideo) RoundedCornerShape(8.dp) else CircleShape)
+                                .background(if (mode == "video" || isRecordingVideo) Color(0xFFFF4F04) else Color.White)
                                 .clickable {
-                                    val bmp = captureCameraFrame(cameraTextureView) ?: cameraTextureView?.bitmap
-                                    if (bmp != null) {
-                                        runCatching {
-                                            shutterFlash = true
-                                            val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
-                                            java.io.FileOutputStream(outFile).use { fos ->
-                                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos)
+                                    if (mode == "video") {
+                                        if (isRecordingVideo) {
+                                            isRecordingVideo = false
+                                            cameraController.stopVideoRecording { file ->
+                                                if (file != null) {
+                                                    selectedMediaUri = Uri.fromFile(file)
+                                                    selectedIsVideo = true
+                                                }
                                             }
-                                            selectedMediaUri = Uri.fromFile(outFile)
-                                            selectedIsVideo = false
+                                        } else {
+                                            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                                                ctx,
+                                                android.Manifest.permission.RECORD_AUDIO,
+                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                            if (!hasMic) {
+                                                micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                            } else {
+                                                cameraController.startVideoRecording(
+                                                    ctx,
+                                                    onStarted = { isRecordingVideo = true },
+                                                    onError = {},
+                                                )
+                                            }
                                         }
                                     } else {
-                                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                        val bmp = captureCameraFrame(cameraTextureView) ?: cameraTextureView?.bitmap
+                                        if (bmp != null) {
+                                            runCatching {
+                                                shutterFlash = true
+                                                val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
+                                                java.io.FileOutputStream(outFile).use { fos ->
+                                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos)
+                                                }
+                                                selectedMediaUri = Uri.fromFile(outFile)
+                                                selectedIsVideo = false
+                                            }
+                                        } else {
+                                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                        }
                                     }
                                 },
                         )
@@ -1005,7 +1159,7 @@ fun StoryComposerOverlay(
                                 .clip(CircleShape)
                                 .background(Color(0x99000000))
                                 .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                .clickable { storyFrontCamera = !storyFrontCamera },
+                                .clickable(enabled = !isRecordingVideo) { storyFrontCamera = !storyFrontCamera },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(KruzIcons.Repeat, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -1062,7 +1216,7 @@ fun StoryComposerOverlay(
                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                     .padding(3.dp),
             ) {
-                listOf("photo" to "Photo", "text" to "Text").forEach { (key, label) ->
+                listOf("photo" to "Photo", "video" to "Video", "text" to "Text").forEach { (key, label) ->
                     val active = mode == key
                     Text(
                         label,
@@ -1072,8 +1226,8 @@ fun StoryComposerOverlay(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (active) Color.White else Color.Transparent)
-                            .clickable { mode = key }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .clickable(enabled = !isRecordingVideo) { mode = key }
+                            .padding(horizontal = 13.dp, vertical = 6.dp),
                     )
                 }
             }
@@ -1319,7 +1473,22 @@ fun StoryComposerOverlay(
                 .alpha(if (isDraggingSticker) 0.25f else 1f),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (mode == "photo") {
+            if (mode == "photo" || mode == "video") {
+                if (showEditor && selectedMediaUri != null) {
+                    KruzMediaEditToolbar(
+                        isVideo = selectedIsVideo,
+                        selectedFilter = selectedFilter,
+                        onSelectFilter = { selectedFilter = it },
+                        muteVideo = muteVideo,
+                        onToggleMute = { muteVideo = !muteVideo },
+                        videoSpeed = videoSpeed,
+                        onSelectSpeed = { videoSpeed = it },
+                        videoDurationMs = videoDurationMs,
+                        trimStartFrac = trimStartFrac,
+                        trimEndFrac = trimEndFrac,
+                        onTrimChange = { s, e -> trimStartFrac = s; trimEndFrac = e },
+                    )
+                }
                 BasicTextField(
                     value = caption,
                     onValueChange = { if (it.length <= 120) caption = it },
@@ -1459,20 +1628,32 @@ fun StoryComposerOverlay(
                     )
                 }
 
-                val canShareStory = mode == "text" || selectedMediaUri != null
-                if (selectedMediaUri != null && onPostToFeed != null && mode == "photo") {
+                val canShareStory = !isExporting && (mode == "text" || selectedMediaUri != null)
+                if (selectedMediaUri != null && onPostToFeed != null && (mode == "photo" || mode == "video")) {
                     Box(
                         modifier = Modifier
                             .height(48.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF1F222C))
                             .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                            .clickable {
-                                onPostToFeed(
-                                    selectedMediaUri.toString(),
-                                    selectedIsVideo,
-                                    caption.trim().ifBlank { textOverlay.trim() },
-                                )
+                            .clickable(enabled = !isExporting) {
+                                val rawUri = selectedMediaUri!!
+                                editorScope.launch {
+                                    isExporting = true
+                                    val finalUri = if (selectedIsVideo) {
+                                        val sMs = (videoDurationMs * trimStartFrac).toLong()
+                                        val eMs = (videoDurationMs * trimEndFrac).toLong()
+                                        trimMp4Video(ctx, rawUri, sMs, eMs, muteVideo) ?: rawUri
+                                    } else {
+                                        applyPhotoFilterToFile(ctx, rawUri, selectedFilter) ?: rawUri
+                                    }
+                                    isExporting = false
+                                    onPostToFeed(
+                                        finalUri.toString(),
+                                        selectedIsVideo,
+                                        caption.trim().ifBlank { textOverlay.trim() },
+                                    )
+                                }
                             }
                             .padding(horizontal = 18.dp),
                         contentAlignment = Alignment.Center,
@@ -1493,32 +1674,46 @@ fun StoryComposerOverlay(
                             },
                         )
                         .clickable(enabled = canShareStory) {
-                            val slide = StorySlideItem(
-                                id = "st-self-${System.currentTimeMillis()}",
-                                type = if (mode == "photo" && selectedIsVideo) "video" else mode,
-                                mediaRes = null,
-                                mediaUri = if (mode == "photo") selectedMediaUri?.toString() else null,
-                                caption = caption.trim().ifBlank {
-                                    if (mode == "text") "Good energy today" else ""
-                                },
-                                bgHexStart = bgStart,
-                                bgHexEnd = bgEnd,
-                                musicTag = selectedMusic,
-                                campusSticker = locationLabel,
-                                locationStyle = locationStyle,
-                                locationOffsetX = locationOffsetX,
-                                locationOffsetY = locationOffsetY,
-                                textOverlay = textOverlay.trim(),
-                                textStyle = textStyle,
-                                timeAgo = "now",
-                                viewers = emptyList(),
-                            )
-                            onPublish(slide, closeFriends)
+                            val rawUri = selectedMediaUri
+                            editorScope.launch {
+                                isExporting = true
+                                val finalUri = if (mode != "text" && rawUri != null) {
+                                    if (selectedIsVideo) {
+                                        val sMs = (videoDurationMs * trimStartFrac).toLong()
+                                        val eMs = (videoDurationMs * trimEndFrac).toLong()
+                                        trimMp4Video(ctx, rawUri, sMs, eMs, muteVideo) ?: rawUri
+                                    } else {
+                                        applyPhotoFilterToFile(ctx, rawUri, selectedFilter) ?: rawUri
+                                    }
+                                } else null
+                                isExporting = false
+                                val slide = StorySlideItem(
+                                    id = "st-self-${System.currentTimeMillis()}",
+                                    type = if (mode != "text" && selectedIsVideo) "video" else if (mode == "text") "text" else "photo",
+                                    mediaRes = null,
+                                    mediaUri = finalUri?.toString(),
+                                    caption = caption.trim().ifBlank {
+                                        if (mode == "text") "Good energy today" else ""
+                                    },
+                                    bgHexStart = bgStart,
+                                    bgHexEnd = bgEnd,
+                                    musicTag = selectedMusic,
+                                    campusSticker = locationLabel,
+                                    locationStyle = locationStyle,
+                                    locationOffsetX = locationOffsetX,
+                                    locationOffsetY = locationOffsetY,
+                                    textOverlay = textOverlay.trim(),
+                                    textStyle = textStyle,
+                                    timeAgo = "now",
+                                    viewers = emptyList(),
+                                )
+                                onPublish(slide, closeFriends)
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "Share Story",
+                        if (isExporting) "Saving..." else "Share Story",
                         color = if (closeFriends && canShareStory) Color.White else Color(0xFF0A0B0E),
                         fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,

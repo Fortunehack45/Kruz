@@ -1,6 +1,7 @@
-import type { CSSProperties } from 'react';
+import { type CSSProperties, useEffect, useState } from 'react';
+import { searchProfiles } from '../services/kruzApi';
 import { Avatar } from './Avatar';
-import { VerifiedSeal } from './Icons';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
 
 export interface MentionUser {
   name: string;
@@ -10,7 +11,14 @@ export interface MentionUser {
   avatarUrl?: string;
   verified?: boolean;
   isOrg?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  followersCount?: number;
 }
+
+const MENTION_CACHE = new Map<string, { ts: number; items: MentionUser[] }>();
+const MENTION_CACHE_TTL_MS = 60_000;
 
 export const MENTION_USERS: MentionUser[] = [];
 
@@ -124,11 +132,74 @@ export function MentionSuggestions({
   query: string;
   onSelect: (handle: string) => void;
 }) {
-  const q = query.trim().toLowerCase();
-  const matches = MENTION_USERS.filter(
-    (u) => !q || u.handle.toLowerCase().includes(q) || u.name.toLowerCase().includes(q),
-  ).slice(0, 4);
-  if (matches.length === 0) return null;
+  const q = query.trim().toLowerCase().replace(/^@+/, '');
+  const [matches, setMatches] = useState<MentionUser[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const cached = MENTION_CACHE.get(q);
+    if (cached && Date.now() - cached.ts < MENTION_CACHE_TTL_MS) {
+      setMatches(cached.items);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      searchProfiles(q, 10)
+        .then((profiles) => {
+          if (!active) return;
+          const mapped: MentionUser[] = profiles.map((p) => {
+            const tier = String(p.subscriptionTier || 'free').toLowerCase();
+            const isOrg = tier.startsWith('org_') || p.avatarShape === 'square';
+            const isGov = Boolean(p.isGov || tier === 'gov' || tier === 'gov_school');
+            return {
+              name: p.name || p.handle,
+              handle: p.handle,
+              initials: p.initials || (p.name || p.handle).slice(0, 2).toUpperCase(),
+              color: isOrg ? '#1F2430' : '#2E323B',
+              avatarUrl: p.avatarUrl,
+              verified: Boolean(p.verified || (tier !== 'free' && tier.length > 0)),
+              isOrg,
+              isGov,
+              affiliatedOrg: p.affiliatedOrg,
+              affiliatedOrgAvatarUrl: p.affiliatedOrgAvatarUrl,
+              followersCount: p.followers || 0,
+            };
+          });
+          mapped.sort((a, b) => {
+            const rank = (u: MentionUser) => {
+              const h = u.handle.toLowerCase();
+              const n = u.name.toLowerCase();
+              if (q && h === q) return 0;
+              if (q && h.startsWith(q)) return 1;
+              if (q && n.startsWith(q)) return 2;
+              return 3;
+            };
+            const diff = rank(a) - rank(b);
+            if (diff !== 0) return diff;
+            const va = a.verified || a.isOrg ? 1 : 0;
+            const vb = b.verified || b.isOrg ? 1 : 0;
+            if (va !== vb) return vb - va;
+            return (b.followersCount || 0) - (a.followersCount || 0);
+          });
+          const top = mapped.slice(0, 6);
+          MENTION_CACHE.set(q, { ts: Date.now(), items: top });
+          setMatches(top);
+          setLoading(false);
+        })
+        .catch(() => {
+          if (!active) return;
+          setLoading(false);
+        });
+    }, q ? 140 : 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [q]);
+
+  if (!loading && matches.length === 0) return null;
 
   return (
     <div
@@ -138,33 +209,77 @@ export function MentionSuggestions({
         background: 'var(--sheet-bg, var(--bg-subtle))',
         border: '1px solid var(--border-hairline)',
         overflow: 'hidden',
+        maxHeight: 240,
+        overflowY: 'auto',
       }}
     >
-      {matches.map((u, idx) => (
-        <button
-          key={u.handle}
-          type="button"
-          onClick={() => onSelect(u.handle)}
-          style={{
-            width: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '10px 12px',
-            textAlign: 'left',
-            borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)',
-          }}
-        >
-          <Avatar initials={u.initials} color={u.color} src={u.avatarUrl} shape={u.isOrg ? 'square' : 'circle'} size={34} />
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{u.name}</strong>
-              {u.verified && <VerifiedSeal size={12} variant={u.isOrg ? 'org' : 'premium'} />}
+      {loading && matches.length === 0
+        ? [0, 1].map((idx) => (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 12px',
+                borderTop: idx === 0 ? 'none' : '0.5px solid var(--border-hairline)',
+              }}
+            >
+              <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--bg-card)', flexShrink: 0 }} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ width: 120, height: 11, borderRadius: 6, background: 'var(--bg-card)' }} />
+                <div style={{ width: 84, height: 9, borderRadius: 5, background: 'var(--bg-card)', opacity: 0.7 }} />
+              </div>
             </div>
-            <div style={{ fontSize: 12, color: 'var(--brand)', fontWeight: 500 }}>@{u.handle}</div>
-          </div>
-        </button>
-      ))}
+          ))
+        : matches.map((u, idx) => (
+            <button
+              key={u.handle}
+              type="button"
+              onClick={() => onSelect(u.handle)}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '10px 12px',
+                textAlign: 'left',
+                borderTop: idx === 0 ? 'none' : '0.5px solid var(--border-hairline)',
+              }}
+            >
+              <Avatar initials={u.initials} color={u.color} src={u.avatarUrl} shape={u.isOrg ? 'square' : 'circle'} size={38} />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <strong
+                    style={{
+                      fontSize: 14,
+                      color: 'var(--ink-primary)',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    {u.name}
+                  </strong>
+                  {u.verified && <VerifiedSeal size={13} variant={u.isGov ? 'gov' : u.isOrg ? 'org' : 'premium'} />}
+                  {u.affiliatedOrg && (
+                    <AffiliateBadge orgName={u.affiliatedOrg} avatarUrl={u.affiliatedOrgAvatarUrl} size={13} />
+                  )}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: 'var(--ink-muted)',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  @{u.handle}
+                </div>
+              </div>
+            </button>
+          ))}
     </div>
   );
 }

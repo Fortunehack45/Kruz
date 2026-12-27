@@ -166,7 +166,9 @@ export async function fetchGroupForOg(codeOrId) {
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
-export async function upsertProfile({ id, handle, displayName, campus, homeHub, bio, dob, interests, avatarUrl, userBearerToken }) {
+const ALLOWED_GENDERS = new Set(['female', 'male', 'non_binary', 'prefer_not_to_say']);
+
+export async function upsertProfile({ id, handle, displayName, campus, homeHub, bio, dob, gender, interests, avatarUrl, userBearerToken }) {
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
@@ -180,6 +182,13 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
   };
   if (typeof bio === 'string') payload.bio = bio.slice(0, 160);
   if (typeof dob === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dob)) payload.dob = dob;
+  if (typeof gender === 'string' && gender.trim() !== '') {
+    const g = gender.trim().toLowerCase();
+    if (!ALLOWED_GENDERS.has(g)) {
+      return { ok: false, status: 400, error: 'Invalid gender value' };
+    }
+    payload.gender = g;
+  }
   if (Array.isArray(interests)) payload.interests = interests.slice(0, 20).map((s) => String(s));
   if (typeof avatarUrl === 'string' && /^https?:\/\//i.test(avatarUrl)) payload.avatar_url = avatarUrl;
 
@@ -210,6 +219,13 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   if (typeof fields.academic_level === 'string') allowed.academic_level = fields.academic_level.slice(0, 20);
   if (typeof fields.location === 'string') allowed.location = fields.location.slice(0, 80);
   if (typeof fields.website === 'string') allowed.website = fields.website.slice(0, 120);
+  if (typeof fields.gender === 'string' && fields.gender.trim() !== '') {
+    const g = fields.gender.trim().toLowerCase();
+    if (!ALLOWED_GENDERS.has(g)) {
+      return { ok: false, status: 400, error: 'Invalid gender value' };
+    }
+    allowed.gender = g;
+  }
   if (typeof fields.avatar_url === 'string' && /^https?:\/\//i.test(fields.avatar_url)) allowed.avatar_url = fields.avatar_url;
   if (typeof fields.banner_url === 'string' && /^https?:\/\//i.test(fields.banner_url)) allowed.banner_url = fields.banner_url;
   if (fields.avatar_shape === 'circle' || fields.avatar_shape === 'square') allowed.avatar_shape = fields.avatar_shape;

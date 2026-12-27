@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   At,
@@ -26,6 +26,8 @@ interface ReelsViewProps {
   currentUser: UserProfile;
   dataSaver: boolean;
   initialCommentReelId?: string | null;
+  initialReelId?: string | null;
+  initialOpenComments?: boolean;
   repostedReelNotes?: Record<string, string>;
   onToggleLike: (id: string) => void;
   onToggleBookmark: (id: string) => void;
@@ -52,6 +54,8 @@ export function ReelsView({
   reels,
   currentUser,
   initialCommentReelId = null,
+  initialReelId = null,
+  initialOpenComments = false,
   repostedReelNotes = {},
   onToggleLike,
   onToggleBookmark,
@@ -90,6 +94,15 @@ export function ReelsView({
     feedTab === 'for-you' ? reels : reels.filter((r) => (feedTab === 'live' ? r.isLivePk : true));
 
   const activeReel = reels.find((r) => r.id === commentReelId) || null;
+
+  useEffect(() => {
+    if (!initialReelId) return;
+    const el = document.querySelector(`[data-reel-id="${initialReelId}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (initialOpenComments && reels.some((r) => r.id === initialReelId)) {
+      setCommentReelId(initialReelId);
+    }
+  }, [initialReelId, initialOpenComments, reels]);
 
   const handleStageTap = (reel: ReelItem) => {
     const now = Date.now();
@@ -151,7 +164,7 @@ export function ReelsView({
           const creatorShape = isOrgCreator ? 'square' : 'circle';
 
           return (
-            <section key={reel.id} className="reel-slide" onClick={() => handleStageTap(reel)} style={{ background: '#000' }}>
+            <section key={reel.id} data-reel-id={reel.id} className="reel-slide" onClick={() => handleStageTap(reel)} style={{ background: '#000' }}>
               {reel.isLivePk && reel.pkOpponent ? (
                 <div className="pk-split-grid">
                   <video src={reel.videoPosterUrl} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />

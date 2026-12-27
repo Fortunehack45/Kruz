@@ -221,6 +221,18 @@ struct ReelCardItem: Identifiable {
     var comments: [ReelCommentItem] = []
 }
 
+struct StoryReplyAttachment: Codable, Hashable {
+    var storyId: String = ""
+    var authorName: String = ""
+    var authorHandle: String = ""
+    var slideType: String = "photo"
+    var mediaUrl: String? = nil
+    var caption: String = ""
+    var textOverlay: String = ""
+    var bgHexStart: String = "#141720"
+    var bgHexEnd: String = "#281816"
+}
+
 struct ChatMessageItem: Identifiable {
     let id: String
     let sender: String
@@ -228,6 +240,7 @@ struct ChatMessageItem: Identifiable {
     let time: String
     let isMe: Bool
     var reactions: [String] = []
+    var storyReply: StoryReplyAttachment? = nil
     var edited: Bool = false
     var unsent: Bool = false
     var status: String = "seen"

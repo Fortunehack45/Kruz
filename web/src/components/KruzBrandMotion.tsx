@@ -191,38 +191,73 @@ export function KruzPullToRefresh({
   );
 }
 
-/** Crisp 1.15s Precision splash reveal played once after sign-up onboarding. */
+/** Crisp 1.05s Kruz mascot splash transition: scale settle, eye glance, natural blink, and smooth fade-out. */
 export function KruzSplashOverlay({ onFinished }: { onFinished: () => void }) {
   const [p, setP] = useState(0);
 
   useEffect(() => {
     const start = performance.now();
     let raf = 0;
-    let doneTimer = 0;
+    let done = false;
     const step = (now: number) => {
-      const t = Math.min(1, (now - start) / 1150);
+      const t = Math.min(1, (now - start) / 1050);
       setP(t);
       if (t < 1) {
         raf = requestAnimationFrame(step);
-      } else {
-        doneTimer = window.setTimeout(onFinished, 220);
+      } else if (!done) {
+        done = true;
+        onFinished();
       }
     };
     raf = requestAnimationFrame(step);
     return () => {
       cancelAnimationFrame(raf);
-      window.clearTimeout(doneTimer);
     };
   }, [onFinished]);
 
-  const scale = p < 0.25 ? 0.22 + (p / 0.25) * 0.22 : p < 0.72 ? 0.44 + ((p - 0.25) / 0.47) * 0.62 : 1.06 - ((p - 0.72) / 0.28) * 0.06;
-  const eyesReady = p > 0.50;
-  const blink = p > 0.85 && p < 0.94 ? Math.max(0.08, Math.abs(Math.cos(((p - 0.85) / 0.09) * Math.PI))) : 1;
+  const ease = (x: number) => {
+    const c = Math.max(0, Math.min(1, x));
+    return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
+  };
+  const scale =
+    p < 0.30
+      ? 0.84 + ease(p / 0.30) * 0.22
+      : p < 0.48
+        ? 1.06 - ease((p - 0.30) / 0.18) * 0.06
+        : 1;
+  const eyeOffsetX =
+    p < 0.22
+      ? 0
+      : p < 0.42
+        ? -3.2 * ease((p - 0.22) / 0.20)
+        : p < 0.64
+          ? -3.2 + 6.4 * ease((p - 0.42) / 0.22)
+          : p < 0.76
+            ? 3.2 * (1 - ease((p - 0.64) / 0.12))
+            : 0;
+  const blink =
+    p >= 0.74 && p <= 0.86
+      ? Math.max(0.1, Math.abs(Math.cos(((p - 0.74) / 0.12) * Math.PI)))
+      : 1;
+  const opacity = p > 0.86 ? Math.max(0, 1 - (p - 0.86) / 0.14) : 1;
 
   return (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 130, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={(e) => e.stopPropagation()}>
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 130,
+        background: 'var(--bg-canvas)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity,
+        pointerEvents: opacity > 0.05 ? 'auto' : 'none',
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
       <div style={{ transform: `scale(${scale.toFixed(3)})` }}>
-        <KruzLogoMark size={86} eyeBlinkY={eyesReady ? blink : 0.08} />
+        <KruzLogoMark size={86} eyeOffsetX={eyeOffsetX} eyeBlinkY={blink} />
       </div>
     </div>
   );

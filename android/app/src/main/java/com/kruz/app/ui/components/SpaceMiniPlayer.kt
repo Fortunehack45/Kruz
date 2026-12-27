@@ -34,14 +34,17 @@ import com.kruz.app.ui.theme.LocalKruzPalette
 fun SpaceMiniPlayer(
     space: SpaceItem,
     expanded: Boolean = true,
+    isHost: Boolean = false,
     onExpandedChange: (Boolean) -> Unit = {},
     onLeave: () -> Unit,
+    onEndSpace: () -> Unit = onLeave,
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
     var handRaised by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf(listOf<Pair<String, String>>()) }
+    var confirmEnd by remember { mutableStateOf(false) }
 
     if (expanded) {
         Column(
@@ -81,16 +84,36 @@ fun SpaceMiniPlayer(
                 }
 
                 Text(
-                    "Leave",
+                    if (isHost) "End" else "Leave",
                     color = p.crimson,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(p.crimson.copy(alpha = 0.16f))
-                        .clickable(onClick = onLeave)
+                        .clickable { if (isHost) confirmEnd = true else onLeave() }
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                 )
+            }
+
+            if (confirmEnd) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.bgSubtle)
+                        .border(1.dp, p.crimson.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("End this Space for everyone?", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Cancel", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { confirmEnd = false }.padding(horizontal = 8.dp, vertical = 4.dp))
+                        Text("End", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.crimson).clickable { confirmEnd = false; onEndSpace() }.padding(horizontal = 12.dp, vertical = 4.dp))
+                    }
+                }
             }
 
             LazyColumn(
@@ -141,7 +164,7 @@ fun SpaceMiniPlayer(
                                                     .border(2.5.dp, if (s.speaking) p.brand else Color.Transparent, CircleShape)
                                                     .padding(3.dp),
                                             ) {
-                                                KruzAvatar(s.initials, s.colorHex, s.avatarRes, size = 56.dp)
+                                                KruzAvatar(s.initials, s.colorHex, s.avatarRes, avatarUrl = s.avatarUrl, size = 56.dp, isSquare = s.isSquare)
                                             }
                                             Box(
                                                 modifier = Modifier

@@ -1,6 +1,20 @@
 package com.kruz.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalContext
+import com.kruz.app.data.KruzDeviceGallery
+import com.kruz.app.ui.components.KruzChatLocationSheet
+import com.kruz.app.ui.components.KruzChatPostPickerSheet
+import com.kruz.app.ui.components.KruzMediaImage
+import com.kruz.app.ui.components.KruzMediaViewerPayload
+import com.kruz.app.ui.components.KruzVoicePlayer
+import com.kruz.app.ui.components.KruzVoiceRecorder
+import com.kruz.app.ui.components.LocalOpenInAppBrowser
+import com.kruz.app.ui.components.LocalOpenMediaViewer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -114,6 +128,7 @@ private data class GroupMemberRow(
 fun ChatHubScreen(
     threads: List<ChatThreadItem>,
     servers: List<DiscordServerItem> = emptyList(),
+    isLoading: Boolean = false,
     currentUserName: String = "You",
     initialThreadId: String? = null,
     initialScrollTop: Boolean = false,
@@ -130,6 +145,22 @@ fun ChatHubScreen(
     onUnsendMessage: (threadId: String, msgId: String, isServer: Boolean, serverId: String?, channelId: String?) -> Unit = { _, _, _, _, _ -> },
     onSendMessage: (String, String, ReplyRef?) -> Unit = { _, _, _ -> },
     onSendServerMessage: (String, String, String, ReplyRef?) -> Unit = { _, _, _, _ -> },
+    feedPosts: List<PulsePostItem> = emptyList(),
+    feedSquads: List<SquadThreadItem> = emptyList(),
+    campus: String = "ALL",
+    onSendAttachment: (
+        threadId: String,
+        text: String,
+        mediaUrl: String?,
+        mediaType: String?,
+        isVoiceNote: Boolean,
+        voiceDuration: String?,
+        attachment: ChatAttachment?,
+        isServer: Boolean,
+        serverId: String?,
+        channelId: String?,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onOpenSharedPost: (postId: String, postKind: String) -> Unit = { _, _ -> },
     onJoinServer: (DiscordServerItem) -> Unit = {},
     onCreateGroup: (EntityFormResult) -> Unit = {},
     onUpdateGroup: (String, EntityFormResult) -> Unit = { _, _ -> },
@@ -142,10 +173,29 @@ fun ChatHubScreen(
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
+    val openMediaViewer = LocalOpenMediaViewer.current
+    val openBrowser = LocalOpenInAppBrowser.current
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
+    val voiceRecorder = remember { KruzVoiceRecorder(ctx) }
+    val voicePlayer = remember { KruzVoicePlayer() }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var recElapsedSec by remember { mutableIntStateOf(0) }
+    var voiceProgress by remember { mutableFloatStateOf(0f) }
+    var showLocationSheet by remember { mutableStateOf(false) }
+    var showPostPickerSheet by remember { mutableStateOf(false) }
+    var isUploadingMedia by remember { mutableStateOf(false) }
+    var hasLocPerm by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
     var selectedServerId by remember { mutableStateOf("dm") }
     var openThreadId by remember(initialThreadId) { mutableStateOf(initialThreadId) }
+    LaunchedEffect(initialThreadId) {
+        if (!initialThreadId.isNullOrBlank()) openThreadId = initialThreadId
+    }
     var openChannelId by remember { mutableStateOf<String?>(null) }
     var actionMenuMsgId by remember(initialThreadId, initialActionMsgId) { mutableStateOf(initialActionMsgId) }
     var editingMsg by remember { mutableStateOf<ChatMessageItem?>(null) }
@@ -1121,6 +1171,78 @@ fun ChatHubScreen(
         val roomKey = openThread?.id ?: openChannel!!.id
         val listState = rememberLazyListState()
         val roomScope = rememberCoroutineScope()
+
+        val photoAttachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            roomScope.launch {
+                isUploadingMedia = true
+                val uploadedUrl = if (KruzSupabaseClient.isSignedIn) {
+                    KruzSupabaseClient.uploadMediaUri(ctx, "chat", uri.toString(), isVideo = false) ?: uri.toString()
+                } else uri.toString()
+                isUploadingMedia = false
+                onSendAttachment(roomKey, "", uploadedUrl, "image", false, null, null, !isDmRoom, activeServer?.id, openChannel?.id)
+            }
+        }
+        val videoAttachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            roomScope.launch {
+                isUploadingMedia = true
+                val durLabel = KruzDeviceGallery.resolveVideoDurationLabel(ctx, uri)
+                val uploadedUrl = if (KruzSupabaseClient.isSignedIn) {
+                    KruzSupabaseClient.uploadMediaUri(ctx, "chat", uri.toString(), isVideo = true) ?: uri.toString()
+                } else uri.toString()
+                val thumbUrl = if (KruzSupabaseClient.isSignedIn) {
+                    KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, uri.toString())?.let { jpg ->
+                        KruzSupabaseClient.uploadMedia("chat", "thumb.jpg", jpg, "image/jpeg")
+                    }
+                } else null
+                isUploadingMedia = false
+                onSendAttachment(
+                    roomKey, "", uploadedUrl, "video", false, null,
+                    ChatAttachment(kind = "video", thumbnailUrl = thumbUrl, durationLabel = durLabel),
+                    !isDmRoom, activeServer?.id, openChannel?.id,
+                )
+            }
+        }
+        val micAttachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted && !isRecordingVoice) {
+                if (voiceRecorder.start()) isRecordingVoice = true else onToast("Could not access microphone")
+            } else if (!granted) {
+                onToast("Microphone permission required")
+            }
+        }
+        val locPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            hasLocPerm = granted
+        }
+
+        DisposableEffect(roomKey) {
+            onDispose {
+                voiceRecorder.cancel()
+                voicePlayer.stop()
+                isRecordingVoice = false
+                playingVoiceId = null
+            }
+        }
+        LaunchedEffect(isRecordingVoice) {
+            if (!isRecordingVoice) {
+                recElapsedSec = 0
+                return@LaunchedEffect
+            }
+            while (isRecordingVoice) {
+                recElapsedSec = voiceRecorder.elapsedSec()
+                kotlinx.coroutines.delay(400)
+            }
+        }
+        LaunchedEffect(playingVoiceId) {
+            if (playingVoiceId == null) {
+                voiceProgress = 0f
+                return@LaunchedEffect
+            }
+            while (playingVoiceId != null) {
+                voiceProgress = voicePlayer.progress()
+                kotlinx.coroutines.delay(150)
+            }
+        }
         val totalItems = messages.size + 2
         val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
         var prevMsgCount by remember(roomKey) { mutableIntStateOf(messages.size) }
@@ -1278,7 +1400,7 @@ fun ChatHubScreen(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
@@ -1369,13 +1491,27 @@ fun ChatHubScreen(
                             val next = if (idx < messages.lastIndex) messages[idx + 1] else null
 
                             if (m.sender == "system") {
-                                Text(
-                                    m.text,
-                                    color = p.inkMuted,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 24.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        m.text,
+                                        color = p.inkSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 15.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .widthIn(max = 280.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(p.bgCard.copy(alpha = 0.8f))
+                                            .border(0.5.dp, p.borderHairline, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    )
+                                }
                                 return@items
                             }
 
@@ -1507,6 +1643,95 @@ fun ChatHubScreen(
                                         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
                                         modifier = Modifier.widthIn(max = 276.dp),
                                     ) {
+                                        val sr = m.storyReply
+                                        val isLegacyStory = sr == null && m.text.startsWith("Story reply:", ignoreCase = true)
+                                        val displayBody = if (sr != null || isLegacyStory) {
+                                            m.text.replaceFirst(Regex("^story reply:\\s*", RegexOption.IGNORE_CASE), "").trim().ifBlank { m.text }
+                                        } else m.text
+                                        if (sr != null || isLegacyStory) {
+                                            Text(
+                                                when {
+                                                    isMine && !sr?.authorName.isNullOrBlank() -> "You replied to ${sr!!.authorName.substringBefore(" ")}'s story"
+                                                    isMine -> "You replied to a story"
+                                                    else -> "Replied to your story"
+                                                },
+                                                color = p.inkMuted,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(bottom = 3.dp),
+                                            )
+                                            if (sr != null) {
+                                                Row(
+                                                    modifier = Modifier.padding(bottom = 4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    if (!isMine) {
+                                                        Box(Modifier.width(2.5.dp).height(148.dp).clip(CircleShape).background(p.borderStrong))
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(96.dp)
+                                                            .height(148.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(
+                                                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                                                    listOf(Color(sr.bgHexStart), Color(sr.bgHexEnd)),
+                                                                ),
+                                                            )
+                                                            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                                                            .clickable(enabled = !sr.mediaUrl.isNullOrBlank()) {
+                                                                sr.mediaUrl?.let { mUrl ->
+                                                                    openMediaViewer(
+                                                                        KruzMediaViewerPayload(
+                                                                            items = listOf(PostMediaItem(url = mUrl, isVideo = sr.slideType == "video")),
+                                                                            authorName = sr.authorName.ifBlank { authorName },
+                                                                            authorHandle = sr.authorHandle,
+                                                                            caption = sr.textOverlay.ifBlank { sr.caption },
+                                                                        ),
+                                                                    )
+                                                                }
+                                                            },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        if (!sr.mediaUrl.isNullOrBlank()) {
+                                                            com.kruz.app.ui.components.KruzMediaImage(
+                                                                resId = null,
+                                                                url = sr.mediaUrl,
+                                                                contentDescription = "Story preview",
+                                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                            if (sr.slideType == "video") {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(30.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(Color(0x88000000)),
+                                                                    contentAlignment = Alignment.Center,
+                                                                ) {
+                                                                    Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Text(
+                                                                sr.textOverlay.ifBlank { sr.caption.ifBlank { "Story" } },
+                                                                color = Color.White,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 4,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                                modifier = Modifier.padding(8.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    if (isMine) {
+                                                        Box(Modifier.width(2.5.dp).height(148.dp).clip(CircleShape).background(p.borderStrong))
+                                                    }
+                                                }
+                                            }
+                                        }
                                         val bubbleShape = if (isMine) {
                                             RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 6.dp)
                                         } else {
@@ -1525,7 +1750,7 @@ fun ChatHubScreen(
                                                         if (m.isVoiceNote) playingVoiceId = if (isPlaying) null else m.id
                                                         else {
                                                             editingMsg = null
-                                                            replyTarget = ReplyRef(authorName, m.text)
+                                                            replyTarget = ReplyRef(authorName, displayBody)
                                                         }
                                                     },
                                                     onLongClick = {
@@ -1554,10 +1779,22 @@ fun ChatHubScreen(
                                                 }
                                             }
                                             if (m.isVoiceNote) {
+                                                val realProgress = if (isPlaying) voiceProgress else 0f
+                                                val activeBars = if (isPlaying) (VOICE_BAR_HEIGHTS.size * realProgress).roundToInt().coerceIn(1, VOICE_BAR_HEIGHTS.size) else 0
                                                 Row(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                    modifier = Modifier.clickable { playingVoiceId = if (isPlaying) null else m.id },
+                                                    modifier = Modifier.clickable {
+                                                        if (isPlaying) {
+                                                            voicePlayer.stop()
+                                                            playingVoiceId = null
+                                                        } else if (!m.mediaUrl.isNullOrBlank()) {
+                                                            playingVoiceId = m.id
+                                                            voicePlayer.play(m.id, m.mediaUrl) { playingVoiceId = null }
+                                                        } else {
+                                                            onToast("Audio unavailable")
+                                                        }
+                                                    },
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
@@ -1579,9 +1816,9 @@ fun ChatHubScreen(
                                                     ) {
                                                         VOICE_BAR_HEIGHTS.forEachIndexed { bi, bh ->
                                                             val barColor = if (isMine) {
-                                                                if (bi < (if (isPlaying) 8 else 4)) Color.White else Color.White.copy(alpha = 0.42f)
+                                                                if (bi < activeBars) Color.White else Color.White.copy(alpha = 0.42f)
                                                             } else {
-                                                                if (bi < (if (isPlaying) 8 else 4)) p.brand else p.inkMuted.copy(alpha = 0.45f)
+                                                                if (bi < activeBars) p.brand else p.inkMuted.copy(alpha = 0.45f)
                                                             }
                                                             Box(
                                                                 modifier = Modifier
@@ -1592,10 +1829,166 @@ fun ChatHubScreen(
                                                             )
                                                         }
                                                     }
-                                                    Text(m.voiceDuration ?: "0:18", color = subtleInk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    Text(m.voiceDuration ?: "0:05", color = subtleInk, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            } else if (m.mediaType == "image" && !m.mediaUrl.isNullOrBlank()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    KruzMediaImage(
+                                                        resId = null,
+                                                        url = m.mediaUrl,
+                                                        contentDescription = "Photo",
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .width(220.dp)
+                                                            .heightIn(min = 120.dp, max = 260.dp)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .clickable {
+                                                                openMediaViewer(
+                                                                    KruzMediaViewerPayload(
+                                                                        items = listOf(PostMediaItem(url = m.mediaUrl, isVideo = false)),
+                                                                        authorName = authorName,
+                                                                        caption = m.text,
+                                                                    ),
+                                                                )
+                                                            },
+                                                    )
+                                                    if (displayBody.isNotBlank()) {
+                                                        Text(displayBody, color = textInk, fontSize = 14.sp, lineHeight = 19.sp)
+                                                    }
+                                                }
+                                            } else if (m.mediaType == "video" && !m.mediaUrl.isNullOrBlank()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(220.dp)
+                                                            .height(168.dp)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(Color.Black)
+                                                            .clickable {
+                                                                openMediaViewer(
+                                                                    KruzMediaViewerPayload(
+                                                                        items = listOf(
+                                                                            PostMediaItem(
+                                                                                url = m.mediaUrl,
+                                                                                thumbnailUrl = m.attachment?.thumbnailUrl,
+                                                                                isVideo = true,
+                                                                                durationLabel = m.attachment?.durationLabel.orEmpty(),
+                                                                            ),
+                                                                        ),
+                                                                        authorName = authorName,
+                                                                        caption = m.text,
+                                                                    ),
+                                                                )
+                                                            },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        KruzMediaImage(
+                                                            resId = null,
+                                                            url = m.attachment?.thumbnailUrl ?: m.mediaUrl,
+                                                            contentDescription = "Video",
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(44.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color(0xA6000000)),
+                                                            contentAlignment = Alignment.Center,
+                                                        ) {
+                                                            Icon(KruzIcons.PlayFill, contentDescription = "Play video", tint = Color.White, modifier = Modifier.size(20.dp))
+                                                        }
+                                                        if (!m.attachment?.durationLabel.isNullOrBlank()) {
+                                                            Text(
+                                                                m.attachment!!.durationLabel!!,
+                                                                color = Color.White,
+                                                                fontSize = 10.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomStart)
+                                                                    .padding(6.dp)
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .background(Color(0xCC000000))
+                                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    if (displayBody.isNotBlank()) {
+                                                        Text(displayBody, color = textInk, fontSize = 14.sp, lineHeight = 19.sp)
+                                                    }
+                                                }
+                                            } else if (m.attachment?.kind == "location") {
+                                                val loc = m.attachment
+                                                Row(
+                                                    modifier = Modifier
+                                                        .widthIn(min = 190.dp, max = 240.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isMine) Color.Black.copy(alpha = 0.2f) else p.bgCard)
+                                                        .clickable {
+                                                            val mapUrl = if (loc.lat != null && loc.lng != null) {
+                                                                "https://maps.google.com/?q=${loc.lat},${loc.lng}"
+                                                            } else {
+                                                                "https://maps.google.com/?q=${java.net.URLEncoder.encode(loc.label ?: loc.address ?: campus, "UTF-8")}"
+                                                            }
+                                                            openBrowser(mapUrl)
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier.size(34.dp).clip(CircleShape).background(if (isMine) Color.White else p.brand),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(KruzIcons.MapPin, contentDescription = null, tint = if (isMine) p.brand else Color.White, modifier = Modifier.size(17.dp))
+                                                    }
+                                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                        Text(loc.label ?: "Location", color = textInk, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(loc.address ?: "Tap to open map", color = subtleInk, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            } else if (m.attachment?.kind == "post") {
+                                                val pa = m.attachment
+                                                Column(
+                                                    modifier = Modifier
+                                                        .widthIn(min = 200.dp, max = 248.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isMine) Color.Black.copy(alpha = 0.2f) else p.bgCard)
+                                                        .clickable {
+                                                            if (!pa.postId.isNullOrBlank()) {
+                                                                onOpenSharedPost(pa.postId, pa.postKind ?: "pulse")
+                                                            }
+                                                        }
+                                                        .padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        KruzAvatar(
+                                                            initials = (pa.authorName ?: "K").take(2).uppercase(),
+                                                            colorHex = 0xFF2E323B,
+                                                            drawableRes = null,
+                                                            avatarUrl = pa.authorAvatarUrl,
+                                                            size = 20.dp,
+                                                            isSquare = pa.authorIsSquare,
+                                                        )
+                                                        Text(pa.authorName ?: "Post", color = textInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        if (pa.authorVerified) VerifiedBadge(size = 11.dp, isOrg = pa.authorIsSquare, isGov = pa.authorIsGov)
+                                                    }
+                                                    if (!pa.body.isNullOrBlank()) {
+                                                        Text(pa.body, color = textInk, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                    if (!pa.mediaUrl.isNullOrBlank()) {
+                                                        KruzMediaImage(
+                                                            resId = null,
+                                                            url = pa.mediaUrl,
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(8.dp)),
+                                                        )
+                                                    }
                                                 }
                                             } else {
-                                                Text(m.text, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                Text(displayBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
                                             }
                                         }
 
@@ -1775,23 +2168,51 @@ fun ChatHubScreen(
                     }
                 }
 
-                // Expandable Attach & Emoji Quick Strips
+                // Expandable Attach & Emoji Quick Strips (100% real actions!)
+                if (isUploadingMedia) {
+                    Text(
+                        "Uploading media...",
+                        color = p.brand,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
                 if (showAttachStrip) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .background(p.bgCanvas)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf("Photo" to KruzIcons.Image, "Voice" to KruzIcons.MicrophoneFill, "Location" to KruzIcons.MapPin, "Post" to KruzIcons.ShareFat).forEach { (label, icon) ->
+                        listOf(
+                            "Photo" to KruzIcons.Image,
+                            "Video" to KruzIcons.VideoCamera,
+                            "Voice" to KruzIcons.MicrophoneFill,
+                            "Location" to KruzIcons.MapPin,
+                            "Post" to KruzIcons.ShareFat,
+                        ).forEach { (label, icon) ->
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(p.bgSubtle)
+                                    .border(0.5.dp, p.borderHairline, CircleShape)
                                     .clickable {
                                         showAttachStrip = false
-                                        onToast("Attached $label")
+                                        when (label) {
+                                            "Photo" -> photoAttachLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            "Video" -> videoAttachLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                            "Voice" -> {
+                                                val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                if (!hasMic) micAttachLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                                else if (voiceRecorder.start()) isRecordingVoice = true
+                                                else onToast("Could not access microphone")
+                                            }
+                                            "Location" -> showLocationSheet = true
+                                            "Post" -> showPostPickerSheet = true
+                                        }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1889,10 +2310,84 @@ fun ChatHubScreen(
                     }
                 }
 
-                // Floating Kruz Capsule Composer
+                // Floating Kruz Capsule Composer (opaque surface + hairline divider eliminates any bleed behind mic!)
+                androidx.compose.material3.HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+                if (isRecordingVoice) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(p.bgCanvas)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(p.crimson.copy(alpha = 0.16f))
+                                .clickable {
+                                    voiceRecorder.cancel()
+                                    isRecordingVoice = false
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.XBold, contentDescription = "Cancel voice note", tint = p.crimson, modifier = Modifier.size(17.dp))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(p.bgCard)
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(p.brand))
+                            Text(
+                                "Recording ${recElapsedSec / 60}:${(recElapsedSec % 60).toString().padStart(2, '0')}",
+                                color = p.inkPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(p.brand)
+                                .clickable {
+                                    isRecordingVoice = false
+                                    val res = voiceRecorder.stopAndRead()
+                                    if (res == null) {
+                                        onToast("Recording too short")
+                                    } else {
+                                        val (bytes, durLabel) = res
+                                        roomScope.launch {
+                                            isUploadingMedia = true
+                                            val audioUrl = if (KruzSupabaseClient.isSignedIn) {
+                                                KruzSupabaseClient.uploadMedia("voice-notes", "vn.m4a", bytes, "audio/mp4")
+                                            } else null
+                                            isUploadingMedia = false
+                                            if (!audioUrl.isNullOrBlank()) {
+                                                onSendAttachment(roomKey, "", audioUrl, "audio", true, durLabel, null, !isDmRoom, activeServer?.id, openChannel?.id)
+                                            } else {
+                                                onToast("Could not upload voice note")
+                                            }
+                                        }
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.PaperPlaneRightFill, contentDescription = "Send voice note", tint = Color.White, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(p.bgCanvas)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1967,7 +2462,10 @@ fun ChatHubScreen(
                                     draftField = androidx.compose.ui.text.input.TextFieldValue("")
                                     replyTarget = null
                                 } else {
-                                    onToast("Hold to record voice note")
+                                    val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    if (!hasMic) micAttachLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                                    else if (voiceRecorder.start()) isRecordingVoice = true
+                                    else onToast("Could not access microphone")
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -1980,6 +2478,32 @@ fun ChatHubScreen(
                         )
                     }
                 }
+                }
+            }
+
+            if (showLocationSheet) {
+                KruzChatLocationSheet(
+                    campus = campus,
+                    hasLocationPerm = hasLocPerm,
+                    onRequestPerm = { locPermLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION) },
+                    onSendLocation = { locAtt ->
+                        showLocationSheet = false
+                        onSendAttachment(roomKey, "", null, null, false, null, locAtt, !isDmRoom, activeServer?.id, openChannel?.id)
+                    },
+                    onDismiss = { showLocationSheet = false },
+                )
+            }
+
+            if (showPostPickerSheet) {
+                KruzChatPostPickerSheet(
+                    posts = feedPosts,
+                    squads = feedSquads,
+                    onPick = { postAtt ->
+                        showPostPickerSheet = false
+                        onSendAttachment(roomKey, "", null, null, false, null, postAtt, !isDmRoom, activeServer?.id, openChannel?.id)
+                    },
+                    onDismiss = { showPostPickerSheet = false },
+                )
             }
 
             // Floating Long-Press Reactions + Reply / Copy / Edit / Unsend Card (ZERO Liquid Glass)
@@ -2420,7 +2944,11 @@ fun ChatHubScreen(
                         }
                     }
 
-                    if (filteredThreads.isEmpty()) {
+                    if (isLoading && filteredThreads.isEmpty()) {
+                        items(6, key = { "chat-skel-$it" }) { idx ->
+                            com.kruz.app.ui.components.ChatRowSkeleton(isGroup = idx == 1 || idx == 4)
+                        }
+                    } else if (filteredThreads.isEmpty()) {
                         item(key = "empty-dm") {
                             Column(
                                 modifier = Modifier

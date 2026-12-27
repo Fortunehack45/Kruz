@@ -7,12 +7,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,7 +33,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.R
+import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.delay
+import java.util.concurrent.ConcurrentHashMap
 
 data class KruzMentionUser(
     val name: String,
@@ -36,9 +44,17 @@ data class KruzMentionUser(
     val initials: String,
     val colorHex: Long,
     @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
     val verified: Boolean = false,
     val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val followersCount: Int = 0,
 )
+
+private val MENTION_CACHE = ConcurrentHashMap<String, Pair<Long, List<KruzMentionUser>>>()
+private const val MENTION_CACHE_TTL_MS = 60_000L
 
 val KRUZ_MENTION_USERS: List<KruzMentionUser> = emptyList()
 
@@ -49,6 +65,12 @@ private val TRAILING_MENTION_REGEX = Regex("(?:^|\\s)@([A-Za-z0-9_]*)$")
 fun activeMentionQuery(text: String): String? {
     val match = TRAILING_MENTION_REGEX.find(text) ?: return null
     return match.groupValues.getOrNull(1)
+}
+
+/** Cursor-aware `@query` detector inspecting text immediately before `selection.start`. */
+fun activeMentionQuery(value: TextFieldValue): String? {
+    val cursor = value.selection.start.coerceIn(0, value.text.length)
+    return activeMentionQuery(value.text.substring(0, cursor))
 }
 
 /** Replaces the trailing `@query` with `@handle ` (trailing space). */
@@ -77,10 +99,16 @@ fun TextFieldValue.insertAtCursor(addition: String, autoLeadingSpace: Boolean = 
     return TextFieldValue(text = next, selection = TextRange(cursor))
 }
 
-/** Replaces the trailing `@query` with `@handle ` and places the cursor at the end of the text. */
+/** Replaces the `@query` immediately before the cursor with `@handle ` while preserving text after `selection.end`. */
 fun TextFieldValue.withInsertedMention(handle: String): TextFieldValue {
-    val next = insertMentionHandle(text, handle)
-    return TextFieldValue(text = next, selection = TextRange(next.length))
+    val selStart = selection.start.coerceIn(0, text.length)
+    val selEnd = selection.end.coerceIn(selStart, text.length)
+    val before = text.substring(0, selStart)
+    val after = text.substring(selEnd)
+    val replacedBefore = insertMentionHandle(before, handle)
+    val trimmedAfter = if (after.startsWith(" ")) after.substring(1) else after
+    val next = replacedBefore + trimmedAfter
+    return TextFieldValue(text = next, selection = TextRange(replacedBefore.length))
 }
 
 /** Highlights `#hashtags` and `@mentions` in Kruz orange (`p.brand`) with click callbacks. */
@@ -180,7 +208,7 @@ fun KruzRichText(
     }
 }
 
-/** Floating `@mention` autocomplete list rendered cleanly above Compose & comment inputs. */
+/** Floating X-style live `@mention` autocomplete backed by Supabase `profiles` with 60s TTL cache. */
 @Composable
 fun KruzMentionSuggestions(
     query: String,
@@ -188,11 +216,73 @@ fun KruzMentionSuggestions(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
-    val q = query.trim().lowercase()
-    val matches = KRUZ_MENTION_USERS.filter {
-        q.isEmpty() || it.handle.lowercase().contains(q) || it.name.lowercase().contains(q)
-    }.take(4)
-    if (matches.isEmpty()) return
+    val q = query.trim().lowercase().removePrefix("@")
+    var matches by remember { mutableStateOf<List<KruzMentionUser>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(q) {
+        val now = System.currentTimeMillis()
+        val cached = MENTION_CACHE[q]
+        if (cached != null && now - cached.first < MENTION_CACHE_TTL_MS) {
+            matches = cached.second
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        if (q.isNotEmpty()) delay(140)
+        val rows = runCatching { KruzSupabaseClient.searchProfiles(q, 10) }.getOrNull()
+        val parsed = buildList {
+            if (rows != null) {
+                for (i in 0 until rows.length()) {
+                    val o = rows.optJSONObject(i) ?: continue
+                    val handle = KruzSupabaseClient.optClean(o, "handle") ?: continue
+                    val name = KruzSupabaseClient.optClean(o, "display_name") ?: handle
+                    val tier = (KruzSupabaseClient.optClean(o, "account_tier") ?: "free").lowercase()
+                    val shape = (KruzSupabaseClient.optClean(o, "avatar_shape") ?: "circle").lowercase()
+                    val isOrg = tier.startsWith("org_")
+                    val isGov = tier == "gov" || tier == "gov_school"
+                    val verified = tier != "free" && tier.isNotBlank()
+                    val initials = name.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { handle.take(2).uppercase().ifBlank { "K" } }
+                    add(
+                        KruzMentionUser(
+                            name = name,
+                            handle = handle,
+                            initials = initials,
+                            colorHex = if (isOrg) 0xFF1F2430L else 0xFF2E323BL,
+                            avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
+                            verified = verified,
+                            isOrg = isOrg && shape == "square" || isOrg,
+                            isGov = isGov,
+                            affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
+                            affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                            followersCount = o.optInt("followers_count", 0),
+                        ),
+                    )
+                }
+            }
+        }
+        val ranked = parsed.sortedWith(
+            compareBy<KruzMentionUser> {
+                val h = it.handle.lowercase()
+                val n = it.name.lowercase()
+                when {
+                    q.isNotEmpty() && h == q -> 0
+                    q.isNotEmpty() && h.startsWith(q) -> 1
+                    q.isNotEmpty() && n.startsWith(q) -> 2
+                    else -> 3
+                }
+            }
+                .thenByDescending { it.verified || it.isOrg }
+                .thenByDescending { it.followersCount },
+        ).take(6)
+        if (rows != null) {
+            MENTION_CACHE[q] = System.currentTimeMillis() to ranked
+        }
+        matches = ranked
+        loading = false
+    }
+
+    if (!loading && matches.isEmpty()) return
 
     Column(
         modifier = modifier
@@ -202,27 +292,78 @@ fun KruzMentionSuggestions(
             .background(p.sheetBg)
             .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp)),
     ) {
-        LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
-            items(matches, key = { it.handle }) { user ->
+        if (loading && matches.isEmpty()) {
+            repeat(2) { idx ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onSelect(user.handle) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    KruzAvatar(user.initials, user.colorHex, user.avatarRes, size = 34.dp, isSquare = user.isOrg)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(user.name, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            if (user.verified) VerifiedBadge(size = 12.dp, isOrg = user.isOrg)
-                        }
-                        Text("@${user.handle}", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(p.bgCard))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.width(120.dp).height(11.dp).clip(RoundedCornerShape(6.dp)).background(p.bgCard))
+                        Box(Modifier.width(84.dp).height(9.dp).clip(RoundedCornerShape(5.dp)).background(p.bgCard.copy(alpha = 0.7f)))
                     }
                 }
-                if (user != matches.last()) {
-                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                if (idx == 0) HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+            }
+        } else {
+            LazyColumn(modifier = Modifier.heightIn(max = 240.dp)) {
+                items(matches, key = { it.handle }) { user ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(user.handle) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        KruzAvatar(
+                            initials = user.initials,
+                            colorHex = user.colorHex,
+                            drawableRes = user.avatarRes,
+                            avatarUrl = user.avatarUrl,
+                            size = 38.dp,
+                            isSquare = user.isOrg,
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    user.name,
+                                    color = p.inkPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (user.verified) {
+                                    VerifiedBadge(size = 13.dp, isOrg = user.isOrg, isGov = user.isGov)
+                                }
+                                if (!user.affiliatedOrg.isNullOrBlank()) {
+                                    KruzAffiliateBadge(
+                                        orgName = user.affiliatedOrg,
+                                        avatarUrl = user.affiliatedOrgAvatarUrl,
+                                        size = 13.dp,
+                                    )
+                                }
+                            }
+                            Text(
+                                "@${user.handle}",
+                                color = p.inkMuted,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (user != matches.last()) {
+                        HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+                    }
                 }
             }
         }

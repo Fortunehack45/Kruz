@@ -193,6 +193,7 @@ export interface PulsePost {
     subtitle: string;
     badge: string;
   };
+  space?: AudioSpace;
 }
 
 export interface SquadComment {
@@ -371,6 +372,39 @@ export interface ChatReaction {
   reacted?: boolean;
 }
 
+export interface StoryReplyAttachment {
+  storyId: string;
+  authorName: string;
+  authorHandle: string;
+  slideType: 'photo' | 'video' | 'text';
+  mediaUrl?: string;
+  caption?: string;
+  textOverlay?: string;
+  bgHexStart?: string;
+  bgHexEnd?: string;
+}
+
+export interface ChatAttachment {
+  kind: 'video' | 'location' | 'post';
+  thumbnailUrl?: string;
+  durationLabel?: string;
+  label?: string;
+  address?: string;
+  lat?: number;
+  lng?: number;
+  postId?: string;
+  postKind?: string;
+  authorName?: string;
+  authorHandle?: string;
+  authorAvatarUrl?: string;
+  authorIsSquare?: boolean;
+  authorVerified?: boolean;
+  authorIsGov?: boolean;
+  body?: string;
+  mediaUrl?: string;
+  isVideo?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'me' | 'them' | 'system';
@@ -379,9 +413,13 @@ export interface ChatMessage {
   time: string;
   isVoiceNote?: boolean;
   voiceDuration?: string;
+  mediaUrl?: string;
+  mediaType?: 'image' | 'video' | 'audio';
+  attachment?: ChatAttachment;
   reactions?: string[];
   discordReactions?: ChatReaction[];
   replyTo?: { author: string; text: string };
+  storyReply?: StoryReplyAttachment;
   edited?: boolean;
   unsent?: boolean;
   status?: 'sent' | 'delivered' | 'seen';
@@ -458,14 +496,30 @@ export interface AudioSpace {
   id: string;
   title: string;
   campus: string;
+  hostId?: string;
   hostName: string;
+  hostHandle?: string;
   hostInitials: string;
   hostAvatarUrl?: string;
+  hostIsSquare?: boolean;
+  hostVerified?: boolean;
+  hostIsGov?: boolean;
+  hostAffiliatedOrg?: string;
+  hostAffiliatedOrgAvatarUrl?: string;
   hostColor: string;
   listeners: number;
+  peakListeners?: number;
+  remindersCount?: number;
+  reminded?: boolean;
+  recordSpace?: boolean;
+  status?: 'scheduled' | 'live' | 'ended';
+  scheduledFor?: string;
+  startedAt?: string;
+  endedAt?: string;
+  postId?: string;
   topic: string;
   isLive: boolean;
-  speakers: { name: string; role: string; initials: string; avatarUrl?: string; color: string; speaking?: boolean }[];
+  speakers: { name: string; role: string; initials: string; avatarUrl?: string; isSquare?: boolean; color: string; speaking?: boolean }[];
 }
 
 export interface MarketTraderMessage {
@@ -607,6 +661,9 @@ export interface NotificationItem {
   body: string;
   timeAgo: string;
   read: boolean;
+  actorId?: string;
   targetTab?: AppTab;
   targetPostId?: string;
+  targetConversationId?: string;
+  targetCommunitySlug?: string;
 }

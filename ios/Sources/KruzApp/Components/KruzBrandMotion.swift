@@ -364,6 +364,7 @@ struct KruzOnboardingAuthView: View {
     @State private var dobMonthIdx = 2
     @State private var dobDay = 14
     @State private var dobYear = 2004
+    @State private var selectedGender = ""
     private let dobMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     private func isLeapYear(_ y: Int) -> Bool {
@@ -630,8 +631,37 @@ struct KruzOnboardingAuthView: View {
                             .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                         }
                     }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Gender").font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                            Spacer()
+                            Text("Required").font(.system(size: 11.5, weight: .semibold)).foregroundColor(selectedGender.isEmpty ? palette.inkMuted : brandOrange)
+                        }
+                        let options: [(String, String)] = [
+                            ("female", "Female"),
+                            ("male", "Male"),
+                            ("non_binary", "Non-binary"),
+                            ("prefer_not_to_say", "Prefer not to say"),
+                        ]
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            ForEach(options, id: \.0) { opt in
+                                let active = selectedGender == opt.0
+                                Button {
+                                    selectedGender = opt.0
+                                } label: {
+                                    Text(opt.1)
+                                        .font(.system(size: 13.5, weight: active ? .bold : .semibold))
+                                        .foregroundColor(active ? brandOrange : palette.inkPrimary)
+                                        .frame(maxWidth: .infinity).frame(height: 46)
+                                        .background(RoundedRectangle(cornerRadius: 14).fill(active ? brandOrange.opacity(0.14) : palette.bgSubtle))
+                                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(active ? brandOrange : Color.clear, lineWidth: 1.5))
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
                     Spacer()
-                    nextButton("Next") { stage = "signup_2" }
+                    nextButton("Next", enabled: !fullName.trimmingCharacters(in: .whitespaces).isEmpty && !emailOrPhone.trimmingCharacters(in: .whitespaces).isEmpty && !selectedGender.isEmpty) { stage = "signup_2" }
                 }
             case 2:
                 VStack(alignment: .leading, spacing: 14) {
@@ -900,6 +930,7 @@ struct KruzOnboardingAuthView: View {
                                 "display_name": String(fullName.prefix(16)),
                                 "campus": selectedHub,
                                 "home_hub": selectedHub,
+                                "gender": selectedGender,
                                 "interests": Array(selectedInterests),
                             ]
                             let res = await KruzBackendClient.shared.signUp(email: email, password: password, metadata: meta)
@@ -969,5 +1000,52 @@ struct KruzOnboardingAuthView: View {
                 .opacity(enabled ? 1 : 0.38)
         }
         .disabled(!enabled)
+    }
+}
+
+/// Crisp 1.05s Kruz mascot splash transition: scale settle, playful eye glance, natural blink, and smooth fade-out.
+struct KruzSplashOverlay: View {
+    let palette: KruzPalette
+    let onFinished: () -> Void
+
+    @State private var scale: CGFloat = 0.84
+    @State private var eyeOffsetX: CGFloat = 0
+    @State private var eyeBlinkY: CGFloat = 1
+    @State private var overlayOpacity: Double = 1
+
+    var body: some View {
+        ZStack {
+            palette.bgCanvas.ignoresSafeArea()
+            KruzLogoMark(size: 86, eyeOffsetX: eyeOffsetX, eyeBlinkY: eyeBlinkY)
+                .scaleEffect(scale)
+        }
+        .opacity(overlayOpacity)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.30)) { scale = 1.06 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+                withAnimation(.easeInOut(duration: 0.18)) { scale = 1.0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                withAnimation(.easeInOut(duration: 0.20)) { eyeOffsetX = -3.2 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) {
+                withAnimation(.easeInOut(duration: 0.22)) { eyeOffsetX = 3.2 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.64) {
+                withAnimation(.easeInOut(duration: 0.12)) { eyeOffsetX = 0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.74) {
+                withAnimation(.easeInOut(duration: 0.06)) { eyeBlinkY = 0.10 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.80) {
+                withAnimation(.easeInOut(duration: 0.06)) { eyeBlinkY = 1.0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.86) {
+                withAnimation(.linear(duration: 0.18)) { overlayOpacity = 0 }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) {
+                onFinished()
+            }
+        }
     }
 }

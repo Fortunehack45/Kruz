@@ -10,7 +10,7 @@ import {
   Flag,
   Globe,
   Image as ImageIcon,
-  MapPin,
+  PushPin,
   PencilSimpleLine,
   Repeat,
   SpeakerSimpleHigh,
@@ -36,6 +36,7 @@ import {
   ShareUpGlyph,
   VerifiedSeal,
 } from './Icons';
+import { EmbeddedSpaceCard } from './CreateSpaceModal';
 
 interface PulseFeedViewProps {
   posts: PulsePost[];
@@ -51,6 +52,11 @@ interface PulseFeedViewProps {
   onOpenStory?: (idx: number) => void;
   onOpenStoryComposer?: () => void;
   onJoinSpace: (space: AudioSpace) => void;
+  onOpenCreateSpace?: () => void;
+  onStartScheduledSpace?: (space: AudioSpace) => void;
+  onToggleSpaceReminder?: (space: AudioSpace) => void;
+  currentUserId?: string | null;
+  activeSpaceId?: string | null;
   onOpenProfile: (user: UserProfile) => void;
   onToggleLike: (postId: string) => void;
   onToggleRepost: (postId: string) => void;
@@ -125,6 +131,11 @@ export function PulseFeedView({
   onOpenStory,
   onOpenStoryComposer,
   onJoinSpace,
+  onOpenCreateSpace,
+  onStartScheduledSpace,
+  onToggleSpaceReminder,
+  currentUserId,
+  activeSpaceId,
   onOpenProfile,
   onToggleLike,
   onToggleRepost,
@@ -171,7 +182,7 @@ export function PulseFeedView({
       return [
         {
           label: isPinned ? 'Unpin from profile' : 'Pin to profile',
-          icon: <MapPin size={17} weight={isPinned ? 'fill' : 'regular'} />,
+          icon: <PushPin size={17} weight={isPinned ? 'fill' : 'regular'} />,
           onClick: () => {
             onTogglePinPost?.(post.id);
             onToast(isPinned ? 'Unpinned from profile' : 'Pinned to profile');
@@ -737,6 +748,35 @@ export function PulseFeedView({
               </div>
             )}
 
+            {!focalReply && activePost.space && (
+              <EmbeddedSpaceCard
+                space={activePost.space}
+                currentUserId={currentUserId}
+                activeSpaceId={activeSpaceId}
+                onJoin={onJoinSpace}
+                onStartScheduled={onStartScheduledSpace}
+                onToggleReminder={onToggleSpaceReminder}
+                onOpenHost={(h) => onOpenProfile({
+                  id: '',
+                  name: activePost.space?.hostName || h,
+                  handle: h,
+                  campus: activePost.space?.campus || 'ALL',
+                  department: '',
+                  level: '',
+                  initials: activePost.space?.hostInitials || h.slice(0, 2).toUpperCase(),
+                  avatarUrl: activePost.space?.hostAvatarUrl,
+                  accentColor: activePost.space?.hostColor || '#2E323B',
+                  avatarShape: activePost.space?.hostIsSquare ? 'square' : 'circle',
+                  verified: Boolean(activePost.space?.hostVerified),
+                  isGov: activePost.space?.hostIsGov,
+                  kycVerified: false,
+                  bio: '',
+                  followers: 0,
+                  following: 0,
+                })}
+              />
+            )}
+
             {!focalReply && activePost.quotedPost && renderQuotedCard(activePost.quotedPost)}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2 }}>
@@ -1077,7 +1117,7 @@ export function PulseFeedView({
           aria-expanded={showSpaces}
         >
           <span className="live-dot" />
-          Live ({spaces.length})
+          Live ({spaces.filter((sp) => (sp.status || (sp.isLive ? 'live' : 'ended')) === 'live').length})
         </button>
       </div>
 
@@ -1095,25 +1135,55 @@ export function PulseFeedView({
 
       {showSpaces && (
         <section className="k-spaces-drawer" aria-label="Live Audio Spaces">
-          {spaces.map((sp) => (
-            <button key={sp.id} className="k-space-card" onClick={() => onJoinSpace(sp)}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <div style={{ display: 'inline-flex', alignItems: 'center' }}>
-                  {sp.speakers.slice(0, 2).map((s, idx) => (
-                    <span key={s.name} style={{ marginLeft: idx === 0 ? 0 : -8, border: '1.5px solid var(--bg-subtle)', borderRadius: '50%' }}>
-                      <Avatar initials={s.initials} color={s.color} src={s.avatarUrl} size={24} />
-                    </span>
-                  ))}
-                </div>
-                <span style={{ fontSize: 11.5, color: 'var(--brand)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  <span className="live-dot" style={{ width: 6, height: 6 }} />
-                  {sp.listeners}
-                </span>
-              </div>
-              <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{sp.title}</strong>
-              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{sp.campus} · {sp.topic}</span>
+          {onOpenCreateSpace && (
+            <button
+              type="button"
+              className="k-space-card"
+              onClick={onOpenCreateSpace}
+              style={{
+                background: 'rgba(255,79,4,0.12)',
+                borderColor: 'rgba(255,79,4,0.38)',
+                justifyContent: 'space-between',
+                minWidth: 168,
+              }}
+            >
+              <strong style={{ fontSize: 13.5, color: 'var(--brand)' }}>+ Start / Schedule</strong>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Go live or set a time</span>
             </button>
-          ))}
+          )}
+          {spaces
+            .filter((sp) => {
+              const st = sp.status || (sp.isLive ? 'live' : sp.endedAt ? 'ended' : 'scheduled');
+              return st === 'live' || st === 'scheduled';
+            })
+            .map((sp) => {
+              const st = sp.status || (sp.isLive ? 'live' : 'scheduled');
+              const isHost = Boolean(currentUserId && sp.hostId && sp.hostId === currentUserId);
+              return (
+                <button
+                  key={sp.id}
+                  className="k-space-card"
+                  onClick={() => {
+                    if (st === 'scheduled') {
+                      if (isHost) onStartScheduledSpace?.(sp);
+                      else onToggleSpaceReminder?.(sp);
+                    } else {
+                      onJoinSpace(sp);
+                    }
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                    <Avatar initials={sp.hostInitials || 'H'} color={sp.hostColor || '#2E323B'} src={sp.hostAvatarUrl} shape={sp.hostIsSquare ? 'square' : 'circle'} size={24} />
+                    <span style={{ fontSize: 11, color: st === 'scheduled' ? '#9EB0FF' : 'var(--brand)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <span className="live-dot" style={{ width: 6, height: 6, background: st === 'scheduled' ? '#7B93FF' : undefined }} />
+                      {st === 'scheduled' ? `${sp.remindersCount || 0} going` : `${sp.listeners}`}
+                    </span>
+                  </div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{sp.title}</strong>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{sp.hostName} · {sp.topic}</span>
+                </button>
+              );
+            })}
         </section>
       )}
 
@@ -1144,6 +1214,11 @@ export function PulseFeedView({
           onOpenPostMarket={onOpenPostMarket}
           onOpenShareSheet={onOpenShareSheet}
           onVotePoll={onVotePoll}
+          currentUserId={currentUserId}
+          activeSpaceId={activeSpaceId}
+          onJoinSpace={onJoinSpace}
+          onStartScheduledSpace={onStartScheduledSpace}
+          onToggleSpaceReminder={onToggleSpaceReminder}
           onOpenMedia={onOpenMedia}
           onToast={onToast}
         />

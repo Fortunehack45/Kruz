@@ -476,6 +476,7 @@ object KruzSupabaseClient {
         website: String = "",
         location: String = "",
         dobIso: String? = null,
+        gender: String? = null,
         avatarUrl: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext false
@@ -492,6 +493,7 @@ object KruzSupabaseClient {
                 .put("location", location.take(80))
                 .put("interests", JSONArray(interests))
             if (!dobIso.isNullOrBlank()) payload.put("dob", dobIso)
+            if (!gender.isNullOrBlank()) payload.put("gender", gender.lowercase())
             if (!avatarUrl.isNullOrBlank()) payload.put("avatar_url", avatarUrl)
 
             val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
@@ -1090,12 +1092,12 @@ object KruzSupabaseClient {
 
     suspend fun searchProfiles(query: String, limit: Int = 20): JSONArray = withContext(Dispatchers.IO) {
         val q = query.trim().lowercase().removePrefix("@")
-        val cols = "id,handle,display_name,campus,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url"
+        val cols = "id,handle,display_name,campus,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,followers_count"
         if (q.isEmpty()) {
-            return@withContext fetchTable("profiles", "select=$cols&order=created_at.desc&limit=$limit")
+            return@withContext fetchTable("profiles", "select=$cols&order=followers_count.desc,created_at.desc&limit=$limit")
         }
         val enc = URLEncoder.encode("*$q*", "UTF-8")
-        fetchTable("profiles", "select=$cols&or=(handle.ilike.$enc,display_name.ilike.$enc)&limit=$limit")
+        fetchTable("profiles", "select=$cols&or=(handle.ilike.$enc,display_name.ilike.$enc)&order=followers_count.desc&limit=$limit")
     }
 
     suspend fun startOrGetDm(otherUserId: String): Result<String> =
@@ -1158,13 +1160,23 @@ object KruzSupabaseClient {
             }
             val msgs = fetchTable(
                 "messages",
-                "select=id,conversation_id,sender_id,body,is_voice_note,voice_duration,edited_at,unsent_at,status,created_at&conversation_id=in.($inList)&order=created_at.asc",
+                "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,edited_at,unsent_at,status,created_at&conversation_id=in.($inList)&order=created_at.asc",
             )
             ConversationHydration(memberships, convs, msgs, peerProfilesByConvId)
         }.getOrDefault(ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap()))
     }
 
-    suspend fun sendMessage(conversationId: String, body: String, replyToId: String? = null): JSONObject? =
+    suspend fun sendMessage(
+        conversationId: String,
+        body: String,
+        replyToId: String? = null,
+        storyReply: JSONObject? = null,
+        mediaUrl: String? = null,
+        mediaType: String? = null,
+        isVoiceNote: Boolean = false,
+        voiceDuration: String? = null,
+        attachment: JSONObject? = null,
+    ): JSONObject? =
         withContext(Dispatchers.IO) {
             val uid = currentUserId ?: return@withContext null
             if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext null
@@ -1176,6 +1188,14 @@ object KruzSupabaseClient {
             if (!replyToId.isNullOrBlank() && Regex("^[0-9a-fA-F-]{36}$").matches(replyToId)) {
                 payload.put("reply_to_id", replyToId)
             }
+            if (storyReply != null) payload.put("story_reply", storyReply)
+            if (!mediaUrl.isNullOrBlank()) payload.put("media_url", mediaUrl)
+            if (!mediaType.isNullOrBlank()) payload.put("media_type", mediaType)
+            if (isVoiceNote) {
+                payload.put("is_voice_note", true)
+                if (!voiceDuration.isNullOrBlank()) payload.put("voice_duration", voiceDuration)
+            }
+            if (attachment != null) payload.put("attachment", attachment)
             insertRow("messages", payload)
         }
 
@@ -1421,6 +1441,55 @@ object KruzSupabaseClient {
             uploadMedia(folder, "media.$ext", bytes, mime)
         }.getOrNull()
     }
+
+    suspend fun fetchSpaces(limit: Int = 40): JSONArray =
+        fetchTable(
+            "audio_spaces",
+            "select=*,host:profiles!audio_spaces_host_id_fkey(*)&order=started_at.desc&limit=$limit",
+        )
+
+    suspend fun fetchMySpaceReminderIds(): Set<String> = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext emptySet()
+        val arr = fetchTable("space_reminders", "select=space_id&user_id=eq.$uid")
+        buildSet {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.optString("space_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }
+    }
+
+    suspend fun createSpace(
+        title: String,
+        topic: String,
+        campus: String,
+        scheduledForIso: String?,
+        recordSpace: Boolean,
+        postBody: String?,
+    ): Result<JSONObject> {
+        val payload = JSONObject()
+            .put("p_title", title)
+            .put("p_topic", topic)
+            .put("p_campus", campus)
+            .put("p_scheduled_for", scheduledForIso ?: JSONObject.NULL)
+            .put("p_record_space", recordSpace)
+            .put("p_post_body", postBody ?: JSONObject.NULL)
+        return rpc("create_space", payload).mapCatching { JSONObject(it) }
+    }
+
+    suspend fun startScheduledSpace(spaceId: String): Result<JSONObject> =
+        rpc("start_scheduled_space", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
+
+    suspend fun endSpace(spaceId: String): Result<JSONObject> =
+        rpc("end_space", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
+
+    suspend fun joinSpace(spaceId: String): Result<JSONObject> =
+        rpc("join_space", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
+
+    suspend fun leaveSpace(spaceId: String): Result<JSONObject> =
+        rpc("leave_space", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
+
+    suspend fun toggleSpaceReminder(spaceId: String): Result<JSONObject> =
+        rpc("toggle_space_reminder", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
 
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {

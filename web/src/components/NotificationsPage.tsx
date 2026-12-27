@@ -79,9 +79,13 @@ export function NotificationsPage({
   const earlierItems = filtered.filter((n) => n.read);
 
   const renderRow = (n: NotificationItem) => {
-    const cleanTitle = n.actorName && n.title.toLowerCase().startsWith(n.actorName.toLowerCase())
-      ? n.title.slice(n.actorName.length).trim()
-      : n.title;
+    const isSystemAlert = n.type === 'verification' || n.type === 'affiliate' || n.type === 'system';
+    const isFollowGeneric = n.type === 'follow' && n.title.trim().toLowerCase() === 'new follower';
+    const cleanTitle = isFollowGeneric
+      ? ''
+      : n.actorName && n.title.toLowerCase().startsWith(n.actorName.toLowerCase())
+        ? n.title.slice(n.actorName.length).trim()
+        : n.title;
     return (
       <button
         key={n.id}
@@ -101,17 +105,17 @@ export function NotificationsPage({
 
         <div className="notif-copy">
           <div className="notif-line" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
-            <strong style={{ color: 'var(--ink-primary)' }}>{n.actorName}</strong>
-            {n.actorVerified && (
+            <strong style={{ color: 'var(--ink-primary)' }}>{isSystemAlert ? (n.title || n.actorName) : n.actorName}</strong>
+            {!isSystemAlert && n.actorVerified && (
               <VerifiedSeal
                 size={12.5}
                 variant={n.actorIsGov ? 'gov' : n.actorIsSquare ? 'org' : 'premium'}
               />
             )}
-            {n.affiliatedOrg && (
+            {!isSystemAlert && n.affiliatedOrg && (
               <AffiliateBadge orgName={n.affiliatedOrg} avatarUrl={n.affiliatedOrgAvatarUrl} size={12.5} />
             )}
-            <span style={{ color: 'var(--ink-secondary)' }}>{cleanTitle || n.title}</span>
+            {!isSystemAlert && cleanTitle && <span style={{ color: 'var(--ink-secondary)' }}>{cleanTitle}</span>}
           </div>
           {n.body && <div className="notif-body">{n.body}</div>}
           <div className="notif-time">{n.timeAgo}</div>

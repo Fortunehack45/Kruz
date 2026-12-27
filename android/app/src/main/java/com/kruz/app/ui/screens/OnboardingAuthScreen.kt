@@ -290,6 +290,7 @@ fun OnboardingAuthScreen(
     var dobMonthIdx by remember { mutableIntStateOf(2) } // Mar
     var dobDay by remember { mutableIntStateOf(14) }
     var dobYear by remember { mutableIntStateOf(2004) }
+    var selectedGender by remember { mutableStateOf("") } // required: female | male | non_binary | prefer_not_to_say
     var password by remember { mutableStateOf("") }
     var signupShowPw by remember { mutableStateOf(false) }
     var selectedHub by remember { mutableStateOf("") }
@@ -382,6 +383,11 @@ fun OnboardingAuthScreen(
             return
         }
         signupBusy = true
+        if (selectedGender.isBlank()) {
+            signupError = "Please select your gender to continue."
+            stage = "signup_1"
+            return
+        }
         signupError = null
         scope.launch {
             val recheck = KruzSupabaseClient.checkHandleStatus(finalHandle)
@@ -406,6 +412,7 @@ fun OnboardingAuthScreen(
                 .put("campus", selectedHub)
                 .put("home_hub", selectedHub)
                 .put("dob", dobIso)
+                .put("gender", selectedGender)
                 .put("interests", org.json.JSONArray(selectedInterests.toList()))
             val res = KruzSupabaseClient.signUpWithEmail(ctx, email, password, metadata = signupMeta)
             if (res.isFailure) {
@@ -438,6 +445,7 @@ fun OnboardingAuthScreen(
                 homeHub = selectedHub,
                 interests = selectedInterests.toList(),
                 dobIso = dobIso,
+                gender = selectedGender,
                 avatarUrl = uploadedAvatarUrl,
             )
             if (!ok) {
@@ -616,6 +624,8 @@ fun OnboardingAuthScreen(
                                 dobYear = nextY
                                 dobDay = dobDay.coerceAtMost(daysInGregorianMonth(dobMonthIdx, nextY))
                             },
+                            gender = selectedGender,
+                            onGenderChange = { selectedGender = it; signupError = null },
                             error = signupError,
                             onSwitchToLogin = { stage = "login" },
                             onNext = {
@@ -1288,6 +1298,8 @@ private fun ColumnScope.SignupAccountStep(
     onDayChange: (Int) -> Unit,
     year: Int,
     onYearChange: (Int) -> Unit,
+    gender: String,
+    onGenderChange: (String) -> Unit,
     error: String?,
     onSwitchToLogin: () -> Unit,
     onNext: () -> Unit,
@@ -1297,7 +1309,7 @@ private fun ColumnScope.SignupAccountStep(
     val maxDay = daysInGregorianMonth(monthIdx, year)
     val safeDay = day.coerceIn(1, maxDay)
     val age = exactAgeYears(monthIdx, safeDay, year)
-    val canProceed = fullName.trim().isNotEmpty() && !usePhone && AUTH_EMAIL_REGEX.matches(emailOrPhone.trim())
+    val canProceed = fullName.trim().isNotEmpty() && !usePhone && AUTH_EMAIL_REGEX.matches(emailOrPhone.trim()) && gender.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -1436,8 +1448,62 @@ private fun ColumnScope.SignupAccountStep(
             "This won't be shown publicly.",
             color = p.inkMuted,
             fontSize = 12.5.sp,
-            modifier = Modifier.padding(top = 10.dp, bottom = 8.dp),
+            modifier = Modifier.padding(top = 10.dp, bottom = 18.dp),
         )
+
+        // Required Gender selection (non-skippable)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Gender", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Required",
+                color = if (gender.isNotBlank()) KruzBrandOrange else p.inkMuted,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        val genderRows = listOf(
+            listOf("female" to "Female", "male" to "Male"),
+            listOf("non_binary" to "Non-binary", "prefer_not_to_say" to "Prefer not to say"),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+            genderRows.forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pair.forEach { (value, label) ->
+                        val active = gender == value
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (active) KruzBrandOrange.copy(alpha = 0.14f) else p.bgSubtle)
+                                .border(
+                                    width = if (active) 1.5.dp else 1.dp,
+                                    color = if (active) KruzBrandOrange else p.borderHairline,
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                                .clickable { onGenderChange(value) }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) KruzBrandOrange else p.inkPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         if (usePhone) {
             Text(
                 "Phone SMS verification is not enabled yet. Use email to create an account.",

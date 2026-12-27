@@ -31,8 +31,9 @@ import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { KruzMoreMenu } from './KruzMoreMenu';
+import { SquadCommunityChipsSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
 import { MediaGrid } from './MediaGrid';
-import { SquadPostCard } from './SquadPostCard';
+import { formatVoteScore, SquadPostCard } from './SquadPostCard';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 
 type CommunityMemberRow = Awaited<ReturnType<typeof listCommunityMembers>>[number];
@@ -61,6 +62,7 @@ const FEED_SORT_OPTIONS = [
 interface SquadsViewProps {
   posts: SquadPost[];
   communities?: CommunityItem[];
+  isLoading?: boolean;
   currentUserHandle?: string;
   showSearch: boolean;
   openPostId: string | null;
@@ -382,6 +384,7 @@ function CommentNode({
 export function SquadsView({
   posts,
   communities = [],
+  isLoading = false,
   currentUserHandle = '',
   showSearch,
   openPostId,
@@ -792,7 +795,7 @@ export function SquadsView({
                 <button className="r-vote-btn" onClick={() => onVote(activePost.id, 1)} aria-label="Upvote">
                   <VoteUpGlyph size={16} active={activePost.userVote === 1} />
                 </button>
-                <span style={{ fontSize: 12.5, fontWeight: 700, padding: '0 2px' }}>{activePost.score}</span>
+                <span className="r-vote-count">{formatVoteScore(activePost.score)}</span>
                 <button className="r-vote-btn" onClick={() => onVote(activePost.id, -1)} aria-label="Downvote">
                   <VoteDownGlyph size={16} active={activePost.userVote === -1} />
                 </button>
@@ -1128,16 +1131,28 @@ export function SquadsView({
               >
                 {comm?.avatarUrl ? <img src={comm.avatarUrl} alt="" /> : commName.slice(0, 2).toUpperCase()}
               </span>
-              {onComposeInCommunity && (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ height: 34, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
-                  onClick={() => onComposeInCommunity(comm?.slug || openCommunitySlug)}
-                >
-                  Post in {openCommunitySlug}
-                </button>
-              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {comm?.isAdmin && (
+                  <button
+                    type="button"
+                    className="r-join-btn"
+                    style={{ height: 34, padding: '0 14px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    onClick={() => setEditingCommunity(comm)}
+                  >
+                    <PencilSimpleLine size={13} weight="bold" /> Edit
+                  </button>
+                )}
+                {onComposeInCommunity && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ height: 34, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
+                    onClick={() => onComposeInCommunity(comm?.slug || openCommunitySlug)}
+                  >
+                    Post in {openCommunitySlug}
+                  </button>
+                )}
+              </div>
             </div>
             <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--ink-primary)' }}>{commName}</div>
             <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 2 }}>
@@ -1508,7 +1523,14 @@ export function SquadsView({
         );
       })()}
 
-      {visible.length === 0 ? (
+      {isLoading && visible.length === 0 ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '6px 0 24px' }}>
+          {communities.length === 0 && <SquadCommunityChipsSkeleton />}
+          <SquadThreadSkeleton withMedia />
+          <SquadThreadSkeleton />
+          <SquadThreadSkeleton withMedia />
+        </div>
+      ) : visible.length === 0 ? (
         <div style={{ padding: '56px 28px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
           <strong style={{ color: 'var(--ink-primary)', fontSize: 17 }}>{selectedBoard === 'Popular' ? 'No Squads yet' : `No posts in ${selectedBoard} yet`}</strong>
           <span>{selectedBoard === 'Popular' ? 'Create a community for your campus, club, or topic.' : 'Start the first discussion in this community.'}</span>

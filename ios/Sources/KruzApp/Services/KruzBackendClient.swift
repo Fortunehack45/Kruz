@@ -357,6 +357,43 @@ public final class KruzBackendClient {
         await callRPC("claim_daily_kz_reward", body: [:])
     }
 
+    public func sendStoryReplyMessage(
+        conversationId: String,
+        senderId: String,
+        body: String,
+        storyReply: StoryReplyAttachment
+    ) async -> Bool {
+        guard let url = URL(string: "\(supabaseURL)/rest/v1/messages"),
+              let token = accessToken, !token.isEmpty else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var sr: [String: Any] = [
+            "story_id": storyReply.storyId,
+            "author_name": storyReply.authorName,
+            "author_handle": storyReply.authorHandle,
+            "slide_type": storyReply.slideType,
+            "caption": storyReply.caption,
+            "text_overlay": storyReply.textOverlay,
+            "bg_hex_start": storyReply.bgHexStart,
+            "bg_hex_end": storyReply.bgHexEnd,
+        ]
+        if let mediaUrl = storyReply.mediaUrl { sr["media_url"] = mediaUrl }
+        let payload: [String: Any] = [
+            "conversation_id": conversationId,
+            "sender_id": senderId,
+            "body": body,
+            "status": "sent",
+            "story_reply": sr,
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
     private func callVoidRpc(name: String, body: [String: Any], accessToken: String) async -> Bool {
         guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/\(name)") else { return false }
         var req = URLRequest(url: url)

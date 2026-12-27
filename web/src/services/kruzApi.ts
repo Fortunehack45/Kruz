@@ -99,10 +99,10 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
-  const [{ data: postRows }, { data: storyRows }, { data: spaceRows }, { data: marketRows }, { data: commIconRows }] = await Promise.all([
+  const [{ data: postRows }, { data: storyRows }, { data: spaceRows }, { data: marketRows }, { data: commIconRows }, joinedCommRes, reminderRes] = await Promise.all([
     supabase
       .from('posts')
-      .select('*, author:profiles!posts_author_id_fkey(*)')
+      .select('*, author:profiles!posts_author_id_fkey(*), space:audio_spaces!posts_space_id_fkey(*, host:profiles!audio_spaces_host_id_fkey(*))')
       .order('created_at', { ascending: false })
       .limit(60),
     supabase
@@ -113,12 +113,23 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     supabase
       .from('audio_spaces')
       .select('*, host:profiles!audio_spaces_host_id_fkey(*)')
-      .eq('is_live', true)
       .order('started_at', { ascending: false })
-      .limit(20),
+      .limit(30),
     supabase.from('v_trending_markets').select('*').limit(30),
     supabase.from('communities').select('slug,icon_url').limit(120),
+    currentUserId
+      ? supabase.from('community_members').select('community_slug').eq('user_id', currentUserId)
+      : Promise.resolve({ data: [] as any[] }),
+    currentUserId
+      ? supabase.from('space_reminders').select('space_id').eq('user_id', currentUserId)
+      : Promise.resolve({ data: [] as any[] }),
   ]);
+  const joinedCommSet = new Set<string>(
+    ((joinedCommRes as any)?.data || []).map((m: any) => String(m.community_slug || '').toLowerCase()),
+  );
+  const myReminderIds = new Set<string>(
+    ((reminderRes as any)?.data || []).map((r: any) => String(r.space_id || '')).filter(Boolean),
+  );
   const commIconMap = new Map<string, string>();
   for (const cr of commIconRows || []) {
     const slug = String((cr as any)?.slug || '').trim().toLowerCase();
@@ -349,6 +360,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const pollObj = r.poll_json
         ? { ...r.poll_json, userVotedId: pollVoteMap.get(pid) || r.poll_json.userVotedId }
         : undefined;
+      const embeddedSpace = r.space ? mapSpaceRow(r.space, myReminderIds) : undefined;
       posts.push({
         id: r.id,
         author,
@@ -370,6 +382,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         replies: replyItems,
         poll: pollObj,
         quotedPost: quoted,
+        space: embeddedSpace,
       });
     } else if (r.kind === 'squad') {
       const pid = String(r.id);
@@ -428,7 +441,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
         replyCount: Math.max(Number(r.replies_count || 0), sqComments.length),
         userVote: squadVoteMap.get(pid) || 0,
-        joined: false,
+        joined: joinedCommSet.has(slugRaw.toLowerCase()),
         bookmarked: bookmarkedPosts.has(pid),
         reposts: Number(r.reposts_count || 0),
         reposted: repostedPosts.has(pid),
@@ -540,22 +553,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
-  const spaces: AudioSpace[] = (spaceRows || []).map((sp: any) => {
-    const host = sp.host ? mapProfileRow(sp.host) : EMPTY_PROFILE;
-    return {
-      id: sp.id,
-      title: sp.title || 'Live Space',
-      campus: sp.campus || 'ALL',
-      hostName: host.name || 'Host',
-      hostInitials: host.initials || 'H',
-      hostAvatarUrl: host.avatarUrl,
-      hostColor: host.accentColor,
-      listeners: Number(sp.listeners_count || 1),
-      topic: sp.topic || '',
-      isLive: Boolean(sp.is_live),
-      speakers: [],
-    };
-  });
+  const spaces: AudioSpace[] = (spaceRows || []).map((sp: any) => mapSpaceRow(sp, myReminderIds));
 
   const marketAssets: PostMarketAsset[] = (marketRows || []).map((m: any) => ({
     id: m.id,
@@ -651,8 +649,11 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         body: n.body || '',
         timeAgo: relativeTime(n.created_at),
         read: Boolean(n.read_at),
+        actorId: n.actor_id || actor?.id || undefined,
         targetTab: (n.target_tab || (kind === 'message' || kind === 'call' ? 'chat' : 'pulse')) as NotificationItem['targetTab'],
         targetPostId: n.target_post_id || undefined,
+        targetConversationId: n.target_conversation_id || undefined,
+        targetCommunitySlug: n.target_community_slug || undefined,
       };
     });
 
@@ -704,13 +705,76 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const byConv = new Map<string, ChatMessage[]>();
       for (const m of msgRows || []) {
         const list = byConv.get(m.conversation_id) || [];
+        const srRaw = m.story_reply && typeof m.story_reply === 'object' ? m.story_reply : null;
+        const storyReply = srRaw
+          ? {
+              storyId: String(srRaw.story_id || srRaw.storyId || ''),
+              authorName: String(srRaw.author_name || srRaw.authorName || ''),
+              authorHandle: String(srRaw.author_handle || srRaw.authorHandle || ''),
+              slideType: (srRaw.slide_type || srRaw.slideType || 'photo') as 'photo' | 'video' | 'text',
+              mediaUrl: srRaw.media_url || srRaw.mediaUrl || undefined,
+              caption: srRaw.caption || '',
+              textOverlay: srRaw.text_overlay || srRaw.textOverlay || '',
+              bgHexStart: srRaw.bg_hex_start || srRaw.bgHexStart || '#141720',
+              bgHexEnd: srRaw.bg_hex_end || srRaw.bgHexEnd || '#281816',
+            }
+          : undefined;
+        const attRaw = m.attachment && typeof m.attachment === 'object' ? m.attachment : null;
+        const attachment: import('../types').ChatAttachment | undefined = attRaw
+          ? {
+              kind: (attRaw.kind || 'post') as 'video' | 'location' | 'post',
+              thumbnailUrl: attRaw.thumbnail_url || attRaw.thumbnailUrl || undefined,
+              durationLabel: attRaw.duration_label || attRaw.durationLabel || undefined,
+              label: attRaw.label || undefined,
+              address: attRaw.address || undefined,
+              lat: typeof attRaw.lat === 'number' ? attRaw.lat : undefined,
+              lng: typeof attRaw.lng === 'number' ? attRaw.lng : undefined,
+              postId: attRaw.post_id || attRaw.postId || undefined,
+              postKind: attRaw.post_kind || attRaw.postKind || undefined,
+              authorName: attRaw.author_name || attRaw.authorName || undefined,
+              authorHandle: attRaw.author_handle || attRaw.authorHandle || undefined,
+              authorAvatarUrl: attRaw.author_avatar_url || attRaw.authorAvatarUrl || undefined,
+              authorIsSquare: Boolean(attRaw.author_is_square ?? attRaw.authorIsSquare),
+              authorVerified: Boolean(attRaw.author_verified ?? attRaw.authorVerified),
+              authorIsGov: Boolean(attRaw.author_is_gov ?? attRaw.authorIsGov),
+              body: attRaw.body || undefined,
+              mediaUrl: attRaw.media_url || attRaw.mediaUrl || undefined,
+              isVideo: Boolean(attRaw.is_video ?? attRaw.isVideo),
+            }
+          : undefined;
+        const rawBody = m.unsent_at ? '' : (m.body || '');
+        const rawMt = String(m.media_type || '').toLowerCase();
+        const trimmedBody = rawBody.trim();
+        const isSysEvent = !m.unsent_at && (
+          rawMt === 'system'
+          || trimmedBody === 'Joined the group.'
+          || trimmedBody === 'Joined the group'
+          || trimmedBody === 'Left the group.'
+          || trimmedBody === 'Left the group'
+          || /^Created group .+\.?$/.test(trimmedBody)
+          || /^.+ joined( the group| using an invite link)\.?$/.test(trimmedBody)
+          || /^.+ left\.?$/.test(trimmedBody)
+        );
+        const isMine = m.sender_id === currentUserId;
+        const cleanSys = trimmedBody.replace(/\.$/, '');
+        const sysText = isMine && cleanSys === 'Joined the group'
+          ? 'You joined the group'
+          : isMine && cleanSys === 'Left the group'
+            ? 'You left'
+            : isMine && cleanSys.startsWith('Created group ')
+              ? `You created group ${cleanSys.slice('Created group '.length)}`
+              : cleanSys;
         list.push({
           id: m.id,
-          sender: m.sender_id === currentUserId ? 'me' : 'them',
-          text: m.unsent_at ? '' : (m.body || ''),
+          sender: isSysEvent ? 'system' : (isMine ? 'me' : 'them'),
+          text: isSysEvent ? sysText : rawBody,
           time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isVoiceNote: Boolean(m.is_voice_note),
           voiceDuration: m.voice_duration || undefined,
+          mediaUrl: m.media_url || undefined,
+          mediaType: isSysEvent ? undefined : ((m.media_type || undefined) as 'image' | 'video' | 'audio' | undefined),
+          attachment,
+          storyReply,
           edited: Boolean(m.edited_at),
           unsent: Boolean(m.unsent_at),
           status: m.status || 'sent',
@@ -727,11 +791,26 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         const displayName = isGroup
           ? String(conv?.title || 'Group chat')
           : String(peerProfile?.display_name || peerProfile?.handle || 'Direct message');
+        const previewText = last?.unsent
+          ? 'Message unsent'
+          : last?.storyReply
+            ? `Replied to story: ${last.text}`
+            : last?.isVoiceNote
+              ? `Voice note (${last.voiceDuration || '0:05'})`
+              : last?.mediaType === 'image'
+                ? (last.text || 'Photo')
+                : last?.mediaType === 'video'
+                  ? (last.text || 'Video')
+                  : last?.attachment?.kind === 'location'
+                    ? `Location: ${last.attachment.label || 'Pin'}`
+                    : last?.attachment?.kind === 'post'
+                      ? 'Shared a post'
+                      : (last?.text || (isGroup ? String(conv?.description || 'Start chatting') : (peerProfile?.handle ? `@${peerProfile.handle}` : 'Direct message')));
         return {
           id: cid,
           type: isGroup ? 'group' : 'dm',
           name: displayName,
-          subtitle: last?.unsent ? 'Message unsent' : (last?.text || (isGroup ? String(conv?.description || 'Start chatting') : (peerProfile?.handle ? `@${peerProfile.handle}` : 'Direct message'))),
+          subtitle: previewText,
           initials: displayName.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || (isGroup ? 'GC' : 'DM'),
           accentColor: isGroup ? String(conv?.accent_color || '#FF4F04') : '#2E323B',
           avatarUrl: isGroup ? (conv?.avatar_url || undefined) : (peerProfile?.avatar_url || undefined),
@@ -787,7 +866,7 @@ export async function fetchCommunities(currentUserId?: string) {
   const roleMap = new Map<string, string>();
   if (currentUserId) {
     const { data: mem } = await supabase.from('community_members').select('community_slug,role').eq('user_id', currentUserId);
-    joinedSet = new Set((mem || []).map((m: any) => String(m.community_slug)));
+    joinedSet = new Set((mem || []).map((m: any) => String(m.community_slug || '').toLowerCase()));
     (mem || []).forEach((m: any) => {
       roleMap.set(String(m.community_slug).toLowerCase(), String(m.role || 'member').toLowerCase());
     });
@@ -806,7 +885,7 @@ export async function fetchCommunities(currentUserId?: string) {
       bannerUrl: c.banner_url || undefined,
       creatorId: c.creator_id || undefined,
       membersCount: Number(c.members_count || 0),
-      joined: joinedSet.has(slug),
+      joined: joinedSet.has(slug.toLowerCase()),
       isAdmin: Boolean(currentUserId && (c.creator_id === currentUserId || ['owner', 'admin', 'mod'].includes(myRole))),
       isPrivate: Boolean(c.is_private),
     };
@@ -1033,7 +1112,7 @@ export async function setGroupMemberRole(
 export async function fetchNotificationsWeb(userId: string, limit = 60): Promise<any[]> {
   const { data, error } = await supabase
     .from('notifications')
-    .select('id,kind,title,body,target_post_id,target_tab,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+    .select('id,actor_id,kind,title,body,target_post_id,target_tab,target_conversation_id,target_community_slug,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(limit);
@@ -1138,10 +1217,31 @@ export async function togglePollVote(postId: string, optionId: string): Promise<
   return !error;
 }
 
-export async function sendMessage(conversationId: string, senderId: string, body: string): Promise<{ id: string } | null> {
+export async function sendMessage(
+  conversationId: string,
+  senderId: string,
+  body: string,
+  storyReply?: Record<string, any> | null,
+  opts?: {
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video' | 'audio';
+    isVoiceNote?: boolean;
+    voiceDuration?: string;
+    attachment?: Record<string, any> | null;
+  },
+): Promise<{ id: string } | null> {
+  const payload: Record<string, any> = { conversation_id: conversationId, sender_id: senderId, body };
+  if (storyReply) payload.story_reply = storyReply;
+  if (opts?.mediaUrl) payload.media_url = opts.mediaUrl;
+  if (opts?.mediaType) payload.media_type = opts.mediaType;
+  if (opts?.isVoiceNote) {
+    payload.is_voice_note = true;
+    if (opts.voiceDuration) payload.voice_duration = opts.voiceDuration;
+  }
+  if (opts?.attachment) payload.attachment = opts.attachment;
   const { data, error } = await supabase
     .from('messages')
-    .insert({ conversation_id: conversationId, sender_id: senderId, body })
+    .insert(payload)
     .select('id')
     .single();
   if (error || !data) return null;
@@ -1262,6 +1362,115 @@ export async function listBookmarkedComments(limit = 50): Promise<import('../typ
       timeAgo: relativeTime(b.created_at),
     };
   });
+}
+
+export function mapSpaceRow(sp: any, myReminderIds: Set<string> = new Set()): AudioSpace {
+  const host = sp?.host ? mapProfileRow(sp.host) : EMPTY_PROFILE;
+  const statusRaw = String(sp?.status || (sp?.is_live ? 'live' : sp?.ended_at ? 'ended' : 'scheduled')).toLowerCase();
+  const status: 'scheduled' | 'live' | 'ended' =
+    statusRaw === 'scheduled' ? 'scheduled' : statusRaw === 'ended' ? 'ended' : 'live';
+  const hostTier = String(sp?.host?.account_tier || 'free').toLowerCase();
+  const hostIsOrg = hostTier.startsWith('org_');
+  const hostIsSquare = hostIsOrg && String(sp?.host?.avatar_shape || '') === 'square';
+  const hostVerified = hostTier !== 'free' && hostTier.length > 0;
+  const hostIsGov = hostTier === 'gov' || hostTier === 'gov_school';
+  return {
+    id: String(sp.id),
+    title: String(sp.title || 'Kruz Space'),
+    campus: String(sp.campus || 'ALL'),
+    hostId: sp.host_id ? String(sp.host_id) : host.id || undefined,
+    hostName: host.name || host.handle || 'Host',
+    hostHandle: host.handle || undefined,
+    hostInitials: host.initials || (host.name || 'H').slice(0, 2).toUpperCase(),
+    hostAvatarUrl: host.avatarUrl,
+    hostIsSquare,
+    hostVerified,
+    hostIsGov,
+    hostAffiliatedOrg: host.affiliatedOrg,
+    hostAffiliatedOrgAvatarUrl: host.affiliatedOrgAvatarUrl,
+    hostColor: host.accentColor || '#2E323B',
+    listeners: Number(sp.listeners_count ?? (status === 'live' ? 1 : 0)),
+    peakListeners: Number(sp.peak_listeners ?? Math.max(1, Number(sp.listeners_count || 0))),
+    remindersCount: Number(sp.reminders_count || 0),
+    reminded: myReminderIds.has(String(sp.id)),
+    recordSpace: Boolean(sp.record_space),
+    status,
+    scheduledFor: sp.scheduled_for || undefined,
+    startedAt: sp.started_at || undefined,
+    endedAt: sp.ended_at || undefined,
+    postId: sp.post_id || undefined,
+    topic: String(sp.topic || 'General'),
+    isLive: status === 'live',
+    speakers: [
+      {
+        name: host.name || host.handle || 'Host',
+        role: 'Host',
+        initials: host.initials || 'H',
+        avatarUrl: host.avatarUrl,
+        isSquare: hostIsSquare,
+        color: host.accentColor || '#2E323B',
+        speaking: status === 'live',
+      },
+    ],
+  };
+}
+
+export async function createSpace(args: {
+  title: string;
+  topic: string;
+  campus: string;
+  scheduledForIso: string | null;
+  recordSpace: boolean;
+  postBody: string | null;
+}): Promise<any | null> {
+  const { data, error } = await supabase.rpc('create_space', {
+    p_title: args.title,
+    p_topic: args.topic,
+    p_campus: args.campus,
+    p_scheduled_for: args.scheduledForIso,
+    p_record_space: args.recordSpace,
+    p_post_body: args.postBody,
+  });
+  if (error || !data) return null;
+  return data;
+}
+
+export async function startScheduledSpace(spaceId: string): Promise<any | null> {
+  const { data, error } = await supabase.rpc('start_scheduled_space', { p_space_id: spaceId });
+  if (error || !data) return null;
+  return data;
+}
+
+export async function endSpace(spaceId: string): Promise<any | null> {
+  const { data, error } = await supabase.rpc('end_space', { p_space_id: spaceId });
+  if (error || !data) return null;
+  return data;
+}
+
+export async function joinSpace(spaceId: string): Promise<{ ok: boolean; listenersCount?: number; peakListeners?: number }> {
+  const { data, error } = await supabase.rpc('join_space', { p_space_id: spaceId });
+  if (error || !data) return { ok: false };
+  return {
+    ok: Boolean((data as any).ok ?? true),
+    listenersCount: Number((data as any).listeners_count ?? 1),
+    peakListeners: Number((data as any).peak_listeners ?? 1),
+  };
+}
+
+export async function leaveSpace(spaceId: string): Promise<{ ok: boolean; listenersCount?: number }> {
+  const { data, error } = await supabase.rpc('leave_space', { p_space_id: spaceId });
+  if (error || !data) return { ok: false };
+  return { ok: true, listenersCount: Number((data as any).listeners_count ?? 0) };
+}
+
+export async function toggleSpaceReminder(spaceId: string): Promise<{ ok: boolean; reminded?: boolean; remindersCount?: number }> {
+  const { data, error } = await supabase.rpc('toggle_space_reminder', { p_space_id: spaceId });
+  if (error || !data) return { ok: false };
+  return {
+    ok: true,
+    reminded: Boolean((data as any).reminded),
+    remindersCount: Number((data as any).reminders_count ?? 0),
+  };
 }
 
 export { uploadKruzMedia };

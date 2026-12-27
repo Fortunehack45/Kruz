@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -19,6 +20,7 @@ import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -39,23 +41,174 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 
-private class Camera2StateHolder {
+internal class Camera2StateHolder {
     @Volatile var cameraDevice: CameraDevice? = null
     @Volatile var session: CameraCaptureSession? = null
     @Volatile var thread: HandlerThread? = null
     @Volatile var handler: Handler? = null
     @Volatile var surface: Surface? = null
+    @Volatile var recorder: MediaRecorder? = null
+    @Volatile var recorderSurface: Surface? = null
+    @Volatile var recordingFile: File? = null
+    @Volatile var recordingStartMs: Long = 0L
+    @Volatile var bestSize: Size = Size(1280, 720)
+    @Volatile var camId: String? = null
+    @Volatile var isFront: Boolean = true
+    @Volatile var appContext: Context? = null
 
     fun closeAll() {
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        runCatching { recorderSurface?.release() }
         runCatching { session?.close() }
         runCatching { cameraDevice?.close() }
         runCatching { surface?.release() }
         runCatching { thread?.quitSafely() }
+        recorder = null
+        recorderSurface = null
+        recordingFile = null
         session = null
         cameraDevice = null
         surface = null
         thread = null
         handler = null
+    }
+}
+
+/** Controller allowing Story & Reel composers to record real HD `.mp4` video from the active Camera2 viewfinder. */
+class KruzCameraController {
+    internal var holder: Camera2StateHolder? = null
+
+    @SuppressLint("MissingPermission")
+    fun startVideoRecording(
+        context: Context,
+        onStarted: () -> Unit = {},
+        onError: (String) -> Unit = {},
+    ) {
+        val h = holder ?: run { onError("Camera not ready"); return }
+        val camera = h.cameraDevice ?: run { onError("Camera not ready"); return }
+        val previewSurface = h.surface ?: run { onError("Preview not ready"); return }
+        val handler = h.handler ?: run { onError("Camera busy"); return }
+        runCatching {
+            val outFile = File(context.cacheDir, "kruz_vid_${System.currentTimeMillis()}.mp4")
+            val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+            if (hasMic) mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setOutputFile(outFile.absolutePath)
+            mr.setVideoEncodingBitRate(4_500_000)
+            mr.setVideoFrameRate(30)
+            val w = h.bestSize.width.coerceAtMost(1280)
+            val ht = h.bestSize.height.coerceAtMost(720)
+            mr.setVideoSize(w, ht)
+            mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+            if (hasMic) {
+                mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                mr.setAudioEncodingBitRate(96_000)
+                mr.setAudioSamplingRate(44_100)
+            }
+            val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            val sensorOrient = h.camId?.let { mgr?.getCameraCharacteristics(it)?.get(CameraCharacteristics.SENSOR_ORIENTATION) } ?: 90
+            mr.setOrientationHint(if (h.isFront) (sensorOrient + 180) % 360 else sensorOrient)
+            mr.prepare()
+            val recSurface = mr.surface
+            h.recorder = mr
+            h.recorderSurface = recSurface
+            h.recordingFile = outFile
+
+            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(previewSurface)
+                addTarget(recSurface)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }
+            @Suppress("DEPRECATION")
+            camera.createCaptureSession(
+                listOf(previewSurface, recSurface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        h.session = session
+                        runCatching {
+                            session.setRepeatingRequest(req.build(), null, handler)
+                            mr.start()
+                            h.recordingStartMs = System.currentTimeMillis()
+                            onStarted()
+                        }.onFailure { err ->
+                            cleanupFailedRecorder(h)
+                            onError(err.message ?: "Recording failed")
+                        }
+                    }
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        cleanupFailedRecorder(h)
+                        onError("Could not start video session")
+                    }
+                },
+                handler,
+            )
+        }.onFailure { err ->
+            cleanupFailedRecorder(h)
+            onError(err.message ?: "Recording failed")
+        }
+    }
+
+    private fun cleanupFailedRecorder(h: Camera2StateHolder) {
+        runCatching { h.recorder?.release() }
+        runCatching { h.recorderSurface?.release() }
+        runCatching { h.recordingFile?.delete() }
+        h.recorder = null
+        h.recorderSurface = null
+        h.recordingFile = null
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopVideoRecording(onSaved: (File?) -> Unit) {
+        val h = holder ?: run { onSaved(null); return }
+        val mr = h.recorder ?: run { onSaved(null); return }
+        val file = h.recordingFile
+        val elapsed = System.currentTimeMillis() - h.recordingStartMs
+        h.recorder = null
+        h.recordingFile = null
+        val savedFile = runCatching {
+            mr.stop()
+            mr.release()
+            if (elapsed >= 350L && file != null && file.exists() && file.length() > 2_048L) file else {
+                runCatching { file?.delete() }
+                null
+            }
+        }.getOrElse {
+            runCatching { mr.release() }
+            runCatching { file?.delete() }
+            null
+        }
+        runCatching { h.recorderSurface?.release() }
+        h.recorderSurface = null
+        // Restore preview-only session
+        val camera = h.cameraDevice
+        val surf = h.surface
+        val handler = h.handler
+        if (camera != null && surf != null && handler != null) {
+            runCatching {
+                val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    addTarget(surf)
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                }
+                @Suppress("DEPRECATION")
+                camera.createCaptureSession(
+                    listOf(surf),
+                    object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(session: CameraCaptureSession) {
+                            h.session = session
+                            runCatching { session.setRepeatingRequest(req.build(), null, handler) }
+                        }
+                        override fun onConfigureFailed(session: CameraCaptureSession) {}
+                    },
+                    handler,
+                )
+            }
+        }
+        onSaved(savedFile)
     }
 }
 
@@ -68,6 +221,7 @@ private class Camera2StateHolder {
 fun KruzLiveCameraView(
     frontCamera: Boolean = true,
     onTextureViewReady: ((TextureView) -> Unit)? = null,
+    controller: KruzCameraController? = null,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -133,6 +287,9 @@ fun KruzLiveCameraView(
     }
 
     val stateHolder = remember { Camera2StateHolder() }
+    LaunchedEffect(controller, stateHolder) {
+        controller?.holder = stateHolder
+    }
 
     DisposableEffect(frontCamera) {
         onDispose {
@@ -207,6 +364,10 @@ private fun openBestCamera(
             ?: Size(1280, 720)
 
         st.setDefaultBufferSize(best.width, best.height)
+        holder.bestSize = best
+        holder.camId = camId
+        holder.isFront = frontCamera
+        holder.appContext = context.applicationContext
         applyPreviewTransform(tv, viewW, viewH, best.width, best.height)
 
         val thread = HandlerThread("kruz-cam2").apply { start() }

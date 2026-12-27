@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:drawable="@drawable/kruz_splash_mark">
+
+    <target android:name="mascot_group">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <objectAnimator
+                    android:propertyName="scaleX"
+                    android:duration="520"
+                    android:interpolator="@android:interpolator/accelerate_decelerate"
+                    android:valueType="floatType">
+                    <propertyValuesHolder
+                        android:propertyName="scaleX"
+                        android:valueType="floatType">
+                        <keyframe android:fraction="0.0" android:value="0.86" />
+                        <keyframe android:fraction="0.62" android:value="1.04" />
+                        <keyframe android:fraction="1.0" android:value="1.0" />
+                    </propertyValuesHolder>
+                </objectAnimator>
+                <objectAnimator
+                    android:propertyName="scaleY"
+                    android:duration="520"
+                    android:interpolator="@android:interpolator/accelerate_decelerate"
+                    android:valueType="floatType">
+                    <propertyValuesHolder
+                        android:propertyName="scaleY"
+                        android:valueType="floatType">
+                        <keyframe android:fraction="0.0" android:value="0.86" />
+                        <keyframe android:fraction="0.62" android:value="1.04" />
+                        <keyframe android:fraction="1.0" android:value="1.0" />
+                    </propertyValuesHolder>
+                </objectAnimator>
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="left_eye">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="scaleY"
+                android:startOffset="420"
+                android:duration="160"
+                android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:valueType="floatType">
+                <propertyValuesHolder
+                    android:propertyName="scaleY"
+                    android:valueType="floatType">
+                    <keyframe android:fraction="0.0" android:value="1.0" />
+                    <keyframe android:fraction="0.5" android:value="0.12" />
+                    <keyframe android:fraction="1.0" android:value="1.0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+
+    <target android:name="right_eye">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:propertyName="scaleY"
+                android:startOffset="420"
+                android:duration="160"
+                android:interpolator="@android:interpolator/accelerate_decelerate"
+                android:valueType="floatType">
+                <propertyValuesHolder
+                    android:propertyName="scaleY"
+                    android:valueType="floatType">
+                    <keyframe android:fraction="0.0" android:value="1.0" />
+                    <keyframe android:fraction="0.5" android:value="0.12" />
+                    <keyframe android:fraction="1.0" android:value="1.0" />
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+</animated-vector>

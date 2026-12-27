@@ -14,7 +14,9 @@ import { Avatar } from './Avatar';
 interface SpaceMiniPlayerProps {
   space: AudioSpace;
   initialExpanded?: boolean;
+  isHost?: boolean;
   onLeave: () => void;
+  onEndSpace?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -24,13 +26,16 @@ const QUICK_REACTS = ['🔥', '😂', '👏', '💯', '❤️'];
 export function SpaceMiniPlayer({
   space,
   initialExpanded = true,
+  isHost = false,
   onLeave,
+  onEndSpace,
   onToast,
 }: SpaceMiniPlayerProps) {
   const [expanded, setExpanded] = useState(initialExpanded);
   const [handRaised, setHandRaised] = useState(false);
   const [draft, setDraft] = useState('');
   const [messages, setMessages] = useState<{ id: string; name: string; text: string }[]>([]);
+  const [confirmEnd, setConfirmEnd] = useState(false);
 
   const sendMsg = () => {
     if (!draft.trim()) return;
@@ -51,10 +56,20 @@ export function SpaceMiniPlayer({
             LIVE · {space.listeners} listening
           </span>
 
-          <button className="space-leave-pill" onClick={onLeave}>
-            Leave
+          <button className="space-leave-pill" onClick={() => (isHost ? setConfirmEnd(true) : onLeave())}>
+            {isHost ? 'End' : 'Leave'}
           </button>
         </header>
+
+        {confirmEnd && (
+          <div style={{ margin: '6px 16px 0', padding: '10px 14px', borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid rgba(239,68,68,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>End this Space for everyone?</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" onClick={() => setConfirmEnd(false)} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>Cancel</button>
+              <button type="button" onClick={() => { setConfirmEnd(false); (onEndSpace || onLeave)(); }} style={{ fontSize: 12.5, fontWeight: 700, color: '#FFFFFF', background: 'var(--crimson, #EF4444)', borderRadius: 99, padding: '4px 12px' }}>End</button>
+            </div>
+          </div>
+        )}
 
         <div className="full-page-scroll" style={{ padding: '12px 16px 20px', display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div>
@@ -74,7 +89,7 @@ export function SpaceMiniPlayer({
               {space.speakers.map((s) => (
                 <div key={s.name} className="space-speaker-tile">
                   <div className={`space-avatar-ring ${s.speaking ? 'speaking' : ''}`}>
-                    <Avatar initials={s.initials} color={s.color} src={s.avatarUrl} size={60} />
+                    <Avatar initials={s.initials} color={s.color} src={s.avatarUrl} shape={s.isSquare ? 'square' : 'circle'} size={60} />
                     <span className={`space-mic-badge ${s.speaking ? 'speaking' : ''}`}>
                       {s.speaking ? <Waveform size={11} weight="bold" /> : <MicrophoneSlash size={11} weight="bold" />}
                     </span>

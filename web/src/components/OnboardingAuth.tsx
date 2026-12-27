@@ -237,6 +237,7 @@ export function OnboardingAuth({
   const [dobDay, setDobDay] = useState(14);
   const [dobYear, setDobYear] = useState(2004);
   const [dobPicker, setDobPicker] = useState<null | 'month' | 'day' | 'year'>(null);
+  const [gender, setGender] = useState(''); // required: female | male | non_binary | prefer_not_to_say
   const [pw, setPw] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [handle, setHandle] = useState('');
@@ -387,6 +388,12 @@ export function OnboardingAuth({
         setStage('signup_3');
         return;
       }
+      if (!gender) {
+        setSignupErr('Please select your gender to continue.');
+        setSignupBusy(false);
+        setStage('signup_1');
+        return;
+      }
       const month = String(dobMonthIdx + 1).padStart(2, '0');
       const day = String(safeDay).padStart(2, '0');
       const { data, error } = await supabase.auth.signUp({
@@ -400,6 +407,7 @@ export function OnboardingAuth({
             campus: hub,
             home_hub: hub,
             dob: `${dobYear}-${month}-${day}`,
+            gender,
             interests,
           },
         },
@@ -428,6 +436,7 @@ export function OnboardingAuth({
           campus: hub,
           home_hub: hub,
           dob: `${dobYear}-${month}-${day}`,
+          gender,
           interests,
           avatar_shape: 'circle',
           avatar_url: uploadedAvatar || null,
@@ -809,7 +818,40 @@ export function OnboardingAuth({
             {usePhone && (
               <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>Phone SMS verification is not enabled yet. Use email to create an account.</div>
             )}
-            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 12 }}>This won&apos;t be shown publicly.</p>
+            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 12, marginBottom: 18 }}>This won&apos;t be shown publicly.</p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <span style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Gender</span>
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: gender ? '#FF4F04' : 'var(--ink-muted)' }}>Required</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+              {[
+                { value: 'female', label: 'Female' },
+                { value: 'male', label: 'Male' },
+                { value: 'non_binary', label: 'Non-binary' },
+                { value: 'prefer_not_to_say', label: 'Prefer not to say' },
+              ].map((opt) => {
+                const active = gender === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => { setGender(opt.value); setSignupErr(null); }}
+                    style={{
+                      height: 46,
+                      borderRadius: 14,
+                      background: active ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)',
+                      border: `${active ? '1.5px' : '1px'} solid ${active ? '#FF4F04' : 'var(--border-hairline)'}`,
+                      color: active ? '#FF4F04' : 'var(--ink-primary)',
+                      fontSize: 13.5,
+                      fontWeight: active ? 700 : 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
             {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>{signupErr}</div>}
           </div>
           <p style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 12px', lineHeight: '17px' }}>
@@ -824,7 +866,7 @@ export function OnboardingAuth({
               setHandle(fullName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 14) || 'kruz_user');
             }
             setStage('signup_2');
-          }, Boolean(fullName.trim()) && !usePhone && EMAIL_RE.test(emailOrPhone.trim()))}
+          }, Boolean(fullName.trim()) && !usePhone && EMAIL_RE.test(emailOrPhone.trim()) && Boolean(gender))}
           <div style={{ textAlign: 'center', paddingTop: 14, fontSize: 13.5, color: 'var(--ink-muted)' }}>
             Already have an account?{' '}
             <button onClick={() => setStage('login')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Log in</button>

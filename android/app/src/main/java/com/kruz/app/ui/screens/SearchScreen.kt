@@ -104,6 +104,7 @@ fun SearchScreen(
     reels: List<ReelCardItem>,
     threads: List<SquadThreadItem>,
     communities: List<CommunityItem> = emptyList(),
+    isLoading: Boolean = false,
     currentUserHandle: String = "",
     initialQuery: String = "",
     initialTab: Int = 0, // 0=Top, 1=Posts, 2=Reels, 3=Squads, 4=People
@@ -142,9 +143,12 @@ fun SearchScreen(
     var fetchedCommunities by remember { mutableStateOf<List<CommunityItem>>(emptyList()) }
     var publicGroups by remember { mutableStateOf<List<SearchPublicGroup>>(emptyList()) }
     var joinedGroups by remember { mutableStateOf(emptySet<String>()) }
+    var isLoadingDiscovery by remember { mutableStateOf(true) }
+    var isSearchingPeople by remember { mutableStateOf(false) }
 
     // Live-fetch public communities (even with 0 posts) & public group chats from Supabase
     LaunchedEffect(Unit) {
+        isLoadingDiscovery = true
         runCatching {
             val commArr = KruzSupabaseClient.fetchCommunities(60)
             val list = buildList {
@@ -197,6 +201,7 @@ fun SearchScreen(
             }
             publicGroups = gList
         }
+        isLoadingDiscovery = false
     }
 
     val q = query.trim().lowercase()
@@ -259,8 +264,10 @@ fun SearchScreen(
     LaunchedEffect(q) {
         if (q.isEmpty() || !KruzSupabaseClient.isSignedIn) {
             livePeople = emptyList()
+            isSearchingPeople = false
             return@LaunchedEffect
         }
+        isSearchingPeople = true
         runCatching {
             val arr = KruzSupabaseClient.searchProfiles(q.removePrefix("@"), limit = 20)
             val parsed = buildList {
@@ -285,6 +292,7 @@ fun SearchScreen(
             }
             livePeople = parsed
         }
+        isSearchingPeople = false
     }
 
     val matchedCommunities = remember(q, liveCommunities, filterCampus) {
@@ -564,7 +572,25 @@ fun SearchScreen(
                         }
                     }
 
-                    if (liveCommunities.isNotEmpty()) {
+                    if (liveCommunities.isEmpty() && (isLoading || isLoadingDiscovery)) {
+                        item(key = "explore-comms-skel") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                                Text(
+                                    "Explore Squads",
+                                    color = p.inkPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    items(3) { com.kruz.app.ui.components.SearchCommunityCardSkeleton() }
+                                }
+                            }
+                        }
+                    } else if (liveCommunities.isNotEmpty()) {
                     // Explore Communities strip
                     item(key = "explore-comms") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -632,14 +658,41 @@ fun SearchScreen(
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
-                            ReelSearchGrid(reels = reels.take(2), onOpenReel = onOpenReel)
+                            if (reels.isEmpty() && isLoading) {
+                                com.kruz.app.ui.components.SearchReelGridSkeleton()
+                            } else {
+                                ReelSearchGrid(reels = reels.take(2), onOpenReel = onOpenReel)
+                            }
                         }
                     }
                 } else {
                     // Active Search Results
                     val anyMatch = matchedPosts.isNotEmpty() || matchedReels.isNotEmpty() || matchedCommunities.isNotEmpty() || matchedGroups.isNotEmpty() || matchedThreads.isNotEmpty() || matchedPeople.isNotEmpty()
 
-                    if (!anyMatch) {
+                    if ((isSearchingPeople || isLoading) && !anyMatch) {
+                        item(key = "search-skel") {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                when (activeTab) {
+                                    1 -> {
+                                        com.kruz.app.ui.components.PulsePostSkeletonCard(withMedia = true)
+                                        com.kruz.app.ui.components.PulsePostSkeletonCard(withMedia = false)
+                                    }
+                                    2 -> com.kruz.app.ui.components.SearchReelGridSkeleton()
+                                    3 -> {
+                                        com.kruz.app.ui.components.SquadThreadSkeletonCard(withMedia = false)
+                                        com.kruz.app.ui.components.SquadThreadSkeletonCard(withMedia = true)
+                                    }
+                                    else -> {
+                                        repeat(3) { com.kruz.app.ui.components.PersonRowSkeleton() }
+                                        com.kruz.app.ui.components.PulsePostSkeletonCard(withMedia = false)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (!anyMatch) {
                         item(key = "empty") {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(36.dp),

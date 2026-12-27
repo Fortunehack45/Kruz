@@ -35,12 +35,13 @@ import {
   VideoCamera,
   X,
 } from '@phosphor-icons/react';
-import type { ChatMessage, ChatThread, DiscordServer } from '../types';
+import type { ChatAttachment, ChatMessage, ChatThread, DiscordServer, PostMediaItem, PulsePost, SquadPost } from '../types';
 import { supabase } from '../services/supabase';
-import { listGroupMembers, setGroupMemberRole } from '../services/kruzApi';
+import { listGroupMembers, setGroupMemberRole, uploadKruzMedia } from '../services/kruzApi';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { ChatRowSkeleton, PersonRowSkeleton } from './KruzSkeleton';
 import { groupShareUrl, nativeShareUrl } from '../services/shareLinks';
 
 const VOICE_BARS = [32, 60, 88, 52, 74, 96, 44, 68, 82, 38, 64, 48];
@@ -56,6 +57,7 @@ const QUICK_REACTIONS = ['❤️', '😂', '🔥', '😮', '😢', '👍'];
 interface ChatHubViewProps {
   threads: ChatThread[];
   servers: DiscordServer[];
+  isLoading?: boolean;
   initialThreadId?: string | null;
   onSendMessage: (threadId: string, text: string, replyTo?: { author: string; text: string }) => void;
   onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: { author: string; text: string }) => void;
@@ -73,6 +75,22 @@ interface ChatHubViewProps {
   onLeaveGroup?: (groupId: string) => void;
   onStartDmWithUser?: (userId: string, name: string, handle: string) => void;
   onThreadOpenChange?: (open: boolean) => void;
+  feedPosts?: PulsePost[];
+  feedSquads?: SquadPost[];
+  campus?: string;
+  onSendRichMessage?: (
+    threadId: string,
+    opts: {
+      text: string;
+      mediaUrl?: string;
+      mediaType?: 'image' | 'video' | 'audio';
+      isVoiceNote?: boolean;
+      voiceDuration?: string;
+      attachment?: ChatAttachment;
+    },
+  ) => void;
+  onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: any) => void;
+  onOpenSharedPost?: (postId: string, postKind: string) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -83,6 +101,7 @@ interface ChatHubViewProps {
 export function ChatHubView({
   threads,
   servers,
+  isLoading = false,
   initialThreadId = null,
   onSendMessage,
   onSendServerMessage,
@@ -100,10 +119,19 @@ export function ChatHubView({
   onLeaveGroup,
   onStartDmWithUser,
   onThreadOpenChange,
+  feedPosts = [],
+  feedSquads = [],
+  campus = 'ALL',
+  onSendRichMessage,
+  onOpenMedia,
+  onOpenSharedPost,
   onToast,
 }: ChatHubViewProps) {
   const [selectedServerId, setSelectedServerId] = useState<string>('dm');
   const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId);
+  useEffect(() => {
+    if (initialThreadId) setOpenThreadId(initialThreadId);
+  }, [initialThreadId]);
   const [openChannelId, setOpenChannelId] = useState<string | null>(null);
   const [showRoomInfo, setShowRoomInfo] = useState(false);
   const [mutedIds, setMutedIds] = useState<Record<string, boolean>>({});
@@ -117,6 +145,86 @@ export function ChatHubView({
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState<{ author: string; text: string } | null>(null);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recSecs, setRecSecs] = useState(0);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [locLabel, setLocLabel] = useState('');
+  const [locAddress, setLocAddress] = useState('');
+  const [locCoords, setLocCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [showPostModal, setShowPostModal] = useState(false);
+  const [postQuery, setPostQuery] = useState('');
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recStartedRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!isRecordingVoice) {
+      setRecSecs(0);
+      return;
+    }
+    const id = window.setInterval(() => setRecSecs((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [isRecordingVoice]);
+
+  const startVoiceRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      onToast?.('Voice recording not supported here');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recChunksRef.current = [];
+      const mr = new MediaRecorder(stream);
+      mr.ondataavailable = (ev) => { if (ev.data.size > 0) recChunksRef.current.push(ev.data); };
+      mr.onstop = () => { stream.getTracks().forEach((t) => t.stop()); };
+      mr.start();
+      mediaRecorderRef.current = mr;
+      recStartedRef.current = Date.now();
+      setIsRecordingVoice(true);
+    } catch {
+      onToast?.('Allow microphone access to record');
+    }
+  };
+
+  const finishVoiceRecording = async (cancel: boolean) => {
+    const mr = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    setIsRecordingVoice(false);
+    if (!mr) return;
+    const elapsed = Math.max(1, Math.round((Date.now() - recStartedRef.current) / 1000));
+    const durLabel = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
+    await new Promise<void>((resolve) => {
+      const prev = mr.onstop;
+      mr.onstop = (ev) => { prev?.call(mr, ev); resolve(); };
+      try { mr.stop(); } catch { resolve(); }
+    });
+    if (cancel || !openThread || !onSendRichMessage) return;
+    const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+    if (blob.size < 200) return;
+    setUploadingMedia(true);
+    const ext = (mr.mimeType || '').includes('mp4') ? 'm4a' : 'webm';
+    const file = new File([blob], `vn.${ext}`, { type: blob.type });
+    const url = (myAuthUid ? await uploadKruzMedia(myAuthUid, file, 'voice-notes') : null) || URL.createObjectURL(blob);
+    setUploadingMedia(false);
+    onSendRichMessage(openThread.id, { text: '', mediaUrl: url, mediaType: 'audio', isVoiceNote: true, voiceDuration: durLabel });
+  };
+
+  const handleChatFilePick = async (file: File | undefined, kind: 'image' | 'video') => {
+    if (!file || !openThread || !onSendRichMessage) return;
+    setUploadingMedia(true);
+    const url = (myAuthUid ? await uploadKruzMedia(myAuthUid, file, 'chat') : null) || URL.createObjectURL(file);
+    setUploadingMedia(false);
+    onSendRichMessage(openThread.id, {
+      text: '',
+      mediaUrl: url,
+      mediaType: kind,
+      attachment: kind === 'video' ? { kind: 'video' } : undefined,
+    });
+  };
   const [reactedMap, setReactedMap] = useState<Record<string, boolean>>({});
   const [showTextCh, setShowTextCh] = useState(true);
   const [showVoiceCh, setShowVoiceCh] = useState(true);
@@ -396,7 +504,9 @@ export function ChatHubView({
                 </span>
               </div>
               {loadingGroupMembers && groupMembers.length === 0 ? (
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Loading members…</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {[0, 1, 2, 3].map((i) => <PersonRowSkeleton key={i} showButton={false} />)}
+                </div>
               ) : groupMembers.length === 0 ? (
                 <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No members loaded yet.</div>
               ) : (
@@ -716,8 +826,30 @@ export function ChatHubView({
             {messages.map((m, idx) => {
               if (m.sender === 'system') {
                 return (
-                  <div key={m.id} style={{ padding: '6px 12px', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center' }}>
-                    {m.text}
+                  <div
+                    key={m.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'center',
+                      padding: '6px 24px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        maxWidth: '82%',
+                        padding: '5px 12px',
+                        borderRadius: 10,
+                        background: 'var(--bg-card)',
+                        border: '0.5px solid var(--border-hairline)',
+                        color: 'var(--ink-secondary)',
+                        fontSize: 11.5,
+                        fontWeight: 500,
+                        lineHeight: 1.35,
+                        textAlign: 'center',
+                      }}
+                    >
+                      {m.text}
+                    </span>
                   </div>
                 );
               }
@@ -823,53 +955,242 @@ export function ChatHubView({
                           </div>
                         )}
                         <div className={`kchat-dm-col ${isMine ? 'mine' : 'theirs'}`}>
-                          <button
-                            type="button"
-                            className={`kchat-bubble ${isMine ? 'mine' : 'theirs'}`}
-                            onClick={() => {
-                              if (longPressFiredRef.current) {
-                                longPressFiredRef.current = false;
-                                return;
-                              }
-                              setEditingMsg(null);
-                              setReplyTarget({ author: authorName, text: m.text || 'Voice note' });
-                            }}
-                          >
-                            {m.replyTo && (
-                              <div className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}>
-                                <span className="kchat-reply-bar" />
-                                <div>
-                                  <strong>{m.replyTo.author}</strong>
-                                  <span>{m.replyTo.text}</span>
-                                </div>
-                              </div>
-                            )}
-                            {m.isVoiceNote ? (
-                              <div
-                                className="kchat-voice"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setPlayingVoiceId(isPlaying ? null : m.id);
-                                }}
-                              >
-                                <span className={`kchat-voice-btn ${isMine ? 'mine' : ''}`}>
-                                  {isPlaying ? <Pause size={12} weight="fill" /> : <Play size={12} weight="fill" />}
-                                </span>
-                                <div className="kchat-voice-bars">
-                                  {VOICE_BARS.map((h, bi) => (
-                                    <span
-                                      key={bi}
-                                      className={`kchat-voice-bar ${bi < (isPlaying ? 8 : 4) ? 'active' : ''} ${isMine ? 'mine' : ''}`}
-                                      style={{ height: `${Math.round(h * 0.22)}px` }}
-                                    />
-                                  ))}
-                                </div>
-                                <span className="kchat-voice-dur">{m.voiceDuration || '0:18'}</span>
-                              </div>
-                            ) : (
-                              <span>{m.text}</span>
-                            )}
-                          </button>
+                          {(() => {
+                            const sr = m.storyReply;
+                            const isLegacyStory = !sr && m.text.toLowerCase().startsWith('story reply:');
+                            const displayText = (sr || isLegacyStory)
+                              ? m.text.replace(/^story reply:\s*/i, '').trim()
+                              : m.text;
+                            return (
+                              <>
+                                {(sr || isLegacyStory) && (
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      alignItems: isMine ? 'flex-end' : 'flex-start',
+                                      gap: 4,
+                                      marginBottom: 4,
+                                    }}
+                                  >
+                                    <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 500 }}>
+                                      {isMine
+                                        ? sr?.authorName
+                                          ? `You replied to ${sr.authorName.split(' ')[0]}'s story`
+                                          : 'You replied to a story'
+                                        : 'Replied to your story'}
+                                    </span>
+                                    {sr && (
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          flexDirection: isMine ? 'row-reverse' : 'row',
+                                          alignItems: 'stretch',
+                                          gap: 7,
+                                        }}
+                                      >
+                                        <span style={{ width: 2.5, borderRadius: 99, background: 'var(--border-strong)' }} />
+                                        <div
+                                          onClick={(e) => {
+                                            if (sr.mediaUrl && onOpenMedia) {
+                                              e.stopPropagation();
+                                              onOpenMedia(
+                                                [{ url: sr.mediaUrl, type: sr.slideType === 'video' ? 'video' : 'image' }],
+                                                0,
+                                                { authorName: sr.authorName || authorName, authorHandle: sr.authorHandle || '', caption: sr.textOverlay || sr.caption || '' },
+                                              );
+                                            }
+                                          }}
+                                          style={{
+                                            position: 'relative',
+                                            width: 92,
+                                            height: 144,
+                                            borderRadius: 14,
+                                            overflow: 'hidden',
+                                            border: '1px solid var(--border-hairline)',
+                                            background: `linear-gradient(160deg, ${sr.bgHexStart || '#141720'}, ${sr.bgHexEnd || '#281816'})`,
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            cursor: sr.mediaUrl ? 'pointer' : 'default',
+                                          }}
+                                        >
+                                          {sr.mediaUrl ? (
+                                            sr.slideType === 'video' ? (
+                                              <>
+                                                <video
+                                                  src={sr.mediaUrl}
+                                                  muted
+                                                  playsInline
+                                                  preload="metadata"
+                                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                                />
+                                                <span
+                                                  style={{
+                                                    position: 'absolute',
+                                                    width: 28,
+                                                    height: 28,
+                                                    borderRadius: '50%',
+                                                    background: 'rgba(0,0,0,0.55)',
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                  }}
+                                                >
+                                                  <Play size={13} weight="fill" color="#FFFFFF" />
+                                                </span>
+                                              </>
+                                            ) : (
+                                              <img
+                                                src={sr.mediaUrl}
+                                                alt="Story preview"
+                                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                              />
+                                            )
+                                          ) : (
+                                            <span
+                                              style={{
+                                                padding: '8px',
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                                color: '#FFFFFF',
+                                                textAlign: 'center',
+                                                display: '-webkit-box',
+                                                WebkitLineClamp: 5,
+                                                WebkitBoxOrient: 'vertical',
+                                                overflow: 'hidden',
+                                              }}
+                                            >
+                                              {sr.textOverlay || sr.caption || 'Story'}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                                <button
+                                  type="button"
+                                  className={`kchat-bubble ${isMine ? 'mine' : 'theirs'}`}
+                                  onClick={() => {
+                                    if (longPressFiredRef.current) {
+                                      longPressFiredRef.current = false;
+                                      return;
+                                    }
+                                    setEditingMsg(null);
+                                    setReplyTarget({ author: authorName, text: displayText || 'Voice note' });
+                                  }}
+                                >
+                                  {m.replyTo && (
+                                    <div className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}>
+                                      <span className="kchat-reply-bar" />
+                                      <div>
+                                        <strong>{m.replyTo.author}</strong>
+                                        <span>{m.replyTo.text}</span>
+                                      </div>
+                                    </div>
+                                  )}
+                                  {m.isVoiceNote ? (
+                                    <div
+                                      className="kchat-voice"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (isPlaying) {
+                                          audioPlayerRef.current?.pause();
+                                          setPlayingVoiceId(null);
+                                        } else if (m.mediaUrl) {
+                                          if (!audioPlayerRef.current) audioPlayerRef.current = new Audio();
+                                          const audio = audioPlayerRef.current;
+                                          audio.src = m.mediaUrl;
+                                          audio.onended = () => setPlayingVoiceId(null);
+                                          audio.play().catch(() => { setPlayingVoiceId(null); onToast?.('Could not play audio'); });
+                                          setPlayingVoiceId(m.id);
+                                        } else {
+                                          onToast?.('Audio unavailable');
+                                        }
+                                      }}
+                                    >
+                                      <span className={`kchat-voice-btn ${isMine ? 'mine' : ''}`}>
+                                        {isPlaying ? <Pause size={12} weight="fill" /> : <Play size={12} weight="fill" />}
+                                      </span>
+                                      <div className="kchat-voice-bars">
+                                        {VOICE_BARS.map((h, bi) => (
+                                          <span
+                                            key={bi}
+                                            className={`kchat-voice-bar ${bi < (isPlaying ? 8 : 4) ? 'active' : ''} ${isMine ? 'mine' : ''}`}
+                                            style={{ height: `${Math.round(h * 0.22)}px` }}
+                                          />
+                                        ))}
+                                      </div>
+                                      <span className="kchat-voice-dur">{m.voiceDuration || '0:05'}</span>
+                                    </div>
+                                  ) : m.mediaType === 'image' && m.mediaUrl ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                      <img
+                                        src={m.mediaUrl}
+                                        alt="Photo"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenMedia?.([{ url: m.mediaUrl!, type: 'image' }], 0, { authorName, authorHandle: '', caption: displayText });
+                                        }}
+                                        style={{ width: 220, maxHeight: 260, objectFit: 'cover', borderRadius: 12, cursor: 'pointer' }}
+                                      />
+                                      {displayText && <span>{displayText}</span>}
+                                    </div>
+                                  ) : m.mediaType === 'video' && m.mediaUrl ? (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                      <div
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenMedia?.([{ url: m.mediaUrl!, type: 'video', thumbnailUrl: m.attachment?.thumbnailUrl }], 0, { authorName, authorHandle: '', caption: displayText });
+                                        }}
+                                        style={{ position: 'relative', width: 220, height: 168, borderRadius: 12, overflow: 'hidden', background: '#000', cursor: 'pointer' }}
+                                      >
+                                        <video src={m.mediaUrl} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                        <span style={{ position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%,-50%)', width: 42, height: 42, borderRadius: '50%', background: 'rgba(0,0,0,0.6)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                                          <Play size={19} weight="fill" color="#FFFFFF" />
+                                        </span>
+                                      </div>
+                                      {displayText && <span>{displayText}</span>}
+                                    </div>
+                                  ) : m.attachment?.kind === 'location' ? (
+                                    <a
+                                      href={m.attachment.lat != null && m.attachment.lng != null ? `https://maps.google.com/?q=${m.attachment.lat},${m.attachment.lng}` : `https://maps.google.com/?q=${encodeURIComponent(m.attachment.label || m.attachment.address || campus)}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      style={{ display: 'flex', alignItems: 'center', gap: 9, textDecoration: 'none', color: 'inherit', minWidth: 185 }}
+                                    >
+                                      <span style={{ width: 32, height: 32, borderRadius: '50%', background: isMine ? '#FFFFFF' : 'var(--brand)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                        <MapPin size={16} weight="fill" color={isMine ? 'var(--brand)' : '#FFFFFF'} />
+                                      </span>
+                                      <span style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
+                                        <strong style={{ fontSize: 13 }}>{m.attachment.label || 'Location'}</strong>
+                                        <span style={{ fontSize: 11.5, opacity: 0.78 }}>{m.attachment.address || 'Tap to open map'}</span>
+                                      </span>
+                                    </a>
+                                  ) : m.attachment?.kind === 'post' ? (
+                                    <div
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (m.attachment?.postId) onOpenSharedPost?.(m.attachment.postId, m.attachment.postKind || 'pulse');
+                                      }}
+                                      style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 195, maxWidth: 240, textAlign: 'left', cursor: 'pointer' }}
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <Avatar initials={(m.attachment.authorName || 'K').slice(0, 2).toUpperCase()} color="#2E323B" src={m.attachment.authorAvatarUrl} shape={m.attachment.authorIsSquare ? 'square' : 'circle'} size={18} />
+                                        <strong style={{ fontSize: 12.5 }}>{m.attachment.authorName || 'Post'}</strong>
+                                      </div>
+                                      {m.attachment.body && <span style={{ fontSize: 12.5, opacity: 0.92 }}>{m.attachment.body}</span>}
+                                      {m.attachment.mediaUrl && <img src={m.attachment.mediaUrl} alt="" style={{ width: '100%', height: 104, objectFit: 'cover', borderRadius: 8 }} />}
+                                    </div>
+                                  ) : (
+                                    <span>{displayText || m.text}</span>
+                                  )}
+                                </button>
+                              </>
+                            );
+                          })()}
 
                           {(reactions.length > 0 || nextAuthor !== authorName || m.edited || isLastMine) && (
                             <div className="kchat-meta-row">
@@ -981,19 +1302,111 @@ export function ChatHubView({
           )}
         </div>
 
+        <input ref={photoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => { void handleChatFilePick(e.target.files?.[0], 'image'); e.target.value = ''; }} />
+        <input ref={videoInputRef} type="file" accept="video/*" style={{ display: 'none' }} onChange={(e) => { void handleChatFilePick(e.target.files?.[0], 'video'); e.target.value = ''; }} />
+
+        {uploadingMedia && (
+          <div style={{ padding: '4px 16px', fontSize: 12, fontWeight: 600, color: 'var(--brand)' }}>Uploading media...</div>
+        )}
+
         {showAttach && (
           <div className="kchat-strip h-scroll">
             {[
-              { label: 'Photo', icon: <ImageIcon size={14} color="var(--brand)" /> },
-              { label: 'Voice', icon: <Microphone size={14} color="var(--brand)" /> },
-              { label: 'Location', icon: <MapPin size={14} color="var(--brand)" /> },
-              { label: 'Post', icon: <ShareFat size={14} color="var(--brand)" /> },
+              { label: 'Photo', icon: <ImageIcon size={14} color="var(--brand)" />, act: () => photoInputRef.current?.click() },
+              { label: 'Video', icon: <VideoCamera size={14} color="var(--brand)" />, act: () => videoInputRef.current?.click() },
+              { label: 'Voice', icon: <Microphone size={14} color="var(--brand)" />, act: () => { void startVoiceRecording(); } },
+              { label: 'Location', icon: <MapPin size={14} color="var(--brand)" />, act: () => { setShowLocationModal(true); navigator.geolocation?.getCurrentPosition((pos) => setLocCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }), () => {}); } },
+              { label: 'Post', icon: <ShareFat size={14} color="var(--brand)" />, act: () => setShowPostModal(true) },
             ].map((item) => (
-              <button key={item.label} type="button" className="kchat-strip-pill" onClick={() => setShowAttach(false)}>
+              <button key={item.label} type="button" className="kchat-strip-pill" onClick={() => { setShowAttach(false); item.act(); }}>
                 {item.icon}
                 <span>{item.label}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {showLocationModal && openThread && (
+          <div className="sheet-backdrop" onClick={() => setShowLocationModal(false)}>
+            <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <strong style={{ fontSize: 16 }}>Share Location</strong>
+              <input className="input-field" placeholder={`Place name (e.g. Library, ${campus})`} value={locLabel} onChange={(e) => setLocLabel(e.target.value)} />
+              <input className="input-field" placeholder="Address or landmark" value={locAddress} onChange={(e) => setLocAddress(e.target.value)} />
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  onSendRichMessage?.(openThread.id, {
+                    text: '',
+                    attachment: {
+                      kind: 'location',
+                      label: locLabel.trim() || 'Current Location',
+                      address: locAddress.trim() || (locCoords ? `${locCoords.lat.toFixed(4)}, ${locCoords.lng.toFixed(4)}` : campus),
+                      lat: locCoords?.lat,
+                      lng: locCoords?.lng,
+                    },
+                  });
+                  setShowLocationModal(false);
+                  setLocLabel('');
+                  setLocAddress('');
+                }}
+              >
+                Send location
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showPostModal && openThread && (
+          <div className="sheet-backdrop" onClick={() => setShowPostModal(false)}>
+            <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh' }}>
+              <strong style={{ fontSize: 16 }}>Share a post</strong>
+              <input className="input-field" placeholder="Search posts..." value={postQuery} onChange={(e) => setPostQuery(e.target.value)} />
+              <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {[
+                  ...feedPosts.map((fp) => ({
+                    id: fp.id, kind: 'pulse', authorName: fp.author.name, authorHandle: fp.author.handle,
+                    avatarUrl: fp.author.avatarUrl, isSquare: fp.author.avatarShape === 'square',
+                    verified: fp.author.verified, isGov: fp.author.isGov,
+                    body: fp.body || fp.space?.title || 'Post', mediaUrl: fp.imageUrl || fp.mediaItems?.[0]?.url,
+                  })),
+                  ...feedSquads.map((sq) => ({
+                    id: sq.id, kind: 'squad', authorName: sq.community, authorHandle: sq.author,
+                    avatarUrl: sq.communityAvatarUrl || sq.authorAvatarUrl, isSquare: Boolean(sq.authorIsOrg),
+                    verified: Boolean(sq.authorVerified), isGov: Boolean(sq.authorIsGov),
+                    body: sq.title || sq.body, mediaUrl: sq.imageUrl || sq.mediaItems?.[0]?.url,
+                  })),
+                ]
+                  .filter((x) => !postQuery.trim() || `${x.authorName} ${x.body}`.toLowerCase().includes(postQuery.toLowerCase()))
+                  .slice(0, 25)
+                  .map((item) => (
+                    <button
+                      key={`${item.kind}-${item.id}`}
+                      type="button"
+                      onClick={() => {
+                        onSendRichMessage?.(openThread.id, {
+                          text: '',
+                          attachment: {
+                            kind: 'post', postId: item.id, postKind: item.kind,
+                            authorName: item.authorName, authorHandle: item.authorHandle,
+                            authorAvatarUrl: item.avatarUrl, authorIsSquare: item.isSquare,
+                            authorVerified: item.verified, authorIsGov: item.isGov,
+                            body: item.body, mediaUrl: item.mediaUrl,
+                          },
+                        });
+                        setShowPostModal(false);
+                      }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 12, background: 'var(--bg-card)', textAlign: 'left' }}
+                    >
+                      <Avatar initials={item.authorName.slice(0, 2).toUpperCase()} color="#2E323B" src={item.avatarUrl} shape={item.isSquare ? 'square' : 'circle'} size={30} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <strong style={{ fontSize: 13 }}>{item.authorName}</strong>
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.body}</div>
+                      </div>
+                    </button>
+                  ))}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1122,6 +1535,22 @@ export function ChatHubView({
           );
         })()}
 
+        {isRecordingVoice ? (
+          <div className="kchat-composer">
+            <button type="button" className="kchat-comp-circle" onClick={() => { void finishVoiceRecording(true); }} aria-label="Cancel recording" style={{ color: 'var(--crimson, #EF4444)' }}>
+              <X size={17} weight="bold" />
+            </button>
+            <div className="kchat-comp-input-wrap" style={{ justifyContent: 'flex-start', gap: 8 }}>
+              <span className="live-dot" style={{ width: 8, height: 8 }} />
+              <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>
+                Recording {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, '0')}
+              </strong>
+            </div>
+            <button type="button" className="kchat-comp-circle send" onClick={() => { void finishVoiceRecording(false); }} aria-label="Send voice note">
+              <PaperPlaneRight size={17} weight="fill" />
+            </button>
+          </div>
+        ) : (
         <div className="kchat-composer">
           <button
             type="button"
@@ -1152,12 +1581,16 @@ export function ChatHubView({
           <button
             type="button"
             className={`kchat-comp-circle ${draft.trim() ? 'send' : ''}`}
-            onClick={handleSend}
+            onClick={() => {
+              if (draft.trim()) handleSend();
+              else void startVoiceRecording();
+            }}
             aria-label={draft.trim() ? 'Send message' : 'Record voice note'}
           >
             {draft.trim() ? <PaperPlaneRight size={17} weight="fill" /> : <Microphone size={17} weight="fill" />}
           </button>
         </div>
+        )}
 
         {activeCall && (
           <div className="kchat-call-overlay">
@@ -1365,7 +1798,11 @@ export function ChatHubView({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {filteredThreads.length === 0 ? (
+            {isLoading && filteredThreads.length === 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {[0, 1, 2, 3, 4, 5].map((i) => <ChatRowSkeleton key={i} isGroup={i === 1 || i === 4} />)}
+              </div>
+            ) : filteredThreads.length === 0 ? (
               <div style={{ padding: '44px 24px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                 <strong style={{ color: 'var(--ink-primary)', fontSize: 16 }}>
                   {dmFilter === 'Groups' ? 'No group chats yet' : 'No messages yet'}

@@ -18,6 +18,23 @@ export function countSquadCommentsTree(c: SquadComment): number {
   return 1 + (c.children ? c.children.reduce((s, ch) => s + countSquadCommentsTree(ch), 0) : 0);
 }
 
+/** Reddit-style compact vote formatter: visual floor at 0, lowercase k, uppercase M, no trailing .0. */
+export function formatVoteScore(score: number): string {
+  const n = Math.max(0, Math.floor(score));
+  if (n < 1_000) return String(n);
+  if (n < 100_000) {
+    const tenths = Math.floor(n / 100);
+    const whole = Math.floor(tenths / 10);
+    const frac = tenths % 10;
+    return frac === 0 ? `${whole}k` : `${whole}.${frac}k`;
+  }
+  if (n < 1_000_000) return `${Math.floor(n / 1_000)}k`;
+  const tenths = Math.floor(n / 100_000);
+  const whole = Math.floor(tenths / 10);
+  const frac = tenths % 10;
+  return frac === 0 ? `${whole}M` : `${whole}.${frac}M`;
+}
+
 export interface SquadPostCardProps {
   post: SquadPost;
   allSquads?: SquadPost[];
@@ -344,7 +361,7 @@ export function SquadPostCard({
           <button type="button" className="r-vote-btn" onClick={() => onVote?.(post.id, 1)} aria-label="Upvote">
             <VoteUpGlyph size={16} active={post.userVote === 1} />
           </button>
-          <span style={{ fontSize: 12.5, fontWeight: 700, padding: '0 2px' }}>{post.score}</span>
+          <span className="r-vote-count">{formatVoteScore(post.score)}</span>
           <button type="button" className="r-vote-btn" onClick={() => onVote?.(post.id, -1)} aria-label="Downvote">
             <VoteDownGlyph size={16} active={post.userVote === -1} />
           </button>

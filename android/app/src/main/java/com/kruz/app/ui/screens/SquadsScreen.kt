@@ -90,6 +90,7 @@ private fun squadAvatarFor(author: String, anonymousMask: Boolean): Int? = null
 fun SquadsScreen(
     threads: List<SquadThreadItem>,
     communities: List<CommunityItem> = emptyList(),
+    isLoading: Boolean = false,
     currentUserHandle: String = "",
     showSearch: Boolean,
     openPostId: String?,
@@ -447,25 +448,46 @@ fun SquadsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
-                                modifier = Modifier.height(34.dp).clip(CircleShape).background(voteBg).padding(horizontal = 11.dp),
+                                modifier = Modifier.width(96.dp).height(34.dp).clip(CircleShape).background(voteBg),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                KruzVoteArrow(
-                                    up = true,
-                                    filled = activePost.userVote == 1,
-                                    tint = voteInk,
-                                    size = 16.dp,
-                                    modifier = Modifier.clickable { onVote(activePost.id, 1) },
-                                )
-                                Text("${activePost.score}", color = voteInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                KruzVoteArrow(
-                                    up = false,
-                                    filled = activePost.userVote == -1,
-                                    tint = voteInk,
-                                    size = 16.dp,
-                                    modifier = Modifier.clickable { onVote(activePost.id, -1) },
-                                )
+                                Box(
+                                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(activePost.id, 1) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KruzVoteArrow(
+                                        up = true,
+                                        filled = activePost.userVote == 1,
+                                        tint = voteInk,
+                                        size = 16.dp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        com.kruz.app.ui.components.formatVoteScore(activePost.score),
+                                        color = voteInk,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(activePost.id, -1) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KruzVoteArrow(
+                                        up = false,
+                                        filled = activePost.userVote == -1,
+                                        tint = voteInk,
+                                        size = 16.dp,
+                                    )
+                                }
                             }
                             Row(
                                 modifier = Modifier.height(34.dp).clip(CircleShape).background(p.bgCard).clickable { replyTarget = null }.padding(horizontal = 10.dp),
@@ -833,6 +855,7 @@ fun SquadsScreen(
             .ifBlank { normSlug.removePrefix("k/").take(2).uppercase() }
         val cCount = comm?.membersCount ?: membersList.size
         val cJoined = comm?.joined ?: commPosts.any { it.joined }
+        val canEditComm = comm != null && (comm.isAdmin || (!KruzSupabaseClient.currentUserId.isNullOrBlank() && comm.creatorId == KruzSupabaseClient.currentUserId))
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
         Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
@@ -885,7 +908,7 @@ fun SquadsScreen(
                     ) {
                         Icon(KruzIcons.ShareFat, contentDescription = "Share community", tint = p.inkPrimary, modifier = Modifier.size(14.dp))
                     }
-                    if (comm?.isAdmin == true) {
+                    if (canEditComm && comm != null) {
                         Text(
                             "Edit",
                             color = p.inkPrimary,
@@ -1023,6 +1046,22 @@ fun SquadsScreen(
                                 ) {
                                     Text("+ Post in $normSlug", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
+                                if (canEditComm && comm != null) {
+                                    Row(
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .border(1.dp, p.borderHairline, CircleShape)
+                                            .clickable { onRequestEditCommunity(comm) }
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(13.dp))
+                                        Text("Edit", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                         // Tabs: Posts | Members
@@ -1092,9 +1131,9 @@ fun SquadsScreen(
                     }
                 } else {
                     if (membersLoading && membersList.isEmpty()) {
-                        item(key = "cp-members-loading") {
-                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                Text("Loading members…", color = p.inkMuted, fontSize = 13.sp)
+                        items(5, key = { "cp-mem-skel-$it" }) {
+                            Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                                com.kruz.app.ui.components.PersonRowSkeleton(showButton = false)
                             }
                         }
                     } else if (membersList.isEmpty()) {
@@ -1573,7 +1612,14 @@ fun SquadsScreen(
             }
         }
 
-        if (visible.isEmpty()) {
+        if (isLoading && visible.isEmpty()) {
+            if (boards.size <= 1) {
+                item(key = "squads_chips_skel") { com.kruz.app.ui.components.SquadCommunityChipsSkeleton() }
+            }
+            item(key = "squads_skel_1") { com.kruz.app.ui.components.SquadThreadSkeletonCard(withMedia = true) }
+            item(key = "squads_skel_2") { com.kruz.app.ui.components.SquadThreadSkeletonCard(withMedia = false) }
+            item(key = "squads_skel_3") { com.kruz.app.ui.components.SquadThreadSkeletonCard(withMedia = true) }
+        } else if (visible.isEmpty()) {
             item(key = "squads_empty") {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 56.dp),

@@ -177,7 +177,7 @@ export function StoryViewerModal({
   onViewSlide?: (gid: string, sid: string) => void;
   onLoadViewers?: (sid: string) => Promise<StoryViewerRow[]>;
   onToggleSlideLike: (gid: string, sid: string) => void;
-  onSendReply: (group: StoryGroup, text: string) => void;
+  onSendReply: (group: StoryGroup, slide: StorySlide, text: string) => void;
   onOpenComposer: () => void;
   onDeleteSlide: (gid: string, sid: string) => void;
   onToast: (msg: string) => void;
@@ -395,8 +395,8 @@ export function StoryViewerModal({
               <button
                 key={emoji}
                 type="button"
-                onClick={() => { onSendReply(activeGroup, emoji); setReplyFocused(false); }}
-                style={{ fontSize: 22, padding: '6px 12px', borderRadius: 99, background: 'rgba(21,24,33,0.86)' }}
+                onClick={() => { onSendReply(activeGroup, slide, emoji); setReplyFocused(false); }}
+                style={{ fontSize: 22, padding: '6px 12px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)' }}
               >
                 {emoji}
               </button>
@@ -405,35 +405,35 @@ export function StoryViewerModal({
         )}
         {activeGroup.isSelf ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <button type="button" onClick={() => setShowViewers(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 99, background: 'rgba(21,24,33,0.85)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', fontSize: 13, fontWeight: 700 }}>
+            <button type="button" onClick={() => setShowViewers(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '9px 14px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontSize: 13, fontWeight: 700 }}>
               <Users size={15} /> Seen by {Math.max(slide.viewsCount || 0, liveViewers.length, slide.viewers?.length || 0)}
             </button>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={() => { onDeleteSlide(activeGroup.id, slide.id); onToast('Story slide deleted'); }} style={{ padding: '9px 14px', borderRadius: 99, background: 'rgba(21,24,33,0.85)', color: '#EF4444', fontSize: 13, fontWeight: 700 }}>Delete</button>
-              <button type="button" onClick={onOpenComposer} style={{ padding: '9px 14px', borderRadius: 99, background: '#fff', color: '#0A0B0E', fontSize: 13, fontWeight: 700 }}>+ Add</button>
+              <button type="button" onClick={() => { onDeleteSlide(activeGroup.id, slide.id); onToast('Story slide deleted'); }} style={{ padding: '9px 14px', borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--crimson, #EF4444)', fontSize: 13, fontWeight: 700 }}>Delete</button>
+              <button type="button" onClick={onOpenComposer} style={{ padding: '9px 14px', borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 13, fontWeight: 700 }}>+ Add</button>
             </div>
           </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ flex: 1, height: 44, borderRadius: 99, background: 'rgba(20,23,32,0.82)', border: '1px solid rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', padding: '0 16px', gap: 8 }}>
+            <div style={{ flex: 1, height: 44, borderRadius: 99, background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', padding: '0 16px', gap: 8 }}>
               <input
                 value={replyText}
                 onFocus={() => setReplyFocused(true)}
                 onBlur={() => setTimeout(() => setReplyFocused(false), 160)}
                 onChange={(e) => setReplyText(e.target.value)}
                 placeholder={`Reply to ${activeGroup.authorName.split(' ')[0]}...`}
-                style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: '#fff', fontSize: 14, caretColor: '#FF5A36' }}
+                style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 14, caretColor: 'var(--brand)' }}
               />
               {replyText.trim() && (
-                <button type="button" onClick={() => { onSendReply(activeGroup, replyText.trim()); setReplyText(''); setReplyFocused(false); }}>
-                  <PaperPlaneRight size={18} weight="fill" color="#FF5A36" />
+                <button type="button" onClick={() => { onSendReply(activeGroup, slide, replyText.trim()); setReplyText(''); setReplyFocused(false); }}>
+                  <PaperPlaneRight size={18} weight="fill" color="var(--brand)" />
                 </button>
               )}
             </div>
-            <button type="button" onClick={() => onToggleSlideLike(activeGroup.id, slide.id)} style={{ width: 44, height: 44, borderRadius: '50%', background: 'rgba(20,23,32,0.82)', border: '1px solid rgba(255,255,255,0.14)', color: slide.liked ? '#FF5A36' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <button type="button" onClick={() => onToggleSlideLike(activeGroup.id, slide.id)} style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: slide.liked ? 'var(--brand)' : 'var(--ink-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Heart size={20} weight={slide.liked ? 'fill' : 'regular'} />
             </button>
-            <button type="button" onClick={() => onToast('Story link copied')} style={{ width: 44, height: 44, borderRadius: '50%', background: 'rgba(20,23,32,0.82)', border: '1px solid rgba(255,255,255,0.14)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <button type="button" onClick={() => onToast('Story link copied')} style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--sheet-bg, var(--bg-subtle))', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <Export size={19} />
             </button>
           </div>
@@ -490,6 +490,15 @@ export function StoryViewerModal({
   );
 }
 
+const STORY_FILTER_CSS: Record<string, string> = {
+  Original: 'none',
+  Warm: 'sepia(0.22) saturate(1.22) brightness(1.04)',
+  Vivid: 'saturate(1.42) contrast(1.06)',
+  Cinema: 'contrast(1.12) saturate(0.88) hue-rotate(-6deg)',
+  Fade: 'contrast(0.86) brightness(1.08) saturate(0.85)',
+  Noir: 'grayscale(1) contrast(1.12)',
+};
+
 export function StoryComposerModal({
   campus,
   onPublish,
@@ -501,12 +510,23 @@ export function StoryComposerModal({
   onPostToFeed?: (mediaUrl: string, isVideo: boolean, caption: string) => void;
   onClose: () => void;
 }) {
-  const [mode, setMode] = useState<'photo' | 'text'>('photo');
+  const [mode, setMode] = useState<'photo' | 'video' | 'text'>('photo');
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaIsVideo, setMediaIsVideo] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recSecs, setRecSecs] = useState(0);
+  const [showEditor, setShowEditor] = useState(false);
+  const [filterName, setFilterName] = useState('Original');
+  const [muteVideo, setMuteVideo] = useState(false);
+  const [videoSpeed, setVideoSpeed] = useState(1);
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(100);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const previewPlayerRef = useRef<HTMLVideoElement | null>(null);
   const [shutterFlash, setShutterFlash] = useState(false);
   const [presetIdx, setPresetIdx] = useState(1);
   const [caption, setCaption] = useState('');
@@ -531,7 +551,7 @@ export function StoryComposerModal({
   const preset = STORY_BG_PRESETS[presetIdx];
 
   useEffect(() => {
-    const shouldRun = mode === 'photo' && !mediaUrl;
+    const shouldRun = (mode === 'photo' || mode === 'video') && !mediaUrl;
     if (!shouldRun || !navigator.mediaDevices?.getUserMedia) {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
@@ -544,7 +564,7 @@ export function StoryComposerModal({
     let cancelled = false;
     setCameraError(false);
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode }, audio: false })
+      .getUserMedia({ video: { facingMode }, audio: mode === 'video' })
       .then((stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -565,6 +585,9 @@ export function StoryComposerModal({
       });
     return () => {
       cancelled = true;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try { mediaRecorderRef.current.stop(); } catch {}
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -572,6 +595,56 @@ export function StoryComposerModal({
       setCameraReady(false);
     };
   }, [mode, mediaUrl, facingMode]);
+
+  useEffect(() => {
+    if (!isRecording) {
+      setRecSecs(0);
+      return;
+    }
+    const timer = window.setInterval(() => setRecSecs((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
+    if (previewPlayerRef.current) {
+      previewPlayerRef.current.playbackRate = videoSpeed;
+    }
+  }, [videoSpeed, mediaUrl]);
+
+  const toggleVideoRecording = () => {
+    if (isRecording) {
+      try { mediaRecorderRef.current?.stop(); } catch {}
+      setIsRecording(false);
+      return;
+    }
+    const stream = streamRef.current;
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      fileRef.current?.click();
+      return;
+    }
+    try {
+      recChunksRef.current = [];
+      const mr = new MediaRecorder(stream);
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+      mr.onstop = () => {
+        const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'video/webm' });
+        if (blob.size > 0) {
+          setMediaIsVideo(true);
+          setMediaUrl(URL.createObjectURL(blob));
+          setFilterName('Original');
+          setTrimStart(0);
+          setTrimEnd(100);
+        }
+      };
+      mr.start();
+      mediaRecorderRef.current = mr;
+      setIsRecording(true);
+    } catch {
+      fileRef.current?.click();
+    }
+  };
 
   const capturePhoto = () => {
     const v = videoPreviewRef.current;
@@ -633,17 +706,49 @@ export function StoryComposerModal({
       <input
         ref={fileRef}
         type="file"
-        accept="image/*,video/*"
+        accept={mode === 'video' ? 'video/*' : 'image/*,video/*'}
         style={{ display: 'none' }}
         onChange={(e) => handleFile(e.target.files?.[0])}
       />
-      {mode === 'photo' ? (
+      {mode === 'photo' || mode === 'video' ? (
         mediaUrl ? (
           <>
             {mediaIsVideo ? (
-              <video src={mediaUrl} autoPlay loop muted playsInline style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+              <video
+                ref={previewPlayerRef}
+                src={mediaUrl}
+                autoPlay
+                loop
+                muted={muteVideo}
+                playsInline
+                onTimeUpdate={(e) => {
+                  const v = e.currentTarget;
+                  if (v.duration > 1 && trimEnd < 99 && v.currentTime >= (v.duration * trimEnd) / 100) {
+                    v.currentTime = (v.duration * trimStart) / 100;
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: STORY_FILTER_CSS[filterName] || 'none',
+                }}
+              />
             ) : (
-              <img src={mediaUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img
+                src={mediaUrl}
+                alt=""
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  filter: STORY_FILTER_CSS[filterName] || 'none',
+                }}
+              />
             )}
             <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 130, background: 'linear-gradient(180deg, rgba(0,0,0,0.72), transparent)' }} />
             <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 240, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
@@ -691,12 +796,13 @@ export function StoryComposerModal({
           <X size={16} weight="bold" />
         </button>
         <div style={{ display: 'flex', background: 'rgba(18,20,26,0.72)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 99, padding: 3 }}>
-          {(['photo', 'text'] as const).map((m) => (
+          {(['photo', 'video', 'text'] as const).map((m) => (
             <button
               key={m}
               type="button"
+              disabled={isRecording}
               onClick={() => setMode(m)}
-              style={{ padding: '6px 14px', borderRadius: 99, fontSize: 12.5, fontWeight: 700, textTransform: 'capitalize', background: mode === m ? '#fff' : 'transparent', color: mode === m ? '#0A0B0E' : '#fff' }}
+              style={{ padding: '6px 13px', borderRadius: 99, fontSize: 12.5, fontWeight: 700, textTransform: 'capitalize', background: mode === m ? '#fff' : 'transparent', color: mode === m ? '#0A0B0E' : '#fff' }}
             >
               {m}
             </button>
@@ -809,8 +915,60 @@ export function StoryComposerModal({
       )}
 
       <div style={{ position: 'relative', zIndex: 6, padding: '0 16px calc(14px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 12, opacity: dragging ? 0.25 : 1 }}>
-        {mode === 'photo' ? (
+        {mode === 'photo' || mode === 'video' ? (
           <>
+            {isRecording && (
+              <div style={{ alignSelf: 'center', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 99, background: 'rgba(10,11,14,0.85)', fontSize: 12.5, fontWeight: 800 }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#FF4F04' }} />
+                {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, '0')}
+              </div>
+            )}
+            {showEditor && mediaUrl && (
+              <div style={{ borderRadius: 16, background: 'rgba(18,20,26,0.88)', border: '1px solid rgba(255,255,255,0.14)', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <div style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+                  {Object.keys(STORY_FILTER_CSS).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setFilterName(f)}
+                      style={{ flexShrink: 0, padding: '5px 11px', borderRadius: 99, fontSize: 11.5, fontWeight: filterName === f ? 800 : 600, background: filterName === f ? '#FF4F04' : 'rgba(255,255,255,0.16)', color: '#fff' }}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+                {mediaIsVideo && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => setMuteVideo((v) => !v)}
+                        style={{ padding: '5px 11px', borderRadius: 99, fontSize: 11.5, fontWeight: 700, background: muteVideo ? '#FF4F04' : 'rgba(255,255,255,0.16)', color: '#fff' }}
+                      >
+                        {muteVideo ? 'Muted' : 'Sound on'}
+                      </button>
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        {[0.5, 1, 1.5, 2].map((sp) => (
+                          <button
+                            key={sp}
+                            type="button"
+                            onClick={() => setVideoSpeed(sp)}
+                            style={{ padding: '4px 9px', borderRadius: 99, fontSize: 11, fontWeight: 700, background: videoSpeed === sp ? '#fff' : 'rgba(255,255,255,0.14)', color: videoSpeed === sp ? '#000' : '#fff' }}
+                          >
+                            {sp}x
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>
+                      <span>Trim</span>
+                      <input type="range" min={0} max={Math.max(0, trimEnd - 10)} value={trimStart} onChange={(e) => setTrimStart(Number(e.target.value))} style={{ flex: 1 }} />
+                      <input type="range" min={Math.min(100, trimStart + 10)} max={100} value={trimEnd} onChange={(e) => setTrimEnd(Number(e.target.value))} style={{ flex: 1 }} />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             <input
               value={caption}
               maxLength={120}
@@ -832,7 +990,7 @@ export function StoryComposerModal({
                   <>
                     <button
                       type="button"
-                      onClick={() => { setMediaUrl(''); setMediaIsVideo(false); }}
+                      onClick={() => { setMediaUrl(''); setMediaIsVideo(false); setShowEditor(false); }}
                       style={{ width: 52, height: 66, borderRadius: 10, overflow: 'hidden', flexShrink: 0, border: '2.2px solid #FF4F04', padding: 0, background: '#000' }}
                       aria-label="Clear captured media"
                     >
@@ -844,10 +1002,17 @@ export function StoryComposerModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => { setMediaUrl(''); setMediaIsVideo(false); }}
+                      onClick={() => { setMediaUrl(''); setMediaIsVideo(false); setShowEditor(false); }}
                       style={{ height: 34, borderRadius: 99, padding: '0 13px', background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.22)', color: '#fff', fontSize: 12.5, fontWeight: 700 }}
                     >
                       Retake
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowEditor((v) => !v)}
+                      style={{ height: 34, borderRadius: 99, padding: '0 13px', background: showEditor ? '#FF4F04' : 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.22)', color: '#fff', fontSize: 12.5, fontWeight: 700 }}
+                    >
+                      Edit
                     </button>
                   </>
                 )}
@@ -856,25 +1021,26 @@ export function StoryComposerModal({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                   <button
                     type="button"
-                    onClick={capturePhoto}
-                    aria-label="Capture photo"
+                    onClick={mode === 'video' ? toggleVideoRecording : capturePhoto}
+                    aria-label={mode === 'video' ? 'Record video' : 'Capture photo'}
                     style={{
                       width: 68,
                       height: 68,
                       borderRadius: '50%',
-                      border: '3.5px solid #fff',
+                      border: `3.5px solid ${isRecording ? '#FF4F04' : '#fff'}`,
                       background: 'transparent',
-                      padding: 4,
+                      padding: isRecording ? 16 : 4,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       cursor: 'pointer',
                     }}
                   >
-                    <span style={{ width: '100%', height: '100%', borderRadius: '50%', background: '#fff' }} />
+                    <span style={{ width: '100%', height: '100%', borderRadius: isRecording ? 7 : '50%', background: mode === 'video' || isRecording ? '#FF4F04' : '#fff' }} />
                   </button>
                   <button
                     type="button"
+                    disabled={isRecording}
                     onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
                     aria-label="Flip camera"
                     style={{ width: 42, height: 42, borderRadius: '50%', background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.22)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
@@ -909,7 +1075,7 @@ export function StoryComposerModal({
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: closeFriends ? '#22C55E' : '#FF4F04' }} />
             {closeFriends ? 'Close Friends' : 'Your Story'}
           </button>
-          {mode === 'photo' && mediaUrl && onPostToFeed && (
+          {(mode === 'photo' || mode === 'video') && mediaUrl && onPostToFeed && (
             <button
               type="button"
               onClick={() => onPostToFeed(mediaUrl, mediaIsVideo, caption.trim())}
@@ -920,13 +1086,13 @@ export function StoryComposerModal({
           )}
           <button
             type="button"
-            disabled={mode === 'photo' && !mediaUrl}
+            disabled={mode !== 'text' && !mediaUrl}
             onClick={() =>
               onPublish(
                 {
                   id: `st-self-${Date.now()}`,
-                  type: mode === 'photo' ? (mediaIsVideo ? 'video' : 'photo') : 'text',
-                  mediaUrl: mode === 'photo' ? mediaUrl : undefined,
+                  type: mode !== 'text' ? (mediaIsVideo ? 'video' : 'photo') : 'text',
+                  mediaUrl: mode !== 'text' ? mediaUrl : undefined,
                   caption: caption.trim() || (mode === 'text' ? 'Good energy today' : ''),
                   bgStart: preset.start,
                   bgEnd: preset.end,

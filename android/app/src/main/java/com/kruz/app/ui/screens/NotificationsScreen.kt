@@ -208,6 +208,7 @@ private fun NotificationRow(
     }
 
     val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account")
+    val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && n.title.equals("New follower", ignoreCase = true)
     val titleHasActor = n.actorName.isNotBlank() && n.title.startsWith(n.actorName, ignoreCase = true)
 
     Column(
@@ -255,6 +256,11 @@ private fun NotificationRow(
                                 isSystemAlert || titleHasActor -> {
                                     withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
                                         append(n.title.ifBlank { n.actorName })
+                                    }
+                                }
+                                isFollowWithGenericTitle -> {
+                                    withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                        append(n.actorName)
                                     }
                                 }
                                 else -> {

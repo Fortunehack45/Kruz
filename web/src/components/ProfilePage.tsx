@@ -46,6 +46,7 @@ import { MediaGrid } from './MediaGrid';
 import { PulsePostCard } from './PulsePostCard';
 import { RichText } from './RichText';
 import { SquadPostCard } from './SquadPostCard';
+import { PersonRowSkeleton, ProfilePageSkeleton } from './KruzSkeleton';
 import { VerifiedAccountSheet } from './VerifiedAccountSheet';
 
 const LEVELS = ['100L', '200L', '300L', '400L', '500L'];
@@ -61,6 +62,8 @@ interface ProfilePageProps {
   kzBalance?: number;
   initialTab?: 'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz';
   initialEditOpen?: boolean;
+  initialVerifiedSheetOpen?: boolean;
+  isLoading?: boolean;
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
@@ -108,6 +111,8 @@ export function ProfilePage({
   kzBalance = 0,
   initialTab = 'posts',
   initialEditOpen = false,
+  initialVerifiedSheetOpen = false,
+  isLoading = false,
   pinnedPostId = null,
   onTogglePinPost,
   onDeletePost,
@@ -144,6 +149,7 @@ export function ProfilePage({
   onToast,
 }: ProfilePageProps) {
   const [liveProfile, setLiveProfile] = useState<UserProfile | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
   const profile = !isSelf && liveProfile ? liveProfile : initialProfile;
   const [tab, setTab] = useState<'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
   const [following, setFollowing] = useState(false);
@@ -153,7 +159,10 @@ export function ProfilePage({
   const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>('off');
   const [showNotifSheet, setShowNotifSheet] = useState(false);
   const [editOpen, setEditOpen] = useState(initialEditOpen);
-  const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
+  const [showVerifiedSheet, setShowVerifiedSheet] = useState(initialVerifiedSheetOpen);
+  useEffect(() => {
+    if (initialVerifiedSheetOpen) setShowVerifiedSheet(true);
+  }, [initialVerifiedSheetOpen]);
   const [showAboutAccount, setShowAboutAccount] = useState(false);
   const [connectionsTab, setConnectionsTab] = useState<'Followers' | 'Following' | 'Verified' | 'Karma' | null>(null);
   const [connectionsList, setConnectionsList] = useState<UserProfile[]>([]);
@@ -170,8 +179,12 @@ export function ProfilePage({
     setFollowing(false);
     setFollowsMe(false);
     setPostNotifMode('off');
-    if (isSelf || !initialProfile.handle) return;
+    if (isSelf || !initialProfile.handle) {
+      setRemoteLoading(false);
+      return;
+    }
     let active = true;
+    setRemoteLoading(true);
     (async () => {
       try {
         const [pRow, rel] = await Promise.all([
@@ -193,6 +206,8 @@ export function ProfilePage({
         }
       } catch {
         // ignore offline
+      } finally {
+        if (active) setRemoteLoading(false);
       }
     })();
     return () => { active = false; };
@@ -732,7 +747,9 @@ export function ProfilePage({
               </div>
             </>
           ) : connectionsLoading ? (
-            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Loading...</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {[0, 1, 2, 3, 4, 5].map((i) => <PersonRowSkeleton key={i} />)}
+            </div>
           ) : filteredPeople.length === 0 ? (
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
               No {connectionsTab.toLowerCase()} yet.
@@ -794,6 +811,10 @@ export function ProfilePage({
         </div>
       </div>
     );
+  }
+
+  if ((isLoading && isSelf && !initialProfile.handle) || (!isSelf && remoteLoading && !liveProfile)) {
+    return <ProfilePageSkeleton isOrg={initialProfile.avatarShape === 'square'} />;
   }
 
   return (

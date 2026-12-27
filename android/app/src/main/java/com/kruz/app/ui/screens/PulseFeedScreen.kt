@@ -112,6 +112,11 @@ fun PulseFeedScreen(
     onOpenStory: (Int) -> Unit = {},
     onOpenStoryComposer: () -> Unit = {},
     onJoinSpace: (SpaceItem) -> Unit = {},
+    onOpenCreateSpace: () -> Unit = {},
+    onStartScheduledSpace: (SpaceItem) -> Unit = {},
+    onToggleSpaceReminder: (SpaceItem) -> Unit = {},
+    currentUserId: String? = null,
+    activeSpaceId: String? = null,
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
@@ -165,7 +170,7 @@ fun PulseFeedScreen(
             val isPinned = pinnedPostId == post.id
             val curPerm = replyPermMap[post.id] ?: "Everyone"
             return listOf(
-                KruzMenuAction(if (isPinned) "Unpin from profile" else "Pin to profile", KruzIcons.MapPin) {
+                KruzMenuAction(if (isPinned) "Unpin from profile" else "Pin to profile", if (isPinned) KruzIcons.PushPinFill else KruzIcons.PushPin) {
                     onTogglePinPost(post.id)
                     onToast(if (isPinned) "Unpinned from profile" else "Pinned to profile")
                 },
@@ -501,6 +506,17 @@ fun PulseFeedScreen(
                             )
                         } else if (focalReply == null && activePost.poll != null) {
                             KruzPollCard(activePost.poll) { optId -> onVotePoll(activePost.id, optId) }
+                        }
+                        if (focalReply == null && activePost.space != null) {
+                            com.kruz.app.ui.components.KruzEmbeddedSpaceCard(
+                                space = activePost.space,
+                                currentUserId = currentUserId,
+                                activeSpaceId = activeSpaceId,
+                                onJoin = onJoinSpace,
+                                onStartScheduled = onStartScheduledSpace,
+                                onToggleReminder = onToggleSpaceReminder,
+                                onOpenHost = onOpenProfile,
+                            )
                         }
                         if (focalReply == null && activePost.quotedPost != null) {
                             EmbeddedQuoteCard(activePost.quotedPost) { qid ->
@@ -996,7 +1012,7 @@ fun PulseFeedScreen(
                     ) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(p.brand))
                         Text(
-                            "Live (${spaces.size})",
+                            "Live (${spaces.count { it.status == "live" }})",
                             color = if (showSpaces) p.brand else p.inkPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1018,36 +1034,81 @@ fun PulseFeedScreen(
             )
         }
 
-        if (showSpaces && spaces.isNotEmpty()) {
-            item {
+        if (showSpaces) {
+            item(key = "spaces-drawer") {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(spaces, key = { it.id }) { sp ->
+                    item(key = "create-space-tile") {
                         Column(
                             modifier = Modifier
-                                .width(210.dp)
+                                .width(176.dp)
+                                .height(98.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(p.brand.copy(alpha = 0.14f))
+                                .border(1.dp, p.brand.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                                .clickable { onOpenCreateSpace() }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(p.brand),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(KruzIcons.Broadcast, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Start or schedule", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Go live or set a time", color = p.inkMuted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    val activeSpaces = spaces.filter { it.status == "live" || it.status == "scheduled" }
+                    items(activeSpaces, key = { it.id }) { sp ->
+                        val isSched = sp.status == "scheduled"
+                        val isHost = !currentUserId.isNullOrBlank() && sp.hostId == currentUserId
+                        Column(
+                            modifier = Modifier
+                                .width(214.dp)
+                                .height(98.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(p.bgSubtle)
-                                .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                .clickable { onJoinSpace(sp) }
+                                .border(1.dp, if (isSched) Color(0xFF5D76FF).copy(alpha = 0.35f) else p.brand.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                .clickable {
+                                    if (isSched) {
+                                        if (isHost) onStartScheduledSpace(sp) else onToggleSpaceReminder(sp)
+                                    } else {
+                                        onJoinSpace(sp)
+                                    }
+                                }
                                 .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(p.brand))
-                                Text("${sp.campus} · ${sp.listeners} live", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(if (isSched) Color(0xFF7B93FF) else p.brand))
+                                Text(
+                                    if (isSched) "SCHEDULED · ${sp.remindersCount} going" else "${sp.campus} · ${sp.listeners} live",
+                                    color = if (isSched) Color(0xFFB5C4FF) else p.inkMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
                             }
                             Text(sp.title, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
-                                Box(modifier = Modifier.border(1.5.dp, p.bgSubtle, CircleShape)) {
-                                    KruzAvatar(sp.avatarOneInitials, sp.avatarOneColor, sp.avatarOneRes, size = 22.dp)
-                                }
-                                Box(modifier = Modifier.border(1.5.dp, p.bgSubtle, CircleShape)) {
-                                    KruzAvatar(sp.avatarTwoInitials, sp.avatarTwoColor, sp.avatarTwoRes, size = 22.dp)
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                KruzAvatar(sp.avatarOneInitials.ifBlank { "H" }, sp.avatarOneColor, sp.avatarOneRes, avatarUrl = sp.hostAvatarUrl, size = 20.dp, isSquare = sp.hostIsSquare)
+                                Text(
+                                    sp.hostName.ifBlank { sp.topic },
+                                    color = p.inkMuted,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
@@ -1103,6 +1164,11 @@ fun PulseFeedScreen(
                 onOpenPostMarket = onOpenPostMarket,
                 onOpenShareSheet = onOpenShareSheet,
                 onVotePoll = onVotePoll,
+                currentUserId = currentUserId,
+                activeSpaceId = activeSpaceId,
+                onJoinSpace = onJoinSpace,
+                onStartScheduledSpace = onStartScheduledSpace,
+                onToggleSpaceReminder = onToggleSpaceReminder,
             )
         }
     }

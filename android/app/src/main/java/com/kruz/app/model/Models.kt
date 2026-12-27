@@ -110,6 +110,8 @@ data class SpaceSpeakerItem(
     val initials: String,
     val colorHex: Long,
     @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val isSquare: Boolean = false,
     val speaking: Boolean = false,
 )
 
@@ -119,12 +121,30 @@ data class SpaceItem(
     val campus: String,
     val topic: String = "Tech & Vibes",
     val listeners: Int,
-    val avatarOneRes: Int?,
-    val avatarOneInitials: String,
-    val avatarOneColor: Long,
-    val avatarTwoRes: Int?,
-    val avatarTwoInitials: String,
-    val avatarTwoColor: Long,
+    val avatarOneRes: Int? = null,
+    val avatarOneInitials: String = "H",
+    val avatarOneColor: Long = 0xFF2E323B,
+    val avatarTwoRes: Int? = null,
+    val avatarTwoInitials: String = "",
+    val avatarTwoColor: Long = 0xFF2E323B,
+    val hostId: String = "",
+    val hostName: String = "",
+    val hostHandle: String = "",
+    val hostAvatarUrl: String? = null,
+    val hostIsSquare: Boolean = false,
+    val hostVerified: Boolean = false,
+    val hostIsGov: Boolean = false,
+    val hostAffiliatedOrg: String? = null,
+    val hostAffiliatedOrgAvatarUrl: String? = null,
+    val status: String = "live", // "scheduled" | "live" | "ended"
+    val scheduledForIso: String? = null,
+    val startedAtIso: String? = null,
+    val endedAtIso: String? = null,
+    val recordSpace: Boolean = false,
+    val peakListeners: Int = 1,
+    val remindersCount: Int = 0,
+    val reminded: Boolean = false,
+    val postId: String? = null,
     val speakers: List<SpaceSpeakerItem> = emptyList(),
 )
 
@@ -204,6 +224,7 @@ data class PulsePostItem(
     val poll: PollData? = null,
     val cashtag: CashtagData? = null,
     val quotedPost: QuotedPostSnapshot? = null,
+    val space: SpaceItem? = null,
     val views: Int,
     val likes: Int,
     val liked: Boolean = false,
@@ -420,6 +441,41 @@ data class ReplyRef(
     val text: String,
 )
 
+@Immutable
+data class StoryReplyAttachment(
+    val storyId: String = "",
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val slideType: String = "photo", // "photo" | "video" | "text"
+    val mediaUrl: String? = null,
+    val caption: String = "",
+    val textOverlay: String = "",
+    val bgHexStart: Long = 0xFF141720,
+    val bgHexEnd: Long = 0xFF281816,
+)
+
+@Immutable
+data class ChatAttachment(
+    val kind: String = "", // "video" | "location" | "post"
+    val thumbnailUrl: String? = null,
+    val durationLabel: String? = null,
+    val label: String? = null,
+    val address: String? = null,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val postId: String? = null,
+    val postKind: String? = null,
+    val authorName: String? = null,
+    val authorHandle: String? = null,
+    val authorAvatarUrl: String? = null,
+    val authorIsSquare: Boolean = false,
+    val authorVerified: Boolean = false,
+    val authorIsGov: Boolean = false,
+    val body: String? = null,
+    val mediaUrl: String? = null,
+    val isVideo: Boolean = false,
+)
+
 data class ChatMessageItem(
     val id: String,
     val sender: String, // "me" | "them" | "system"
@@ -428,9 +484,13 @@ data class ChatMessageItem(
     val time: String,
     val isVoiceNote: Boolean = false,
     val voiceDuration: String? = null,
+    val mediaUrl: String? = null,
+    val mediaType: String? = null, // "image" | "video" | "audio"
+    val attachment: ChatAttachment? = null,
     val reactions: List<String> = emptyList(),
     val discordReactions: List<ChatReactionItem> = emptyList(),
     val replyTo: ReplyRef? = null,
+    val storyReply: StoryReplyAttachment? = null,
     val edited: Boolean = false,
     val unsent: Boolean = false,
     val status: String = "seen", // "sent" | "delivered" | "seen"
@@ -672,8 +732,11 @@ data class NotificationItem(
     val body: String,
     val timeAgo: String,
     val read: Boolean = false,
+    val actorId: String? = null,
     val targetTab: String? = null,
     val targetPostId: String? = null,
+    val targetConversationId: String? = null,
+    val targetCommunitySlug: String? = null,
 )
 
 /**

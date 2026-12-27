@@ -307,8 +307,8 @@ fun KruzPullToRefreshOverlay(
 }
 
 /**
- * Crisp 1.15s Precision Dot-to-Mark splash intro transition.
- * Plays smoothly once after onboarding or on cold launch, then hands control to the screen underneath.
+ * Crisp 1.05s Kruz mascot splash transition: scale settle, playful eye glance, natural blink, and smooth exit fade.
+ * Plays cleanly on cold launch and after signup onboarding with zero container box.
  */
 @Composable
 fun KruzSplashOverlay(
@@ -318,25 +318,41 @@ fun KruzSplashOverlay(
     val progress = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(durationMillis = 1200, easing = FastOutSlowInEasing))
-        delay(240)
+        progress.animateTo(1f, tween(durationMillis = 1050, easing = LinearEasing))
         onFinished()
     }
 
     val t = progress.value
     val scaleVal = when {
-        t < 0.25f -> 0.22f + (t / 0.25f) * 0.22f
-        t < 0.72f -> 0.44f + ((t - 0.25f) / 0.47f) * 0.62f
-        else -> 1.06f - ((t - 0.72f) / 0.28f) * 0.06f
+        t < 0.30f -> {
+            val k = FastOutSlowInEasing.transform(t / 0.30f)
+            0.84f + k * 0.22f
+        }
+        t < 0.48f -> {
+            val k = FastOutSlowInEasing.transform((t - 0.30f) / 0.18f)
+            1.06f - k * 0.06f
+        }
+        else -> 1f
     }
-    val eyeAlpha = ((t - 0.50f) / 0.25f).coerceIn(0f, 1f)
-    val blink = if (t > 0.85f && t < 0.94f) {
-        abs(cos(((t - 0.85f) / 0.09f) * PI)).toFloat().coerceAtLeast(0.08f)
+    val eyeOffsetX = when {
+        t < 0.22f -> 0f
+        t < 0.42f -> -3.2f * FastOutSlowInEasing.transform((t - 0.22f) / 0.20f)
+        t < 0.64f -> -3.2f + 6.4f * FastOutSlowInEasing.transform((t - 0.42f) / 0.22f)
+        t < 0.76f -> 3.2f * (1f - FastOutSlowInEasing.transform((t - 0.64f) / 0.12f))
+        else -> 0f
+    }
+    val blink = if (t in 0.74f..0.86f) {
+        val phase = (t - 0.74f) / 0.12f
+        abs(cos(phase * PI)).toFloat().coerceAtLeast(0.10f)
+    } else 1f
+    val overlayAlpha = if (t > 0.86f) {
+        (1f - ((t - 0.86f) / 0.14f)).coerceIn(0f, 1f)
     } else 1f
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer { alpha = overlayAlpha }
             .background(p.bgCanvas)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -352,7 +368,8 @@ fun KruzSplashOverlay(
         ) {
             KruzLogoMark(
                 size = 86.dp,
-                eyeBlinkScaleY = if (eyeAlpha > 0.2f) blink else 0.08f,
+                eyeOffsetX = eyeOffsetX,
+                eyeBlinkScaleY = blink,
             )
         }
     }

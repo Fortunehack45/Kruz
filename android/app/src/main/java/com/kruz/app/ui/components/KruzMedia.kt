@@ -119,6 +119,7 @@ fun KruzMediaImage(
     url: String?,
     contentDescription: String?,
     contentScale: ContentScale = ContentScale.Crop,
+    colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
@@ -238,12 +239,14 @@ fun KruzMediaImage(
             bitmap = remoteBmp!!,
             contentDescription = contentDescription,
             contentScale = contentScale,
+            colorFilter = colorFilter,
             modifier = modifier,
         )
         resId != null -> Image(
             painter = painterResource(resId),
             contentDescription = contentDescription,
             contentScale = contentScale,
+            colorFilter = colorFilter,
             modifier = modifier,
         )
         else -> Box(modifier = modifier.background(p.bgCard))

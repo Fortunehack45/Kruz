@@ -1,5 +1,6 @@
-import { CheckCircle, EyeSlash, Flag, Globe, MapPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
-import type { PostMediaItem, PostReply, PulsePost, UserProfile } from '../types';
+import { CheckCircle, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { EmbeddedSpaceCard } from './CreateSpaceModal';
+import type { AudioSpace, PostMediaItem, PostReply, PulsePost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import {
   AffiliateBadge,
@@ -133,6 +134,11 @@ export interface PulsePostCardProps {
   onVotePoll?: (postId: string, optionId: string) => void;
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
+  currentUserId?: string | null;
+  activeSpaceId?: string | null;
+  onJoinSpace?: (space: AudioSpace) => void;
+  onStartScheduledSpace?: (space: AudioSpace) => void;
+  onToggleSpaceReminder?: (space: AudioSpace) => void;
   onOpenMedia?: (
     items: PostMediaItem[],
     initialIndex: number,
@@ -173,6 +179,11 @@ export function PulsePostCard({
   onVotePoll,
   onTogglePinPost,
   onDeletePost,
+  currentUserId,
+  activeSpaceId,
+  onJoinSpace,
+  onStartScheduledSpace,
+  onToggleSpaceReminder,
   onOpenMedia,
   onToast,
 }: PulsePostCardProps) {
@@ -191,7 +202,7 @@ export function PulsePostCard({
             ? [
                 {
                   label: isPinned ? 'Unpin from profile' : 'Pin to profile',
-                  icon: <MapPin size={17} />,
+                  icon: <PushPin size={17} weight={isPinned ? 'fill' : 'regular'} />,
                   onClick: () => {
                     onTogglePinPost(post.id);
                     onToast?.(isPinned ? 'Unpinned' : 'Pinned to profile');
@@ -253,7 +264,7 @@ export function PulsePostCard({
             marginBottom: 6,
           }}
         >
-          <MapPin size={13} weight="fill" />
+          <PushPin size={13} weight="fill" />
           Pinned
         </div>
       )}
@@ -404,6 +415,35 @@ export function PulsePostCard({
             {post.poll.totalVotes.toLocaleString()} votes · {post.poll.endsIn}
           </span>
         </div>
+      )}
+
+      {post.space && (
+        <EmbeddedSpaceCard
+          space={post.space}
+          currentUserId={currentUserId}
+          activeSpaceId={activeSpaceId}
+          onJoin={onJoinSpace}
+          onStartScheduled={onStartScheduledSpace}
+          onToggleReminder={onToggleSpaceReminder}
+          onOpenHost={(h) => onOpenProfile?.({
+            id: '',
+            name: post.space?.hostName || h,
+            handle: h,
+            campus: post.space?.campus || 'ALL',
+            department: '',
+            level: '',
+            initials: post.space?.hostInitials || h.slice(0, 2).toUpperCase(),
+            avatarUrl: post.space?.hostAvatarUrl,
+            accentColor: post.space?.hostColor || '#2E323B',
+            avatarShape: post.space?.hostIsSquare ? 'square' : 'circle',
+            verified: Boolean(post.space?.hostVerified),
+            isGov: post.space?.hostIsGov,
+            kycVerified: false,
+            bio: '',
+            followers: 0,
+            following: 0,
+          })}
+        />
       )}
 
       {post.quotedPost && (
