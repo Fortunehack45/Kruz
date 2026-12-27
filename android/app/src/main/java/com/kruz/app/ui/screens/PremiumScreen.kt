@@ -568,6 +568,8 @@ fun PremiumScreen(
                             value = walletPin,
                             onValueChange = { walletPin = it.filter(Char::isDigit).take(4) },
                             singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                             cursorBrush = SolidColor(p.brand),
                             modifier = Modifier.width(68.dp).height(32.dp).clip(CircleShape).background(p.bgCard).border(1.dp, p.borderHairline, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp),

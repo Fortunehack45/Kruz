@@ -548,7 +548,7 @@ fun SendMoneySheet(
                     Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(14.dp))
                 }
             }
-            Text("Available: ${fmtNgn(availableKobo)} · Instant transfer", color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("Available: ${fmtNgn(availableKobo)} · Credits recipient's Kruz Cash Wallet", color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             MonSheetField(handle, { handle = it.removePrefix("@") }, "Recipient @username")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(500, 1000, 2500, 5000, 10000).forEach { amt ->
@@ -622,12 +622,27 @@ fun TipCreatorSheet(
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
     val openBrowser = LocalOpenInAppBrowser.current
-    var method by remember { mutableStateOf(if (availableKobo >= 20_000L) "wallet" else "paystack") }
+    var method by remember { mutableStateOf(if (availableKobo >= 20_000L) "wallet" else "direct") }
     var amountNgn by remember { mutableStateOf("500") }
     var note by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var showDirectCheckout by remember { mutableStateOf(false) }
     val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
+
+    if (showDirectCheckout) {
+        KruzDirectCheckoutSheet(
+            title = "Tip @$creatorHandle",
+            subtitle = note.trim().ifBlank { "Creator tip · 95% goes to creator" },
+            amountNgn = (kobo / 100L).toInt(),
+            kind = "creator_tip",
+            recipientId = creatorId,
+            onSuccess = { showDirectCheckout = false; onSuccess(); onDismiss() },
+            onDismiss = { showDirectCheckout = false },
+            onToast = onToast,
+        )
+        return
+    }
 
     KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -647,7 +662,7 @@ fun TipCreatorSheet(
             MonSheetField(amountNgn, { amountNgn = it.filter(Char::isDigit) }, "Amount in ₦ (min ₦200)", numeric = true)
             MonSheetField(note, { note = it.take(120) }, "Note (optional)")
             Row(Modifier.fillMaxWidth().clip(CircleShape).background(p.bgSubtle).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("wallet" to "Wallet (${fmtNgnShort(availableKobo)})", "paystack" to "Paystack").forEach { (id, lbl) ->
+                listOf("wallet" to "Wallet (${fmtNgnShort(availableKobo)})", "direct" to "Transfer / USSD").forEach { (id, lbl) ->
                     val active = method == id
                     Box(Modifier.weight(1f).height(34.dp).clip(CircleShape).background(if (active) p.btnSolidBg else Color.Transparent).clickable { method = id }, contentAlignment = Alignment.Center) {
                         Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -677,13 +692,7 @@ fun TipCreatorSheet(
                             busy = false
                         }
                     } else {
-                        busy = true
-                        scope.launch {
-                            KruzSupabaseClient.initializePaystackCheckout("creator_tip", amountKobo = kobo, recipientId = creatorId)
-                                .onSuccess { res -> val url = res.optString("authorization_url"); if (url.isNotBlank()) { onDismiss(); openBrowser(url) } }
-                                .onFailure { onToast(it.message ?: "Could not open Paystack") }
-                            busy = false
-                        }
+                        showDirectCheckout = true
                     }
                 },
                 contentAlignment = Alignment.Center,
@@ -709,9 +718,24 @@ fun CreatorSubscribeSheet(
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
     val openBrowser = LocalOpenInAppBrowser.current
-    var method by remember { mutableStateOf(if (availableKobo >= plan.monthlyPriceKobo) "wallet" else "paystack") }
+    var method by remember { mutableStateOf(if (availableKobo >= plan.monthlyPriceKobo) "wallet" else "direct") }
     var pin by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var showDirectCheckout by remember { mutableStateOf(false) }
+
+    if (showDirectCheckout) {
+        KruzDirectCheckoutSheet(
+            title = "Subscribe to @$creatorHandle",
+            subtitle = "${plan.title} · Monthly supporter tier",
+            amountNgn = (plan.monthlyPriceKobo / 100L).toInt(),
+            kind = "creator_subscription",
+            recipientId = creatorId,
+            onSuccess = { showDirectCheckout = false; onSuccess(); onDismiss() },
+            onDismiss = { showDirectCheckout = false },
+            onToast = onToast,
+        )
+        return
+    }
 
     KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -735,7 +759,7 @@ fun CreatorSubscribeSheet(
                 }
             }
             Row(Modifier.fillMaxWidth().clip(CircleShape).background(p.bgSubtle).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("wallet" to "Wallet (${fmtNgnShort(availableKobo)})", "paystack" to "Paystack").forEach { (id, lbl) ->
+                listOf("wallet" to "Wallet (${fmtNgnShort(availableKobo)})", "direct" to "Transfer / USSD").forEach { (id, lbl) ->
                     val active = method == id
                     Box(Modifier.weight(1f).height(34.dp).clip(CircleShape).background(if (active) p.btnSolidBg else Color.Transparent).clickable { method = id }, contentAlignment = Alignment.Center) {
                         Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -764,13 +788,7 @@ fun CreatorSubscribeSheet(
                             busy = false
                         }
                     } else {
-                        busy = true
-                        scope.launch {
-                            KruzSupabaseClient.initializePaystackCheckout("creator_subscription", recipientId = creatorId)
-                                .onSuccess { res -> val url = res.optString("authorization_url"); if (url.isNotBlank()) { onDismiss(); openBrowser(url) } }
-                                .onFailure { onToast(it.message ?: "Could not open Paystack") }
-                            busy = false
-                        }
+                        showDirectCheckout = true
                     }
                 },
                 contentAlignment = Alignment.Center,

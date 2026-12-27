@@ -835,7 +835,10 @@ export function AdminApp() {
                         <td style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNgnAdmin(r.amount_kobo)}</td>
                         <td style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 }}>{formatNgnAdmin(Number(r.transfer_fee_kobo || 0) + Number(r.stamp_duty_kobo || 0))}</td>
                         <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{formatNgnAdmin(r.net_kobo)}</td>
-                        <td><span className={r.status === 'success' ? 'pill pill-green' : r.status === 'rejected' || r.status === 'failed' ? 'pill pill-red' : 'pill pill-orange'}>{r.status}</span></td>
+                        <td>
+                          <span className={r.status === 'success' ? 'pill pill-green' : r.status === 'rejected' || r.status === 'failed' ? 'pill pill-red' : 'pill pill-orange'}>{r.status}</span>
+                          {r.failure_reason ? <div style={{ fontSize: 11, color: '#f87171', marginTop: 4, maxWidth: 220, lineHeight: 1.3 }}>{r.failure_reason}</div> : null}
+                        </td>
                         <td>
                           {r.status === 'pending_review' && (
                             <div style={{ display: 'flex', gap: 6 }}>

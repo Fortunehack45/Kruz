@@ -518,6 +518,64 @@ fun WalletScreen(
                         }
                     }
 
+                    if (ms.payoutRequests.isNotEmpty()) {
+                        item {
+                            Text("BANK WITHDRAWALS", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                            Spacer(Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ms.payoutRequests.take(5).forEach { req ->
+                                    val stLabel = when (req.status) {
+                                        "success" -> "Sent to bank"
+                                        "processing" -> "Sending to bank"
+                                        "failed" -> "Failed · Refunded"
+                                        "reversed" -> "Reversed · Refunded"
+                                        "rejected" -> "Rejected · Refunded"
+                                        else -> "Awaiting review"
+                                    }
+                                    val stColor = when (req.status) {
+                                        "success" -> p.emerald
+                                        "failed", "reversed", "rejected" -> p.crimson
+                                        else -> p.brand
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(p.bgSubtle)
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(formatNgn(req.amountKobo), color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                stLabel,
+                                                color = stColor,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(stColor.copy(alpha = 0.14f))
+                                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                        Text(
+                                            "Net ${formatNgn(req.netKobo)} · Fee ${formatNgn(req.transferFeeKobo + req.stampDutyKobo)}",
+                                            color = p.inkMuted,
+                                            fontSize = 11.5.sp,
+                                        )
+                                        if (req.failureReason.isNotBlank()) {
+                                            Text(req.failureReason, color = p.crimson, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     item {
                         Text("CASH ACTIVITY", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
                         Spacer(Modifier.height(8.dp))
@@ -588,7 +646,12 @@ fun WalletScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text("${if (credit) "+" else "-"}${formatNgn(abs(entry.amountKobo))}", color = if (credit && !isPending) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                        Text(entry.status.replaceFirstChar { it.uppercase() }, color = if (isPending) p.brand else p.inkMuted, fontSize = 10.5.sp)
+                                        val statusLabel = when {
+                                            entry.entryType == "withdrawal_hold" -> "Held"
+                                            entry.entryType == "withdrawal_refund" -> "Refunded"
+                                            else -> entry.status.replaceFirstChar { it.uppercase() }
+                                        }
+                                        Text(statusLabel, color = if (isPending || entry.entryType == "withdrawal_hold") p.brand else if (entry.entryType == "withdrawal_refund") p.emerald else p.inkMuted, fontSize = 10.5.sp)
                                     }
                                     Icon(KruzIcons.CaretRightBold, contentDescription = "View receipt", tint = p.inkMuted, modifier = Modifier.size(12.dp))
                                 }
@@ -909,10 +972,14 @@ fun WalletScreen(
                                 withdrawBusy = true
                                 scope.launch {
                                     KruzSupabaseClient.submitWithdrawal(defaultAccount.id, wKobo)
-                                        .onSuccess {
+                                        .onSuccess { res ->
                                             showWithdrawSheet = false
                                             withdrawNgn = ""
-                                            onToast("Withdrawal submitted. Track status in Cash Activity.")
+                                            val st = res.optJSONObject("request")?.optString("status").orEmpty()
+                                            onToast(
+                                                if (st == "processing") "Withdrawal sent to your bank. Track status in Cash Activity."
+                                                else "Withdrawal queued for review before bank payout.",
+                                            )
                                             onRefreshMonetization()
                                         }
                                         .onFailure { onToast(it.message ?: "Withdrawal failed") }

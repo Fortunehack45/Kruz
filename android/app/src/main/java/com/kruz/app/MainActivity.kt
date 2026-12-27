@@ -657,6 +657,27 @@ private fun parseMonetizationStatusJson(obj: org.json.JSONObject): MonetizationS
             subscribersCount = it.optInt("subscribers_count", 0),
         )
     }
+    val payoutRequests = buildList {
+        val arr = obj.optJSONArray("payout_requests")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val r = arr.optJSONObject(i) ?: continue
+                add(
+                    PayoutRequestModel(
+                        id = r.optString("id"),
+                        reference = r.optString("reference"),
+                        amountKobo = r.optLong("amount_kobo", 0L),
+                        transferFeeKobo = r.optLong("transfer_fee_kobo", 0L),
+                        stampDutyKobo = r.optLong("stamp_duty_kobo", 0L),
+                        netKobo = r.optLong("net_kobo", 0L),
+                        status = r.optString("status", "pending_review"),
+                        failureReason = r.optString("failure_reason").takeUnless { it == "null" }.orEmpty(),
+                        createdAt = r.optString("created_at"),
+                    ),
+                )
+            }
+        }
+    }
     return MonetizationStatusModel(
         hasPin = obj.optBoolean("has_pin", false),
         virtualAccount = virtualAccount,
@@ -676,6 +697,7 @@ private fun parseMonetizationStatusJson(obj: org.json.JSONObject): MonetizationS
         tier1Gates = parseGates(obj.optJSONArray("tier1_gates")),
         tier2Gates = parseGates(obj.optJSONArray("tier2_gates")),
         accounts = accts,
+        payoutRequests = payoutRequests,
         ledger = ledger,
     )
 }
@@ -6206,6 +6228,35 @@ fun KruzAppRoot(
                                 }
                             }
                         },
+                        onChatSendSuccess = { cid ->
+                            if (!isRobolectric && KruzSupabaseClient.isSignedIn && !cid.isNullOrBlank()) {
+                                scope.launch {
+                                    runCatching {
+                                        val myUid = KruzSupabaseClient.currentUserId
+                                        val latestMsgs = KruzSupabaseClient.fetchTable("messages", "conversation_id=eq.$cid&order=created_at.desc&limit=5")
+                                        val newest = latestMsgs.optJSONObject(0) ?: return@runCatching
+                                        val mid = newest.optString("id")
+                                        if (mid.isBlank()) return@runCatching
+                                        val msgItem = ChatMessageItem(
+                                            id = mid,
+                                            sender = if (newest.optString("sender_id") == myUid) "me" else "them",
+                                            text = newest.optString("body"),
+                                            time = newest.optString("created_at").take(16).substringAfter("T", "now"),
+                                            attachment = parseChatAttachment(newest.optJSONObject("attachment")),
+                                            status = newest.optString("status", "sent"),
+                                        )
+                                        chats = chats.map { t ->
+                                            if (t.id != cid || t.messages.any { it.id == mid }) t
+                                            else t.copy(
+                                                subtitle = msgItem.text.ifBlank { t.subtitle },
+                                                time = "now",
+                                                messages = t.messages + msgItem,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         onToast = ::showToast,
                     )
 
@@ -6946,6 +6997,10 @@ fun KruzAppRoot(
                                 val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
                                 if (ringing != null && activeCall == null && (incomingCall?.id != ringing.id || incomingCall?.status != ringing.status)) {
                                     incomingCall = ringing
+                                }
+                                KruzSupabaseClient.fetchMonetizationStatus().onSuccess { mObj ->
+                                    val nextMon = parseMonetizationStatusJson(mObj)
+                                    if (nextMon != monetizationStatus) monetizationStatus = nextMon
                                 }
                             } catch (ce: kotlinx.coroutines.CancellationException) {
                                 throw ce

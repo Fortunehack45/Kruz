@@ -191,12 +191,14 @@ export async function saveBankAccountRemote(params: {
   return res.ok ? { ok: true } : { ok: false, error: res.error };
 }
 
-export async function submitWithdrawalRemote(payoutAccountId: string, amountKobo: number): Promise<{ ok: boolean; error?: string }> {
+export async function submitWithdrawalRemote(payoutAccountId: string, amountKobo: number): Promise<{ ok: boolean; status?: string; error?: string }> {
   const res = await apiJson('/v1/payouts/withdraw', {
     method: 'POST',
     body: JSON.stringify({ payoutAccountId, amountKobo }),
   });
-  return res.ok ? { ok: true } : { ok: false, error: res.error };
+  if (!res.ok) return { ok: false, error: res.error };
+  const st = (res.data as { request?: { status?: string } } | undefined)?.request?.status;
+  return { ok: true, status: st };
 }
 
 // ─── v42: Bank-Transfer Deposits, DVA, PIN, P2P Send, Tips & Creator Subscriptions ─

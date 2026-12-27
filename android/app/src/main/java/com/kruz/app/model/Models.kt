@@ -871,6 +871,19 @@ data class CreatorPublicMonetization(
 )
 
 @Immutable
+data class PayoutRequestModel(
+    val id: String = "",
+    val reference: String = "",
+    val amountKobo: Long = 0L,
+    val transferFeeKobo: Long = 0L,
+    val stampDutyKobo: Long = 0L,
+    val netKobo: Long = 0L,
+    val status: String = "pending_review",
+    val failureReason: String = "",
+    val createdAt: String = "",
+)
+
+@Immutable
 data class MonetizationStatusModel(
     val hasPin: Boolean = false,
     val virtualAccount: VirtualAccountModel? = null,
@@ -890,5 +903,6 @@ data class MonetizationStatusModel(
     val tier1Gates: List<MonetizationGateItem> = emptyList(),
     val tier2Gates: List<MonetizationGateItem> = emptyList(),
     val accounts: List<PayoutAccountItem> = emptyList(),
+    val payoutRequests: List<PayoutRequestModel> = emptyList(),
     val ledger: List<CashLedgerEntryItem> = emptyList(),
 )

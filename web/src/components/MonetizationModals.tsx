@@ -5,7 +5,6 @@ import {
   type DirectDepositCharge,
   formatNgn,
   formatNgnCompact,
-  initializePaystackCheckout,
   initializeWalletDeposit,
   requestVirtualAccount,
   sendWalletP2PRemote,
@@ -798,13 +797,29 @@ export function TipCreatorModal({
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
-  const [method, setMethod] = useState<'wallet' | 'paystack'>(availableKobo >= 20_000 ? 'wallet' : 'paystack');
+  const [method, setMethod] = useState<'wallet' | 'direct'>(availableKobo >= 20_000 ? 'wallet' : 'direct');
   const [amountNgn, setAmountNgn] = useState('500');
   const [note, setNote] = useState('');
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showDirectCheckout, setShowDirectCheckout] = useState(false);
 
   const kobo = Math.floor((Number(amountNgn) || 0) * 100);
+
+  if (showDirectCheckout) {
+    return (
+      <KruzDirectCheckoutModal
+        title={`Tip @${creatorHandle}`}
+        subtitle={note.trim() || 'Creator tip · 95% goes to creator'}
+        amountNgn={Math.floor(kobo / 100)}
+        kind="creator_tip"
+        recipientId={creatorId}
+        onSuccess={() => { setShowDirectCheckout(false); onSuccess(); onClose(); }}
+        onClose={() => setShowDirectCheckout(false)}
+        onToast={onToast}
+      />
+    );
+  }
 
   const handleTip = async () => {
     if (kobo < 20_000 || kobo > 50_000_000) { onToast('Tip must be between ₦200 and ₦500,000'); return; }
@@ -820,11 +835,7 @@ export function TipCreatorModal({
       onSuccess();
       onClose();
     } else {
-      setBusy(true);
-      const res = await initializePaystackCheckout({ kind: 'creator_tip', recipientId: creatorId, amountKobo: kobo });
-      setBusy(false);
-      if (!res.ok) { onToast(res.error || 'Could not open Paystack'); return; }
-      window.location.assign(res.authorizationUrl);
+      setShowDirectCheckout(true);
     }
   };
 
@@ -849,8 +860,8 @@ export function TipCreatorModal({
           <button onClick={() => setMethod('wallet')} style={{ height: 34, borderRadius: 99, fontSize: 12, fontWeight: 700, background: method === 'wallet' ? 'var(--btn-solid-bg)' : 'transparent', color: method === 'wallet' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
             Wallet ({formatNgnCompact(availableKobo)})
           </button>
-          <button onClick={() => setMethod('paystack')} style={{ height: 34, borderRadius: 99, fontSize: 12, fontWeight: 700, background: method === 'paystack' ? 'var(--btn-solid-bg)' : 'transparent', color: method === 'paystack' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
-            Paystack
+          <button onClick={() => setMethod('direct')} style={{ height: 34, borderRadius: 99, fontSize: 12, fontWeight: 700, background: method === 'direct' ? 'var(--btn-solid-bg)' : 'transparent', color: method === 'direct' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+            Transfer / USSD
           </button>
         </div>
         {method === 'wallet' && (hasPin ? (
@@ -859,7 +870,7 @@ export function TipCreatorModal({
           <button className="btn-secondary" onClick={onNeedPin} style={{ justifyContent: 'center' }}>Set Wallet PIN First</button>
         ))}
         <button className="btn-primary" disabled={busy} onClick={() => void handleTip()} style={{ justifyContent: 'center' }}>
-          {busy ? 'Processing...' : method === 'wallet' ? `Tip ${formatNgnCompact(kobo)} from Wallet` : `Tip ${formatNgnCompact(kobo)} via Paystack`}
+          {busy ? 'Processing...' : method === 'wallet' ? `Tip ${formatNgnCompact(kobo)} from Wallet` : `Continue · ${formatNgnCompact(kobo)}`}
         </button>
       </div>
     </div>
@@ -887,9 +898,25 @@ export function CreatorSubscribeModal({
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
-  const [method, setMethod] = useState<'wallet' | 'paystack'>(availableKobo >= plan.monthly_price_kobo ? 'wallet' : 'paystack');
+  const [method, setMethod] = useState<'wallet' | 'direct'>(availableKobo >= plan.monthly_price_kobo ? 'wallet' : 'direct');
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showDirectCheckout, setShowDirectCheckout] = useState(false);
+
+  if (showDirectCheckout) {
+    return (
+      <KruzDirectCheckoutModal
+        title={`Subscribe to @${creatorHandle}`}
+        subtitle={`${plan.title} · Monthly supporter tier`}
+        amountNgn={Math.floor(plan.monthly_price_kobo / 100)}
+        kind="creator_subscription"
+        recipientId={creatorId}
+        onSuccess={() => { setShowDirectCheckout(false); onSuccess(); onClose(); }}
+        onClose={() => setShowDirectCheckout(false)}
+        onToast={onToast}
+      />
+    );
+  }
 
   const handleSubscribe = async () => {
     if (method === 'wallet') {
@@ -904,11 +931,7 @@ export function CreatorSubscribeModal({
       onSuccess();
       onClose();
     } else {
-      setBusy(true);
-      const res = await initializePaystackCheckout({ kind: 'creator_subscription', recipientId: creatorId });
-      setBusy(false);
-      if (!res.ok) { onToast(res.error || 'Could not open Paystack'); return; }
-      window.location.assign(res.authorizationUrl);
+      setShowDirectCheckout(true);
     }
   };
 
@@ -939,8 +962,8 @@ export function CreatorSubscribeModal({
           <button onClick={() => setMethod('wallet')} style={{ height: 34, borderRadius: 99, fontSize: 12, fontWeight: 700, background: method === 'wallet' ? 'var(--btn-solid-bg)' : 'transparent', color: method === 'wallet' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
             Wallet ({formatNgnCompact(availableKobo)})
           </button>
-          <button onClick={() => setMethod('paystack')} style={{ height: 34, borderRadius: 99, fontSize: 12, fontWeight: 700, background: method === 'paystack' ? 'var(--btn-solid-bg)' : 'transparent', color: method === 'paystack' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
-            Paystack
+          <button onClick={() => setMethod('direct')} style={{ height: 34, borderRadius: 99, fontSize: 12, fontWeight: 700, background: method === 'direct' ? 'var(--btn-solid-bg)' : 'transparent', color: method === 'direct' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+            Transfer / USSD
           </button>
         </div>
         {method === 'wallet' && (hasPin ? (

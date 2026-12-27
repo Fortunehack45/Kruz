@@ -205,7 +205,11 @@ export function WalletPage({
     if (!res.ok) { onToast(res.error || 'Withdrawal failed'); return; }
     setShowWithdrawModal(false);
     setWithdrawNgn('');
-    onToast('Withdrawal submitted. Track status in Cash activity.');
+    onToast(
+      res.status === 'processing'
+        ? 'Withdrawal sent to your bank. Track status in Cash activity.'
+        : 'Withdrawal queued for review before bank payout.',
+    );
     void onRefreshMonetization();
   };
 
@@ -467,6 +471,50 @@ export function WalletPage({
               )}
             </div>
 
+            {/* Bank Withdrawal Requests */}
+            {(monetizationStatus?.payout_requests?.length ?? 0) > 0 && (
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: 'var(--ink-muted)', padding: '4px 4px 8px' }}>
+                  BANK WITHDRAWALS
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {(monetizationStatus?.payout_requests || []).slice(0, 5).map((req) => {
+                    const stLabel = req.status === 'success'
+                      ? 'Sent to bank'
+                      : req.status === 'processing'
+                        ? 'Sending to bank'
+                        : req.status === 'failed'
+                          ? 'Failed · Refunded'
+                          : req.status === 'reversed'
+                            ? 'Reversed · Refunded'
+                            : req.status === 'rejected'
+                              ? 'Rejected · Refunded'
+                              : 'Awaiting review';
+                    const isBad = req.status === 'failed' || req.status === 'reversed' || req.status === 'rejected';
+                    const isOk = req.status === 'success';
+                    const stColor = isOk ? 'var(--emerald)' : isBad ? 'var(--crimson)' : 'var(--brand)';
+                    const stBg = isOk ? 'rgba(16,185,129,0.14)' : isBad ? 'rgba(239,68,68,0.14)' : 'rgba(255,90,54,0.14)';
+                    return (
+                      <div key={req.id} style={{ padding: '12px 14px', borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <strong style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{formatNgn(req.amount_kobo)}</strong>
+                          <span style={{ fontSize: 11, fontWeight: 700, color: stColor, background: stBg, borderRadius: 99, padding: '3px 9px' }}>
+                            {stLabel}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                          Net {formatNgn(req.net_kobo)} · Fee {formatNgn((req.transfer_fee_kobo || 0) + (req.stamp_duty_kobo || 0))}
+                        </span>
+                        {req.failure_reason ? (
+                          <span style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--crimson)' }}>{req.failure_reason}</span>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Cash Ledger */}
             <div>
               <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: 'var(--ink-muted)', padding: '4px 4px 8px' }}>
@@ -537,8 +585,8 @@ export function WalletPage({
                         <div className={credit && !isPending ? 'v11-pos' : ''} style={{ fontSize: 13.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: credit && !isPending ? 'var(--emerald)' : 'var(--ink-primary)' }}>
                           {credit ? '+' : '-'}{formatNgn(Math.abs(entry.amount_kobo))}
                         </div>
-                        <div style={{ fontSize: 10.5, color: isPending ? 'var(--brand)' : 'var(--ink-muted)', textTransform: 'capitalize' }}>
-                          {entry.status}
+                        <div style={{ fontSize: 10.5, color: isPending || entry.entry_type === 'withdrawal_hold' ? 'var(--brand)' : entry.entry_type === 'withdrawal_refund' ? 'var(--emerald)' : 'var(--ink-muted)', textTransform: 'capitalize' }}>
+                          {entry.entry_type === 'withdrawal_hold' ? 'Held' : entry.entry_type === 'withdrawal_refund' ? 'Refunded' : entry.status}
                         </div>
                       </div>
                       <CaretRight size={13} weight="bold" color="var(--ink-muted)" />
