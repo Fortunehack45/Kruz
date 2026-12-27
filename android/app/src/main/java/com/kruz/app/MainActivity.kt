@@ -6249,7 +6249,7 @@ fun KruzAppRoot(
                                             if (t.id != cid || t.messages.any { it.id == mid }) t
                                             else t.copy(
                                                 subtitle = msgItem.text.ifBlank { t.subtitle },
-                                                time = "now",
+                                                lastTime = "now",
                                                 messages = t.messages + msgItem,
                                             )
                                         }
