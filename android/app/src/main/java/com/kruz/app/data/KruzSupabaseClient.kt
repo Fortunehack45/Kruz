@@ -1624,6 +1624,15 @@ object KruzSupabaseClient {
             JSONObject().put("amountKobo", amountKobo).put("source", "android").put("callbackUrl", "kruz://payment/callback"),
         )
 
+    suspend fun chargeWalletDeposit(amountKobo: Long, channel: String, ussdType: String? = null): Result<JSONObject> {
+        val body = JSONObject()
+            .put("amountKobo", amountKobo)
+            .put("channel", channel)
+            .put("source", "android")
+        if (!ussdType.isNullOrBlank()) body.put("ussdType", ussdType)
+        return railwayRequest("POST", "/v1/wallet/deposit/charge", body)
+    }
+
     suspend fun requestVirtualAccount(firstName: String, lastName: String, phone: String): Result<JSONObject> =
         railwayRequest(
             "POST",

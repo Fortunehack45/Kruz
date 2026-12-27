@@ -1,5 +1,7 @@
 package com.kruz.app.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +34,7 @@ import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CreatorSubPlanModel
 import com.kruz.app.model.VirtualAccountModel
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private fun fmtNgn(kobo: Long): String = "₦${String.format("%,.2f", kobo / 100.0)}"
@@ -134,6 +138,37 @@ fun SetWalletPinSheet(
     }
 }
 
+private data class ActiveDepositCharge(
+    val reference: String,
+    val channel: String,
+    val amountKobo: Long,
+    val bankName: String,
+    val accountNumber: String,
+    val accountName: String,
+    val expiresAtIso: String,
+    val ussdCode: String,
+    val displayText: String,
+)
+
+private val USSD_BANKS = listOf(
+    "737" to "GTBank *737#",
+    "919" to "UBA *919#",
+    "966" to "Zenith *966#",
+    "822" to "Sterling *822#",
+)
+
+private fun parseIsoExpiryMs(iso: String): Long? {
+    if (iso.isBlank()) return null
+    return runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrNull()
+}
+
+private fun formatCountdown(remainingSec: Long): String {
+    val safe = remainingSec.coerceAtLeast(0L)
+    val mins = safe / 60L
+    val secs = safe % 60L
+    return String.format("%02d:%02d", mins, secs)
+}
+
 @Composable
 fun DepositCashSheet(
     virtualAccount: VirtualAccountModel?,
@@ -143,104 +178,308 @@ fun DepositCashSheet(
 ) {
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     val openBrowser = LocalOpenInAppBrowser.current
     val clipboard = LocalClipboardManager.current
-    var mode by remember { mutableStateOf(if (virtualAccount != null) "transfer" else "instant") }
+    var mode by remember { mutableStateOf(if (virtualAccount != null) "account" else "transfer") }
     var amountNgn by remember { mutableStateOf("5000") }
+    var ussdType by remember { mutableStateOf("737") }
     var firstName by remember { mutableStateOf("") }
     var lastName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
     var infoMsg by remember { mutableStateOf("") }
+    var activeCharge by remember { mutableStateOf<ActiveDepositCharge?>(null) }
+    var confirmed by remember { mutableStateOf(false) }
+    var remainingSec by remember { mutableLongStateOf(0L) }
+
+    // Live countdown & gentle auto-verification polling while transfer/USSD instructions are shown
+    LaunchedEffect(activeCharge?.reference, confirmed) {
+        val ch = activeCharge ?: return@LaunchedEffect
+        if (confirmed) return@LaunchedEffect
+        val expMs = parseIsoExpiryMs(ch.expiresAtIso) ?: (System.currentTimeMillis() + 30L * 60L * 1000L)
+        var ticks = 0
+        while (!confirmed) {
+            remainingSec = ((expMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            if (ticks > 0 && ticks % 5 == 0) {
+                KruzSupabaseClient.verifyPaystackPayment(ch.reference).onSuccess { res ->
+                    if (res.optBoolean("ok", false) && res.optString("status") == "success") {
+                        confirmed = true
+                        onToast("Deposit confirmed! ${fmtNgnShort(ch.amountKobo)} credited.")
+                        onVirtualAccountCreated()
+                    }
+                }
+            }
+            ticks += 1
+            delay(1000L)
+        }
+    }
 
     KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Icon(KruzIcons.Bank, contentDescription = null, tint = p.emerald, modifier = Modifier.size(18.dp))
+                    Icon(KruzIcons.Bank, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
                     Text("Add Money (NGN)", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
                 }
                 Box(Modifier.size(30.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
                     Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(14.dp))
                 }
             }
-            Row(Modifier.fillMaxWidth().clip(CircleShape).background(p.bgSubtle).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("instant" to "Instant Transfer", "transfer" to "Dedicated Account").forEach { (id, lbl) ->
-                    val active = mode == id
-                    Box(Modifier.weight(1f).height(34.dp).clip(CircleShape).background(if (active) p.btnSolidBg else Color.Transparent).clickable { mode = id }, contentAlignment = Alignment.Center) {
-                        Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+
+            if (confirmed && activeCharge != null) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color(0x1F10B981)).padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(KruzIcons.CheckCircleFill, contentDescription = null, tint = p.emerald, modifier = Modifier.size(40.dp))
+                    Text("Deposit Confirmed", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("${fmtNgnShort(activeCharge!!.amountKobo)} has been added to your Cash Wallet.", color = p.inkSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+                Box(
+                    Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Done", color = p.btnSolidInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+            } else if (activeCharge != null) {
+                val ch = activeCharge!!
+                if (ch.channel == "ussd") {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.bgSubtle).padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("DIAL THIS USSD CODE", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            Text(fmtNgnShort(ch.amountKobo), color = p.brand, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Text(ch.ussdCode.ifBlank { ch.displayText }, color = p.inkPrimary, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                        if (ch.displayText.isNotBlank()) {
+                            Text(ch.displayText, color = p.inkSecondary, fontSize = 12.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                Modifier.weight(1f).height(38.dp).clip(CircleShape).background(p.bgCard).clickable {
+                                    clipboard.setText(AnnotatedString(ch.ussdCode.ifBlank { ch.displayText }))
+                                    onToast("USSD code copied")
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("Copy Code", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (ch.ussdCode.isNotBlank()) {
+                                Box(
+                                    Modifier.weight(1f).height(38.dp).clip(CircleShape).background(p.brand).clickable {
+                                        runCatching { ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(ch.ussdCode)}"))) }
+                                            .onFailure { onToast("Dial ${ch.ussdCode} manually") }
+                                    },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Dial Now", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.bgSubtle).padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("TRANSFER EXACT AMOUNT", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Expires ${formatCountdown(remainingSec)}", color = p.brand, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(fmtNgnShort(ch.amountKobo), color = p.inkPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(ch.bankName.ifBlank { "Bank Transfer" }, color = p.inkSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(ch.accountNumber, color = p.inkPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                "Copy",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(CircleShape).background(p.brand).clickable {
+                                    clipboard.setText(AnnotatedString(ch.accountNumber))
+                                    onToast("Account number copied")
+                                }.padding(horizontal = 13.dp, vertical = 6.dp),
+                            )
+                        }
+                        if (ch.accountName.isNotBlank()) {
+                            Text("Account name: ${ch.accountName}", color = p.inkSecondary, fontSize = 12.sp)
+                        }
+                        Text("Waiting for bank confirmation…", color = p.inkMuted, fontSize = 11.5.sp)
                     }
                 }
-            }
-            if (infoMsg.isNotBlank()) {
-                Text(infoMsg, color = p.inkPrimary, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.brand.copy(alpha = 0.14f)).padding(10.dp))
-            }
-            if (mode == "instant") {
-                Text("Pay via Nigerian Bank Transfer, Card, or USSD powered by Paystack. Credits immediately.", color = p.inkSecondary, fontSize = 12.5.sp)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1000, 2500, 5000, 10000, 25000).forEach { amt ->
-                        val active = amountNgn == amt.toString()
+
+                Box(
+                    Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(enabled = !checking) {
+                        checking = true
+                        scope.launch {
+                            KruzSupabaseClient.verifyPaystackPayment(ch.reference).onSuccess { res ->
+                                if (res.optBoolean("ok", false) && res.optString("status") == "success") {
+                                    confirmed = true
+                                    onToast("Deposit confirmed! ${fmtNgnShort(ch.amountKobo)} credited.")
+                                    onVirtualAccountCreated()
+                                } else {
+                                    onToast("Not received yet — we'll keep checking automatically.")
+                                }
+                            }.onFailure { onToast(it.message ?: "Verification pending — try again in a few seconds.") }
+                            checking = false
+                        }
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (checking) "Checking..." else "I've Sent the Money", color = p.btnSolidInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    "Change amount or method",
+                    color = p.inkSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().clickable { activeCharge = null }.padding(vertical = 2.dp),
+                )
+            } else {
+                Row(Modifier.fillMaxWidth().clip(CircleShape).background(p.bgSubtle).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("transfer" to "Transfer", "ussd" to "USSD", "account" to "Account").forEach { (id, lbl) ->
+                        val active = mode == id
+                        Box(Modifier.weight(1f).height(34.dp).clip(CircleShape).background(if (active) p.btnSolidBg else Color.Transparent).clickable { mode = id }, contentAlignment = Alignment.Center) {
+                            Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (infoMsg.isNotBlank()) {
+                    Text(infoMsg, color = p.inkPrimary, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.brand.copy(alpha = 0.14f)).padding(10.dp))
+                }
+                if (mode == "transfer" || mode == "ussd") {
+                    Text(
+                        if (mode == "transfer") "Get a one-time transfer account right inside Kruz. Credits immediately."
+                        else "Choose your bank to get a dial code right inside Kruz.",
+                        color = p.inkSecondary,
+                        fontSize = 12.5.sp,
+                    )
+                    if (mode == "ussd") {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            USSD_BANKS.forEach { (code, lbl) ->
+                                val active = ussdType == code
+                                Text(
+                                    lbl,
+                                    color = if (active) Color.White else p.inkPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(CircleShape).background(if (active) p.brand else p.bgSubtle).clickable { ussdType = code }.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1000, 2500, 5000, 10000, 25000).forEach { amt ->
+                            val active = amountNgn == amt.toString()
+                            Text(
+                                "₦${String.format("%,d", amt)}",
+                                color = if (active) p.brand else p.inkPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(CircleShape).background(if (active) p.brand.copy(alpha = 0.14f) else p.bgSubtle).clickable { amountNgn = amt.toString() }.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    MonSheetField(amountNgn, { amountNgn = it.filter(Char::isDigit) }, "Amount in ₦ (min ₦200)", numeric = true)
+                    Box(
+                        Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(enabled = !busy) {
+                            val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
+                            if (kobo < 20_000L || kobo > 100_000_000L) { onToast("Deposit must be between ₦200 and ₦1,000,000"); return@clickable }
+                            busy = true
+                            scope.launch {
+                                val chType = if (mode == "ussd") "ussd" else "bank_transfer"
+                                KruzSupabaseClient.chargeWalletDeposit(kobo, chType, if (mode == "ussd") ussdType else null).onSuccess { res ->
+                                    val acct = res.optString("account_number")
+                                    val ussd = res.optString("ussd_code")
+                                    if (acct.isNotBlank() || ussd.isNotBlank()) {
+                                        activeCharge = ActiveDepositCharge(
+                                            reference = res.optString("reference"),
+                                            channel = res.optString("channel", chType),
+                                            amountKobo = res.optLong("amount_kobo", kobo),
+                                            bankName = res.optString("bank_name"),
+                                            accountNumber = acct,
+                                            accountName = res.optString("account_name"),
+                                            expiresAtIso = res.optString("expires_at"),
+                                            ussdCode = ussd,
+                                            displayText = res.optString("display_text"),
+                                        )
+                                    } else {
+                                        onToast(res.optString("display_text").ifBlank { "Payment channel unavailable right now." })
+                                    }
+                                }.onFailure { onToast(it.message ?: "Could not generate payment details") }
+                                busy = false
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            "₦${String.format("%,d", amt)}",
-                            color = if (active) p.brand else p.inkPrimary,
-                            fontSize = 12.sp,
+                            if (busy) "Generating..." else if (mode == "ussd") "Get USSD Code · ₦${String.format("%,d", amountNgn.toLongOrNull() ?: 0L)}" else "Get Transfer Account · ₦${String.format("%,d", amountNgn.toLongOrNull() ?: 0L)}",
+                            color = p.btnSolidInk,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clip(CircleShape).background(if (active) p.brand.copy(alpha = 0.14f) else p.bgSubtle).border(1.dp, if (active) p.brand else p.borderHairline, CircleShape).clickable { amountNgn = amt.toString() }.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
-                }
-                MonSheetField(amountNgn, { amountNgn = it.filter(Char::isDigit) }, "Amount in ₦ (min ₦200)", numeric = true)
-                Box(
-                    Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(enabled = !busy) {
-                        val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
-                        if (kobo < 20_000L || kobo > 100_000_000L) { onToast("Deposit must be between ₦200 and ₦1,000,000"); return@clickable }
-                        busy = true
-                        scope.launch {
-                            KruzSupabaseClient.initializeWalletDeposit(kobo).onSuccess { res ->
-                                val url = res.optString("authorization_url")
-                                if (url.isNotBlank()) { onDismiss(); openBrowser(url) }
-                                else onToast("Paystack did not return a checkout URL")
-                            }.onFailure { onToast(it.message ?: "Could not start deposit") }
-                            busy = false
-                        }
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (busy) "Opening Paystack..." else "Continue to Bank Transfer · ₦${String.format("%,d", amountNgn.toLongOrNull() ?: 0L)}", color = p.btnSolidInk, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                }
-            } else if (virtualAccount != null) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.bgSubtle).border(1.dp, p.borderHairline, RoundedCornerShape(16.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("PERMANENT TRANSFER ACCOUNT", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                    Text(virtualAccount.bankName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(virtualAccount.accountNumber, color = p.inkPrimary, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("Copy", color = p.brand, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.bgCard).clickable { clipboard.setText(AnnotatedString(virtualAccount.accountNumber)); onToast("Account number copied") }.padding(horizontal = 12.dp, vertical = 6.dp))
+                    if (mode == "transfer") {
+                        Text(
+                            "Prefer debit card? Pay securely by Card",
+                            color = p.inkMuted,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                                val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
+                                if (kobo < 20_000L || kobo > 100_000_000L) { onToast("Deposit must be between ₦200 and ₦1,000,000"); return@clickable }
+                                busy = true
+                                scope.launch {
+                                    KruzSupabaseClient.initializeWalletDeposit(kobo).onSuccess { res ->
+                                        val url = res.optString("authorization_url")
+                                        if (url.isNotBlank()) { onDismiss(); openBrowser(url) }
+                                        else onToast("Checkout unavailable")
+                                    }.onFailure { onToast(it.message ?: "Could not start card checkout") }
+                                    busy = false
+                                }
+                            }.padding(top = 2.dp),
+                        )
                     }
-                    Text("Account name: ${virtualAccount.accountName}", color = p.inkSecondary, fontSize = 12.sp)
-                    Text("Transfers from any Nigerian bank auto-credit your wallet.", color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Text("Generate your permanent Paystack-Titan / Wema Bank account number for one-tap transfers anytime.", color = p.inkSecondary, fontSize = 12.5.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { MonSheetField(firstName, { firstName = it }, "First name") }
-                    Box(Modifier.weight(1f)) { MonSheetField(lastName, { lastName = it }, "Last name") }
-                }
-                MonSheetField(phone, { phone = it }, "Phone (e.g. 08012345678)", numeric = true)
-                Box(
-                    Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(enabled = !busy) {
-                        if (firstName.isBlank() || lastName.isBlank() || phone.isBlank()) { onToast("Fill in name and phone"); return@clickable }
-                        busy = true
-                        scope.launch {
-                            KruzSupabaseClient.requestVirtualAccount(firstName.trim(), lastName.trim(), phone.trim()).onSuccess { res ->
-                                if (res.optBoolean("available", false)) { onToast("Permanent account activated!"); onVirtualAccountCreated() }
-                                else { infoMsg = res.optString("message").ifBlank { "Use Instant Bank Transfer right now!" }; mode = "instant" }
-                            }.onFailure { onToast(it.message ?: "Could not request account") }
-                            busy = false
+                } else if (virtualAccount != null) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.bgSubtle).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("PERMANENT TRANSFER ACCOUNT", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(virtualAccount.bankName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(virtualAccount.accountNumber, color = p.inkPrimary, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("Copy", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.brand).clickable { clipboard.setText(AnnotatedString(virtualAccount.accountNumber)); onToast("Account number copied") }.padding(horizontal = 12.dp, vertical = 6.dp))
                         }
-                    },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(if (busy) "Creating..." else "Activate Permanent Account", color = p.btnSolidInk, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Account name: ${virtualAccount.accountName}", color = p.inkSecondary, fontSize = 12.sp)
+                        Text("Transfers from any Nigerian bank auto-credit your wallet.", color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    Text("Generate your permanent Paystack-Titan / Wema Bank account number for one-tap transfers anytime.", color = p.inkSecondary, fontSize = 12.5.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { MonSheetField(firstName, { firstName = it }, "First name") }
+                        Box(Modifier.weight(1f)) { MonSheetField(lastName, { lastName = it }, "Last name") }
+                    }
+                    MonSheetField(phone, { phone = it }, "Phone (e.g. 08012345678)", numeric = true)
+                    Box(
+                        Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(enabled = !busy) {
+                            if (firstName.isBlank() || lastName.isBlank() || phone.isBlank()) { onToast("Fill in name and phone"); return@clickable }
+                            busy = true
+                            scope.launch {
+                                KruzSupabaseClient.requestVirtualAccount(firstName.trim(), lastName.trim(), phone.trim()).onSuccess { res ->
+                                    if (res.optBoolean("available", false)) { onToast("Permanent account activated!"); onVirtualAccountCreated() }
+                                    else { infoMsg = res.optString("message").ifBlank { "Use Bank Transfer right now!" }; mode = "transfer" }
+                                }.onFailure { onToast(it.message ?: "Could not request account") }
+                                busy = false
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (busy) "Creating..." else "Activate Permanent Account", color = p.btnSolidInk, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

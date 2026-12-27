@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bank, Check, CheckCircle, Copy, Crown, Lock, PaperPlaneTilt, ShieldCheck, X } from '@phosphor-icons/react';
 import {
+  chargeWalletDeposit,
+  type DirectDepositCharge,
   formatNgn,
   formatNgnCompact,
   initializePaystackCheckout,
@@ -10,6 +12,7 @@ import {
   setWalletPinRemote,
   subscribeToCreatorWallet,
   tipCreatorFromWalletRemote,
+  verifyPaystackPayment,
 } from '../services/monetizationApi';
 import type { CreatorSubscriptionPlan, VirtualAccount } from '../types';
 
@@ -95,6 +98,13 @@ export function SetWalletPinModal({
   );
 }
 
+const USSD_BANKS = [
+  { code: '737', label: 'GTBank *737#' },
+  { code: '919', label: 'UBA *919#' },
+  { code: '966', label: 'Zenith *966#' },
+  { code: '822', label: 'Sterling *822#' },
+];
+
 export function DepositModal({
   virtualAccount,
   onVirtualAccountCreated,
@@ -106,16 +116,76 @@ export function DepositModal({
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
-  const [mode, setMode] = useState<'transfer' | 'instant'>(virtualAccount ? 'transfer' : 'instant');
+  const [mode, setMode] = useState<'transfer' | 'ussd' | 'account'>(virtualAccount ? 'account' : 'transfer');
   const [amountNgn, setAmountNgn] = useState('5000');
+  const [ussdType, setUssdType] = useState('737');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [dvaMsg, setDvaMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [activeCharge, setActiveCharge] = useState<DirectDepositCharge | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  const [remainingSec, setRemainingSec] = useState(0);
 
-  const handleInstantDeposit = async () => {
+  useEffect(() => {
+    if (!activeCharge || confirmed) return;
+    const expMs = activeCharge.expires_at ? Date.parse(activeCharge.expires_at) : Date.now() + 30 * 60 * 1000;
+    let ticks = 0;
+    const timer = window.setInterval(async () => {
+      setRemainingSec(Math.max(0, Math.floor((expMs - Date.now()) / 1000)));
+      ticks += 1;
+      if (ticks % 5 === 0) {
+        const res = await verifyPaystackPayment(activeCharge.reference);
+        if (res.ok && res.status === 'success') {
+          setConfirmed(true);
+          onToast(`Deposit confirmed! ${formatNgnCompact(activeCharge.amount_kobo)} credited.`);
+          onVirtualAccountCreated();
+        }
+      }
+    }, 1000);
+    setRemainingSec(Math.max(0, Math.floor((expMs - Date.now()) / 1000)));
+    return () => window.clearInterval(timer);
+  }, [activeCharge, confirmed, onToast, onVirtualAccountCreated]);
+
+  const handleGenerateCharge = async () => {
+    const kobo = Math.floor((Number(amountNgn) || 0) * 100);
+    if (kobo < 20_000 || kobo > 100_000_000) {
+      onToast('Deposit must be between ₦200 and ₦1,000,000');
+      return;
+    }
+    setBusy(true);
+    const res = await chargeWalletDeposit({
+      amountKobo: kobo,
+      channel: mode === 'ussd' ? 'ussd' : 'bank_transfer',
+      ussdType: mode === 'ussd' ? ussdType : undefined,
+    });
+    setBusy(false);
+    if (!res.ok) { onToast(res.error || 'Could not generate payment details'); return; }
+    if (!res.charge.account_number && !res.charge.ussd_code) {
+      onToast(res.charge.display_text || 'Payment channel unavailable right now.');
+      return;
+    }
+    setActiveCharge(res.charge);
+  };
+
+  const handleVerifyNow = async () => {
+    if (!activeCharge) return;
+    setChecking(true);
+    const res = await verifyPaystackPayment(activeCharge.reference);
+    setChecking(false);
+    if (res.ok && res.status === 'success') {
+      setConfirmed(true);
+      onToast(`Deposit confirmed! ${formatNgnCompact(activeCharge.amount_kobo)} credited.`);
+      onVirtualAccountCreated();
+    } else {
+      onToast('Not received yet — we will keep checking automatically.');
+    }
+  };
+
+  const handleCardFallback = async () => {
     const kobo = Math.floor((Number(amountNgn) || 0) * 100);
     if (kobo < 20_000 || kobo > 100_000_000) {
       onToast('Deposit must be between ₦200 and ₦1,000,000');
@@ -124,7 +194,7 @@ export function DepositModal({
     setBusy(true);
     const res = await initializeWalletDeposit(kobo);
     setBusy(false);
-    if (!res.ok) { onToast(res.error || 'Could not start bank transfer deposit'); return; }
+    if (!res.ok) { onToast(res.error || 'Could not start card checkout'); return; }
     window.location.assign(res.authorizationUrl);
   };
 
@@ -141,115 +211,228 @@ export function DepositModal({
       onToast('Dedicated bank transfer account activated!');
       onVirtualAccountCreated();
     } else {
-      setDvaMsg(res.message || 'Use Instant Bank Transfer Deposit right now while DVA is being activated.');
-      setMode('instant');
+      setDvaMsg(res.message || 'Use Bank Transfer right now while DVA is being activated.');
+      setMode('transfer');
     }
   };
 
-  const copyAcct = () => {
-    if (!virtualAccount?.account_number) return;
-    navigator.clipboard?.writeText(virtualAccount.account_number).catch(() => {});
+  const copyValue = (val: string, label: string) => {
+    if (!val) return;
+    navigator.clipboard?.writeText(val).catch(() => {});
     setCopied(true);
-    onToast('Account number copied');
+    onToast(`${label} copied`);
     window.setTimeout(() => setCopied(false), 1800);
   };
+
+  const fmtTimer = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440, width: '92%', padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong style={{ fontSize: 16, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <Bank size={18} weight="fill" color="var(--emerald)" /> Add Money (NGN)
+            <Bank size={18} weight="fill" color="var(--brand)" /> Add Money (NGN)
           </strong>
           <button className="top-circle-btn" onClick={onClose}><X size={16} weight="bold" /></button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, padding: 3, borderRadius: 99, background: 'var(--bg-subtle)' }}>
-          <button
-            onClick={() => setMode('instant')}
-            style={{ height: 34, borderRadius: 99, fontSize: 12.5, fontWeight: 700, background: mode === 'instant' ? 'var(--btn-solid-bg)' : 'transparent', color: mode === 'instant' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}
-          >
-            Instant Transfer
-          </button>
-          <button
-            onClick={() => setMode('transfer')}
-            style={{ height: 34, borderRadius: 99, fontSize: 12.5, fontWeight: 700, background: mode === 'transfer' ? 'var(--btn-solid-bg)' : 'transparent', color: mode === 'transfer' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}
-          >
-            Dedicated Account
-          </button>
-        </div>
-
-        {dvaMsg && (
-          <div style={{ padding: '9px 12px', borderRadius: 12, background: 'rgba(255,90,54,0.12)', fontSize: 12, color: 'var(--ink-primary)' }}>
-            {dvaMsg}
-          </div>
-        )}
-
-        {mode === 'instant' ? (
+        {confirmed && activeCharge ? (
           <>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-              Pay securely via normal Nigerian Bank Transfer, Card, or USSD powered by Paystack. Credits immediately on confirmation.
+            <div style={{ padding: 20, borderRadius: 18, background: 'rgba(16,185,129,0.14)', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+              <CheckCircle size={40} weight="fill" color="var(--emerald)" />
+              <strong style={{ fontSize: 17 }}>Deposit Confirmed</strong>
+              <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                {formatNgnCompact(activeCharge.amount_kobo)} has been added to your Cash Wallet.
+              </span>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {DEPOSIT_PRESETS.map((n) => (
+            <button className="btn-primary" onClick={onClose} style={{ justifyContent: 'center' }}>Done</button>
+          </>
+        ) : activeCharge ? (
+          <>
+            {activeCharge.channel === 'ussd' ? (
+              <div style={{ padding: 15, borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)' }}>DIAL THIS USSD CODE</span>
+                  <strong style={{ fontSize: 13, color: 'var(--brand)' }}>{formatNgnCompact(activeCharge.amount_kobo)}</strong>
+                </div>
+                <strong style={{ fontSize: 21, letterSpacing: '0.02em' }}>{activeCharge.ussd_code || activeCharge.display_text}</strong>
+                {activeCharge.display_text && <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{activeCharge.display_text}</span>}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <button className="btn-secondary" style={{ justifyContent: 'center', padding: '8px 12px', fontSize: 12.5 }} onClick={() => copyValue(activeCharge.ussd_code || activeCharge.display_text || '', 'USSD code')}>
+                    {copied ? <Check size={14} weight="bold" /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy Code'}
+                  </button>
+                  {activeCharge.ussd_code && (
+                    <a
+                      href={`tel:${encodeURIComponent(activeCharge.ussd_code)}`}
+                      className="btn-primary"
+                      style={{ justifyContent: 'center', padding: '8px 12px', fontSize: 12.5, textDecoration: 'none', background: 'var(--brand)', color: '#fff' }}
+                    >
+                      Dial Now
+                    </a>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: 15, borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)' }}>TRANSFER EXACT AMOUNT</span>
+                  <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand)', fontVariantNumeric: 'tabular-nums' }}>Expires {fmtTimer(remainingSec)}</span>
+                </div>
+                <strong style={{ fontSize: 24, fontVariantNumeric: 'tabular-nums' }}>{formatNgnCompact(activeCharge.amount_kobo)}</strong>
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-secondary)' }}>{activeCharge.bank_name || 'Bank Transfer'}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 22, letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>{activeCharge.account_number}</strong>
+                  <button
+                    onClick={() => copyValue(activeCharge.account_number || '', 'Account number')}
+                    style={{ padding: '6px 13px', borderRadius: 99, border: 'none', background: 'var(--brand)', color: '#fff', fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}
+                  >
+                    {copied ? <Check size={13} weight="bold" /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                {activeCharge.account_name && <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Account name: <strong>{activeCharge.account_name}</strong></span>}
+                <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Waiting for bank confirmation…</span>
+              </div>
+            )}
+            <button className="btn-primary" disabled={checking} onClick={() => void handleVerifyNow()} style={{ justifyContent: 'center' }}>
+              {checking ? 'Checking...' : "I've Sent the Money"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveCharge(null)}
+              style={{ background: 'transparent', border: 'none', color: 'var(--ink-secondary)', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', padding: '2px 0' }}
+            >
+              Change amount or method
+            </button>
+          </>
+        ) : (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4, padding: 3, borderRadius: 99, background: 'var(--bg-subtle)' }}>
+              {([['transfer', 'Transfer'], ['ussd', 'USSD'], ['account', 'Account']] as const).map(([id, label]) => (
                 <button
-                  key={n}
-                  onClick={() => setAmountNgn(String(n))}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: 99,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    background: amountNgn === String(n) ? 'rgba(255,90,54,0.16)' : 'var(--bg-subtle)',
-                    color: amountNgn === String(n) ? 'var(--brand)' : 'var(--ink-primary)',
-                    border: `1px solid ${amountNgn === String(n) ? 'var(--brand)' : 'var(--border-hairline)'}`,
-                  }}
+                  key={id}
+                  onClick={() => setMode(id)}
+                  style={{ height: 34, borderRadius: 99, fontSize: 12.5, fontWeight: 700, background: mode === id ? 'var(--btn-solid-bg)' : 'transparent', color: mode === id ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)', border: 'none', cursor: 'pointer' }}
                 >
-                  ₦{n.toLocaleString()}
+                  {label}
                 </button>
               ))}
             </div>
-            <input
-              type="number"
-              min={200}
-              max={1000000}
-              placeholder="Amount in ₦ (min ₦200)"
-              value={amountNgn}
-              onChange={(e) => setAmountNgn(e.target.value)}
-              style={{ height: 46, padding: '0 14px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontSize: 16, fontWeight: 700 }}
-            />
-            <button className="btn-primary" disabled={busy} onClick={() => void handleInstantDeposit()} style={{ justifyContent: 'center' }}>
-              {busy ? 'Opening Paystack...' : `Continue to Bank Transfer · ₦${(Number(amountNgn) || 0).toLocaleString()}`}
-            </button>
-          </>
-        ) : virtualAccount ? (
-          <div style={{ padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 700 }}>PERMANENT TRANSFER ACCOUNT</div>
-            <div style={{ fontSize: 13.5, fontWeight: 700 }}>{virtualAccount.bank_name}</div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 24, letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>{virtualAccount.account_number}</strong>
-              <button className="btn-secondary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={copyAcct}>
-                {copied ? <Check size={14} weight="bold" /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Account name: <strong>{virtualAccount.account_name}</strong></div>
-            <div style={{ fontSize: 11.5, color: 'var(--emerald)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <ShieldCheck size={14} weight="fill" /> Transfers from any Nigerian bank auto-credit your wallet.
-            </div>
-          </div>
-        ) : (
-          <>
-            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
-              Generate your permanent Paystack-Titan / Wema Bank account number for one-tap transfers anytime.
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <input placeholder="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
-              <input placeholder="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
-            </div>
-            <input placeholder="Phone number (e.g. 08012345678)" value={phone} onChange={(e) => setPhone(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
-            <button className="btn-primary" disabled={busy} onClick={() => void handleRequestDva()} style={{ justifyContent: 'center' }}>
-              {busy ? 'Creating account...' : 'Activate Permanent Account'}
-            </button>
+
+            {dvaMsg && (
+              <div style={{ padding: '9px 12px', borderRadius: 12, background: 'rgba(255,90,54,0.12)', fontSize: 12, color: 'var(--ink-primary)' }}>
+                {dvaMsg}
+              </div>
+            )}
+
+            {(mode === 'transfer' || mode === 'ussd') ? (
+              <>
+                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                  {mode === 'transfer'
+                    ? 'Get a one-time transfer account right inside Kruz. Credits immediately.'
+                    : 'Choose your bank to get a USSD dial code right inside Kruz.'}
+                </div>
+                {mode === 'ussd' && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {USSD_BANKS.map((b) => (
+                      <button
+                        key={b.code}
+                        onClick={() => setUssdType(b.code)}
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: 99,
+                          fontSize: 12,
+                          fontWeight: 700,
+                          border: 'none',
+                          background: ussdType === b.code ? 'var(--brand)' : 'var(--bg-subtle)',
+                          color: ussdType === b.code ? '#fff' : 'var(--ink-primary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {DEPOSIT_PRESETS.map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => setAmountNgn(String(n))}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 99,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        border: 'none',
+                        background: amountNgn === String(n) ? 'rgba(255,90,54,0.16)' : 'var(--bg-subtle)',
+                        color: amountNgn === String(n) ? 'var(--brand)' : 'var(--ink-primary)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ₦{n.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={200}
+                  max={1000000}
+                  placeholder="Amount in ₦ (min ₦200)"
+                  value={amountNgn}
+                  onChange={(e) => setAmountNgn(e.target.value)}
+                  style={{ height: 46, padding: '0 14px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontSize: 16, fontWeight: 700 }}
+                />
+                <button className="btn-primary" disabled={busy} onClick={() => void handleGenerateCharge()} style={{ justifyContent: 'center' }}>
+                  {busy
+                    ? 'Generating...'
+                    : mode === 'ussd'
+                      ? `Get USSD Code · ₦${(Number(amountNgn) || 0).toLocaleString()}`
+                      : `Get Transfer Account · ₦${(Number(amountNgn) || 0).toLocaleString()}`}
+                </button>
+                {mode === 'transfer' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleCardFallback()}
+                    style={{ background: 'transparent', border: 'none', color: 'var(--ink-muted)', fontSize: 12, cursor: 'pointer', padding: '2px 0' }}
+                  >
+                    Prefer debit card? Pay securely by Card
+                  </button>
+                )}
+              </>
+            ) : virtualAccount ? (
+              <div style={{ padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 700 }}>PERMANENT TRANSFER ACCOUNT</div>
+                <div style={{ fontSize: 13.5, fontWeight: 700 }}>{virtualAccount.bank_name}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ fontSize: 24, letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>{virtualAccount.account_number}</strong>
+                  <button
+                    style={{ padding: '6px 12px', borderRadius: 99, border: 'none', background: 'var(--brand)', color: '#fff', fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}
+                    onClick={() => copyValue(virtualAccount.account_number, 'Account number')}
+                  >
+                    {copied ? <Check size={14} weight="bold" /> : <Copy size={14} />} {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>Account name: <strong>{virtualAccount.account_name}</strong></div>
+                <div style={{ fontSize: 11.5, color: 'var(--emerald)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <ShieldCheck size={14} weight="fill" /> Transfers from any Nigerian bank auto-credit your wallet.
+                </div>
+              </div>
+            ) : (
+              <>
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+                  Generate your permanent Paystack-Titan / Wema Bank account number for one-tap transfers anytime.
+                </p>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <input placeholder="First name" value={firstName} onChange={(e) => setFirstName(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
+                  <input placeholder="Last name" value={lastName} onChange={(e) => setLastName(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
+                </div>
+                <input placeholder="Phone number (e.g. 08012345678)" value={phone} onChange={(e) => setPhone(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
+                <button className="btn-primary" disabled={busy} onClick={() => void handleRequestDva()} style={{ justifyContent: 'center' }}>
+                  {busy ? 'Creating account...' : 'Activate Permanent Account'}
+                </button>
+              </>
+            )}
           </>
         )}
       </div>

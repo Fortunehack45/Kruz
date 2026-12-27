@@ -114,6 +114,34 @@ export async function initializeTransaction({ email, amountKobo, reference, call
   });
 }
 
+export async function chargeBankTransfer({ email, amountKobo, reference, expiresAtIso, metadata }) {
+  const expiresAt = expiresAtIso || new Date(Date.now() + 30 * 60 * 1000).toISOString();
+  return paystackRequest('POST', '/charge', {
+    email: String(email || '').trim(),
+    amount: Math.floor(amountKobo),
+    currency: 'NGN',
+    reference,
+    bank_transfer: { account_expires_at: expiresAt },
+    metadata: metadata || {},
+  });
+}
+
+export async function chargeUssd({ email, amountKobo, reference, ussdType, metadata }) {
+  const allowed = new Set(['737', '919', '822', '966']);
+  const code = String(ussdType || '').trim();
+  if (!allowed.has(code)) {
+    return { ok: false, status: 400, error: 'Choose a supported USSD bank (GTBank 737, UBA 919, Sterling 822, or Zenith 966).' };
+  }
+  return paystackRequest('POST', '/charge', {
+    email: String(email || '').trim(),
+    amount: Math.floor(amountKobo),
+    currency: 'NGN',
+    reference,
+    ussd: { type: code },
+    metadata: metadata || {},
+  });
+}
+
 export async function createOrUpdateCustomer({ email, firstName, lastName, phone }) {
   return paystackRequest('POST', '/customer', {
     email: String(email || '').trim(),

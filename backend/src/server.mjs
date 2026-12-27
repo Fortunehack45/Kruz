@@ -33,6 +33,8 @@ import {
   MIN_DEPOSIT_KOBO,
   MIN_TIP_KOBO,
   calcWithdrawalFeesKobo,
+  chargeBankTransfer,
+  chargeUssd,
   createDedicatedVirtualAccount,
   createOrUpdateCustomer,
   createTransferRecipient,
@@ -1485,7 +1487,61 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
-    // ─── v42 Wallet Deposits (Bank Transfer / DVA), PIN, P2P Send & Creator Subs ─
+    // ─── v42 Wallet Deposits (Kruz-Native Transfer / USSD / DVA), PIN, P2P Send & Creator Subs ─
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/deposit/charge') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+        return sendJson(req, res, 503, { ok: false, error: 'Paystack deposits are not configured on this server.' });
+      }
+      const body = await readJsonBody(req);
+      const channel = body.channel === 'ussd' ? 'ussd' : 'bank_transfer';
+      const ussdType = String(body.ussdType || '737').trim();
+      const amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+      if (amountKobo < MIN_DEPOSIT_KOBO || amountKobo > MAX_DEPOSIT_KOBO) {
+        return sendJson(req, res, 400, { ok: false, error: 'Deposit must be between ₦200 and ₦1,000,000.' });
+      }
+      const email = String(auth.user.email || '').trim();
+      if (!email.includes('@')) {
+        return sendJson(req, res, 400, { ok: false, error: 'Account email is required to fund wallet.' });
+      }
+      const reference = `kdep_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const created = await callSupabaseRpcService('service_create_pending_payment', {
+        p_user_id: auth.user.id,
+        p_reference: reference,
+        p_purpose: 'wallet_deposit',
+        p_plan_id: null,
+        p_billing_cycle: 'one_time',
+        p_amount_kobo: amountKobo,
+        p_target_creator_id: null,
+        p_verification_request_id: null,
+        p_metadata: { source: String(body.source || 'app').slice(0, 32), channel, ussd_type: channel === 'ussd' ? ussdType : null },
+      });
+      if (!created.ok) {
+        return sendJson(req, res, created.status || 500, { ok: false, error: created.error || 'Could not initialize deposit.' });
+      }
+      const chargeRes = channel === 'ussd'
+        ? await chargeUssd({ email, amountKobo, reference, ussdType, metadata: { user_id: auth.user.id, purpose: 'wallet_deposit' } })
+        : await chargeBankTransfer({ email, amountKobo, reference, metadata: { user_id: auth.user.id, purpose: 'wallet_deposit' } });
+      if (!chargeRes.ok) {
+        return sendJson(req, res, chargeRes.status || 502, { ok: false, error: chargeRes.error || 'Could not generate payment details.' });
+      }
+      const d = chargeRes.data || {};
+      return sendJson(req, res, 200, {
+        ok: true,
+        reference: d.reference || reference,
+        channel,
+        status: String(d.status || 'pending'),
+        amount_kobo: amountKobo,
+        bank_name: String(d.bank?.name || d.bank_name || ''),
+        account_number: String(d.account_number || ''),
+        account_name: String(d.account_name || ''),
+        expires_at: String(d.account_expires_at || ''),
+        ussd_code: String(d.ussd_code || ''),
+        display_text: String(d.display_text || ''),
+      });
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/wallet/deposit/initialize') {
       const auth = await requireUser(req, res);
       if (!auth) return;

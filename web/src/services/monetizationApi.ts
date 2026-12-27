@@ -148,6 +148,32 @@ export async function submitWithdrawalRemote(payoutAccountId: string, amountKobo
 }
 
 // ─── v42: Bank-Transfer Deposits, DVA, PIN, P2P Send, Tips & Creator Subscriptions ─
+export interface DirectDepositCharge {
+  reference: string;
+  channel: 'bank_transfer' | 'ussd';
+  status: string;
+  amount_kobo: number;
+  bank_name?: string;
+  account_number?: string;
+  account_name?: string;
+  expires_at?: string;
+  ussd_code?: string;
+  display_text?: string;
+}
+
+export async function chargeWalletDeposit(params: {
+  amountKobo: number;
+  channel: 'bank_transfer' | 'ussd';
+  ussdType?: string;
+}): Promise<{ ok: true; charge: DirectDepositCharge } | { ok: false; error: string }> {
+  const res = await apiJson<DirectDepositCharge>('/v1/wallet/deposit/charge', {
+    method: 'POST',
+    body: JSON.stringify({ ...params, source: 'web' }),
+  });
+  if (!res.ok) return res;
+  return { ok: true, charge: res.data };
+}
+
 export async function initializeWalletDeposit(amountKobo: number): Promise<
   { ok: true; reference: string; authorizationUrl: string } | { ok: false; error: string }
 > {
