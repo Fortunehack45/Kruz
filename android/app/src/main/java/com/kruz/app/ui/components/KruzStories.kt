@@ -108,12 +108,13 @@ fun KruzStoriesRail(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Box(modifier = Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                    val selfRingShape = if (LocalUserIsSquareAvatar.current) RoundedCornerShape(18.dp) else CircleShape
                     if (hasSelfSlides) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(CircleShape)
-                                .border(2.2.dp, STORY_UNSEEN_BRUSH, CircleShape)
+                                .clip(selfRingShape)
+                                .border(2.2.dp, STORY_UNSEEN_BRUSH, selfRingShape)
                                 .padding(3.5.dp),
                         ) {
                             KruzAvatar(userInitials.ifBlank { "K" }, 0xFF2E323B, userAvatarRes, avatarUrl = userAvatarUrl, isSelfAvatar = true, size = 57.dp, modifier = Modifier.fillMaxSize())
@@ -152,6 +153,7 @@ fun KruzStoriesRail(
         }
 
         itemsIndexed(stories, key = { _, it -> it.id }) { idx, group ->
+            val groupRingShape = if (group.isSquareAvatar) RoundedCornerShape(18.dp) else CircleShape
             Column(
                 modifier = Modifier
                     .width(66.dp)
@@ -162,12 +164,12 @@ fun KruzStoriesRail(
                 Box(
                     modifier = Modifier
                         .size(64.dp)
-                        .clip(CircleShape)
+                        .clip(groupRingShape)
                         .then(
                             when {
-                                group.seen -> Modifier.border(1.5.dp, p.borderStrong, CircleShape)
-                                group.isCloseFriends -> Modifier.border(2.2.dp, STORY_CF_BRUSH, CircleShape)
-                                else -> Modifier.border(2.2.dp, STORY_UNSEEN_BRUSH, CircleShape)
+                                group.seen -> Modifier.border(1.5.dp, p.borderStrong, groupRingShape)
+                                group.isCloseFriends -> Modifier.border(2.2.dp, STORY_CF_BRUSH, groupRingShape)
+                                else -> Modifier.border(2.2.dp, STORY_UNSEEN_BRUSH, groupRingShape)
                             },
                         )
                         .padding(3.5.dp),
@@ -177,6 +179,8 @@ fun KruzStoriesRail(
                         initials = group.initials,
                         colorHex = group.accentHex,
                         drawableRes = group.avatarRes,
+                        avatarUrl = group.avatarUrl,
+                        isSquare = group.isSquareAvatar,
                         size = 57.dp,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -778,6 +782,8 @@ fun StoryComposerOverlay(
     var locationQuery by remember { mutableStateOf("") }
     var showMusicSheet by remember { mutableStateOf(false) }
     var closeFriends by remember { mutableStateOf(false) }
+    var storyFrontCamera by remember { mutableStateOf(false) }
+    var cameraTextureView by remember { mutableStateOf<android.view.TextureView?>(null) }
 
     val mediaPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasMediaPerm = KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false) ||
@@ -813,60 +819,72 @@ fun StoryComposerOverlay(
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF0A0B0E))
-                        .padding(horizontal = 32.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                    KruzLiveCameraView(
+                        frontCamera = storyFrontCamera,
+                        onTextureViewReady = { cameraTextureView = it },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // Floating camera shutter + flip + gallery controls above bottom strip
+                    Row(
                         modifier = Modifier
-                            .size(58.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1A1B20)),
-                        contentAlignment = Alignment.Center,
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 228.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 36.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(KruzIcons.Image, contentDescription = null, tint = p.brand, modifier = Modifier.size(26.dp))
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Pick a photo or video",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Choose from your device gallery or switch to Text.",
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                .clickable {
+                                    mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.Image, contentDescription = "Open Gallery", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+
+                        // Shutter button: captures current high-res Camera2 frame to JPEG cache file
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .border(4.dp, Color.White, CircleShape)
+                                .padding(5.dp)
                                 .clip(CircleShape)
                                 .background(Color.White)
                                 .clickable {
-                                    mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                }
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                                    val bmp = cameraTextureView?.bitmap
+                                    if (bmp != null) {
+                                        runCatching {
+                                            val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
+                                            java.io.FileOutputStream(outFile).use { fos ->
+                                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 94, fos)
+                                            }
+                                            selectedMediaUri = Uri.fromFile(outFile)
+                                            selectedIsVideo = false
+                                        }
+                                    } else {
+                                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    }
+                                },
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                .clickable { storyFrontCamera = !storyFrontCamera },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Text("Open Gallery", color = Color(0xFF0A0B0E), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                        if (!hasMediaPerm) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
-                                    .clickable { mediaPermLauncher.launch(KruzDeviceGallery.requiredMediaPermissions()) }
-                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                            ) {
-                                Text("Allow access", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            Icon(KruzIcons.Repeat, contentDescription = "Flip Camera", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
                 }

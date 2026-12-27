@@ -28,8 +28,8 @@ fun BottomTabBar(
     onSelectTab: (KruzTab) -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val isFullBleedDark = activeTab == KruzTab.REELS || activeTab == KruzTab.VIBE
-    val barBg = if (isFullBleedDark) Color.Black else p.bgCanvas
+    val isFullBleed = activeTab == KruzTab.REELS || activeTab == KruzTab.VIBE
+    val barBg = p.bgCanvas
 
     Column(
         modifier = Modifier
@@ -37,8 +37,8 @@ fun BottomTabBar(
             .background(barBg)
             .navigationBarsPadding(),
     ) {
-        if (isFullBleedDark) {
-            HorizontalDivider(thickness = 1.dp, color = Color(0x14FFFFFF))
+        if (isFullBleed) {
+            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
         }
         Row(
             modifier = Modifier.fillMaxWidth().height(60.dp),
@@ -53,12 +53,7 @@ fun BottomTabBar(
                     KruzTab.REELS -> if (active) KruzIcons.PlayCircleFill else KruzIcons.PlayCircle
                     KruzTab.CHAT -> if (active) KruzIcons.ChatCircleFill else KruzIcons.ChatCircle
                 }
-                val tint = when {
-                    active && isFullBleedDark -> Color.White
-                    active -> p.inkPrimary
-                    isFullBleedDark -> Color(0x99FFFFFF)
-                    else -> p.inkMuted
-                }
+                val tint = if (active) p.inkPrimary else p.inkMuted
 
                 Column(
                     modifier = Modifier

@@ -515,6 +515,7 @@ fun KruzEntityEditorScreen(
                         }
                     }
                 }
+                Spacer(Modifier.height(28.dp))
             }
         }
     }

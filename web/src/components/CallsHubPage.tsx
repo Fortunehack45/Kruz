@@ -72,7 +72,11 @@ export function CallsHubPage({
   const [callType, setCallType] = useState<'voice' | 'video'>('voice');
   const [title, setTitle] = useState('');
   const [selectedFriends, setSelectedFriends] = useState<string[]>([]);
-  const [schedMins, setSchedMins] = useState(60);
+  const [schedDate, setSchedDate] = useState(() => new Date(Date.now() + 3600_000).toISOString().slice(0, 10));
+  const [schedTime, setSchedTime] = useState(() => {
+    const d = new Date(Date.now() + 3600_000);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(Math.floor(d.getMinutes() / 15) * 15).padStart(2, '0')}`;
+  });
 
   const filtered = calls.filter((c) => {
     if (filter === 'missed') return c.my_status === 'missed' || c.status === 'missed';
@@ -225,12 +229,26 @@ export function CallsHubPage({
               style={{ width: '100%', height: 42, borderRadius: 12, border: 'none', background: 'var(--bg-input)', color: 'var(--ink-primary)', padding: '0 14px', fontSize: 14 }}
             />
             {scheduleMode && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {[{ m: 30, l: 'In 30m' }, { m: 60, l: 'In 1h' }, { m: 180, l: 'In 3h' }, { m: 1440, l: 'Tomorrow' }].map((o) => (
-                  <button key={o.m} type="button" className={`r-chip ${schedMins === o.m ? 'active' : ''}`} onClick={() => setSchedMins(o.m)}>
-                    {o.l}
-                  </button>
-                ))}
+              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 10 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
+                  Date
+                  <input
+                    type="date"
+                    value={schedDate}
+                    min={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => setSchedDate(e.target.value)}
+                    style={{ height: 42, borderRadius: 12, border: 'none', background: 'var(--bg-input)', color: 'var(--ink-primary)', padding: '0 12px', fontSize: 13.5, fontWeight: 600 }}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)' }}>
+                  Time
+                  <input
+                    type="time"
+                    value={schedTime}
+                    onChange={(e) => setSchedTime(e.target.value)}
+                    style={{ height: 42, borderRadius: 12, border: 'none', background: 'var(--bg-input)', color: 'var(--ink-primary)', padding: '0 12px', fontSize: 13.5, fontWeight: 600 }}
+                  />
+                </label>
               </div>
             )}
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>Invite friends (mutual followers only)</div>
@@ -267,7 +285,9 @@ export function CallsHubPage({
               className="btn-primary"
               style={{ width: '100%', height: 44, background: 'var(--brand)', color: '#fff' }}
               onClick={() => {
-                const schedIso = scheduleMode ? new Date(Date.now() + schedMins * 60_000).toISOString() : null;
+                const schedIso = scheduleMode
+                  ? new Date(`${schedDate}T${schedTime || '12:00'}:00`).toISOString()
+                  : null;
                 onStartCall(callType, title.trim(), selectedFriends, schedIso);
                 setShowNew(false);
                 setTitle('');

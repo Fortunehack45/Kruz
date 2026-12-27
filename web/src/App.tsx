@@ -2680,6 +2680,24 @@ export function App() {
               setActiveTab('squads');
               setOpenSquadPostId(id);
             }}
+            onOpenCommunity={(slug) => {
+              setShowSearch(false);
+              setProfileViewUser(null);
+              setOpenSquadPostId(null);
+              setActiveTab('squads');
+              showToast(`Opened ${slug}`);
+            }}
+            onJoinPublicGroup={async (groupId, title) => {
+              setShowSearch(false);
+              setProfileViewUser(null);
+              setActiveTab('chat');
+              try {
+                await supabase.rpc('join_group_chat', { p_conversation_id: groupId });
+                showToast(`Joined ${title}`);
+              } catch {
+                showToast(`Opened ${title}`);
+              }
+            }}
             onOpenProfile={(handle) => {
               setShowSearch(false);
               const found = posts.find((p) => p.author.handle === handle)?.author;
@@ -2709,6 +2727,11 @@ export function App() {
             <MediaLightbox
               payload={livePayload}
               onClose={() => setLightbox(null)}
+              onOpenProfile={(handle) => {
+                setLightbox(null);
+                const found = posts.find((p) => p.author.handle.toLowerCase() === handle.toLowerCase())?.author;
+                setProfileViewUser(found || { ...user, handle, name: handle });
+              }}
               onToggleLike={(pid) => {
                 const target = posts.find((p) => p.id === pid);
                 const nextActive = !target?.liked;

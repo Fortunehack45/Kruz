@@ -54,6 +54,8 @@ export function StoriesRail({
   onOpenComposer: () => void;
 }) {
   const hasSelf = Boolean(selfStory && selfStory.slides.length > 0);
+  const selfIsSquare = currentUser.avatarShape === 'square';
+  const selfRadius = selfIsSquare ? '28%' : '50%';
   return (
     <div
       style={{
@@ -72,7 +74,7 @@ export function StoriesRail({
             style={{
               width: 64,
               height: 64,
-              borderRadius: '50%',
+              borderRadius: selfRadius,
               padding: hasSelf ? 2.5 : 0,
               background: hasSelf ? 'linear-gradient(135deg, #FF5A36, #FF8A50)' : 'transparent',
               display: 'flex',
@@ -81,8 +83,8 @@ export function StoriesRail({
             }}
             aria-label="Your story"
           >
-            <div style={{ width: '100%', height: '100%', borderRadius: '50%', padding: hasSelf ? 2 : 0, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} size={hasSelf ? 55 : 58} />
+            <div style={{ width: '100%', height: '100%', borderRadius: selfIsSquare ? '25%' : '50%', padding: hasSelf ? 2 : 0, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} shape={selfIsSquare ? 'square' : 'circle'} size={hasSelf ? 55 : 58} />
             </div>
           </button>
           <button

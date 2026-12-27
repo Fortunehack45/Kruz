@@ -32,6 +32,7 @@ export function MediaLightbox({
   onToggleLike,
   onToggleRepost,
   onToggleBookmark,
+  onOpenProfile,
   onClose,
   onToast,
 }: {
@@ -39,6 +40,7 @@ export function MediaLightbox({
   onToggleLike?: (postId: string) => void;
   onToggleRepost?: (postId: string) => void;
   onToggleBookmark?: (postId: string) => void;
+  onOpenProfile?: (handle: string) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -243,10 +245,19 @@ export function MediaLightbox({
           {(payload.authorName || payload.caption) && (
             <div>
               {payload.authorName && (
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13.5, fontWeight: 700 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (payload.authorHandle && onOpenProfile) {
+                      onClose();
+                      onOpenProfile(payload.authorHandle.replace(/^@/, ''));
+                    }
+                  }}
+                  style={{ display: 'flex', gap: 6, alignItems: 'center', color: '#fff', fontSize: 13.5, fontWeight: 700, cursor: payload.authorHandle ? 'pointer' : 'default', background: 'transparent', border: 'none', padding: 0, textAlign: 'left' }}
+                >
                   <span>{payload.authorName}</span>
                   {payload.authorHandle && <span style={{ color: 'rgba(255,255,255,0.65)', fontWeight: 500 }}>@{payload.authorHandle}</span>}
-                </div>
+                </button>
               )}
               {payload.caption && (
                 <div style={{ color: 'rgba(255,255,255,0.88)', fontSize: 13, marginTop: 2 }}>{payload.caption}</div>

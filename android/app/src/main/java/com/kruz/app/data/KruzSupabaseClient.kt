@@ -453,6 +453,44 @@ object KruzSupabaseClient {
     suspend fun fetchCommunities(limit: Int = 60): JSONArray =
         fetchTable("communities", "select=slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,creator_id,members_count&order=members_count.desc&limit=$limit")
 
+    suspend fun fetchPublicGroups(limit: Int = 40): JSONArray =
+        fetchTable("conversations", "select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count,is_public&kind=eq.group&is_public=eq.true&order=members_count.desc&limit=$limit")
+
+    suspend fun inviteOrgAffiliate(handle: String): Result<JSONObject> =
+        rpc("invite_org_affiliate", JSONObject().put("p_handle", handle.trim().removePrefix("@"))).mapCatching { JSONObject(it) }
+
+    suspend fun removeOrgAffiliate(handle: String): Result<JSONObject> =
+        rpc("remove_org_affiliate", JSONObject().put("p_handle", handle.trim().removePrefix("@"))).mapCatching { JSONObject(it) }
+
+    suspend fun respondOrgAffiliateInvite(orgId: String, accept: Boolean): Result<JSONObject> =
+        rpc("respond_org_affiliate_invite", JSONObject().put("p_org_id", orgId).put("p_accept", accept)).mapCatching { JSONObject(it) }
+
+    suspend fun listOrgAffiliates(): Result<JSONArray> =
+        rpc("list_org_affiliates", JSONObject()).mapCatching { JSONArray(it) }
+
+    suspend fun editOwnPost(postId: String, body: String, title: String? = null): Result<JSONObject> =
+        rpc(
+            "edit_own_post",
+            JSONObject()
+                .put("p_post_id", postId)
+                .put("p_body", body)
+                .apply { if (title != null) put("p_title", title) },
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun editOwnComment(commentId: String, body: String): Result<JSONObject> =
+        rpc(
+            "edit_own_comment",
+            JSONObject()
+                .put("p_comment_id", commentId)
+                .put("p_body", body),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun deleteOwnComment(commentId: String): Result<JSONObject> =
+        rpc(
+            "delete_own_comment",
+            JSONObject().put("p_comment_id", commentId),
+        ).mapCatching { JSONObject(it) }
+
     suspend fun fetchJoinedCommunitySlugs(): Set<String> = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext emptySet()
         val arr = fetchTable("community_members", "select=community_slug&user_id=eq.$uid")

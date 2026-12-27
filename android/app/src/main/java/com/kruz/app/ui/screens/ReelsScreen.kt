@@ -91,6 +91,10 @@ fun ReelsScreen(
     var followedReels by remember { mutableStateOf(setOf<String>()) }
     var pausedReels by remember { mutableStateOf(setOf<String>()) }
     var commentDraft by remember { mutableStateOf("") }
+    var editingCommentId by remember { mutableStateOf<String?>(null) }
+    var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var deletedCommentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val commentScope = rememberCoroutineScope()
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var feedTab by remember { mutableIntStateOf(1) }
     val quickEmojis = listOf("😂", "❤️", "🔥", "😭", "💀", "👏", "😍")
@@ -231,7 +235,7 @@ fun ReelsScreen(
                                 .background(Color(0xD4121216))
                                 .border(
                                     1.dp,
-                                    if (hasNote) Color(0x52F5B82E) else Color(0x33FFFFFF),
+                                    if (hasNote) Color(0x66FF4F04) else Color(0x33FFFFFF),
                                     RoundedCornerShape(18.dp),
                                 )
                                 .clickable { onOpenRepostNote(reel) }
@@ -246,10 +250,10 @@ fun ReelsScreen(
                                         .align(Alignment.BottomEnd)
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFF5B82E)),
+                                        .background(Color(0xFFFF4F04)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(6.5.dp))
+                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(6.5.dp))
                                 }
                             }
                             if (hasNote) {
@@ -262,12 +266,12 @@ fun ReelsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Icon(KruzIcons.PencilSimpleLine, contentDescription = "Edit thought", tint = Color(0xCCF5B82E), modifier = Modifier.size(11.dp))
+                                Icon(KruzIcons.PencilSimpleLine, contentDescription = "Edit thought", tint = Color(0xDDFF4F04), modifier = Modifier.size(11.dp))
                             } else {
                                 Text("You reposted", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                 Text("·", color = Color(0x88FFFFFF), fontSize = 11.sp)
-                                Text("Add a thought", color = Color(0xFFF5B82E), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = Color(0xFFF5B82E), modifier = Modifier.size(11.dp))
+                                Text("Add a thought", color = Color(0xFFFF4F04), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Icon(KruzIcons.PencilSimpleLine, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(11.dp))
                             }
                         }
                     } else if (reel.friendRepostAuthor != null) {
@@ -294,10 +298,10 @@ fun ReelsScreen(
                                         .align(Alignment.BottomEnd)
                                         .size(10.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFF5B82E)),
+                                        .background(Color(0xFFFF4F04)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color(0xFF0C0C0E), modifier = Modifier.size(6.5.dp))
+                                    Icon(KruzIcons.RepeatBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(6.5.dp))
                                 }
                             }
                             Text(
@@ -426,7 +430,7 @@ fun ReelsScreen(
                         Text("KZ", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenShareSheet(reel) }) {
-                        Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFF5B82E) else Color.White, modifier = Modifier.size(26.dp))
+                        Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(26.dp))
                         Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     if (isSelfReel) {
@@ -525,19 +529,67 @@ fun ReelsScreen(
                 Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
 
                     LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(reel.comments, key = { it.id }) { c ->
+                        items(reel.comments.filterNot { deletedCommentIds.contains(it.id) }, key = { it.id }) { rawC ->
+                            val c = editedCommentBodies[rawC.id]?.let { rawC.copy(text = it) } ?: rawC
+                            val isMine = currentUserHandle.isNotBlank() && c.user.equals(currentUserHandle, ignoreCase = true)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ReelCommentRow(c, isReply = false, liked = likedComments.contains(c.id), hasReplies = c.replies.isNotEmpty(), expanded = expandedReplies.contains(c.id),
+                                ReelCommentRow(
+                                    c = c,
+                                    isReply = false,
+                                    isSelf = isMine,
+                                    liked = likedComments.contains(c.id),
+                                    hasReplies = c.replies.any { !deletedCommentIds.contains(it.id) },
+                                    expanded = expandedReplies.contains(c.id),
                                     onLike = { id -> likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id },
-                                    onReply = { target -> replyTarget = c.id to target.user },
+                                    onReply = { target ->
+                                        editingCommentId = null
+                                        replyTarget = c.id to target.user
+                                    },
+                                    onEdit = { target ->
+                                        replyTarget = null
+                                        editingCommentId = target.id
+                                        commentDraft = target.text
+                                    },
+                                    onDelete = { target ->
+                                        deletedCommentIds = deletedCommentIds + target.id
+                                        commentScope.launch {
+                                            com.kruz.app.data.KruzSupabaseClient.deleteOwnComment(target.id)
+                                        }
+                                        onToast("Comment deleted")
+                                    },
+                                    onOpenProfile = onOpenProfile,
                                     onToggleReplies = { expandedReplies = if (expandedReplies.contains(c.id)) expandedReplies - c.id else expandedReplies + c.id },
                                 )
                                 if (expandedReplies.contains(c.id)) {
-                                    c.replies.forEach { r ->
+                                    c.replies.filterNot { deletedCommentIds.contains(it.id) }.forEach { rawR ->
+                                        val r = editedCommentBodies[rawR.id]?.let { rawR.copy(text = it) } ?: rawR
+                                        val isReplyMine = currentUserHandle.isNotBlank() && r.user.equals(currentUserHandle, ignoreCase = true)
                                         Box(modifier = Modifier.padding(start = 44.dp)) {
-                                            ReelCommentRow(r, isReply = true, liked = likedComments.contains(r.id), hasReplies = false, expanded = false,
+                                            ReelCommentRow(
+                                                c = r,
+                                                isReply = true,
+                                                isSelf = isReplyMine,
+                                                liked = likedComments.contains(r.id),
+                                                hasReplies = false,
+                                                expanded = false,
                                                 onLike = { id -> likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id },
-                                                onReply = { target -> replyTarget = c.id to target.user },
+                                                onReply = { target ->
+                                                    editingCommentId = null
+                                                    replyTarget = c.id to target.user
+                                                },
+                                                onEdit = { target ->
+                                                    replyTarget = null
+                                                    editingCommentId = target.id
+                                                    commentDraft = target.text
+                                                },
+                                                onDelete = { target ->
+                                                    deletedCommentIds = deletedCommentIds + target.id
+                                                    commentScope.launch {
+                                                        com.kruz.app.data.KruzSupabaseClient.deleteOwnComment(target.id)
+                                                    }
+                                                    onToast("Reply deleted")
+                                                },
+                                                onOpenProfile = onOpenProfile,
                                                 onToggleReplies = {},
                                             )
                                         }
@@ -556,6 +608,16 @@ fun ReelsScreen(
                     }
                     HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                     Column(modifier = Modifier.fillMaxWidth().background(p.sheetBg).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (editingCommentId != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Editing comment (15-min Premium window)", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(KruzIcons.XBold, contentDescription = "Cancel edit", tint = p.inkMuted, modifier = Modifier.size(13.dp).clickable { editingCommentId = null; commentDraft = "" })
+                            }
+                        }
                         replyTarget?.let { (_, user) ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -591,10 +653,23 @@ fun ReelsScreen(
                                         .clip(CircleShape)
                                         .background(if (commentDraft.isBlank()) p.borderStrong else p.brand)
                                         .clickable(enabled = commentDraft.isNotBlank()) {
-                                            onAddComment(reel.id, commentDraft.trim(), replyTarget?.first)
-                                            replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
-                                            commentDraft = ""
-                                            replyTarget = null
+                                            val editId = editingCommentId
+                                            val text = commentDraft.trim()
+                                            if (editId != null) {
+                                                editedCommentBodies = editedCommentBodies + (editId to text)
+                                                editingCommentId = null
+                                                commentDraft = ""
+                                                commentScope.launch {
+                                                    com.kruz.app.data.KruzSupabaseClient.editOwnComment(editId, text)
+                                                        .onSuccess { onToast("Comment updated") }
+                                                        .onFailure { err -> onToast(err.message ?: "Could not edit comment") }
+                                                }
+                                            } else {
+                                                onAddComment(reel.id, text, replyTarget?.first)
+                                                replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
+                                                commentDraft = ""
+                                                replyTarget = null
+                                            }
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -698,25 +773,49 @@ private fun TikTokFollowBadge(
 private fun ReelCommentRow(
     c: ReelCommentItem,
     isReply: Boolean,
+    isSelf: Boolean = false,
     liked: Boolean,
     hasReplies: Boolean,
     expanded: Boolean,
     onLike: (String) -> Unit,
     onReply: (ReelCommentItem) -> Unit,
+    onEdit: (ReelCommentItem) -> Unit = {},
+    onDelete: (ReelCommentItem) -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
     onToggleReplies: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val selfIsSquare = com.kruz.app.ui.components.LocalUserIsSquareAvatar.current
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-        KruzAvatar(c.initials, c.accentHex, c.avatarRes, size = if (isReply) 26.dp else 34.dp)
+        KruzAvatar(
+            initials = c.initials,
+            colorHex = c.accentHex,
+            drawableRes = c.avatarRes,
+            isSelfAvatar = isSelf,
+            isSquare = if (isSelf) selfIsSquare else false,
+            size = if (isReply) 26.dp else 34.dp,
+            modifier = Modifier.clickable { onOpenProfile(c.user) },
+        )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable { onOpenProfile(c.user) },
+            ) {
                 Text(c.user, color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                if (isSelf || c.isCreator) {
+                    VerifiedBadge(size = 12.dp, isOrg = isSelf && selfIsSquare)
+                }
                 if (c.isCreator) Text("· Creator", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
             Text(c.text, color = p.inkPrimary, fontSize = 14.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(c.timeAgo, color = p.inkMuted, fontSize = 12.sp)
                 Text("Reply", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onReply(c) })
+                if (isSelf) {
+                    Text("Edit", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onEdit(c) })
+                    Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onDelete(c) })
+                }
                 if (c.likedByCreator) Text(
                     "Liked by creator",
                     color = p.brand,

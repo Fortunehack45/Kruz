@@ -19,12 +19,11 @@ const TABS: { id: AppTab; label: string }[] = [
 ];
 
 export function BottomTabBar({ activeTab, unreadMessages, autoHide = false, hidden = false, hideFraction, onSelectTab }: BottomTabBarProps) {
-  const isFullBleedDark = activeTab === 'reels' || activeTab === 'vibe';
   const linked = autoHide && hideFraction !== undefined;
 
   return (
     <nav
-      className={`bottom-bar ${isFullBleedDark ? 'dark-surface' : ''} ${autoHide ? 'auto-hide' : ''} ${linked ? 'is-linked' : ''} ${!linked && autoHide && hidden ? 'is-hidden' : ''}`}
+      className={`bottom-bar ${autoHide ? 'auto-hide' : ''} ${linked ? 'is-linked' : ''} ${!linked && autoHide && hidden ? 'is-hidden' : ''}`}
       style={linked ? { transform: `translateY(${(hideFraction * 100).toFixed(1)}%)` } : undefined}
       aria-label="Primary navigation"
     >

@@ -6,9 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -26,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -140,10 +144,22 @@ fun KruzCallsHubScreen(
     var showJoinCodeModal by remember { mutableStateOf(false) }
     var joinCodeDraft by remember { mutableStateOf("") }
 
+    val ctx = LocalContext.current
     var newCallType by remember { mutableStateOf("voice") }
     var newCallTitle by remember { mutableStateOf("") }
     var selectedFriends by remember { mutableStateOf(setOf<String>()) }
-    var scheduleMinutesAhead by remember { mutableIntStateOf(60) }
+    val defaultSchedCal = remember {
+        java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.HOUR_OF_DAY, 1)
+            set(java.util.Calendar.MINUTE, (get(java.util.Calendar.MINUTE) / 15) * 15)
+            set(java.util.Calendar.SECOND, 0)
+        }
+    }
+    var schedYear by remember { mutableIntStateOf(defaultSchedCal.get(java.util.Calendar.YEAR)) }
+    var schedMonth by remember { mutableIntStateOf(defaultSchedCal.get(java.util.Calendar.MONTH)) }
+    var schedDay by remember { mutableIntStateOf(defaultSchedCal.get(java.util.Calendar.DAY_OF_MONTH)) }
+    var schedHour by remember { mutableIntStateOf(defaultSchedCal.get(java.util.Calendar.HOUR_OF_DAY)) }
+    var schedMinute by remember { mutableIntStateOf(defaultSchedCal.get(java.util.Calendar.MINUTE)) }
 
     val filtered = remember(calls, filter) {
         when (filter) {
@@ -323,7 +339,7 @@ fun KruzCallsHubScreen(
             }
         }
 
-        // New Call / Schedule Call Modal
+        // New Call / Schedule Call Modal (sits cleanly right above keyboard)
         if (showNewCallModal) {
             Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xAA000000)).clickable { showNewCallModal = false },
@@ -332,10 +348,11 @@ fun KruzCallsHubScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .kruzImeNavPadding()
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .background(p.sheetBg)
                         .clickable(enabled = false) {}
-                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -382,20 +399,66 @@ fun KruzCallsHubScreen(
                     )
 
                     if (isScheduleMode) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(30 to "In 30m", 60 to "In 1h", 180 to "In 3h", 1440 to "Tomorrow").forEach { (mins, lbl) ->
-                                val active = scheduleMinutesAhead == mins
-                                Text(
-                                    lbl,
-                                    color = if (active) p.btnSolidInk else p.inkSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (active) p.btnSolidBg else p.bgCard)
-                                        .clickable { scheduleMinutesAhead = mins }
-                                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                                )
+                        val pickedCal = remember(schedYear, schedMonth, schedDay, schedHour, schedMinute) {
+                            java.util.Calendar.getInstance().apply {
+                                set(schedYear, schedMonth, schedDay, schedHour, schedMinute, 0)
+                            }
+                        }
+                        val dateLabel = remember(pickedCal) {
+                            java.text.SimpleDateFormat("EEE, d MMM yyyy", java.util.Locale.US).format(pickedCal.time)
+                        }
+                        val timeLabel = remember(pickedCal) {
+                            java.text.SimpleDateFormat("h:mm a", java.util.Locale.US).format(pickedCal.time)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(p.bgSubtle)
+                                    .clickable {
+                                        android.app.DatePickerDialog(
+                                            ctx,
+                                            { _, y, m, d ->
+                                                schedYear = y
+                                                schedMonth = m
+                                                schedDay = d
+                                            },
+                                            schedYear,
+                                            schedMonth,
+                                            schedDay,
+                                        ).apply {
+                                            datePicker.minDate = System.currentTimeMillis() - 1000L
+                                        }.show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("Date", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(dateLabel, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(p.bgSubtle)
+                                    .clickable {
+                                        android.app.TimePickerDialog(
+                                            ctx,
+                                            { _, h, min ->
+                                                schedHour = h
+                                                schedMinute = min
+                                            },
+                                            schedHour,
+                                            schedMinute,
+                                            false,
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text("Time", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(timeLabel, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -403,7 +466,7 @@ fun KruzCallsHubScreen(
                     Text("Invite friends (mutual followers only)", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     if (friends.isEmpty()) {
                         Text(
-                            "Follow each other to become friends and invite them to calls — or create a call link to share!",
+                            "Follow each other to become friends and invite them directly, or create a call code to share.",
                             color = p.inkMuted,
                             fontSize = 12.5.sp,
                         )
@@ -444,8 +507,9 @@ fun KruzCallsHubScreen(
                             .background(p.brand)
                             .clickable {
                                 val schedIso = if (isScheduleMode) {
-                                    val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
-                                    cal.add(java.util.Calendar.MINUTE, scheduleMinutesAhead)
+                                    val cal = java.util.Calendar.getInstance().apply {
+                                        set(schedYear, schedMonth, schedDay, schedHour, schedMinute, 0)
+                                    }
                                     java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
                                         timeZone = java.util.TimeZone.getTimeZone("UTC")
                                     }.format(cal.time)
@@ -468,7 +532,7 @@ fun KruzCallsHubScreen(
             }
         }
 
-        // Join Call by Code Modal (WhatsApp-style ad-hoc multi-call)
+        // Join Call by Code Modal (sits cleanly above keyboard)
         if (showJoinCodeModal) {
             Box(
                 modifier = Modifier.fillMaxSize().background(Color(0xAA000000)).clickable { showJoinCodeModal = false },
@@ -477,6 +541,7 @@ fun KruzCallsHubScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .kruzImeNavPadding()
                         .padding(horizontal = 24.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(p.sheetBg)

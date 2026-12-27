@@ -67,6 +67,7 @@ private class Camera2StateHolder {
 @Composable
 fun KruzLiveCameraView(
     frontCamera: Boolean = true,
+    onTextureViewReady: ((TextureView) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
@@ -144,6 +145,7 @@ fun KruzLiveCameraView(
             modifier = modifier.background(Color.Black),
             factory = { context ->
                 TextureView(context).apply {
+                    onTextureViewReady?.invoke(this)
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                             openBestCamera(context, this@apply, surface, width, height, frontCamera, stateHolder)

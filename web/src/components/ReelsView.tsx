@@ -254,7 +254,7 @@ export function ReelsView({
                 )}
 
                 <button className="tk-rail-btn" onClick={() => onOpenShareSheet?.(reel)} aria-label="Share reel">
-                  <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#F5B82E' : '#FFFFFF'} />
+                  <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#FF4F04' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
                 {isSelfReel && onDeleteReel && (
@@ -278,7 +278,7 @@ export function ReelsView({
                       marginBottom: 7,
                       borderRadius: 18,
                       background: 'rgba(18,18,22,0.84)',
-                      border: repostedReelNotes[reel.id] ? '1px solid rgba(245,184,46,0.34)' : '1px solid rgba(255,255,255,0.2)',
+                      border: repostedReelNotes[reel.id] ? '1px solid rgba(255,79,4,0.42)' : '1px solid rgba(255,255,255,0.2)',
                       fontSize: repostedReelNotes[reel.id] ? 12.5 : 11.5,
                       fontWeight: 600,
                       color: '#FFFFFF',
@@ -288,20 +288,20 @@ export function ReelsView({
                   >
                     <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
                       <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} size={20} />
-                      <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', background: '#F5B82E', color: '#0C0C0E', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', background: '#FF4F04', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Repeat size={6.5} weight="bold" />
                       </span>
                     </span>
                     {repostedReelNotes[reel.id] ? (
                       <>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{repostedReelNotes[reel.id]}</span>
-                        <PencilSimpleLine size={11} color="rgba(245,184,46,0.82)" style={{ flexShrink: 0 }} />
+                        <PencilSimpleLine size={11} color="rgba(255,79,4,0.88)" style={{ flexShrink: 0 }} />
                       </>
                     ) : (
                       <>
                         <span>You reposted</span>
                         <span style={{ opacity: 0.55 }}>·</span>
-                        <span style={{ color: '#F5B82E', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <span style={{ color: '#FF4F04', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                           Add a thought <PencilSimpleLine size={11} />
                         </span>
                       </>
@@ -329,7 +329,7 @@ export function ReelsView({
                   >
                     <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
                       <Avatar initials={reel.friendRepost.initials} color={reel.friendRepost.color} src={reel.friendRepost.avatarUrl} size={20} />
-                      <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', background: '#F5B82E', color: '#0C0C0E', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', background: '#FF4F04', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Repeat size={6.5} weight="bold" />
                       </span>
                     </span>

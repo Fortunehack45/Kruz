@@ -23,13 +23,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.R
+import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.AiAgentSwitchItem
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzSwitch
 import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.KruzThemeMode
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.launch
 
 private data class SettingsCategory(
     val id: String,
@@ -79,13 +82,17 @@ fun SettingsPrivacySheet(
     BackHandler(enabled = section != null) { section = null }
 
     val aiEnabled = aiSwitches.count { it.enabled }
-    val categories = listOf(
-        SettingsCategory("account", KruzIcons.User, "Your account", "See account details, campus & avatar style"),
-        SettingsCategory("privacy", KruzIcons.LockSimpleFill, "Privacy & AI permissions", "Manage what AI agents can access · $aiEnabled/${aiSwitches.size} ON"),
-        SettingsCategory("notifications", KruzIcons.Bell, "Notifications", "Select the alerts you receive on Kruz"),
-        SettingsCategory("display", KruzIcons.PaintBrush, "Display & data saver", "${themeMode.label} theme · Data Saver ${if (dataSaver) "ON" else "OFF"}"),
-        SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version 1.0 · Campus terms"),
-    )
+    val showOrgAffiliates = isOrgAccount || isSquareAvatar
+    val categories = buildList {
+        add(SettingsCategory("account", KruzIcons.User, "Your account", "See account details, campus & avatar style"))
+        if (showOrgAffiliates) {
+            add(SettingsCategory("affiliates", KruzIcons.UsersThreeFill, "Organization affiliates", "Invite accounts to affiliate with your organization"))
+        }
+        add(SettingsCategory("privacy", KruzIcons.LockSimpleFill, "Privacy & AI permissions", "Manage what AI agents can access · $aiEnabled/${aiSwitches.size} ON"))
+        add(SettingsCategory("notifications", KruzIcons.Bell, "Notifications", "Select the alerts you receive on Kruz"))
+        add(SettingsCategory("display", KruzIcons.PaintBrush, "Display & data saver", "${themeMode.label} theme · Data Saver ${if (dataSaver) "ON" else "OFF"}"))
+        add(SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version 1.0 · Campus terms"))
+    }
 
     val filtered = categories.filter {
         query.isBlank() || it.title.contains(query, ignoreCase = true) || it.subtitle.contains(query, ignoreCase = true)
@@ -93,6 +100,7 @@ fun SettingsPrivacySheet(
 
     val headerTitle = when (section) {
         "account" -> "Your account"
+        "affiliates" -> "Organization affiliates"
         "privacy" -> "Privacy & AI permissions"
         "notifications" -> "Notifications"
         "display" -> "Display & data saver"
@@ -301,6 +309,171 @@ fun SettingsPrivacySheet(
                     SettingsToggleItem("VibeMatch alerts", "New matches and friend requests from calls", notifVibe) { notifVibe = it }
                     SettingsToggleItem("Live Spaces", "When people you follow start hosting audio", notifSpaces) { notifSpaces = it }
                     SettingsToggleItem("Campus highlights", "Trending Squad threads from your campus", notifCampus) { notifCampus = it }
+                }
+            }
+
+            "affiliates" -> {
+                val scope = rememberCoroutineScope()
+                var inviteHandle by remember { mutableStateOf("") }
+                var inviteBusy by remember { mutableStateOf(false) }
+                var statusMsg by remember { mutableStateOf<String?>(null) }
+                var affiliates by remember { mutableStateOf<List<Triple<String, String, String>>>(emptyList()) }
+
+                suspend fun refreshAffiliates() {
+                    KruzSupabaseClient.listOrgAffiliates().onSuccess { arr ->
+                        affiliates = buildList {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val h = obj.optString("handle")
+                                val n = obj.optString("display_name", h)
+                                val st = obj.optString("status", "pending")
+                                if (h.isNotBlank()) add(Triple(h, n, st))
+                            }
+                        }
+                    }
+                }
+
+                LaunchedEffect(Unit) { refreshAffiliates() }
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f).kruzImeNavPadding(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Invite an account", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "Invited accounts receive a notification to accept and display your organization's official affiliate badge.",
+                                color = p.inkMuted,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(CircleShape)
+                                        .background(p.bgSubtle)
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("@", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(Modifier.width(4.dp))
+                                    BasicTextField(
+                                        value = inviteHandle,
+                                        onValueChange = { inviteHandle = it.replace(" ", "").removePrefix("@") },
+                                        textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                                        cursorBrush = SolidColor(p.brand),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                        decorationBox = { inner ->
+                                            if (inviteHandle.isEmpty()) Text("username", color = p.inkMuted, fontSize = 14.sp)
+                                            inner()
+                                        },
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .height(44.dp)
+                                        .clip(CircleShape)
+                                        .background(if (inviteHandle.isNotBlank() && !inviteBusy) p.brand else p.bgCard)
+                                        .clickable(enabled = inviteHandle.isNotBlank() && !inviteBusy) {
+                                            val target = inviteHandle.trim()
+                                            inviteBusy = true
+                                            statusMsg = null
+                                            scope.launch {
+                                                KruzSupabaseClient.inviteOrgAffiliate(target)
+                                                    .onSuccess {
+                                                        inviteHandle = ""
+                                                        statusMsg = "Invitation sent to @$target"
+                                                        refreshAffiliates()
+                                                    }
+                                                    .onFailure { err ->
+                                                        statusMsg = err.message ?: "Could not send invite"
+                                                    }
+                                                inviteBusy = false
+                                            }
+                                        }
+                                        .padding(horizontal = 18.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        if (inviteBusy) "Sending..." else "Invite",
+                                        color = if (inviteHandle.isNotBlank() && !inviteBusy) androidx.compose.ui.graphics.Color.White else p.inkMuted,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            if (!statusMsg.isNullOrBlank()) {
+                                Text(statusMsg!!, color = p.brand, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    item { HorizontalDivider(thickness = 1.dp, color = p.borderHairline) }
+
+                    item {
+                        Text(
+                            "Affiliated & invited accounts (${affiliates.size})",
+                            color = p.inkPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    if (affiliates.isEmpty()) {
+                        item {
+                            Text(
+                                "No affiliates yet. Invite members above by their @username.",
+                                color = p.inkMuted,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    } else {
+                        items(affiliates, key = { it.first }) { (handle, name, status) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "@$handle · ${if (status == "accepted") "Affiliated" else "Invite pending"}",
+                                        color = p.inkMuted,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                Text(
+                                    "Remove",
+                                    color = p.crimson,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .clickable {
+                                            scope.launch {
+                                                KruzSupabaseClient.removeOrgAffiliate(handle).onSuccess {
+                                                    statusMsg = "Removed @$handle"
+                                                    refreshAffiliates()
+                                                }
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

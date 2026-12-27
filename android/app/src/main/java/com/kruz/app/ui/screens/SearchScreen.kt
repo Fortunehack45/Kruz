@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.R
+import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.ReelCardItem
@@ -47,7 +48,28 @@ import com.kruz.app.ui.theme.LocalKruzPalette
 import java.util.Locale
 
 private data class SearchTrend(val topic: String, val subtitle: String, val count: String)
-private data class SearchCommunity(val id: String, val name: String, val mono: String, val bgHex: Long, val avatarRes: Int?, val members: String, val desc: String)
+private data class SearchCommunity(
+    val id: String,
+    val name: String,
+    val title: String,
+    val mono: String,
+    val bgHex: Long,
+    val avatarRes: Int?,
+    val avatarUrl: String?,
+    val campus: String,
+    val members: String,
+    val desc: String,
+)
+private data class SearchPublicGroup(
+    val id: String,
+    val title: String,
+    val mono: String,
+    val bgHex: Long,
+    val avatarUrl: String?,
+    val members: String,
+    val desc: String,
+    val inviteCode: String,
+)
 
 private val SEARCH_TRENDS: List<SearchTrend> = emptyList()
 private val SEARCH_COMMUNITIES: List<SearchCommunity> = emptyList()
@@ -72,6 +94,8 @@ fun SearchScreen(
     onOpenPost: (String) -> Unit,
     onOpenReel: (String) -> Unit,
     onOpenSquad: (String) -> Unit,
+    onOpenCommunity: (String) -> Unit = {},
+    onJoinPublicGroup: (String, String) -> Unit = { _, _ -> },
     onOpenProfile: (String) -> Unit,
     onClose: () -> Unit,
     onToast: (String) -> Unit = {},
@@ -86,6 +110,66 @@ fun SearchScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var filterCampus by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Relevant") }
+    var fetchedCommunities by remember { mutableStateOf<List<CommunityItem>>(emptyList()) }
+    var publicGroups by remember { mutableStateOf<List<SearchPublicGroup>>(emptyList()) }
+    var joinedGroups by remember { mutableStateOf(emptySet<String>()) }
+
+    // Live-fetch public communities (even with 0 posts) & public group chats from Supabase
+    LaunchedEffect(Unit) {
+        runCatching {
+            val commArr = KruzSupabaseClient.fetchCommunities(60)
+            val list = buildList {
+                for (i in 0 until commArr.length()) {
+                    val c = commArr.optJSONObject(i) ?: continue
+                    val slug = c.optString("slug")
+                    if (slug.isBlank() || c.optBoolean("is_private", false)) continue
+                    val hexStr = c.optString("accent_color", "#FF4F04").removePrefix("#")
+                    val hexVal = ("FF$hexStr").toLongOrNull(16) ?: 0xFFFF4F04L
+                    add(
+                        CommunityItem(
+                            slug = slug,
+                            name = c.optString("name", slug.removePrefix("k/")),
+                            description = c.optString("description", ""),
+                            campus = c.optString("campus", "ALL"),
+                            accentHex = hexVal,
+                            avatarUrl = KruzSupabaseClient.optClean(c, "icon_url"),
+                            bannerUrl = KruzSupabaseClient.optClean(c, "banner_url"),
+                            membersCount = c.optInt("members_count", 0),
+                            isPrivate = false,
+                        ),
+                    )
+                }
+            }
+            if (list.isNotEmpty()) fetchedCommunities = list
+        }
+        runCatching {
+            val grpArr = KruzSupabaseClient.fetchPublicGroups(40)
+            val gList = buildList {
+                for (i in 0 until grpArr.length()) {
+                    val g = grpArr.optJSONObject(i) ?: continue
+                    val id = g.optString("id")
+                    val title = g.optString("title")
+                    if (id.isBlank() || title.isBlank()) continue
+                    val hexStr = g.optString("accent_color", "#FF4F04").removePrefix("#")
+                    val hexVal = ("FF$hexStr").toLongOrNull(16) ?: 0xFFFF4F04L
+                    val mono = title.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "GR" }
+                    add(
+                        SearchPublicGroup(
+                            id = id,
+                            title = title,
+                            mono = mono,
+                            bgHex = hexVal,
+                            avatarUrl = KruzSupabaseClient.optClean(g, "avatar_url"),
+                            members = fmtCompact(g.optInt("members_count", 1)),
+                            desc = g.optString("description", "").ifBlank { "Public group chat" },
+                            inviteCode = g.optString("invite_code", ""),
+                        ),
+                    )
+                }
+            }
+            publicGroups = gList
+        }
+    }
 
     val q = query.trim().lowercase()
     val liveTrends = remember(posts, threads) {
@@ -121,24 +205,44 @@ fun SearchScreen(
         }
     }
 
-    val liveCommunities = remember(communities) {
-        communities.map { c ->
+    val liveCommunities = remember(communities, fetchedCommunities) {
+        val merged = LinkedHashMap<String, CommunityItem>()
+        communities.filter { !it.isPrivate }.forEach { merged[it.slug.lowercase()] = it }
+        fetchedCommunities.filter { !it.isPrivate }.forEach { merged.putIfAbsent(it.slug.lowercase(), it) }
+        merged.values.map { c ->
             val mono = c.name.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { c.slug.removePrefix("k/").take(2).uppercase() }
             SearchCommunity(
                 id = c.slug,
                 name = c.slug,
+                title = c.name,
                 mono = mono,
                 bgHex = c.accentHex,
                 avatarRes = null,
+                avatarUrl = c.avatarUrl,
+                campus = c.campus,
                 members = fmtCompact(c.membersCount),
                 desc = c.description.ifBlank { c.name },
             )
         }
     }
 
-    val matchedCommunities = remember(q, liveCommunities) {
+    val matchedCommunities = remember(q, liveCommunities, filterCampus) {
         if (q.isEmpty()) emptyList() else liveCommunities.filter {
-            it.name.lowercase().contains(q) || it.desc.lowercase().contains(q)
+            val campusOk = filterCampus == "All" || it.campus.equals("ALL", ignoreCase = true) || it.campus.equals(filterCampus, ignoreCase = true)
+            campusOk && (
+                it.name.lowercase().contains(q) ||
+                    it.title.lowercase().contains(q) ||
+                    it.desc.lowercase().contains(q) ||
+                    it.campus.lowercase().contains(q)
+                )
+        }
+    }
+
+    val matchedGroups = remember(q, publicGroups) {
+        if (q.isEmpty()) emptyList() else publicGroups.filter {
+            it.title.lowercase().contains(q) ||
+                it.desc.lowercase().contains(q) ||
+                it.inviteCode.lowercase().contains(q)
         }
     }
 
@@ -411,12 +515,12 @@ fun SearchScreen(
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(p.bgSubtle)
                                             .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                            .clickable { selectQuery(comm.name) }
+                                            .clickable { onOpenCommunity(comm.id) }
                                             .padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, size = 32.dp)
+                                            KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, avatarUrl = comm.avatarUrl, size = 32.dp)
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(comm.name, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                                 Text("${comm.members} members", color = p.inkMuted, fontSize = 11.sp)
@@ -464,7 +568,7 @@ fun SearchScreen(
                     }
                 } else {
                     // Active Search Results
-                    val anyMatch = matchedPosts.isNotEmpty() || matchedReels.isNotEmpty() || matchedCommunities.isNotEmpty() || matchedThreads.isNotEmpty() || matchedPeople.isNotEmpty()
+                    val anyMatch = matchedPosts.isNotEmpty() || matchedReels.isNotEmpty() || matchedCommunities.isNotEmpty() || matchedGroups.isNotEmpty() || matchedThreads.isNotEmpty() || matchedPeople.isNotEmpty()
 
                     if (!anyMatch) {
                         item(key = "empty") {
@@ -518,7 +622,7 @@ fun SearchScreen(
                         // COMMUNITIES section (Top or Squads tab)
                         if ((activeTab == 0 || activeTab == 3) && matchedCommunities.isNotEmpty()) {
                             item(key = "comms-hdr") {
-                                SearchSectionTitle("Squads", null) {}
+                                SearchSectionTitle("Communities", null) {}
                             }
                             items(matchedCommunities, key = { "cm-${it.id}" }) { comm ->
                                 val isJoined = joinedComms.contains(comm.id)
@@ -529,18 +633,60 @@ fun SearchScreen(
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(p.bgSubtle)
                                         .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                        .clickable { activeTab = 3 }
+                                        .clickable { onOpenCommunity(comm.id) }
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, size = 38.dp)
+                                    KruzAvatar(comm.mono, comm.bgHex, comm.avatarRes, avatarUrl = comm.avatarUrl, size = 38.dp)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(comm.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        Text("${comm.members} members · ${comm.desc}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${comm.title} · ${comm.members} members", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text(
-                                        if (isJoined) "Joined" else "Join",
+                                        if (isJoined) "Open" else "View",
+                                        color = p.btnSolidInk,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.btnSolidBg)
+                                            .clickable { onOpenCommunity(comm.id) }
+                                            .padding(horizontal = 13.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        // PUBLIC GROUPS section (Top or Squads tab)
+                        if ((activeTab == 0 || activeTab == 3) && matchedGroups.isNotEmpty()) {
+                            item(key = "groups-hdr") {
+                                SearchSectionTitle("Groups", null) {}
+                            }
+                            items(matchedGroups, key = { "gp-${it.id}" }) { grp ->
+                                val isJoined = joinedGroups.contains(grp.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            joinedGroups = joinedGroups + grp.id
+                                            onJoinPublicGroup(grp.id, grp.title)
+                                        }
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    KruzAvatar(grp.mono, grp.bgHex, null, avatarUrl = grp.avatarUrl, size = 38.dp)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(grp.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${grp.members} members · ${grp.desc}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        if (isJoined) "Open" else "Join",
                                         color = if (isJoined) p.inkSecondary else p.btnSolidInk,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
@@ -548,7 +694,8 @@ fun SearchScreen(
                                             .clip(CircleShape)
                                             .background(if (isJoined) p.bgCard else p.btnSolidBg)
                                             .clickable {
-                                                joinedComms = if (isJoined) joinedComms - comm.id else joinedComms + comm.id
+                                                joinedGroups = joinedGroups + grp.id
+                                                onJoinPublicGroup(grp.id, grp.title)
                                             }
                                             .padding(horizontal = 13.dp, vertical = 6.dp),
                                     )

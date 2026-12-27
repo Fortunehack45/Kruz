@@ -158,6 +158,68 @@ public final class KruzBackendClient {
         )
     }
 
+    // MARK: - Multi-Account Vault (max 10 accounts)
+    public static let maxSavedAccounts = 10
+
+    public struct SavedIOSAccount: Codable, Identifiable {
+        public var id: String { userId }
+        public let userId: String
+        public let email: String
+        public let displayName: String
+        public let handle: String
+        public let avatarUrl: String?
+        public let accessToken: String
+        public let refreshToken: String
+    }
+
+    public func listSavedAccounts() -> [SavedIOSAccount] {
+        guard let data = UserDefaults.standard.data(forKey: "kruz_saved_accounts_v1"),
+              let list = try? JSONDecoder().decode([SavedIOSAccount].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    public func upsertSavedAccount(_ acc: SavedIOSAccount) {
+        var list = listSavedAccounts().filter { $0.userId != acc.userId }
+        guard list.count < Self.maxSavedAccounts else { return }
+        list.insert(acc, at: 0)
+        if let data = try? JSONEncoder().encode(Array(list.prefix(Self.maxSavedAccounts))) {
+            UserDefaults.standard.set(data, forKey: "kruz_saved_accounts_v1")
+        }
+    }
+
+    // MARK: - v30–v32.5 Production RPCs (Delete, Analytics, Calls, Push, Pin)
+    public func deleteOwnPost(_ postId: String) async -> Bool {
+        await callRPC("delete_own_post", body: ["p_post_id": postId]) != nil
+    }
+
+    public func fetchMyAnalytics(range: String = "28D") async -> [String: Any]? {
+        await callRPC("fetch_my_analytics", body: ["p_range": range])
+    }
+
+    public func createCall(callType: String, title: String, inviteeIds: [String], scheduledForIso: String?) async -> [String: Any]? {
+        var payload: [String: Any] = [
+            "p_call_type": callType,
+            "p_title": title,
+            "p_invitee_ids": inviteeIds,
+        ]
+        if let iso = scheduledForIso { payload["p_scheduled_for"] = iso }
+        return await callRPC("create_call", body: payload)
+    }
+
+    public func inviteToCall(callId: String, inviteeId: String) async -> [String: Any]? {
+        await callRPC("invite_to_call", body: ["p_call_id": callId, "p_invitee_id": inviteeId])
+    }
+
+    public func respondToCall(callId: String, action: String) async -> [String: Any]? {
+        await callRPC("respond_to_call", body: ["p_call_id": callId, "p_action": action])
+    }
+
+    public func joinCallByCode(_ code: String) async -> [String: Any]? {
+        await callRPC("join_call_by_code", body: ["p_invite_code": code])
+    }
+
     public func suggestAvailableHandles(base: String, exclude: String? = nil, limit: Int = 5) async -> [String]? {
         guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/suggest_available_handles") else { return nil }
         var req = URLRequest(url: url)
@@ -177,5 +239,46 @@ public final class KruzBackendClient {
             return nil
         }
         return arr
+    }
+
+    // MARK: - v32.5–v32.7 Public Groups, Org Affiliate Invites & 15-Min Premium Edit
+
+    public func inviteOrgAffiliate(handle: String, accessToken: String) async -> Bool {
+        await callVoidRpc(name: "invite_org_affiliate", body: ["p_handle": handle.replacingOccurrences(of: "@", with: "")], accessToken: accessToken)
+    }
+
+    public func removeOrgAffiliate(handle: String, accessToken: String) async -> Bool {
+        await callVoidRpc(name: "remove_org_affiliate", body: ["p_handle": handle.replacingOccurrences(of: "@", with: "")], accessToken: accessToken)
+    }
+
+    public func respondOrgAffiliateInvite(orgId: String, accept: Bool, accessToken: String) async -> Bool {
+        await callVoidRpc(name: "respond_org_affiliate_invite", body: ["p_org_id": orgId, "p_accept": accept], accessToken: accessToken)
+    }
+
+    public func editOwnPost(postId: String, body: String, title: String? = nil, accessToken: String) async -> Bool {
+        var payload: [String: Any] = ["p_post_id": postId, "p_body": body]
+        if let title { payload["p_title"] = title }
+        return await callVoidRpc(name: "edit_own_post", body: payload, accessToken: accessToken)
+    }
+
+    public func editOwnComment(commentId: String, body: String, accessToken: String) async -> Bool {
+        await callVoidRpc(name: "edit_own_comment", body: ["p_comment_id": commentId, "p_body": body], accessToken: accessToken)
+    }
+
+    public func deleteOwnComment(commentId: String, accessToken: String) async -> Bool {
+        await callVoidRpc(name: "delete_own_comment", body: ["p_comment_id": commentId], accessToken: accessToken)
+    }
+
+    private func callVoidRpc(name: String, body: [String: Any], accessToken: String) async -> Bool {
+        guard let url = URL(string: "\(supabaseUrl)/rest/v1/rpc/\(name)") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return false }
+        return (200...299).contains(http.statusCode)
     }
 }

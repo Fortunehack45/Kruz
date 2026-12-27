@@ -320,6 +320,7 @@ fun KruzAppRoot(
 
     var openPulsePostId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "x_thread") posts.firstOrNull()?.id else null) }
     var openSquadPostId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "reddit_thread") threads.getOrNull(1)?.id ?: threads.firstOrNull()?.id else null) }
+    var selectedSquadCommunity by remember { mutableStateOf<String?>(null) }
     var showSquadSearch by remember { mutableStateOf(false) }
 
     var activeSheet by remember {
@@ -1549,6 +1550,7 @@ fun KruzAppRoot(
                             currentUserHandle = selfHandle,
                             showSearch = showSquadSearch,
                             openPostId = openSquadPostId,
+                            initialSelectedCommunity = selectedSquadCommunity,
                             initialEditorMode = null,
                             onOpenPost = { openSquadPostId = it },
                             onRequestCreateCommunity = {
@@ -2672,7 +2674,7 @@ fun KruzAppRoot(
                             reels = reels,
                             threads = threads,
                             communities = communities,
-                            initialQuery = if (initialPreviewRoute == "search_results") "campus" else "",
+                            initialQuery = if (initialPreviewRoute == "search_results") "campus" else searchInitialQuery,
                             initialTab = searchInitialTab,
                             onOpenPost = { id ->
                                 showSearch = false
@@ -2687,6 +2689,21 @@ fun KruzAppRoot(
                                 showSearch = false
                                 activeTab = KruzTab.SQUADS
                                 openSquadPostId = id
+                            },
+                            onOpenCommunity = { slug ->
+                                showSearch = false
+                                openSquadPostId = null
+                                selectedSquadCommunity = slug
+                                activeTab = KruzTab.SQUADS
+                            },
+                            onJoinPublicGroup = { groupId, title ->
+                                showSearch = false
+                                activeTab = KruzTab.CHAT
+                                scope.launch {
+                                    KruzSupabaseClient.joinGroupChat(conversationId = groupId)
+                                        .onSuccess { showToast("Joined $title") }
+                                        .onFailure { err -> showToast(err.message ?: "Opened $title") }
+                                }
                             },
                             onOpenProfile = { handle ->
                                 showSearch = false
@@ -3644,6 +3661,12 @@ fun KruzAppRoot(
                         KruzMediaLightbox(
                             payload = livePayload,
                             onDismiss = { openMediaPayload = null },
+                            onOpenProfile = { handle ->
+                                openMediaPayload = null
+                                profileHandle = handle
+                                profileInitialTab = 0
+                                showProfile = true
+                            },
                             onToggleLike = { pid ->
                                 posts = posts.map { if (it.id == pid) it.copy(liked = !it.liked, likes = it.likes + if (it.liked) -1 else 1) else it }
                             },

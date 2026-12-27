@@ -73,6 +73,7 @@ fun SquadsScreen(
     currentUserHandle: String = "",
     showSearch: Boolean,
     openPostId: String?,
+    initialSelectedCommunity: String? = null,
     initialEditorMode: String? = null, // null | "create" | "edit"
     onOpenPost: (String?) -> Unit,
     onVote: (String, Int) -> Unit,
@@ -102,7 +103,12 @@ fun SquadsScreen(
         }
         listOf("Popular") + slugs
     }
-    var selected by remember { mutableStateOf("Popular") }
+    var selected by remember { mutableStateOf(initialSelectedCommunity?.takeIf { it.isNotBlank() } ?: "Popular") }
+    LaunchedEffect(initialSelectedCommunity) {
+        if (!initialSelectedCommunity.isNullOrBlank()) {
+            selected = initialSelectedCommunity
+        }
+    }
     var sortBy by remember { mutableStateOf("Hot") }
     var showSortMenu by remember { mutableStateOf(false) }
     var showRulesExpanded by remember(selected) { mutableStateOf(false) }

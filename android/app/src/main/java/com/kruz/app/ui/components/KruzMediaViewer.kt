@@ -72,6 +72,7 @@ fun KruzMediaLightbox(
     onToggleLike: ((String) -> Unit)? = null,
     onToggleRepost: ((String) -> Unit)? = null,
     onToggleBookmark: ((String) -> Unit)? = null,
+    onOpenProfile: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onToast: (String) -> Unit = {},
 ) {
@@ -352,7 +353,17 @@ fun KruzMediaLightbox(
                 if (payload.authorName.isNotBlank() || payload.caption.isNotBlank()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (payload.authorName.isNotBlank()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable(enabled = payload.authorHandle.isNotBlank()) {
+                                    val target = payload.authorHandle.trim().removePrefix("@")
+                                    if (target.isNotBlank()) {
+                                        onDismiss()
+                                        onOpenProfile?.invoke(target)
+                                    }
+                                },
+                            ) {
                                 KruzAvatar(
                                     initials = payload.authorName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
                                     colorHex = 0xFF2E323B,

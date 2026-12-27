@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -8,6 +8,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
+import { supabase } from '../services/supabase';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
@@ -32,6 +33,8 @@ export function SearchPage({
   onOpenPost,
   onOpenReel,
   onOpenSquad,
+  onOpenCommunity,
+  onJoinPublicGroup,
   onOpenProfile,
   onOpenMedia,
   onClose,
@@ -46,6 +49,8 @@ export function SearchPage({
   onOpenPost: (id: string) => void;
   onOpenReel: (id: string) => void;
   onOpenSquad: (id: string) => void;
+  onOpenCommunity?: (slug: string) => void;
+  onJoinPublicGroup?: (groupId: string, title: string) => void;
   onOpenProfile: (handle: string) => void;
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
   onClose: () => void;
@@ -59,6 +64,52 @@ export function SearchPage({
   const [showFilter, setShowFilter] = useState(false);
   const [campusFilter, setCampusFilter] = useState('All');
   const [sortBy, setSortBy] = useState<'relevant' | 'latest'>('relevant');
+  const [remoteCommunities, setRemoteCommunities] = useState<CommunityItem[]>([]);
+  const [publicGroups, setPublicGroups] = useState<{ id: string; title: string; mono: string; bg: string; img?: string; members: string; desc: string; inviteCode: string }[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [{ data: commRows }, { data: grpRows }] = await Promise.all([
+          supabase.from('communities').select('slug,name,description,campus,accent_color,icon_url,banner_url,members_count,is_private').eq('is_private', false).order('members_count', { ascending: false }).limit(60),
+          supabase.from('conversations').select('id,title,description,avatar_url,accent_color,invite_code,members_count').eq('kind', 'group').eq('is_public', true).order('members_count', { ascending: false }).limit(40),
+        ]);
+        if (!active) return;
+        if (commRows?.length) {
+          setRemoteCommunities(commRows.map((c: any) => ({
+            slug: c.slug,
+            name: c.name || c.slug.replace(/^k\//, ''),
+            description: c.description || '',
+            campus: c.campus || 'ALL',
+            accentColor: c.accent_color || '#FF4F04',
+            avatarUrl: c.icon_url || undefined,
+            bannerUrl: c.banner_url || undefined,
+            membersCount: c.members_count || 0,
+            rules: [],
+            joined: false,
+            isAdmin: false,
+            isPrivate: false,
+          })));
+        }
+        if (grpRows?.length) {
+          setPublicGroups(grpRows.map((g: any) => ({
+            id: g.id,
+            title: g.title || 'Group',
+            mono: String(g.title || 'GR').split(' ').map((w: string) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'GR',
+            bg: g.accent_color || '#FF4F04',
+            img: g.avatar_url || undefined,
+            members: fmt(g.members_count || 1),
+            desc: g.description || 'Public group chat',
+            inviteCode: g.invite_code || '',
+          })));
+        }
+      } catch {
+        // ignore offline
+      }
+    })();
+    return () => { active = false; };
+  }, []);
 
   const q = query.trim().toLowerCase();
 
@@ -79,25 +130,36 @@ export function SearchPage({
     });
   }, [q, reels, campusFilter]);
 
-  const liveCommunities = useMemo(
-    () =>
-      communities.map((c) => ({
-        id: c.slug,
-        name: c.slug,
-        title: c.name,
-        mono: (c.name || c.slug.replace(/^k\//, '')).split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'KZ',
-        bg: c.accentColor || '#FF4F04',
-        img: c.avatarUrl,
-        members: fmt(c.membersCount || 0),
-        desc: c.description || `${c.name} community`,
-      })),
-    [communities],
-  );
+  const liveCommunities = useMemo(() => {
+    const map = new Map<string, CommunityItem>();
+    for (const c of communities) {
+      if (!c.isPrivate) map.set(c.slug.toLowerCase(), c);
+    }
+    for (const c of remoteCommunities) {
+      if (!c.isPrivate && !map.has(c.slug.toLowerCase())) map.set(c.slug.toLowerCase(), c);
+    }
+    return Array.from(map.values()).map((c) => ({
+      id: c.slug,
+      name: c.slug,
+      title: c.name,
+      campus: c.campus || 'ALL',
+      mono: (c.name || c.slug.replace(/^k\//, '')).split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'KZ',
+      bg: c.accentColor || '#FF4F04',
+      img: c.avatarUrl,
+      members: fmt(c.membersCount || 0),
+      desc: c.description || `${c.name} community`,
+    }));
+  }, [communities, remoteCommunities]);
 
   const matchedComms = useMemo(() => {
     if (!q) return [];
-    return liveCommunities.filter((c) => c.name.toLowerCase().includes(q) || c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
+    return liveCommunities.filter((c) => c.name.toLowerCase().includes(q) || c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q) || c.campus.toLowerCase().includes(q));
   }, [q, liveCommunities]);
+
+  const matchedGroups = useMemo(() => {
+    if (!q) return [];
+    return publicGroups.filter((g) => g.title.toLowerCase().includes(q) || g.desc.toLowerCase().includes(q) || g.inviteCode.toLowerCase().includes(q));
+  }, [q, publicGroups]);
 
   const matchedSquads = useMemo(() => {
     if (!q) return [];
@@ -268,16 +330,34 @@ export function SearchPage({
 
             {(tab === 'top' || tab === 'squads') && matchedComms.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 14px' }}>
-                <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Squads</strong>
+                <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Communities</strong>
                 {matchedComms.map((c) => (
-                  <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                  <div key={c.id} onClick={() => onOpenCommunity?.(c.id)} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
                     <Avatar initials={c.mono} color={c.bg} src={c.img} size={38} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 700 }}>{c.name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.members} members · {c.desc}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{c.title} · {c.members} members</div>
                     </div>
-                    <button type="button" onClick={() => setJoined((p) => ({ ...p, [c.id]: !p[c.id] }))} style={{ borderRadius: 99, padding: '6px 13px', fontSize: 12, fontWeight: 700, background: joined[c.id] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: joined[c.id] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}>
-                      {joined[c.id] ? 'Joined' : 'Join'}
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onOpenCommunity?.(c.id); }} style={{ borderRadius: 99, padding: '6px 13px', fontSize: 12, fontWeight: 700, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)' }}>
+                      View
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(tab === 'top' || tab === 'squads') && matchedGroups.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '0 14px' }}>
+                <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Groups</strong>
+                {matchedGroups.map((g) => (
+                  <div key={g.id} onClick={() => onJoinPublicGroup?.(g.id, g.title)} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                    <Avatar initials={g.mono} color={g.bg} src={g.img} size={38} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>{g.title}</div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{g.members} members · {g.desc}</div>
+                    </div>
+                    <button type="button" onClick={(e) => { e.stopPropagation(); onJoinPublicGroup?.(g.id, g.title); }} style={{ borderRadius: 99, padding: '6px 13px', fontSize: 12, fontWeight: 700, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)' }}>
+                      Join
                     </button>
                   </div>
                 ))}
