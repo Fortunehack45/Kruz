@@ -135,6 +135,7 @@ fun PulseFeedScreen(
     onToggleReplyRepost: (String, String) -> Unit = { _, _ -> },
     onToggleReplyBookmark: (String, String) -> Unit = { _, _ -> },
     onQuoteReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
+    onShareReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onVotePoll: (String, String) -> Unit,
     onAddReply: (String, String, String?, String?) -> Unit,
     topContentPadding: Dp = 0.dp,
@@ -691,6 +692,7 @@ fun PulseFeedScreen(
                                 onRepost = { repostSheetReply = it },
                                 onQuote = { onQuoteReply(activePost, it) },
                                 onBookmark = { onToggleReplyBookmark(activePost.id, it.id) },
+                                onShare = { onShareReply(activePost, it) },
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
                                 onOpenCommunity = onOpenCommunity,
@@ -708,6 +710,7 @@ fun PulseFeedScreen(
                                     onRepost = { repostSheetReply = it },
                                     onQuote = { onQuoteReply(activePost, it) },
                                     onBookmark = { onToggleReplyBookmark(activePost.id, it.id) },
+                                    onShare = { onShareReply(activePost, it) },
                                     onOpenProfile = onOpenProfile,
                                     onSearchHashtag = onSearchHashtag,
                                     onOpenCommunity = onOpenCommunity,
@@ -1261,6 +1264,7 @@ private fun ReplyRow(
     onRepost: (PulseReplyItem) -> Unit,
     onQuote: ((PulseReplyItem) -> Unit)? = null,
     onBookmark: (PulseReplyItem) -> Unit,
+    onShare: (PulseReplyItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
@@ -1371,12 +1375,20 @@ private fun ReplyRow(
                         if (repTot > 0) Text("$repTot", color = if (reply.reposted) p.emerald else p.inkSecondary, fontSize = 12.sp)
                     }
                 }
-                Icon(
-                    if (reply.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
-                    contentDescription = "Bookmark",
-                    tint = if (reply.bookmarked) p.brand else p.inkSecondary,
-                    modifier = Modifier.size(15.5.dp).clickable { onBookmark(reply) },
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (reply.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                        contentDescription = "Bookmark",
+                        tint = if (reply.bookmarked) p.brand else p.inkSecondary,
+                        modifier = Modifier.size(15.5.dp).clickable { onBookmark(reply) },
+                    )
+                    Icon(
+                        KruzIcons.Export,
+                        contentDescription = "Share reply",
+                        tint = p.inkSecondary,
+                        modifier = Modifier.size(15.5.dp).clickable { onShare(reply) },
+                    )
+                }
             }
         }
     }

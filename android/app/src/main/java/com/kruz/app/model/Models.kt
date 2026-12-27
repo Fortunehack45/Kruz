@@ -39,11 +39,36 @@ data class StoryViewerItem(
 )
 
 @Immutable
+data class StorySharedPostData(
+    val postId: String,
+    val postKind: String = "pulse", // "pulse" | "squad" | "reel"
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val authorAvatarUrl: String? = null,
+    val authorIsSquare: Boolean = false,
+    val authorVerified: Boolean = false,
+    val authorIsGov: Boolean = false,
+    val authorAffiliatedOrg: String? = null,
+    val authorAffiliatedOrgAvatarUrl: String? = null,
+    val community: String? = null,
+    val title: String = "",
+    val body: String = "",
+    val mediaUrl: String? = null,
+    val thumbnailUrl: String? = null,
+    val isVideo: Boolean = false,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val scale: Float = 1f,
+)
+
+@Immutable
 data class StorySlideItem(
     val id: String,
-    val type: String, // "photo" | "video" | "text"
+    val type: String, // "photo" | "video" | "text" | "post"
     @DrawableRes val mediaRes: Int? = null,
     val mediaUri: String? = null,
+    val mediaFit: String = "fit", // "fit" (lossless any ratio) | "fill" (edge-to-edge crop)
+    val sharedPost: StorySharedPostData? = null,
     val caption: String = "",
     val bgHexStart: Long = 0xFF141720,
     val bgHexEnd: Long = 0xFF281816,
@@ -413,6 +438,7 @@ data class ReelCardItem(
     val bookmarked: Boolean = false,
     val shares: Int = 0,
     val commentCount: Int = 0,
+    val timeAgo: String = "",
     val comments: List<ReelCommentItem> = emptyList(),
     val friendRepostAuthor: String? = null,
     val friendRepostInitials: String? = null,
@@ -441,7 +467,34 @@ data class ChatReactionItem(
 data class ReplyRef(
     val author: String,
     val text: String,
+    val messageId: String = "",
 )
+
+@Immutable
+data class MessageReaderItem(
+    val userId: String,
+    val handle: String,
+    val displayName: String,
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val readAt: String = "",
+)
+
+fun SubscriptionTier.maxPinnedMessages(): Int = when (this) {
+    SubscriptionTier.FREE -> 5
+    SubscriptionTier.PREMIUM -> 8
+    else -> 12
+}
+
+fun SubscriptionTier.maxPinnedChats(): Int = when (this) {
+    SubscriptionTier.FREE -> 3
+    SubscriptionTier.PREMIUM -> 5
+    else -> 10
+}
 
 @Immutable
 data class StoryReplyAttachment(
@@ -488,7 +541,10 @@ data class ChatAttachment(
 data class ChatMessageItem(
     val id: String,
     val sender: String, // "me" | "them" | "system"
+    val senderId: String? = null,
     val senderName: String? = null,
+    val senderAvatarUrl: String? = null,
+    val senderIsSquare: Boolean = false,
     val text: String,
     val time: String,
     val isVoiceNote: Boolean = false,
@@ -653,6 +709,8 @@ data class ChatThreadItem(
     val unread: Int,
     val lastTime: String,
     val memberCount: Int = 0,
+    val pinned: Boolean = false,
+    val pinnedMessageIds: List<String> = emptyList(),
     val messages: List<ChatMessageItem> = emptyList(),
 )
 
@@ -679,20 +737,24 @@ data class NotificationPrefs(
     val mentionsReplies: Boolean = true,
     val likesReposts: Boolean = true,
     val newFollowers: Boolean = true,
+    val profileVisits: Boolean = true,
     val directMessages: Boolean = true,
     val vibeCalls: Boolean = true,
     val liveSpaces: Boolean = true,
     val campusHighlights: Boolean = true,
+    val walletMonetization: Boolean = true,
     val accountAlerts: Boolean = true,
 ) {
     fun allowsKind(kind: String): Boolean = when (kind.lowercase()) {
-        "mention", "reply", "comment" -> mentionsReplies
-        "like", "repost", "quote" -> likesReposts
+        "profile_visit" -> profileVisits
+        "mention", "reply", "comment", "comment_reply" -> mentionsReplies
+        "like", "repost", "quote", "story_like", "comment_like" -> likesReposts
         "follow" -> newFollowers
-        "message" -> directMessages
+        "message", "message_reaction", "pinned_message", "group_join" -> directMessages
         "vibe", "call" -> vibeCalls
         "live", "space" -> liveSpaces
-        "post", "campus" -> campusHighlights
+        "post", "campus", "community_join" -> campusHighlights
+        "tip", "transfer", "subscribe", "market_trade" -> walletMonetization
         "verification", "affiliate", "account" -> accountAlerts
         else -> true
     }
@@ -702,10 +764,12 @@ data class NotificationPrefs(
         .put("mentions_replies", mentionsReplies)
         .put("likes_reposts", likesReposts)
         .put("new_followers", newFollowers)
+        .put("profile_visits", profileVisits)
         .put("direct_messages", directMessages)
         .put("vibe_calls", vibeCalls)
         .put("live_spaces", liveSpaces)
         .put("campus_highlights", campusHighlights)
+        .put("wallet_monetization", walletMonetization)
         .put("account_alerts", accountAlerts)
 
     companion object {
@@ -716,10 +780,12 @@ data class NotificationPrefs(
                 mentionsReplies = obj.optBoolean("mentions_replies", true),
                 likesReposts = obj.optBoolean("likes_reposts", true),
                 newFollowers = obj.optBoolean("new_followers", true),
+                profileVisits = obj.optBoolean("profile_visits", true),
                 directMessages = obj.optBoolean("direct_messages", true),
                 vibeCalls = obj.optBoolean("vibe_calls", true),
                 liveSpaces = obj.optBoolean("live_spaces", true),
                 campusHighlights = obj.optBoolean("campus_highlights", true),
+                walletMonetization = obj.optBoolean("wallet_monetization", true),
                 accountAlerts = obj.optBoolean("account_alerts", true),
             )
         }

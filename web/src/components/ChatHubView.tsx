@@ -28,15 +28,18 @@ import {
   PhoneDisconnect,
   Play,
   Plus,
+  PushPin,
   ShareFat,
   Smiley,
+  Sparkle,
   SpeakerSimpleHigh,
   Trash,
   User,
   VideoCamera,
   X,
 } from '@phosphor-icons/react';
-import type { ChatAttachment, ChatMessage, ChatThread, DiscordServer, PostMediaItem, PulsePost, SquadPost } from '../types';
+import type { ChatAttachment, ChatMessage, ChatThread, DiscordServer, MessageReader, PostMediaItem, PulsePost, SquadPost, SubscriptionTier } from '../types';
+import { maxPinnedChatsForTier, maxPinnedMessagesForTier } from '../types';
 import { supabase } from '../services/supabase';
 import { listGroupMembers, setGroupMemberRole, uploadKruzMedia } from '../services/kruzApi';
 import { Avatar } from './Avatar';
@@ -72,11 +75,16 @@ interface ChatHubViewProps {
   isLoading?: boolean;
   initialThreadId?: string | null;
   currentUserHandle?: string;
-  onSendMessage: (threadId: string, text: string, replyTo?: { author: string; text: string }) => void;
-  onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: { author: string; text: string }) => void;
+  currentUserTier?: SubscriptionTier;
+  onSendMessage: (threadId: string, text: string, replyTo?: { author: string; text: string; messageId?: string }) => void;
+  onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: { author: string; text: string; messageId?: string }) => void;
   onMarkRead: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
   onDeleteThread?: (threadId: string) => void;
+  onTogglePinThread?: (threadId: string) => void;
+  onTogglePinMessage?: (threadId: string, msgId: string) => void;
+  onOpenStoryReply?: (opts: { storyId?: string; authorHandle?: string; mediaUrl?: string; isVideo?: boolean; authorName?: string; caption?: string }) => void;
+  onLoadMessageReaders?: (msgId: string) => Promise<{ totalMembers: number; readers: MessageReader[] }>;
   onToggleReaction?: (threadId: string, msgId: string, emoji: string) => void;
   onEditMessage?: (threadId: string, msgId: string, newText: string) => void;
   onUnsendMessage?: (threadId: string, msgId: string) => void;
@@ -119,11 +127,16 @@ export function ChatHubView({
   isLoading = false,
   initialThreadId = null,
   currentUserHandle = '',
+  currentUserTier = 'free',
   onSendMessage,
   onSendServerMessage,
   onMarkRead,
   onMarkUnread,
   onDeleteThread,
+  onTogglePinThread,
+  onTogglePinMessage,
+  onOpenStoryReply,
+  onLoadMessageReaders,
   onToggleReaction,
   onEditMessage,
   onUnsendMessage,
@@ -161,7 +174,16 @@ export function ChatHubView({
   const [query, setQuery] = useState('');
   const [dmFilter, setDmFilter] = useState<'All' | 'Unread' | 'Groups'>('All');
   const [draft, setDraft] = useState('');
-  const [replyTarget, setReplyTarget] = useState<{ author: string; text: string } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<{ author: string; text: string; messageId?: string } | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [activePinnedIdx, setActivePinnedIdx] = useState(0);
+  const [showPinnedSheet, setShowPinnedSheet] = useState(false);
+  const [seenByMsg, setSeenByMsg] = useState<ChatMessage | null>(null);
+  const [seenByReaders, setSeenByReaders] = useState<MessageReader[]>([]);
+  const [seenByTotal, setSeenByTotal] = useState(0);
+  const [seenByLoading, setSeenByLoading] = useState(false);
+  const [inboxActionThread, setInboxActionThread] = useState<ChatThread | null>(null);
+  const msgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
@@ -385,6 +407,52 @@ export function ChatHubView({
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [activeMessages.length, activeRoomKey]);
 
+  useEffect(() => {
+    if (!openThreadId) return;
+    onMarkRead(openThreadId);
+  }, [openThreadId, activeMessages.length]);
+
+  useEffect(() => {
+    if (!highlightedMsgId) return;
+    const t = window.setTimeout(() => setHighlightedMsgId(null), 1450);
+    return () => window.clearTimeout(t);
+  }, [highlightedMsgId]);
+
+  useEffect(() => {
+    if (!seenByMsg || !onLoadMessageReaders) return;
+    let alive = true;
+    setSeenByLoading(true);
+    setSeenByReaders([]);
+    onLoadMessageReaders(seenByMsg.id)
+      .then((res) => {
+        if (!alive) return;
+        setSeenByTotal(res.totalMembers);
+        setSeenByReaders(res.readers);
+      })
+      .catch(() => {})
+      .finally(() => { if (alive) setSeenByLoading(false); });
+    return () => { alive = false; };
+  }, [seenByMsg?.id]);
+
+  const jumpToMessage = (targetId?: string, fallbackText?: string) => {
+    let resolvedId = targetId;
+    if (!resolvedId && fallbackText) {
+      const hit = [...activeMessages].reverse().find((x) => !x.unsent && (x.text === fallbackText || chatReplyLabel(x) === fallbackText));
+      resolvedId = hit?.id;
+    }
+    if (!resolvedId) {
+      onToast?.('Original message not found in this view');
+      return;
+    }
+    const el = msgRefs.current.get(resolvedId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightedMsgId(resolvedId);
+    } else {
+      onToast?.('Original message not found in this view');
+    }
+  };
+
   const setRoomOpen = (dmId: string | null, chId: string | null) => {
     setOpenThreadId(dmId);
     setOpenChannelId(chId);
@@ -435,7 +503,9 @@ export function ChatHubView({
       ? (openThread.peerHandle || (openThread.type === 'group' ? resolveThreadHandle(openThread.name) : ''))
       : openChannel!.name.toLowerCase();
     const isMuted = Boolean(mutedIds[roomKey]);
-    const isPinned = Boolean(pinnedIds[roomKey]);
+    const isPinned = openThread ? Boolean(openThread.pinned) : Boolean(pinnedIds[roomKey]);
+    const pinnedChatsCount = threads.filter((t) => t.pinned).length;
+    const maxPinnedChats = maxPinnedChatsForTier(currentUserTier);
     const isBlocked = Boolean(blockedIds[roomKey]);
     const snoozeVal = snoozeMap[roomKey] || 'Off';
     const voiceCount = activeMessages.filter((m) => m.isVoiceNote).length;
@@ -696,8 +766,23 @@ export function ChatHubView({
               <span style={{ borderRadius: 99, background: 'var(--bg-input)', color: snoozeVal === 'Off' ? 'var(--ink-muted)' : 'var(--brand)', fontSize: 12, fontWeight: 600, padding: '3px 10px' }}>{snoozeVal}</span>
             </button>
             <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}><BookmarkSimple size={18} /> Pin conversation</span>
-              <button type="button" className={`toggle-btn ${isPinned ? 'on' : ''}`} onClick={() => setPinnedIds((prev) => ({ ...prev, [roomKey]: !isPinned }))}><span className="toggle-knob" /></button>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
+                <PushPin size={18} weight={isPinned ? 'fill' : 'regular'} color={isPinned ? 'var(--brand)' : undefined} />
+                <span style={{ display: 'flex', flexDirection: 'column' }}>
+                  <span>Pin conversation</span>
+                  {openThread && <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{pinnedChatsCount}/{maxPinnedChats} pinned</span>}
+                </span>
+              </span>
+              <button
+                type="button"
+                className={`toggle-btn ${isPinned ? 'on' : ''}`}
+                onClick={() => {
+                  if (openThread && onTogglePinThread) onTogglePinThread(openThread.id);
+                  else setPinnedIds((prev) => ({ ...prev, [roomKey]: !isPinned }));
+                }}
+              >
+                <span className="toggle-knob" />
+              </button>
             </div>
             {openThread && (
               <button
@@ -783,6 +868,12 @@ export function ChatHubView({
       ? (openThread.online ? 'Active now' : openThread.encrypted ? 'End-to-end encrypted' : `${openThread.memberCount || 0} online`)
       : openChannel!.topic;
     const messages: ChatMessage[] = openThread ? openThread.messages : openChannel!.messages;
+    const pinnedIdSet = new Set(openThread?.pinnedMessageIds || []);
+    const pinnedMsgs = openThread
+      ? (openThread.pinnedMessageIds || []).map((pid) => messages.find((mm) => mm.id === pid && !mm.unsent)).filter(Boolean) as ChatMessage[]
+      : [];
+    const maxPinnedMsgs = maxPinnedMessagesForTier(currentUserTier);
+    const activePinnedMsg = pinnedMsgs.length ? pinnedMsgs[activePinnedIdx % pinnedMsgs.length] : null;
 
     return (
       <div className="kchat-room">
@@ -826,6 +917,34 @@ export function ChatHubView({
             </button>
           </div>
         </div>
+
+        {openThread && activePinnedMsg && (
+          <div
+            className="kchat-pin-banner"
+            onClick={() => {
+              jumpToMessage(activePinnedMsg.id);
+              setActivePinnedIdx((i) => (i + 1) % pinnedMsgs.length);
+            }}
+          >
+            <span className="kchat-pin-bar" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, color: 'var(--brand)' }}>
+                <PushPin size={11} weight="fill" />
+                <span>{pinnedMsgs.length > 1 ? `Pinned message ${(activePinnedIdx % pinnedMsgs.length) + 1}/${pinnedMsgs.length}` : 'Pinned message'}</span>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {chatReplyLabel(activePinnedMsg)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setShowPinnedSheet(true); }}
+              style={{ padding: '4px 10px', borderRadius: 99, background: 'var(--bg-input)', color: 'var(--ink-secondary)', fontSize: 11, fontWeight: 700, flexShrink: 0 }}
+            >
+              {pinnedMsgs.length > 1 ? `All (${pinnedMsgs.length})` : 'View'}
+            </button>
+          </div>
+        )}
 
         <div className="kchat-room-scroll-wrap">
           <div
@@ -889,15 +1008,18 @@ export function ChatHubView({
                 );
               }
               const isMine = m.sender === 'me';
+              const isStoryMsg = Boolean(m.storyReply) || m.text.toLowerCase().startsWith('story reply:');
+              const isGroupDm = openThread?.type === 'group';
               const authorName = m.senderName || (isMine ? 'You' : openThread?.name || 'Member');
               const prev = idx > 0 ? messages[idx - 1] : null;
               const next = idx < messages.length - 1 ? messages[idx + 1] : null;
               const prevAuthor = prev && prev.sender !== 'system' ? prev.senderName || (prev.sender === 'me' ? 'You' : openThread?.name || 'Member') : null;
               const nextAuthor = next && next.sender !== 'system' ? next.senderName || (next.sender === 'me' ? 'You' : openThread?.name || 'Member') : null;
-              const groupedPrev = prevAuthor === authorName && !m.replyTo;
+              const groupedPrev = prevAuthor === authorName && !m.replyTo && !isStoryMsg;
               const showAvatar = !isMine && (nextAuthor !== authorName || !isDmRoom);
               const initials = authorName.split(' ').map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-              const avatarSrc = isMine ? undefined : openThread?.avatarUrl;
+              const avatarSrc = isMine ? undefined : (isGroupDm ? m.senderAvatarUrl : openThread?.avatarUrl);
+              const avatarShape = isGroupDm ? (m.senderIsSquare ? 'square' : 'circle') : (openThread?.avatarShape || 'circle');
               const isPlaying = playingVoiceId === m.id;
               const reactions = m.discordReactions || (m.reactions?.length ? m.reactions.map((e) => ({ emoji: e, count: 1, reacted: true })) : []);
 
@@ -920,7 +1042,11 @@ export function ChatHubView({
                 }
 
                 return (
-                  <div key={m.id} className={`kchat-dm-row ${isMine ? 'mine' : 'theirs'} ${groupedPrev ? 'grouped' : ''}`}>
+                  <div
+                    key={m.id}
+                    ref={(el) => { if (el) msgRefs.current.set(m.id, el); else msgRefs.current.delete(m.id); }}
+                    className={`kchat-dm-row ${isMine ? 'mine' : 'theirs'} ${groupedPrev ? 'grouped' : ''} ${highlightedMsgId === m.id ? 'kchat-msg-flash' : ''}`}
+                  >
                     <div
                       className="kchat-swipe-wrap"
                       onPointerDown={(e) => {
@@ -953,7 +1079,7 @@ export function ChatHubView({
                         if (dragState?.id === m.id && dragState.dx >= 48) {
                           navigator.vibrate?.(12);
                           setEditingMsg(null);
-                          setReplyTarget({ author: authorName, text: chatReplyLabel(m) });
+                          setReplyTarget({ author: authorName, text: chatReplyLabel(m), messageId: m.id });
                         }
                         setDragState(null);
                       }}
@@ -986,10 +1112,15 @@ export function ChatHubView({
                       >
                         {!isMine && (
                           <div className="kchat-dm-avatar-slot">
-                            {showAvatar && <Avatar initials={initials} color="#2E323B" src={avatarSrc} shape="circle" size={28} />}
+                            {showAvatar && <Avatar initials={initials} color="#2E323B" src={avatarSrc} shape={avatarShape} size={28} />}
                           </div>
                         )}
                         <div className={`kchat-dm-col ${isMine ? 'mine' : 'theirs'}`}>
+                          {isGroupDm && !isMine && !groupedPrev && (
+                            <span style={{ fontSize: 11.5, fontWeight: 700, color: ROLE_COLORS[authorName] || 'var(--brand)', marginLeft: 4, marginBottom: 3 }}>
+                              {authorName}
+                            </span>
+                          )}
                           {(() => {
                             const sr = m.storyReply;
                             const isLegacyStory = !sr && m.text.toLowerCase().startsWith('story reply:');
@@ -1015,39 +1146,48 @@ export function ChatHubView({
                                           : 'You replied to a story'
                                         : 'Replied to your story'}
                                     </span>
-                                    {sr && (
+                                    {sr ? (
                                       <div
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (onOpenStoryReply) {
+                                            onOpenStoryReply({
+                                              storyId: sr.storyId,
+                                              authorHandle: sr.authorHandle || (!isMine ? currentUserHandle : openThread?.peerHandle),
+                                              mediaUrl: sr.mediaUrl,
+                                              isVideo: sr.slideType === 'video',
+                                              authorName: sr.authorName || authorName,
+                                              caption: sr.textOverlay || sr.caption || '',
+                                            });
+                                          } else if (sr.mediaUrl && onOpenMedia) {
+                                            onOpenMedia(
+                                              [{ url: sr.mediaUrl, type: sr.slideType === 'video' ? 'video' : 'image' }],
+                                              0,
+                                              { authorName: sr.authorName || authorName, authorHandle: sr.authorHandle || '', caption: sr.textOverlay || sr.caption || '' },
+                                            );
+                                          }
+                                        }}
                                         style={{
                                           display: 'flex',
                                           flexDirection: isMine ? 'row-reverse' : 'row',
                                           alignItems: 'stretch',
                                           gap: 7,
+                                          cursor: 'pointer',
                                         }}
                                       >
-                                        <span style={{ width: 2.5, borderRadius: 99, background: 'var(--border-strong)' }} />
+                                        <span style={{ width: 2.5, borderRadius: 99, background: 'var(--brand)' }} />
                                         <div
-                                          onClick={(e) => {
-                                            if (sr.mediaUrl && onOpenMedia) {
-                                              e.stopPropagation();
-                                              onOpenMedia(
-                                                [{ url: sr.mediaUrl, type: sr.slideType === 'video' ? 'video' : 'image' }],
-                                                0,
-                                                { authorName: sr.authorName || authorName, authorHandle: sr.authorHandle || '', caption: sr.textOverlay || sr.caption || '' },
-                                              );
-                                            }
-                                          }}
                                           style={{
                                             position: 'relative',
                                             width: 92,
                                             height: 144,
                                             borderRadius: 14,
                                             overflow: 'hidden',
-                                            border: '1px solid var(--border-hairline)',
+                                            border: '1px solid rgba(255,90,54,0.45)',
                                             background: `linear-gradient(160deg, ${sr.bgHexStart || '#141720'}, ${sr.bgHexEnd || '#281816'})`,
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'center',
-                                            cursor: sr.mediaUrl ? 'pointer' : 'default',
                                           }}
                                         >
                                           {sr.mediaUrl ? (
@@ -1099,8 +1239,39 @@ export function ChatHubView({
                                               {sr.textOverlay || sr.caption || 'Story'}
                                             </span>
                                           )}
+                                          <span style={{ position: 'absolute', bottom: 6, left: '50%', transform: 'translateX(-50%)', background: 'rgba(0,0,0,0.72)', color: '#fff', fontSize: 9.5, fontWeight: 700, borderRadius: 99, padding: '2px 8px', whiteSpace: 'nowrap' }}>
+                                            View story ›
+                                          </span>
                                         </div>
                                       </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenStoryReply?.({
+                                            authorHandle: !isMine ? currentUserHandle : openThread?.peerHandle,
+                                            authorName: !isMine ? 'You' : (openThread?.name || authorName),
+                                          });
+                                        }}
+                                        style={{
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 8,
+                                          padding: '8px 11px',
+                                          borderRadius: 12,
+                                          background: 'rgba(255,90,54,0.12)',
+                                          border: '1px solid rgba(255,90,54,0.35)',
+                                          textAlign: 'left',
+                                          cursor: 'pointer',
+                                        }}
+                                      >
+                                        <Sparkle size={14} weight="fill" color="var(--brand)" />
+                                        <span style={{ display: 'flex', flexDirection: 'column' }}>
+                                          <strong style={{ fontSize: 12, color: 'var(--ink-primary)' }}>Story highlight</strong>
+                                          <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--brand)' }}>Tap to view story ›</span>
+                                        </span>
+                                      </button>
                                     )}
                                   </div>
                                 )}
@@ -1113,11 +1284,18 @@ export function ChatHubView({
                                       return;
                                     }
                                     setEditingMsg(null);
-                                    setReplyTarget({ author: authorName, text: chatReplyLabel(m, displayText) });
+                                    setReplyTarget({ author: authorName, text: chatReplyLabel(m, displayText), messageId: m.id });
                                   }}
                                 >
                                   {m.replyTo && (
-                                    <div className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}>
+                                    <div
+                                      className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        jumpToMessage(m.replyTo?.messageId, m.replyTo?.text);
+                                      }}
+                                      style={{ cursor: 'pointer' }}
+                                    >
                                       <span className="kchat-reply-bar" />
                                       <div>
                                         <strong>{m.replyTo.author}</strong>
@@ -1298,6 +1476,7 @@ export function ChatHubView({
                                   </button>
                                 );
                               })}
+                              {pinnedIdSet.has(m.id) && <PushPin size={10.5} weight="fill" color="var(--brand)" />}
                               {m.edited && <span className="kchat-edited-tag">Edited</span>}
                               {nextAuthor !== authorName && <span className="kchat-time">{m.time}</span>}
                               {isLastMine && (
@@ -1321,12 +1500,20 @@ export function ChatHubView({
               return (
                 <div
                   key={m.id}
-                  className="kchat-channel-card"
+                  ref={(el) => { if (el) msgRefs.current.set(m.id, el); else msgRefs.current.delete(m.id); }}
+                  className={`kchat-channel-card ${highlightedMsgId === m.id ? 'kchat-msg-flash' : ''}`}
                   style={{ marginTop: groupedPrev ? 0 : 4 }}
-                  onClick={() => setReplyTarget({ author: authorName, text: chatReplyLabel(m) })}
+                  onClick={() => setReplyTarget({ author: authorName, text: chatReplyLabel(m), messageId: m.id })}
                 >
                   {m.replyTo && (
-                    <div className="kchat-ch-reply">
+                    <div
+                      className="kchat-ch-reply"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        jumpToMessage(m.replyTo?.messageId, m.replyTo?.text);
+                      }}
+                      style={{ cursor: 'pointer' }}
+                    >
                       <span className="kchat-reply-bar" />
                       <span>{m.replyTo.author}: {m.replyTo.text}</span>
                     </div>
@@ -1619,12 +1806,35 @@ export function ChatHubView({
                   className="kchat-action-row"
                   onClick={() => {
                     setEditingMsg(null);
-                    setReplyTarget({ author: targetAuthor, text: chatReplyLabel(target) });
+                    setReplyTarget({ author: targetAuthor, text: chatReplyLabel(target), messageId: target.id });
                     setActionMsgId(null);
                   }}
                 >
                   <ArrowBendUpLeft size={17} /> Reply
                 </button>
+                <button
+                  type="button"
+                  className="kchat-action-row"
+                  onClick={() => {
+                    onTogglePinMessage?.(openThread.id, target.id);
+                    setActionMsgId(null);
+                  }}
+                >
+                  <PushPin size={17} weight={pinnedIdSet.has(target.id) ? 'fill' : 'regular'} color={pinnedIdSet.has(target.id) ? 'var(--brand)' : undefined} />
+                  {pinnedIdSet.has(target.id) ? 'Unpin message' : 'Pin message'}
+                </button>
+                {openThread.type === 'group' && isMine && (
+                  <button
+                    type="button"
+                    className="kchat-action-row"
+                    onClick={() => {
+                      setSeenByMsg(target);
+                      setActionMsgId(null);
+                    }}
+                  >
+                    <Checks size={17} weight="bold" color="var(--brand)" /> Message info · Seen by
+                  </button>
+                )}
                 {!target.isVoiceNote && (
                   <button
                     type="button"
@@ -1701,7 +1911,10 @@ export function ChatHubView({
               )}
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <strong style={{ display: 'block', fontSize: 13 }}>{stagedMedia.kind === 'video' ? 'Video ready' : 'Photo ready'}</strong>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                {stagedMedia.kind === 'video' ? 'Video ready' : 'Photo ready'}
+                <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 5px', borderRadius: 5, background: 'rgba(255,90,54,0.16)', color: '#FF5A36' }}>HD</span>
+              </strong>
               <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Add a caption below or tap send</span>
             </div>
             <button
@@ -1762,6 +1975,87 @@ export function ChatHubView({
         </>
         )}
 
+        {showPinnedSheet && openThread && (
+          <div className="sheet-backdrop" style={{ zIndex: 130 }} onClick={() => setShowPinnedSheet(false)}>
+            <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(18px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 16.5 }}>
+                  <PushPin size={16} weight="fill" color="var(--brand)" /> Pinned messages
+                </strong>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)' }}>{pinnedMsgs.length}/{maxPinnedMsgs}</span>
+              </div>
+              <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {pinnedMsgs.length === 0 ? (
+                  <div style={{ padding: '16px 4px', fontSize: 13, color: 'var(--ink-muted)' }}>No pinned messages yet.</div>
+                ) : pinnedMsgs.map((pm) => (
+                  <div
+                    key={pm.id}
+                    onClick={() => { setShowPinnedSheet(false); jumpToMessage(pm.id); }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 14, background: 'var(--bg-card)', cursor: 'pointer' }}
+                  >
+                    <span className="kchat-pin-bar" />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand)' }}>{pm.senderName || (pm.sender === 'me' ? 'You' : 'Member')}</div>
+                      <div style={{ fontSize: 13, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{chatReplyLabel(pm)}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onTogglePinMessage?.(openThread.id, pm.id); }}
+                      style={{ padding: '4px 10px', borderRadius: 99, background: 'var(--bg-input)', fontSize: 11.5, fontWeight: 700, color: 'var(--ink-secondary)' }}
+                    >
+                      Unpin
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {seenByMsg && (
+          <div className="sheet-backdrop" style={{ zIndex: 130 }} onClick={() => setSeenByMsg(null)}>
+            <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(18px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '72vh' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <strong style={{ fontSize: 17 }}>Message info</strong>
+                <button type="button" onClick={() => setSeenByMsg(null)} aria-label="Close"><X size={18} weight="bold" color="var(--ink-muted)" /></button>
+              </div>
+              <div style={{ padding: '10px 14px', borderRadius: 14, background: 'var(--brand)', color: '#FFFFFF', fontSize: 13.5 }}>
+                <div>{chatReplyLabel(seenByMsg)}</div>
+                <div style={{ fontSize: 10.5, opacity: 0.78, marginTop: 2 }}>{seenByMsg.time}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 700 }}>
+                <Checks size={15} weight="bold" color="var(--brand)" />
+                <span>{seenByTotal > 0 ? `Seen by ${seenByReaders.length} of ${seenByTotal}` : `Seen by ${seenByReaders.length}`}</span>
+              </div>
+              <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {seenByLoading ? (
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)', padding: '8px 2px' }}>Checking who has seen this message…</div>
+                ) : seenByReaders.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--ink-muted)', padding: '8px 2px' }}>No one has seen this message yet.</div>
+                ) : seenByReaders.map((r) => (
+                  <button
+                    key={r.userId || r.handle}
+                    type="button"
+                    onClick={() => { setSeenByMsg(null); onOpenProfile?.(r.handle, r.displayName, r.avatarUrl); }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 4px', textAlign: 'left', width: '100%' }}
+                  >
+                    <Avatar initials={r.displayName.slice(0, 2).toUpperCase()} color="#2E323B" src={r.avatarUrl} shape={r.isSquare ? 'square' : 'circle'} size={36} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <strong style={{ fontSize: 13.5 }}>{r.displayName}</strong>
+                        {r.verified && <VerifiedSeal size={12} variant={r.isGov ? 'gov' : r.isSquare ? 'org' : 'premium'} />}
+                        {r.affiliatedOrg && <AffiliateBadge orgName={r.affiliatedOrg} avatarUrl={r.affiliatedOrgAvatarUrl} size={12.5} />}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{r.handle}</div>
+                    </div>
+                    {r.readAt && <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{r.readAt}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {activeCall && (
           <div className="kchat-call-overlay">
             <div style={{ textAlign: 'center' }}>
@@ -1781,12 +2075,14 @@ export function ChatHubView({
   }
 
   // ─── FULL-WIDTH KRUZ BREATHE MESSAGES HUB (No left vertical server rail!) ───
-  const filteredThreads = threads.filter((t) => {
-    const q = query.trim().toLowerCase();
-    const qOk = !q || t.name.toLowerCase().includes(q) || t.subtitle.toLowerCase().includes(q);
-    const fOk = dmFilter === 'All' ? true : dmFilter === 'Unread' ? t.unread > 0 : t.type !== 'dm';
-    return qOk && fOk;
-  });
+  const filteredThreads = threads
+    .filter((t) => {
+      const q = query.trim().toLowerCase();
+      const qOk = !q || t.name.toLowerCase().includes(q) || t.subtitle.toLowerCase().includes(q);
+      const fOk = dmFilter === 'All' ? true : dmFilter === 'Unread' ? t.unread > 0 : t.type !== 'dm';
+      return qOk && fOk;
+    })
+    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   const activeNow = threads.filter((t) => t.online);
   const totalDmUnread = threads.reduce((acc, t) => acc + t.unread, 0);
 
@@ -2001,6 +2297,7 @@ export function ChatHubView({
                 type="button"
                 className="kchat-thread-card"
                 onClick={() => { onMarkRead(t.id); setRoomOpen(t.id, null); }}
+                onContextMenu={(e) => { e.preventDefault(); setInboxActionThread(t); }}
               >
                 <div style={{ position: 'relative', flexShrink: 0 }}>
                   <Avatar initials={t.initials} color={t.accentColor} src={t.avatarUrl} shape={t.avatarShape} size={46} />
@@ -2016,7 +2313,10 @@ export function ChatHubView({
                   <div className={`kchat-thread-sub ${t.unread > 0 ? 'unread' : ''}`}>{t.subtitle}</div>
                 </div>
                 <div className="kchat-thread-right">
-                  <span className={`kchat-thread-time ${t.unread > 0 ? 'unread' : ''}`}>{t.lastTime}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    {t.pinned && <PushPin size={11} weight="fill" color="var(--brand)" />}
+                    <span className={`kchat-thread-time ${t.unread > 0 ? 'unread' : ''}`}>{t.lastTime}</span>
+                  </span>
                   {t.unread > 0 && <span className="kchat-unread-pill">{t.unread}</span>}
                 </div>
               </button>
@@ -2077,6 +2377,51 @@ export function ChatHubView({
           )}
         </div>
       ) : null}
+
+      {inboxActionThread && (
+        <div className="sheet-backdrop" style={{ zIndex: 130 }} onClick={() => setInboxActionThread(null)}>
+          <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(20px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+              <Avatar initials={inboxActionThread.initials} color={inboxActionThread.accentColor} src={inboxActionThread.avatarUrl} shape={inboxActionThread.avatarShape} size={38} />
+              <div style={{ minWidth: 0 }}>
+                <strong style={{ fontSize: 15.5 }}>{inboxActionThread.name}</strong>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  {threads.filter((x) => x.pinned).length}/{maxPinnedChatsForTier(currentUserTier)} chats pinned
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { const id = inboxActionThread.id; setInboxActionThread(null); onTogglePinThread?.(id); }}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 14, background: 'var(--bg-card)', fontSize: 14.5, fontWeight: 600 }}
+            >
+              <span>{inboxActionThread.pinned ? 'Unpin chat' : 'Pin chat'}</span>
+              <PushPin size={16} weight={inboxActionThread.pinned ? 'fill' : 'regular'} color={inboxActionThread.pinned ? 'var(--brand)' : undefined} />
+            </button>
+            <button
+              type="button"
+              onClick={() => { const id = inboxActionThread.id; setInboxActionThread(null); onMarkUnread?.(id); }}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 14, background: 'var(--bg-card)', fontSize: 14.5, fontWeight: 600 }}
+            >
+              <span>Mark as unread</span>
+              <ChatCircleDots size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const t = inboxActionThread;
+                setInboxActionThread(null);
+                if (t.type === 'group') onLeaveGroup?.(t.id);
+                else onDeleteThread?.(t.id);
+              }}
+              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 14, background: 'var(--bg-card)', color: 'var(--crimson)', fontSize: 14.5, fontWeight: 600 }}
+            >
+              <span>{inboxActionThread.type === 'group' ? 'Leave group' : 'Delete chat'}</span>
+              <Trash size={16} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

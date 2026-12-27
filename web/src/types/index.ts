@@ -77,10 +77,34 @@ export interface StoryViewerRow {
   viewedAt?: string;
 }
 
+export interface StorySharedPost {
+  postId: string;
+  postKind: 'pulse' | 'squad' | 'reel';
+  authorName: string;
+  authorHandle: string;
+  authorAvatarUrl?: string;
+  authorIsSquare?: boolean;
+  authorVerified?: boolean;
+  authorIsGov?: boolean;
+  authorAffiliatedOrg?: string;
+  authorAffiliatedOrgAvatarUrl?: string;
+  community?: string;
+  title?: string;
+  body: string;
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+  isVideo?: boolean;
+  offsetX?: number;
+  offsetY?: number;
+  scale?: number;
+}
+
 export interface StorySlide {
   id: string;
-  type: 'photo' | 'video' | 'text';
+  type: 'photo' | 'video' | 'text' | 'post';
   mediaUrl?: string;
+  mediaFit?: 'fit' | 'fill';
+  sharedPost?: StorySharedPost;
   caption: string;
   bgStart?: string;
   bgEnd?: string;
@@ -338,6 +362,8 @@ export interface ReelItem {
   thumbnailUrl?: string;
   badgeText: string;
   durationSec: number;
+  timeAgo?: string;
+  createdAt?: string;
   likes: number;
   liked?: boolean;
   bookmarked?: boolean;
@@ -377,7 +403,7 @@ export interface StoryReplyAttachment {
   storyId: string;
   authorName: string;
   authorHandle: string;
-  slideType: 'photo' | 'video' | 'text';
+  slideType: 'photo' | 'video' | 'text' | 'post';
   mediaUrl?: string;
   caption?: string;
   textOverlay?: string;
@@ -415,6 +441,33 @@ export interface ChatAttachment {
   recipientName?: string;
 }
 
+export interface MessageReader {
+  userId: string;
+  handle: string;
+  displayName: string;
+  avatarUrl?: string;
+  isSquare?: boolean;
+  verified?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  readAt?: string;
+}
+
+export function maxPinnedMessagesForTier(tier?: SubscriptionTier | string): number {
+  const t = String(tier || 'free').toLowerCase();
+  if (t === 'premium') return 8;
+  if (t === 'premium_pro' || t === 'gov' || t === 'gov_school' || t.startsWith('org_')) return 12;
+  return 5;
+}
+
+export function maxPinnedChatsForTier(tier?: SubscriptionTier | string): number {
+  const t = String(tier || 'free').toLowerCase();
+  if (t === 'premium') return 5;
+  if (t === 'premium_pro' || t === 'gov' || t === 'gov_school' || t.startsWith('org_')) return 10;
+  return 3;
+}
+
 export interface ChatMessage {
   id: string;
   sender: 'me' | 'them' | 'system';
@@ -428,7 +481,10 @@ export interface ChatMessage {
   attachment?: ChatAttachment;
   reactions?: string[];
   discordReactions?: ChatReaction[];
-  replyTo?: { author: string; text: string };
+  senderId?: string;
+  senderAvatarUrl?: string;
+  senderIsSquare?: boolean;
+  replyTo?: { author: string; text: string; messageId?: string };
   storyReply?: StoryReplyAttachment;
   edited?: boolean;
   unsent?: boolean;
@@ -499,6 +555,8 @@ export interface ChatThread {
   encrypted: boolean;
   online?: boolean;
   memberCount?: number;
+  pinned?: boolean;
+  pinnedMessageIds?: string[];
   messages: ChatMessage[];
 }
 
@@ -623,10 +681,12 @@ export interface NotificationPrefs {
   mentions_replies: boolean;
   likes_reposts: boolean;
   new_followers: boolean;
+  profile_visits: boolean;
   direct_messages: boolean;
   vibe_calls: boolean;
   live_spaces: boolean;
   campus_highlights: boolean;
+  wallet_monetization: boolean;
   account_alerts: boolean;
 }
 
@@ -635,10 +695,12 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   mentions_replies: true,
   likes_reposts: true,
   new_followers: true,
+  profile_visits: true,
   direct_messages: true,
   vibe_calls: true,
   live_spaces: true,
   campus_highlights: true,
+  wallet_monetization: true,
   account_alerts: true,
 };
 
@@ -648,10 +710,22 @@ export interface NotificationItem {
     | 'like'
     | 'reply'
     | 'comment'
+    | 'comment_reply'
+    | 'comment_like'
     | 'mention'
     | 'quote'
     | 'follow'
+    | 'profile_visit'
+    | 'story_like'
     | 'message'
+    | 'message_reaction'
+    | 'pinned_message'
+    | 'community_join'
+    | 'group_join'
+    | 'tip'
+    | 'transfer'
+    | 'subscribe'
+    | 'market_trade'
     | 'call'
     | 'vibe'
     | 'space'
@@ -662,7 +736,7 @@ export interface NotificationItem {
     | 'verification'
     | 'affiliate'
     | 'system';
-  category: 'mention' | 'reply' | 'follow' | 'campus' | 'like' | 'vibe' | 'space' | 'chat' | 'account' | 'social';
+  category: 'mention' | 'reply' | 'follow' | 'visit' | 'campus' | 'like' | 'vibe' | 'space' | 'chat' | 'wallet' | 'account' | 'social';
   actorName: string;
   actorHandle: string;
   actorInitials: string;

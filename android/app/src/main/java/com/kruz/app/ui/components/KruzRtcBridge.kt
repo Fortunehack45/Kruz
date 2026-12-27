@@ -38,8 +38,12 @@ fun KruzRtcBridge(
     speakerOn: Boolean,
     showVideoSurface: Boolean,
     modifier: Modifier = Modifier,
+    recordEnabled: Boolean = false,
+    spaceId: String = "",
+    stopAndUploadNonce: Int = 0,
     onConnectionChange: (connected: Boolean, peerCount: Int, statusText: String) -> Unit = { _, _, _ -> },
     onSpeakingPeersChange: (Set<String>) -> Unit = {},
+    onRecordingFinished: (audioUrl: String?, durationSec: Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -47,8 +51,10 @@ fun KruzRtcBridge(
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val latestOnConn by rememberUpdatedState(onConnectionChange)
     val latestOnSpeak by rememberUpdatedState(onSpeakingPeersChange)
+    val latestOnRecDone by rememberUpdatedState(onRecordingFinished)
 
     val token = remember(roomKey) { KruzSupabaseClient.accessToken.orEmpty() }
+    val uid = remember(roomKey) { KruzSupabaseClient.currentUserId.orEmpty() }
 
     // Configure voice communication audio routing (speakerphone vs earpiece)
     DisposableEffect(roomKey) {
@@ -90,11 +96,16 @@ fun KruzRtcBridge(
         }
     }
 
-    val htmlPayload = remember(roomKey, mode, token) {
+    val htmlPayload = remember(roomKey, mode, token, recordEnabled, spaceId) {
         val cfg = JSONObject()
             .put("wsBase", KRUZ_RTC_WS_BASE)
             .put("room", roomKey)
             .put("token", token)
+            .put("userId", uid)
+            .put("supabaseUrl", KruzSupabaseClient.SUPABASE_URL)
+            .put("anonKey", KruzSupabaseClient.PUBLISHABLE_KEY)
+            .put("recordEnabled", recordEnabled)
+            .put("spaceId", spaceId)
             .put("mode", mode)
             .put("role", role)
             .put("name", displayName.take(40))
@@ -103,6 +114,17 @@ fun KruzRtcBridge(
             .put("showVideo", showVideoSurface)
             .toString()
         buildRtcHtml(cfg)
+    }
+
+    LaunchedEffect(stopAndUploadNonce) {
+        if (stopAndUploadNonce > 0) {
+            val wv = webViewRef.value
+            if (wv != null) {
+                wv.evaluateJavascript("window.kruzRtc && window.kruzRtc.stopAndUploadRecording ? window.kruzRtc.stopAndUploadRecording() : (window.KruzAndroidRtc && window.KruzAndroidRtc.onRecordingDone('', 0));", null)
+            } else {
+                latestOnRecDone(null, 0)
+            }
+        }
     }
 
     // Push live mute / camera / role changes into active JS WebRTC engine
@@ -180,6 +202,13 @@ fun KruzRtcBridge(
                             }
                             mainHandler.post {
                                 latestOnSpeak(ids)
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onRecordingDone(publicUrl: String, durationSec: Int) {
+                            mainHandler.post {
+                                latestOnRecDone(publicUrl.takeIf { it.isNotBlank() }, durationSec.coerceAtLeast(0))
                             }
                         }
                     },
@@ -282,6 +311,11 @@ private fun buildRtcHtml(configJson: String): String = """
     remoteStreams: {},
     audioEls: {},
     audioCtx: null,
+    mixDest: null,
+    mixedSources: {},
+    recorder: null,
+    recChunks: [],
+    recStartMs: 0,
     analysers: {},
     speakingKey: ''
   };
@@ -358,6 +392,38 @@ private fun buildRtcHtml(configJson: String): String = """
     }
   }
 
+  function ensureMixAndRecord(id, stream) {
+    try {
+      if (CFG.mode !== 'space' || !CFG.recordEnabled || state.role !== 'speaker') return;
+      if (!stream || !stream.getAudioTracks || stream.getAudioTracks().length === 0) return;
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx || typeof MediaRecorder === 'undefined') return;
+      if (!state.audioCtx) state.audioCtx = new Ctx();
+      if (state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(function () {});
+      if (!state.mixDest) state.mixDest = state.audioCtx.createMediaStreamDestination();
+      if (!state.mixedSources[id]) {
+        var mixSrc = state.audioCtx.createMediaStreamSource(stream);
+        mixSrc.connect(state.mixDest);
+        state.mixedSources[id] = mixSrc;
+      }
+      if (!state.recorder) {
+        var mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
+        var mr = mime
+          ? new MediaRecorder(state.mixDest.stream, { mimeType: mime, audioBitsPerSecond: 48000 })
+          : new MediaRecorder(state.mixDest.stream);
+        state.recChunks = [];
+        mr.ondataavailable = function (ev) {
+          if (ev.data && ev.data.size > 0) state.recChunks.push(ev.data);
+        };
+        mr.start(1000);
+        state.recorder = mr;
+        state.recStartMs = Date.now();
+      }
+    } catch (e) {}
+  }
+
   function attachAnalyser(id, stream) {
     try {
       if (!stream || !stream.getAudioTracks || stream.getAudioTracks().length === 0) return;
@@ -370,6 +436,7 @@ private fun buildRtcHtml(configJson: String): String = """
       analyser.fftSize = 256;
       src.connect(analyser);
       state.analysers[id] = { analyser: analyser, buf: new Uint8Array(analyser.frequencyBinCount) };
+      ensureMixAndRecord(id, stream);
     } catch (e) {}
   }
 
@@ -682,6 +749,60 @@ private fun buildRtcHtml(configJson: String): String = """
     setShowVideo: function (show) {
       state.showVideo = !!show;
       renderStage();
+    },
+    stopAndUploadRecording: function () {
+      var done = function (url, dur) {
+        if (window.KruzAndroidRtc && window.KruzAndroidRtc.onRecordingDone) {
+          window.KruzAndroidRtc.onRecordingDone(url || '', dur || 0);
+        }
+      };
+      var mr = state.recorder;
+      if (!mr || !CFG.token || !CFG.supabaseUrl || !CFG.userId || !CFG.spaceId) {
+        done('', 0);
+        return;
+      }
+      state.recorder = null;
+      var durSec = state.recStartMs > 0 ? Math.max(1, Math.round((Date.now() - state.recStartMs) / 1000)) : 1;
+      var finishUpload = function () {
+        var rawMime = ((mr.mimeType || 'audio/webm').split(';')[0] || 'audio/webm').trim();
+        var cleanMime = (rawMime === 'audio/mp4' || rawMime === 'audio/webm' || rawMime === 'audio/ogg' || rawMime === 'audio/mpeg') ? rawMime : 'audio/webm';
+        var ext = cleanMime.indexOf('mp4') >= 0 ? 'm4a' : 'webm';
+        var blob = new Blob(state.recChunks || [], { type: cleanMime });
+        if (blob.size < 256) {
+          done('', 0);
+          return;
+        }
+        var path = CFG.userId + '/spaces/' + CFG.spaceId + '_' + Date.now() + '.' + ext;
+        var uploadUrl = CFG.supabaseUrl + '/storage/v1/object/kruz-media/' + path;
+        fetch(uploadUrl, {
+          method: 'POST',
+          headers: {
+            'apikey': CFG.anonKey,
+            'Authorization': 'Bearer ' + CFG.token,
+            'Content-Type': cleanMime,
+            'x-upsert': 'true'
+          },
+          body: blob
+        }).then(function (res) {
+          if (res.ok) {
+            done(CFG.supabaseUrl + '/storage/v1/object/public/kruz-media/' + path, durSec);
+          } else {
+            done('', 0);
+          }
+        }).catch(function () {
+          done('', 0);
+        });
+      };
+      try {
+        if (mr.state !== 'inactive') {
+          mr.onstop = finishUpload;
+          mr.stop();
+        } else {
+          finishUpload();
+        }
+      } catch (e) {
+        done('', 0);
+      }
     },
     destroy: function () {
       state.destroyed = true;

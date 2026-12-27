@@ -105,6 +105,9 @@ internal fun ChatHubRoomInfoView(
     onInfoSearchQueryChange: (String) -> Unit,
     onMutedThreadIdsChange: (Set<String>) -> Unit,
     onPinnedThreadIdsChange: (Set<String>) -> Unit,
+    onTogglePinThread: (String) -> Unit = {},
+    pinnedChatsCount: Int = 0,
+    maxPinnedChats: Int = 3,
     onBlockedThreadIdsChange: (Set<String>) -> Unit,
     onSnoozeMapChange: (Map<String, String>) -> Unit,
     onShowLeaveConfirmChange: (Boolean) -> Unit,
@@ -124,7 +127,7 @@ internal fun ChatHubRoomInfoView(
             ?: openThread?.let { if (it.type == "group") resolveThreadHandle(it.name) else "" }
             ?: openChannel!!.name.lowercase()
         val isMuted = mutedThreadIds.contains(roomKey)
-        val isPinned = pinnedThreadIds.contains(roomKey)
+        val isPinned = openThread?.pinned ?: pinnedThreadIds.contains(roomKey)
         val isBlocked = blockedThreadIds.contains(roomKey)
         val snoozeLabel = snoozeMap[roomKey] ?: "Off"
         val messages = openThread?.messages ?: openChannel!!.messages
@@ -267,7 +270,6 @@ internal fun ChatHubRoomInfoView(
                                 letterSpacing = (-0.5).sp,
                             )
                             if (openThread?.verified == true) VerifiedBadge(size = 15.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
-                            if (!openThread?.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 14.dp)
                             if (!openThread?.affiliatedOrg.isNullOrBlank()) {
                                 KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 15.dp)
                             }
@@ -660,14 +662,21 @@ internal fun ChatHubRoomInfoView(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Icon(KruzIcons.BookmarkSimple, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(18.dp))
-                                Text("Pin conversation", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                                Icon(if (isPinned) KruzIcons.PushPinFill else KruzIcons.PushPin, contentDescription = null, tint = if (isPinned) p.brand else p.inkPrimary, modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text("Pin conversation", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                                    if (openThread != null) Text("$pinnedChatsCount/$maxPinnedChats pinned", color = p.inkMuted, fontSize = 11.sp)
+                                }
                             }
                             KruzSwitch(
                                 checked = isPinned,
                                 onCheckedChange = { checked ->
-                                    onPinnedThreadIdsChange(if (checked) pinnedThreadIds + roomKey else pinnedThreadIds - roomKey)
-                                    onToast(if (checked) "Conversation pinned" else "Unpinned")
+                                    if (openThread != null) {
+                                        onTogglePinThread(openThread.id)
+                                    } else {
+                                        onPinnedThreadIdsChange(if (checked) pinnedThreadIds + roomKey else pinnedThreadIds - roomKey)
+                                        onToast(if (checked) "Conversation pinned" else "Unpinned")
+                                    }
                                 },
                             )
                         }
@@ -936,6 +945,8 @@ internal fun ChatMessageActionAndCallOverlays(
     onDraftFieldChange: (androidx.compose.ui.text.input.TextFieldValue) -> Unit,
     onToggleVoiceMuted: () -> Unit,
     onEndCall: () -> Unit,
+    onTogglePinMessage: (threadId: String, msgId: String) -> Unit = { _, _ -> },
+    onOpenSeenBy: (ChatMessageItem) -> Unit = {},
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -1016,7 +1027,7 @@ internal fun ChatMessageActionAndCallOverlays(
                                     .fillMaxWidth()
                                     .clickable {
                                         onEditingMsgChange(null)
-                                        onReplyTargetChange(ReplyRef(menuAuthor, chatReplyPreviewText(menuMsg)))
+                                        onReplyTargetChange(ReplyRef(menuAuthor, chatReplyPreviewText(menuMsg), menuMsg.id))
                                         onDismissActionMenu()
                                     }
                                     .padding(horizontal = 18.dp, vertical = 13.dp),
@@ -1025,6 +1036,49 @@ internal fun ChatMessageActionAndCallOverlays(
                             ) {
                                 Text("Reply", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 Icon(KruzIcons.ArrowBendUpLeftBold, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                            }
+                            if (openThread != null) {
+                                val isMsgPinned = openThread.pinnedMessageIds.contains(menuMsg.id)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onTogglePinMessage(openThread.id, menuMsg.id)
+                                            onDismissActionMenu()
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        if (isMsgPinned) "Unpin message" else "Pin message",
+                                        color = p.inkPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        if (isMsgPinned) KruzIcons.PushPinFill else KruzIcons.PushPin,
+                                        contentDescription = null,
+                                        tint = if (isMsgPinned) p.brand else p.inkSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                            if (openThread?.type == "group" && menuIsMine) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onOpenSeenBy(menuMsg)
+                                            onDismissActionMenu()
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Message info · Seen by", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Icon(KruzIcons.ChecksBold, contentDescription = null, tint = p.brand, modifier = Modifier.size(16.dp))
+                                }
                             }
                             if (!menuMsg.isVoiceNote) {
                                 Row(

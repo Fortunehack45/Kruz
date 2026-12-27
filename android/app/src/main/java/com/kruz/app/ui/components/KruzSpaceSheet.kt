@@ -88,7 +88,7 @@ fun KruzCreateSpaceSheet(
     var title by remember { mutableStateOf("") }
     var selectedTopic by remember { mutableStateOf("General") }
     var postBody by remember { mutableStateOf("") }
-    var recordSpace by remember { mutableStateOf(false) }
+    var recordSpace by remember { mutableStateOf(true) }
     var isScheduled by remember { mutableStateOf(false) }
 
     val dateOptions = remember {
@@ -379,7 +379,7 @@ fun KruzCreateSpaceSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Record Space", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("Keep replay details on the post card after it ends", color = p.inkMuted, fontSize = 12.sp)
+                        Text("Save an X-style replay on the post card when the Space ends", color = p.inkMuted, fontSize = 12.sp)
                     }
                     KruzSwitch(checked = recordSpace, onCheckedChange = { recordSpace = it })
                 }
@@ -656,40 +656,16 @@ fun KruzEmbeddedSpaceCard(
                     if (s >= 60) "${s / 60}m ${s % 60}s" else "${s}s"
                 } ?: formatSpaceDuration(space.startedAtIso, space.endedAtIso)
                 val replayUrl = space.audioUrl?.takeIf { it.isNotBlank() }
-                var isPlayingReplay by remember(replayUrl) { mutableStateOf(false) }
-                var replayProgress by remember(replayUrl) { mutableFloatStateOf(0f) }
-                val playerRef = remember(replayUrl) { mutableStateOf<android.media.MediaPlayer?>(null) }
-
-                DisposableEffect(replayUrl) {
-                    onDispose {
-                        playerRef.value?.let { mp ->
-                            runCatching {
-                                if (mp.isPlaying) mp.stop()
-                                mp.release()
-                            }
-                        }
-                        playerRef.value = null
-                    }
-                }
-
-                LaunchedEffect(isPlayingReplay, replayUrl) {
-                    while (isPlayingReplay) {
-                        val mp = playerRef.value
-                        if (mp != null) {
-                            runCatching {
-                                val d = mp.duration.coerceAtLeast(1)
-                                replayProgress = (mp.currentPosition.toFloat() / d.toFloat()).coerceIn(0f, 1f)
-                            }
-                        }
-                        kotlinx.coroutines.delay(250)
-                    }
-                }
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val isThisReplay = com.kruz.app.media.KruzSpaceReplayEngine.activeSpace?.id == space.id
+                val isPlayingThis = isThisReplay && com.kruz.app.media.KruzSpaceReplayEngine.isPlaying
 
                 Text(
                     buildString {
                         append("Space ended")
                         if (dur != null) append(" · $dur")
                         if (replayUrl != null) append(" · Replay ready")
+                        else append(" · No recording saved")
                     },
                     color = p.inkMuted,
                     fontSize = 12.sp,
@@ -702,65 +678,30 @@ fun KruzEmbeddedSpaceCard(
                             .fillMaxWidth()
                             .height(40.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
+                            .background(if (isThisReplay) p.brand.copy(alpha = 0.16f) else p.bgSubtle)
+                            .border(1.dp, if (isThisReplay) p.brand.copy(alpha = 0.45f) else p.borderHairline, CircleShape)
                             .clickable {
-                                val existing = playerRef.value
-                                if (isPlayingReplay && existing != null) {
-                                    runCatching { existing.pause() }
-                                    isPlayingReplay = false
-                                } else if (existing != null) {
-                                    runCatching { existing.start() }
-                                    isPlayingReplay = true
-                                } else {
-                                    val mp = android.media.MediaPlayer()
-                                    playerRef.value = mp
-                                    runCatching {
-                                        mp.setDataSource(replayUrl)
-                                        mp.setOnPreparedListener { ready ->
-                                            ready.start()
-                                            isPlayingReplay = true
-                                        }
-                                        mp.setOnCompletionListener {
-                                            isPlayingReplay = false
-                                            replayProgress = 0f
-                                        }
-                                        mp.setOnErrorListener { _, _, _ ->
-                                            isPlayingReplay = false
-                                            true
-                                        }
-                                        mp.prepareAsync()
-                                    }.onFailure { isPlayingReplay = false }
-                                }
+                                com.kruz.app.media.KruzSpaceReplayEngine.openAndPlay(ctx, space)
                             }
                             .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.Center,
                     ) {
                         Icon(
-                            if (isPlayingReplay) KruzIcons.PauseFill else KruzIcons.PlayFill,
-                            contentDescription = if (isPlayingReplay) "Pause replay" else "Play replay",
-                            tint = Color.White,
+                            if (isPlayingThis) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                            contentDescription = "Play recording",
+                            tint = if (isThisReplay) p.brand else p.inkPrimary,
                             modifier = Modifier.size(14.dp),
                         )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.22f)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(replayProgress.coerceIn(0f, 1f))
-                                    .clip(CircleShape)
-                                    .background(p.brand),
-                            )
-                        }
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            if (isPlayingReplay) "Playing" else "Play replay",
-                            color = Color.White,
-                            fontSize = 12.sp,
+                            when {
+                                isPlayingThis -> "Playing recording · Tap to open"
+                                isThisReplay -> "Paused · Resume recording"
+                                else -> "Play recording"
+                            },
+                            color = if (isThisReplay) p.brand else p.inkPrimary,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }

@@ -109,6 +109,7 @@ fun SquadsScreen(
     onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
     onToggleCommentBookmark: (String, String) -> Unit = { _, _ -> },
     onQuoteComment: (SquadThreadItem, SquadCommentItem) -> Unit = { _, _ -> },
+    onShareComment: (SquadThreadItem, SquadCommentItem) -> Unit = { _, _ -> },
     onToggleBookmarkSquad: (String) -> Unit = {},
     onDeletePost: (String) -> Unit = {},
     onOpenPostMarket: (SquadThreadItem) -> Unit = {},
@@ -615,6 +616,7 @@ fun SquadsScreen(
                                 },
                                 onBookmark = { id -> onToggleCommentBookmark(activePost.id, id) },
                                 onQuote = { target -> onQuoteComment(activePost, target) },
+                                onShare = { target -> onShareComment(activePost, target) },
                                 onMentionClick = onOpenProfile,
                                 onHashtagClick = { onSearchHashtag("#$it") },
                                 onCommunityClick = { openCommunitySlug = it },
@@ -1691,6 +1693,7 @@ private fun CommentBranch(
     onRepost: (String) -> Unit = {},
     onBookmark: (String) -> Unit = {},
     onQuote: (SquadCommentItem) -> Unit = {},
+    onShare: (SquadCommentItem) -> Unit = {},
     onMentionClick: (String) -> Unit = {},
     onHashtagClick: (String) -> Unit = {},
     onCommunityClick: (String) -> Unit = {},
@@ -1877,10 +1880,11 @@ private fun CommentBranch(
                         onRepost = { onRepost(comment.id) },
                         onBookmark = { onBookmark(comment.id) },
                         onQuote = { onQuote(comment) },
+                        onShare = { onShare(comment) },
                         onHide = { onToggleCollapse(comment.id) },
                     )
                     comment.children.forEach { child ->
-                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onMentionClick, onHashtagClick, onCommunityClick)
+                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick)
                     }
                 }
             }
@@ -1916,11 +1920,12 @@ private fun CommentBranch(
                     onRepost = { onRepost(comment.id) },
                     onBookmark = { onBookmark(comment.id) },
                     onQuote = { onQuote(comment) },
+                    onShare = { onShare(comment) },
                     onHide = { onToggleCollapse(comment.id) },
                 )
                 if (hasChildren) {
                     comment.children.forEach { child ->
-                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onMentionClick, onHashtagClick, onCommunityClick)
+                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick)
                     }
                 }
             }
@@ -1944,6 +1949,7 @@ private fun CommentActionStrip(
     onRepost: () -> Unit = {},
     onBookmark: () -> Unit = {},
     onQuote: () -> Unit = {},
+    onShare: () -> Unit = {},
     onHide: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -2002,6 +2008,12 @@ private fun CommentActionStrip(
             contentDescription = "Bookmark comment",
             tint = if (bookmarked) p.brand else p.inkSecondary,
             modifier = Modifier.size(14.dp).clickable(onClick = onBookmark),
+        )
+        Icon(
+            KruzIcons.Export,
+            contentDescription = "Share comment",
+            tint = p.inkSecondary,
+            modifier = Modifier.size(14.dp).clickable(onClick = onShare),
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,

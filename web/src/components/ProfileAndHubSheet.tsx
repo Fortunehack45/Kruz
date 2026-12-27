@@ -52,10 +52,12 @@ const NOTIF_TOGGLE_ITEMS: Array<{ key: keyof NotificationPrefs; title: string; s
   { key: 'mentions_replies', title: 'Mentions & replies', sub: 'When someone mentions you or replies to your post' },
   { key: 'likes_reposts', title: 'Likes, reposts & quotes', sub: 'Reactions and quote activity on your posts' },
   { key: 'new_followers', title: 'New followers', sub: 'When someone starts following your account' },
-  { key: 'direct_messages', title: 'Direct & group messages', sub: 'New DMs and group chat messages' },
+  { key: 'profile_visits', title: 'Profile visits', sub: 'When someone views your profile' },
+  { key: 'direct_messages', title: 'Direct & group messages', sub: 'Messages, reactions, pinned messages & group joins' },
   { key: 'vibe_calls', title: 'VibeMatch & calls', sub: 'Incoming voice/video calls and new matches' },
   { key: 'live_spaces', title: 'Live Spaces', sub: 'When people you follow start hosting audio' },
-  { key: 'campus_highlights', title: 'Campus highlights', sub: 'New posts and trending Squad threads' },
+  { key: 'campus_highlights', title: 'Campus highlights', sub: 'New posts, trending Squads & community joins' },
+  { key: 'wallet_monetization', title: 'Wallet, tips & subscriptions', sub: 'Transfers received, tips, subs & post investments' },
   { key: 'account_alerts', title: 'Account & verification', sub: 'Verification updates, affiliations & security alerts' },
 ];
 

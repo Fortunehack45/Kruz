@@ -491,6 +491,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         badgeText: r.is_live_pk ? 'LIVE PK' : 'REEL',
         category: r.is_live_pk ? 'live' : 'for-you',
         durationSec: Number(r.duration_sec || 15),
+        timeAgo: relativeTime(r.created_at),
+        createdAt: r.created_at || undefined,
         likes: Number(r.likes_count || 0),
         liked: likedPosts.has(pid),
         bookmarked: bookmarkedPosts.has(pid),
@@ -534,6 +536,30 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       id: sid,
       type: s.slide_type || 'photo',
       mediaUrl: s.media_url || undefined,
+      mediaFit: s.media_fit === 'fill' ? 'fill' : 'fit',
+      sharedPost: s.shared_post && typeof s.shared_post === 'object' ? {
+        postId: String(s.shared_post.post_id || s.shared_post.postId || ''),
+        postKind: (s.shared_post.post_kind || s.shared_post.postKind || 'pulse') as 'pulse' | 'squad' | 'reel',
+        authorName: String(s.shared_post.author_name || s.shared_post.authorName || ''),
+        authorHandle: String(s.shared_post.author_handle || s.shared_post.authorHandle || ''),
+        authorAvatarUrl: s.shared_post.author_avatar_url || s.shared_post.authorAvatarUrl || undefined,
+        authorIsSquare: Boolean(s.shared_post.author_is_square ?? s.shared_post.authorIsSquare),
+        authorVerified: Boolean(s.shared_post.author_verified ?? s.shared_post.authorVerified),
+        authorIsGov: Boolean(s.shared_post.author_is_gov ?? s.shared_post.authorIsGov),
+        authorAffiliatedOrg: s.shared_post.author_affiliated_org || s.shared_post.authorAffiliatedOrg || undefined,
+        authorAffiliatedOrgAvatarUrl: s.shared_post.author_affiliated_org_avatar_url || s.shared_post.authorAffiliatedOrgAvatarUrl || undefined,
+        community: s.shared_post.community || undefined,
+        title: s.shared_post.title || '',
+        body: s.shared_post.body || '',
+        mediaUrl: s.shared_post.media_url || s.shared_post.mediaUrl || undefined,
+        thumbnailUrl: s.shared_post.thumbnail_url || s.shared_post.thumbnailUrl || undefined,
+        isVideo: Boolean(s.shared_post.is_video ?? s.shared_post.isVideo),
+        offsetX: Number(s.shared_post.offset_x ?? s.shared_post.offsetX ?? 0),
+        offsetY: Number(s.shared_post.offset_y ?? s.shared_post.offsetY ?? 0),
+        scale: Number(s.shared_post.scale ?? 1),
+      } : undefined,
+      bgStart: s.bg_hex_start || undefined,
+      bgEnd: s.bg_hex_end || undefined,
       caption: s.caption || '',
       textOverlay: s.text_overlay || '',
       textStyle: s.text_style === 'white' ? 1 : s.text_style === 'coral' ? 2 : Number(s.text_style || 0),
@@ -604,7 +630,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     const [{ data: txRows }, { data: notifRows }, { data: memberRows }] = await Promise.all([
       supabase.from('wallet_transactions').select('*').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
       supabase.from('notifications').select('*, actor:profiles!notifications_actor_id_fkey(*)').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
-      supabase.from('conversation_members').select('conversation_id, unread_count, role').eq('user_id', currentUserId),
+      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned').eq('user_id', currentUserId),
     ]);
 
     walletTxs = (txRows || []).map((t: any) => ({
@@ -621,26 +647,32 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const actor = n.actor ? mapProfileRow(n.actor) : null;
       const rawKind = String(n.kind || 'system').toLowerCase();
       const allowedKinds: NotificationItem['type'][] = [
-        'like', 'reply', 'comment', 'mention', 'quote', 'follow', 'message', 'call',
-        'vibe', 'space', 'live', 'repost', 'post', 'campus', 'verification', 'affiliate', 'system',
+        'like', 'reply', 'comment', 'comment_reply', 'comment_like', 'mention', 'quote',
+        'follow', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
+        'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
+        'call', 'vibe', 'space', 'live', 'repost', 'post', 'campus', 'verification', 'affiliate', 'system',
       ];
       const kind = (allowedKinds.includes(rawKind as NotificationItem['type']) ? rawKind : 'system') as NotificationItem['type'];
       const cat: NotificationItem['category'] =
-        kind === 'mention' || kind === 'quote'
-          ? 'mention'
-          : kind === 'reply' || kind === 'comment'
-            ? 'reply'
-            : kind === 'follow'
-              ? 'follow'
-              : kind === 'space' || kind === 'live'
-                ? 'space'
-                : kind === 'post' || kind === 'campus'
-                  ? 'campus'
-                  : kind === 'verification' || kind === 'affiliate' || kind === 'system'
-                    ? 'account'
-                    : kind === 'message' || kind === 'call' || kind === 'vibe'
-                      ? 'chat'
-                      : 'like';
+        kind === 'profile_visit'
+          ? 'visit'
+          : kind === 'mention' || kind === 'quote'
+            ? 'mention'
+            : kind === 'reply' || kind === 'comment' || kind === 'comment_reply'
+              ? 'reply'
+              : kind === 'follow'
+                ? 'follow'
+                : kind === 'space' || kind === 'live'
+                  ? 'space'
+                  : kind === 'post' || kind === 'campus' || kind === 'community_join'
+                    ? 'campus'
+                    : kind === 'tip' || kind === 'transfer' || kind === 'subscribe' || kind === 'market_trade'
+                      ? 'wallet'
+                      : kind === 'verification' || kind === 'affiliate' || kind === 'system'
+                        ? 'account'
+                        : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
+                          ? 'chat'
+                          : 'like';
       return {
         id: n.id,
         type: kind,
@@ -669,7 +701,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 
     const convIds = (memberRows || []).map((m: any) => m.conversation_id);
     if (convIds.length) {
-      const [{ data: convRows }, { data: allMembers }, { data: msgRows }] = await Promise.all([
+      const [{ data: convRows }, { data: allMembers }, { data: msgRows }, { data: pinnedRows }] = await Promise.all([
         supabase
           .from('conversations')
           .select('id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count,created_by')
@@ -683,14 +715,26 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           .select('*')
           .in('conversation_id', convIds)
           .order('created_at', { ascending: true }),
+        supabase
+          .from('pinned_messages')
+          .select('conversation_id,message_id,pinned_at')
+          .in('conversation_id', convIds)
+          .order('pinned_at', { ascending: false }),
       ]);
 
+      const pinnedByConv = new Map<string, string[]>();
+      for (const pm of pinnedRows || []) {
+        const cid = String(pm.conversation_id);
+        const list = pinnedByConv.get(cid) || [];
+        list.push(String(pm.message_id));
+        pinnedByConv.set(cid, list);
+      }
+
       const peerIds = Array.from(
-        new Set(
-          (allMembers || [])
-            .map((am: any) => String(am.user_id))
-            .filter((uid: string) => uid && uid !== currentUserId),
-        ),
+        new Set([
+          ...(allMembers || []).map((am: any) => String(am.user_id)),
+          ...(msgRows || []).map((msg: any) => String(msg.sender_id || '')),
+        ].filter((uid: string) => uid)),
       );
       const profileById = new Map<string, any>();
       if (peerIds.length) {
@@ -712,6 +756,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         peersByConv.set(cid, arr);
       }
 
+      const rawMsgById = new Map<string, any>((msgRows || []).map((mr: any) => [String(mr.id), mr]));
       const byConv = new Map<string, ChatMessage[]>();
       for (const m of msgRows || []) {
         const list = byConv.get(m.conversation_id) || [];
@@ -783,9 +828,28 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
             : isMine && cleanSys.startsWith('Created group ')
               ? `You created group ${cleanSys.slice('Created group '.length)}`
               : cleanSys;
+        const senderProf = profileById.get(String(m.sender_id || ''));
+        const senderTier = String(senderProf?.account_tier || 'free').toLowerCase();
+        const replyRefRaw = m.reply_to_id ? rawMsgById.get(String(m.reply_to_id)) : null;
+        const replyRefProf = replyRefRaw ? profileById.get(String(replyRefRaw.sender_id || '')) : null;
+        const replyTo = replyRefRaw
+          ? {
+              messageId: String(replyRefRaw.id),
+              author: replyRefRaw.sender_id === currentUserId
+                ? 'You'
+                : String(replyRefProf?.display_name || replyRefProf?.handle || 'Member'),
+              text: replyRefRaw.unsent_at
+                ? 'Message unsent'
+                : String(replyRefRaw.body || (replyRefRaw.is_voice_note ? 'Voice note' : replyRefRaw.media_type === 'video' ? 'Video' : replyRefRaw.media_type === 'image' ? 'Photo' : 'Message')),
+            }
+          : undefined;
         list.push({
           id: m.id,
           sender: isSysEvent ? 'system' : (isMine ? 'me' : 'them'),
+          senderId: m.sender_id ? String(m.sender_id) : undefined,
+          senderName: !isMine && senderProf ? String(senderProf.display_name || senderProf.handle || '') : undefined,
+          senderAvatarUrl: !isMine && senderProf?.avatar_url ? String(senderProf.avatar_url) : undefined,
+          senderIsSquare: !isMine && senderTier.startsWith('org_') && senderProf?.avatar_shape === 'square',
           text: isSysEvent ? sysText : rawBody,
           time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isVoiceNote: Boolean(m.is_voice_note),
@@ -793,6 +857,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           mediaUrl: m.media_url || undefined,
           mediaType: isSysEvent ? undefined : ((m.media_type || undefined) as 'image' | 'video' | 'audio' | undefined),
           attachment,
+          replyTo,
           storyReply,
           edited: Boolean(m.edited_at),
           unsent: Boolean(m.unsent_at),
@@ -851,6 +916,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           lastTime: last?.time || 'now',
           encrypted: !isGroup,
           online: !isGroup && Boolean(peerProfile?.is_online),
+          pinned: Boolean(m.pinned),
+          pinnedMessageIds: pinnedByConv.get(cid) || [],
           messages: msgs,
         };
       });
@@ -1252,14 +1319,18 @@ export async function sendMessage(
   body: string,
   storyReply?: Record<string, any> | null,
   opts?: {
+    replyToId?: string | null;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video' | 'audio';
+    mediaType?: 'image' | 'video' | 'audio' | 'post';
     isVoiceNote?: boolean;
     voiceDuration?: string;
     attachment?: Record<string, any> | null;
   },
 ): Promise<{ id: string } | null> {
   const payload: Record<string, any> = { conversation_id: conversationId, sender_id: senderId, body };
+  if (opts?.replyToId && /^[0-9a-f-]{36}$/i.test(opts.replyToId)) {
+    payload.reply_to_id = opts.replyToId;
+  }
   if (storyReply) payload.story_reply = storyReply;
   if (opts?.mediaUrl) payload.media_url = opts.mediaUrl;
   if (opts?.mediaType) payload.media_type = opts.mediaType;
@@ -1294,12 +1365,68 @@ export async function unsendMessage(messageId: string): Promise<boolean> {
 }
 
 export async function markConversationRead(conversationId: string, userId: string): Promise<boolean> {
+  const { error: rpcErr } = await supabase.rpc('mark_conversation_messages_read', { p_conversation_id: conversationId });
+  if (!rpcErr) return true;
   const { error } = await supabase
     .from('conversation_members')
     .update({ unread_count: 0 })
     .eq('conversation_id', conversationId)
     .eq('user_id', userId);
   return !error;
+}
+
+export async function togglePinMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<{ ok: boolean; pinned?: boolean; count?: number; limit?: number; error?: string }> {
+  const { data, error } = await supabase.rpc('toggle_pin_message', {
+    p_conversation_id: conversationId,
+    p_message_id: messageId,
+  });
+  if (error || !data) return { ok: false, error: 'Could not update pin right now.' };
+  return data as any;
+}
+
+export async function togglePinConversation(
+  conversationId: string,
+): Promise<{ ok: boolean; pinned?: boolean; count?: number; limit?: number; error?: string }> {
+  const { data, error } = await supabase.rpc('toggle_pin_conversation', {
+    p_conversation_id: conversationId,
+  });
+  if (error || !data) return { ok: false, error: 'Could not pin chat right now.' };
+  return data as any;
+}
+
+export async function listMessageReaders(
+  messageId: string,
+): Promise<{ totalMembers: number; readers: import('../types').MessageReader[] }> {
+  const { data, error } = await supabase.rpc('list_message_readers', { p_message_id: messageId });
+  if (error || !data || !(data as any).ok) return { totalMembers: 0, readers: [] };
+  const rows = Array.isArray((data as any).readers) ? (data as any).readers : [];
+  return {
+    totalMembers: Number((data as any).total_members || 0),
+    readers: rows.map((r: any) => {
+      const tier = String(r.account_tier || 'free').toLowerCase();
+      return {
+        userId: String(r.user_id || ''),
+        handle: String(r.handle || ''),
+        displayName: String(r.display_name || r.handle || ''),
+        avatarUrl: r.avatar_url || undefined,
+        isSquare: tier.startsWith('org_') && r.avatar_shape === 'square',
+        verified: tier !== 'free' && tier !== '',
+        isGov: tier === 'gov' || tier === 'gov_school',
+        affiliatedOrg: r.affiliated_org || undefined,
+        affiliatedOrgAvatarUrl: r.affiliated_org_avatar_url || undefined,
+        readAt: r.read_at ? relativeTime(r.read_at) : '',
+      };
+    }),
+  };
+}
+
+export async function recordProfileVisit(targetHandle: string): Promise<void> {
+  const clean = targetHandle.trim().replace(/^@+/, '');
+  if (!clean) return;
+  await supabase.rpc('record_profile_visit', { p_target_handle: clean, p_target_user_id: null }).then(() => {}, () => {});
 }
 
 export async function recordStoryView(storyId: string): Promise<{ ok: boolean; viewsCount?: number; likesCount?: number }> {

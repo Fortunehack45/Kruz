@@ -10,7 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -87,6 +89,7 @@ fun ReelsScreen(
     onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
     onToggleCommentBookmark: (String, String) -> Unit = { _, _ -> },
     onQuoteComment: (ReelCardItem, ReelCommentItem) -> Unit = { _, _ -> },
+    onShareComment: (ReelCardItem, ReelCommentItem) -> Unit = { _, _ -> },
     onToggleLike: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
     onOpenPostMarket: (ReelCardItem) -> Unit = {},
@@ -115,6 +118,11 @@ fun ReelsScreen(
     var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var deletedCommentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val commentScope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val pipHost = com.kruz.app.media.LocalKruzPipHost.current
+    val inPip = pipHost.isInPipMode
+    var heartBursts by remember { mutableStateOf<List<Triple<Long, Offset, Float>>>(emptyList()) }
     var tipsEnabledByHandle by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var feedTab by remember { mutableIntStateOf(1) }
@@ -151,6 +159,48 @@ fun ReelsScreen(
         } else {
         key(feedTab) {
             val pagerState = rememberPagerState(pageCount = { visibleReels.size })
+            val currentReel = visibleReels.getOrNull(pagerState.currentPage)
+            val currentReelPaused = currentReel != null && pausedReels.contains(currentReel.id)
+            LaunchedEffect(currentReel?.id, currentReelPaused, commentReelIdx != null) {
+                if (currentReel != null && commentReelIdx == null) {
+                    val title = currentReel.caption.ifBlank { "@${currentReel.creatorHandle}" }
+                    val sub = currentReel.creatorName.ifBlank { "@${currentReel.creatorHandle}" }
+                    pipHost.activeVideo = com.kruz.app.media.ActivePipVideo(
+                        id = currentReel.id,
+                        title = title,
+                        subtitle = sub,
+                        isPlaying = !currentReelPaused,
+                        aspectW = 9,
+                        aspectH = 16,
+                        onTogglePlayPause = {
+                            pausedReels = if (pausedReels.contains(currentReel.id)) pausedReels - currentReel.id else pausedReels + currentReel.id
+                        },
+                    )
+                    com.kruz.app.media.KruzMediaSessionBridge.update(
+                        context = ctx,
+                        state = com.kruz.app.media.KruzNowPlayingState(
+                            mediaId = "reel:${currentReel.id}",
+                            kind = "reel",
+                            title = title,
+                            subtitle = "$sub · Reel",
+                            artworkUrl = currentReel.thumbnailUrl ?: currentReel.posterUrl ?: currentReel.creatorAvatarUrl,
+                            isPlaying = !currentReelPaused,
+                            positionMs = 0L,
+                            durationMs = 0L,
+                            canSeek = false,
+                        ),
+                        onPlayPause = {
+                            pausedReels = if (pausedReels.contains(currentReel.id)) pausedReels - currentReel.id else pausedReels + currentReel.id
+                        },
+                    )
+                }
+            }
+            DisposableEffect(Unit) {
+                onDispose {
+                    pipHost.activeVideo = null
+                    currentReel?.id?.let { com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "reel:$it") }
+                }
+            }
             LaunchedEffect(initialReelId, initialOpenComments, visibleReels.size) {
                 if (!initialReelId.isNullOrBlank()) {
                     val targetIdx = visibleReels.indexOfFirst { it.id == initialReelId }
@@ -184,9 +234,28 @@ fun ReelsScreen(
                 val canTipReel = !isSelfReel && tipsEnabledByHandle[creatorKey] == true
                 var reelProgress by remember(reel.id) { mutableFloatStateOf(0f) }
 
-                Box(modifier = Modifier.fillMaxSize().clickable {
-                    pausedReels = if (rPaused) pausedReels - reel.id else pausedReels + reel.id
-                }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(reel.id, rLiked, rPaused) {
+                            detectTapGestures(
+                                onTap = {
+                                    pausedReels = if (pausedReels.contains(reel.id)) pausedReels - reel.id else pausedReels + reel.id
+                                },
+                                onDoubleTap = { tapOffset ->
+                                    if (!rLiked) onToggleLike(reel.id)
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    val bId = System.nanoTime()
+                                    val tilt = ((kotlin.random.Random.nextFloat() * 24f) - 12f)
+                                    heartBursts = (heartBursts + Triple(bId, tapOffset, tilt)).takeLast(6)
+                                    commentScope.launch {
+                                        delay(720L)
+                                        heartBursts = heartBursts.filterNot { it.first == bId }
+                                    }
+                                },
+                            )
+                        },
+                ) {
                 if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         com.kruz.app.ui.components.KruzVideoPlayer(
@@ -256,7 +325,7 @@ fun ReelsScreen(
                     }
                 }
 
-                if (rPaused) {
+                if (rPaused && !inPip) {
                     Box(
                         modifier = Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape).background(Color(0x8A000000)),
                         contentAlignment = Alignment.Center,
@@ -265,6 +334,50 @@ fun ReelsScreen(
                     }
                 }
 
+                // Floating TikTok-style Kruz coral double-tap heart bursts
+                if (!inPip && pagerState.currentPage == page) {
+                    val dens = androidx.compose.ui.platform.LocalDensity.current
+                    heartBursts.forEach { (bId, pos, angle) ->
+                        key(bId) {
+                            val sc = remember { Animatable(0.35f) }
+                            val al = remember { Animatable(1f) }
+                            val dy = remember { Animatable(0f) }
+                            LaunchedEffect(Unit) {
+                                launch {
+                                    sc.animateTo(1.28f, tween(160, easing = FastOutSlowInEasing))
+                                    sc.animateTo(1.0f, tween(120, easing = FastOutSlowInEasing))
+                                    delay(160)
+                                    sc.animateTo(1.42f, tween(260, easing = FastOutSlowInEasing))
+                                }
+                                launch {
+                                    dy.animateTo(-48f, tween(680, easing = FastOutSlowInEasing))
+                                }
+                                launch {
+                                    delay(360)
+                                    al.animateTo(0f, tween(320))
+                                }
+                            }
+                            val xDp = with(dens) { pos.x.toDp() } - 42.dp
+                            val yDp = with(dens) { pos.y.toDp() } - 42.dp
+                            Icon(
+                                imageVector = KruzIcons.HeartFill,
+                                contentDescription = null,
+                                tint = Color(0xFFFF5A36),
+                                modifier = Modifier
+                                    .offset(x = xDp, y = yDp + dy.value.dp)
+                                    .size(84.dp)
+                                    .graphicsLayer {
+                                        scaleX = sc.value
+                                        scaleY = sc.value
+                                        rotationZ = angle
+                                        alpha = al.value
+                                    },
+                            )
+                        }
+                    }
+                }
+
+                if (!inPip) {
                 // Creator caption + sound pill bottom-left
                 Column(
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 22.dp),
@@ -499,25 +612,28 @@ fun ReelsScreen(
                         Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(26.dp))
                         Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (isSelfReel) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onDeleteReel(reel.id) }) {
-                            Icon(KruzIcons.XBold, contentDescription = "Delete reel", tint = p.crimson, modifier = Modifier.size(22.dp))
-                            Text("Delete", color = p.crimson, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                    KruzSpinningAudioDisc(
+                        avatarUrl = reel.creatorAvatarUrl ?: if (isSelfReel) userAvatarUrl else null,
+                        avatarRes = reel.creatorAvatarRes,
+                        initials = reel.creatorInitials,
+                        colorHex = reel.creatorColor,
+                        isPlaying = !rPaused && pagerState.currentPage == page,
+                        onClick = { onToast("Sound: ${reel.soundTitle}") },
+                    )
                 }
 
                 // Thin bottom progress track
                 Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(Color(0x3DFFFFFF))) {
                     Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(reelProgress).background(Color.White))
                 }
+                } // end !inPip
             }
         }
         }
         }
 
         // Containerless TikTok-style top switcher (Following | For You | Live)
-        Row(
+        if (!inPip) Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -633,6 +749,7 @@ fun ReelsScreen(
                                         onDeleteComment(reel.id, target.id, target.text)
                                         onToast("Comment deleted")
                                     },
+                                    onShare = { target -> onShareComment(reel, target) },
                                     onOpenProfile = onOpenProfile,
                                     onToggleReplies = { expandedReplies = if (expandedReplies.contains(c.id)) expandedReplies - c.id else expandedReplies + c.id },
                                 )
@@ -675,6 +792,7 @@ fun ReelsScreen(
                                                     onDeleteComment(reel.id, target.id, target.text)
                                                     onToast("Reply deleted")
                                                 },
+                                                onShare = { target -> onShareComment(reel, target) },
                                                 onOpenProfile = onOpenProfile,
                                                 onToggleReplies = {},
                                             )
@@ -800,6 +918,51 @@ fun ReelsScreen(
     }
 }
 
+@Composable
+private fun KruzSpinningAudioDisc(
+    avatarUrl: String?,
+    @DrawableRes avatarRes: Int?,
+    initials: String,
+    colorHex: Long,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+) {
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var last = androidx.compose.runtime.withFrameNanos { it }
+        while (isPlaying) {
+            val now = androidx.compose.runtime.withFrameNanos { it }
+            val dtSec = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            last = now
+            angle = (angle + dtSec * 68f) % 360f
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .graphicsLayer { rotationZ = angle }
+            .clip(CircleShape)
+            .background(
+                Brush.sweepGradient(
+                    listOf(Color(0xFF14151A), Color(0xFF2D2F38), Color(0xFF121318), Color(0xFF2A2C34), Color(0xFF14151A)),
+                ),
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        KruzAvatar(
+            initials = initials,
+            colorHex = colorHex,
+            drawableRes = avatarRes,
+            avatarUrl = avatarUrl,
+            size = 24.dp,
+            isSquare = false,
+        )
+    }
+}
+
 private enum class FollowBadgeStage { PLUS, CONFIRMING, GONE }
 
 /**
@@ -898,6 +1061,7 @@ private fun ReelCommentRow(
     onReply: (ReelCommentItem) -> Unit,
     onEdit: (ReelCommentItem) -> Unit = {},
     onDelete: (ReelCommentItem) -> Unit = {},
+    onShare: (ReelCommentItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
     onToggleReplies: () -> Unit,
 ) {
@@ -960,6 +1124,12 @@ private fun ReelCommentRow(
                     contentDescription = "Bookmark comment",
                     tint = if (c.bookmarked) p.brand else p.inkMuted,
                     modifier = Modifier.size(13.5.dp).clickable { onBookmark(c.id) },
+                )
+                Icon(
+                    KruzIcons.Export,
+                    contentDescription = "Share comment",
+                    tint = p.inkMuted,
+                    modifier = Modifier.size(13.5.dp).clickable { onShare(c) },
                 )
                 if (isSelf) {
                     Text("Edit", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onEdit(c) })

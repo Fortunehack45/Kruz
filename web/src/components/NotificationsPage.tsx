@@ -6,20 +6,24 @@ import {
   Broadcast,
   ChatCircle,
   ChatCircleDots,
+  Coins,
   GearSix,
   Heart,
   MapPin,
   PencilSimpleLine,
+  PushPin,
   Repeat,
   ShieldCheck,
+  User,
   UserPlus,
+  UsersThree,
   VideoCamera,
 } from '@phosphor-icons/react';
 import type { NotificationItem } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 
-type NotifFilter = 'all' | 'mentions' | 'replies' | 'follows' | 'campus';
+type NotifFilter = 'all' | 'visits' | 'mentions' | 'replies' | 'follows' | 'wallet' | 'campus';
 
 interface NotificationsPageProps {
   notifications: NotificationItem[];
@@ -32,12 +36,24 @@ interface NotificationsPageProps {
 function TypeBadge({ type }: { type: NotificationItem['type'] }) {
   const map: Record<string, { bg: string; icon: ReactNode }> = {
     like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
+    story_like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
+    comment_like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
     reply: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
     comment: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
+    comment_reply: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
     mention: { bg: '#FF5A36', icon: <At size={10} weight="bold" color="#FFFFFF" /> },
     quote: { bg: '#22C55E', icon: <PencilSimpleLine size={10} weight="bold" color="#FFFFFF" /> },
     follow: { bg: '#3B82F6', icon: <UserPlus size={10} weight="fill" color="#FFFFFF" /> },
+    profile_visit: { bg: '#8B5CF6', icon: <User size={10} weight="fill" color="#FFFFFF" /> },
     message: { bg: '#6366F1', icon: <ChatCircleDots size={10} weight="fill" color="#FFFFFF" /> },
+    message_reaction: { bg: '#0EA5E9', icon: <ChatCircleDots size={10} weight="fill" color="#FFFFFF" /> },
+    pinned_message: { bg: '#FF5A36', icon: <PushPin size={10} weight="fill" color="#FFFFFF" /> },
+    group_join: { bg: '#0EA5E9', icon: <UsersThree size={10} weight="fill" color="#FFFFFF" /> },
+    community_join: { bg: '#F59E0B', icon: <UsersThree size={10} weight="fill" color="#FFFFFF" /> },
+    tip: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
+    transfer: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
+    subscribe: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
+    market_trade: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
     call: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
     repost: { bg: '#22C55E', icon: <Repeat size={10} weight="bold" color="#FFFFFF" /> },
     vibe: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
@@ -69,10 +85,12 @@ export function NotificationsPage({
 
   const filtered = notifications.filter((n) => {
     if (filter === 'all') return true;
+    if (filter === 'visits') return n.category === 'visit' || n.type === 'profile_visit';
     if (filter === 'mentions') return n.category === 'mention' || n.type === 'mention' || n.type === 'quote';
-    if (filter === 'replies') return n.category === 'reply' || n.type === 'reply' || n.type === 'comment';
+    if (filter === 'replies') return n.category === 'reply' || n.type === 'reply' || n.type === 'comment' || n.type === 'comment_reply';
     if (filter === 'follows') return n.category === 'follow' || n.type === 'follow';
-    return n.category === 'campus' || n.category === 'space' || n.type === 'post' || n.type === 'live' || n.type === 'space';
+    if (filter === 'wallet') return n.category === 'wallet' || ['tip', 'transfer', 'subscribe', 'market_trade'].includes(n.type);
+    return n.category === 'campus' || n.category === 'space' || ['post', 'live', 'space', 'community_join'].includes(n.type);
   });
 
   const unreadItems = filtered.filter((n) => !n.read);
@@ -153,9 +171,11 @@ export function NotificationsPage({
         {(
           [
             { id: 'all', label: 'All' },
+            { id: 'visits', label: 'Visits' },
             { id: 'mentions', label: 'Mentions' },
             { id: 'replies', label: 'Replies' },
             { id: 'follows', label: 'Follows' },
+            { id: 'wallet', label: 'Wallet' },
             { id: 'campus', label: 'Campus' },
           ] as const
         ).map((t) => (

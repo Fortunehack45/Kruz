@@ -32,6 +32,7 @@ import {
   fetchProfileByHandle,
   getProfileRelationship,
   listProfileConnections,
+  recordProfileVisit,
   setPostNotificationMode,
   toggleFollow,
   uploadKruzMedia,
@@ -76,6 +77,7 @@ interface ProfilePageProps {
   onOpenPostMarket?: (post: PulsePost) => void;
   onOpenShareSheet?: (post: PulsePost) => void;
   onVotePoll?: (postId: string, optionId: string) => void;
+  onPlaySpaceReplay?: (space: import('../types').AudioSpace) => void;
   onOpenSquad?: (postId: string) => void;
   onVoteSquad?: (postId: string, dir: 1 | -1) => void;
   onToggleJoinSquad?: (postId: string) => void;
@@ -128,6 +130,7 @@ export function ProfilePage({
   onOpenPostMarket,
   onOpenShareSheet,
   onVotePoll,
+  onPlaySpaceReplay,
   onOpenSquad,
   onVoteSquad,
   onToggleJoinSquad,
@@ -192,6 +195,7 @@ export function ProfilePage({
       setRemoteLoading(false);
       return;
     }
+    void recordProfileVisit(initialProfile.handle);
     let active = true;
     setRemoteLoading(true);
     (async () => {
@@ -1270,6 +1274,7 @@ export function ProfilePage({
                   onOpenPostMarket={onOpenPostMarket}
                   onOpenShareSheet={onOpenShareSheet}
                   onVotePoll={onVotePoll}
+                  onPlaySpaceReplay={onPlaySpaceReplay}
                   onTogglePinPost={isSelf ? onTogglePinPost : undefined}
                   onDeletePost={isSelf ? onDeletePost : undefined}
                   onOpenMedia={onOpenMedia}
@@ -1335,9 +1340,16 @@ export function ProfilePage({
                       )
                     ) : null}
                     <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 84, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
-                    <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, color: '#fff' }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.3 }}>{(rl.caption || 'Reel').slice(0, 44)}</div>
-                      <div style={{ fontSize: 10.5, opacity: 0.78 }}>{rl.likes} likes</div>
+                    <div style={{ position: 'absolute', left: 9, right: 9, bottom: 9, color: '#fff', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 6 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{(rl.caption || 'Reel').slice(0, 44)}</div>
+                        <div style={{ fontSize: 10.5, opacity: 0.78 }}>{rl.likes} likes</div>
+                      </div>
+                      {rl.timeAgo && (
+                        <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.9)', background: 'rgba(0,0,0,0.6)', padding: '2px 5px', borderRadius: 6, flexShrink: 0 }}>
+                          {rl.timeAgo}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -1384,6 +1396,7 @@ export function ProfilePage({
                 onOpenPostMarket={onOpenPostMarket}
                 onOpenShareSheet={onOpenShareSheet}
                 onVotePoll={onVotePoll}
+                onPlaySpaceReplay={onPlaySpaceReplay}
                 onTogglePinPost={isSelf ? onTogglePinPost : undefined}
                 onDeletePost={isSelf ? onDeletePost : undefined}
                 onOpenMedia={onOpenMedia}
@@ -1420,6 +1433,7 @@ export function ProfilePage({
                     onOpenPostMarket={onOpenPostMarket}
                     onOpenShareSheet={onOpenShareSheet}
                     onVotePoll={onVotePoll}
+                    onPlaySpaceReplay={onPlaySpaceReplay}
                     onTogglePinPost={onTogglePinPost}
                     onDeletePost={onDeletePost}
                     onOpenMedia={onOpenMedia}

@@ -43,6 +43,7 @@ import {
   leaveCommunity,
   leaveSpace,
   listBookmarkedComments,
+  listMessageReaders,
   listStoryViewers,
   mapProfileRow,
   mapSpaceRow,
@@ -55,10 +56,13 @@ import {
   startScheduledSpace,
   toggleCommentEngagement,
   toggleFollow,
+  togglePinConversation,
+  togglePinMessage,
   toggleSpaceReminder,
   toggleStoryLike,
   uploadKruzMedia,
 } from './services/kruzApi';
+import { sanitizeToastMessage } from './utils/friendlyError';
 import { postShareUrl } from './services/shareLinks';
 import { InAppBrowserSheet } from './components/InAppBrowserSheet';
 import { ActiveCallOverlay, CallsHubPage, IncomingCallOverlay, type CallRecordWeb, type MutualFriendWeb } from './components/CallsHubPage';
@@ -78,6 +82,7 @@ import {
   type AudioSpace,
   type AvatarShape,
   type BookmarkedCommentItem,
+  type ChatAttachment,
   type ChatThread,
   type CommunityItem,
   type DiscordServer,
@@ -91,6 +96,7 @@ import {
   type SquadComment,
   type SquadPost,
   type StoryGroup,
+  type StorySharedPost,
   type StorySlide,
   type SubscriptionTier,
   type ThemeMode,
@@ -115,10 +121,11 @@ import { ProfileAndHubSheet, type SettingsSection } from './components/ProfileAn
 import { ProfilePage } from './components/ProfilePage';
 import { PulseFeedView } from './components/PulseFeedView';
 import { ReelsView } from './components/ReelsView';
-import { CrosspostPickerSheet, ReelRepostNoteSheet, ShareSheet } from './components/ShareSheet';
+import { CrosspostPickerSheet, ReelRepostNoteSheet, ShareSheet, type ShareFriendContact } from './components/ShareSheet';
 import { SearchPage } from './components/SearchPage';
 import { SideDrawer } from './components/SideDrawer';
 import { SpaceMiniPlayer } from './components/SpaceMiniPlayer';
+import { SpaceReplayModal } from './components/SpaceReplayModal';
 import { SquadsView } from './components/SquadsView';
 import { StoryComposerModal, StoryViewerModal } from './components/StoriesRail';
 import { TopBar } from './components/TopBar';
@@ -188,6 +195,11 @@ export function App() {
   const [stories, setStories] = useState<StoryGroup[]>([]);
   const [selfStory, setSelfStory] = useState<StoryGroup | null>(null);
   const [openStoryIdx, setOpenStoryIdx] = useState<number | null>(null);
+  const [openStorySlideId, setOpenStorySlideId] = useState<string | null>(null);
+  const [storySharedPostForComposer, setStorySharedPostForComposer] = useState<StorySharedPost | null>(null);
+  const [replaySpace, setReplaySpace] = useState<AudioSpace | null>(null);
+  const [replaySpaceExpanded, setReplaySpaceExpanded] = useState(true);
+  const [liveNotifBanner, setLiveNotifBanner] = useState<NotificationItem | null>(null);
   const [showStoryComposer, setShowStoryComposer] = useState<boolean>(initialView === 'story-composer');
   const [showSearch, setShowSearch] = useState<boolean>(initialView === 'search');
   const [searchInitialTab, setSearchInitialTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>('top');
@@ -260,6 +272,7 @@ export function App() {
   const [shareSheetPulseId, setShareSheetPulseId] = useState<string | null>(null);
   const [shareSheetSquadId, setShareSheetSquadId] = useState<string | null>(null);
   const [shareSheetReelId, setShareSheetReelId] = useState<string | null>(null);
+  const [shareSheetComment, setShareSheetComment] = useState<{ authorName: string; authorHandle: string; body: string; postId: string; postKind: 'pulse' | 'squad' | 'reel' } | null>(null);
   const [crosspostPickerSquad, setCrosspostPickerSquad] = useState<SquadPost | null>(null);
   const [repostedReelNotes, setRepostedReelNotes] = useState<Record<string, string>>({});
   const [repostNoteReelId, setRepostNoteReelId] = useState<string | null>(null);
@@ -662,16 +675,57 @@ export function App() {
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${authUserId}` },
         (payload) => {
           const row = payload.new as Record<string, any>;
+          const nKind = String(row?.kind || 'system').toLowerCase();
           const nTitle = String(row?.title || 'Kruz');
           const nBody = String(row?.body || '');
-          showToast(nTitle);
-          if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-            try {
-              new Notification(nTitle, { body: nBody, icon: '/og-preview.png' });
-            } catch {
-              // ignore browser restriction
+          const prefAllow =
+            nKind === 'profile_visit' ? notifPrefs.profile_visits
+              : ['mention', 'reply', 'comment', 'comment_reply'].includes(nKind) ? notifPrefs.mentions_replies
+                : ['like', 'repost', 'quote', 'story_like', 'comment_like'].includes(nKind) ? notifPrefs.likes_reposts
+                  : nKind === 'follow' ? notifPrefs.new_followers
+                    : ['message', 'message_reaction', 'pinned_message', 'group_join'].includes(nKind) ? notifPrefs.direct_messages
+                      : ['vibe', 'call'].includes(nKind) ? notifPrefs.vibe_calls
+                        : ['live', 'space'].includes(nKind) ? notifPrefs.live_spaces
+                          : ['post', 'campus', 'community_join'].includes(nKind) ? notifPrefs.campus_highlights
+                            : ['tip', 'transfer', 'subscribe', 'market_trade'].includes(nKind) ? notifPrefs.wallet_monetization
+                              : ['verification', 'affiliate', 'account'].includes(nKind) ? notifPrefs.account_alerts
+                                : true;
+          if (notifPrefs.push_enabled && prefAllow) {
+            const bannerItem: NotificationItem = {
+              id: String(row?.id || `live-${Date.now()}`),
+              type: nKind as NotificationItem['type'],
+              category: nKind === 'profile_visit' ? 'visit' : ['tip', 'transfer', 'subscribe', 'market_trade'].includes(nKind) ? 'wallet' : 'social',
+              actorName: nTitle,
+              actorHandle: String(row?.metadata?.visitor_handle || row?.metadata?.follower_handle || ''),
+              actorInitials: nTitle.slice(0, 2).toUpperCase() || 'K',
+              actorColor: '#FF5A36',
+              title: nTitle,
+              body: nBody,
+              timeAgo: 'now',
+              read: false,
+              actorId: row?.actor_id ? String(row.actor_id) : undefined,
+              targetTab: (row?.target_tab || 'pulse') as AppTab,
+              targetPostId: row?.target_post_id ? String(row.target_post_id) : undefined,
+              targetConversationId: row?.target_conversation_id ? String(row.target_conversation_id) : undefined,
+              targetCommunitySlug: row?.target_community_slug ? String(row.target_community_slug) : undefined,
+            };
+            setLiveNotifBanner(bannerItem);
+            window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === bannerItem.id ? null : cur)), 4200);
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+              try {
+                new Notification(nTitle, { body: nBody, icon: '/og-preview.png' });
+              } catch {
+                // ignore browser restriction
+              }
             }
           }
+          void hydrateLiveData(authUserId);
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        () => {
           void hydrateLiveData(authUserId);
         },
       )
@@ -842,8 +896,135 @@ export function App() {
   }, []);
 
   const showToast = (msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2400);
+    const clean = sanitizeToastMessage(msg);
+    setToastMsg(clean);
+    window.setTimeout(() => setToastMsg((cur) => (cur === clean ? null : cur)), 2400);
+  };
+
+  const shareFriends: ShareFriendContact[] = threads.slice(0, 20).map((t) => ({
+    userId: t.peerUserId || t.id,
+    name: t.name,
+    handle: t.peerHandle || t.name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+    initials: t.initials,
+    color: t.accentColor,
+    avatarUrl: t.avatarUrl,
+    isSquare: t.avatarShape === 'square',
+    verified: t.verified,
+    isOrg: t.avatarShape === 'square',
+    conversationId: t.id,
+  }));
+
+  const sendSharedItemToFriend = async (friend: ShareFriendContact, attachment: ChatAttachment, previewText: string) => {
+    if (!authUserId) {
+      showToast('Sign in to send messages');
+      return;
+    }
+    let cid = friend.conversationId && isUuid(friend.conversationId) ? friend.conversationId : undefined;
+    if (!cid && friend.userId && isUuid(friend.userId)) {
+      const { data } = await supabase.rpc('start_or_get_dm', { p_other_user_id: friend.userId });
+      if (data && isUuid(String(data))) cid = String(data);
+    }
+    if (!cid) {
+      showToast(`Could not message ${friend.name}`);
+      return;
+    }
+    const res = await sendMessage(cid, authUserId, '', null, { attachment: attachment as Record<string, any> });
+    const msgObj = {
+      id: res?.id || `m-sh-${Date.now()}`,
+      sender: 'me' as const,
+      senderName: user.name,
+      text: '',
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      attachment,
+      status: 'sent' as const,
+    };
+    setThreads((prev) =>
+      prev.map((t) => (t.id !== cid ? t : { ...t, subtitle: previewText, lastTime: 'now', messages: [...t.messages, msgObj] })),
+    );
+    showToast(`Sent to ${friend.name}`);
+  };
+
+  const handleSelectNotificationTarget = (n: NotificationItem) => {
+    setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
+    if (authUserId) void markNotificationsReadWeb(n.id);
+    setLiveNotifBanner(null);
+    setSheet(null);
+    setProfileViewUser(null);
+    setProfileInitialVerifiedSheet(false);
+    if (['message', 'message_reaction', 'pinned_message', 'group_join'].includes(n.type)) {
+      const exact = n.targetConversationId || threads.find((t) => (n.actorId && t.peerUserId === n.actorId) || (n.actorHandle && t.peerHandle?.toLowerCase() === n.actorHandle.toLowerCase()))?.id;
+      if (exact) {
+        setChatInitialThreadId(exact);
+        setActiveTab('chat');
+      } else if (n.actorId && authUserId && isUuid(n.actorId)) {
+        void supabase.rpc('start_or_get_dm', { p_other_user_id: n.actorId }).then(({ data }) => {
+          if (data) setChatInitialThreadId(String(data));
+          setActiveTab('chat');
+        });
+      } else {
+        setActiveTab('chat');
+      }
+    } else if (['tip', 'transfer', 'subscribe'].includes(n.type)) {
+      setSheet('wallet');
+    } else if (n.type === 'market_trade') {
+      if (n.targetPostId) {
+        setActiveTab('pulse');
+        setOpenPulsePostId(n.targetPostId);
+      } else {
+        setSheet('wallet');
+      }
+    } else if (n.type === 'story_like') {
+      if (selfStory && selfStory.slides.length > 0) {
+        setOpenStorySlideId(null);
+        setOpenStoryIdx(-1);
+      } else {
+        setProfileInitialEdit(false);
+        setProfileInitialTab('posts');
+        setProfileViewUser(user);
+      }
+    } else if (n.type === 'call') {
+      void refreshCallsAndFriends();
+      setShowCallsHub(true);
+    } else if (n.type === 'verification' || n.type === 'affiliate') {
+      setProfileInitialEdit(false);
+      setProfileInitialTab('posts');
+      setProfileInitialVerifiedSheet(true);
+      setProfileViewUser(user);
+    } else if ((n.type === 'follow' || n.type === 'profile_visit') && n.actorHandle) {
+      openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
+    } else if (n.type === 'space' || n.type === 'live') {
+      const targetSp = spaces.find((s) => s.postId && s.postId === n.targetPostId)
+        || spaces.find((s) => s.status === 'live' || s.isLive)
+        || spaces[0];
+      if (targetSp) {
+        setSpaceInitialExpanded(true);
+        setActiveSpace(targetSp);
+      } else {
+        setActiveTab('pulse');
+        setExpandSpacesNonce((x) => x + 1);
+      }
+    } else if (n.targetTab === 'vibe') {
+      setActiveTab('vibe');
+    } else if (n.targetTab === 'reels') {
+      setOpenReelId(n.targetPostId || null);
+      setOpenReelComments(['reply', 'comment', 'comment_reply', 'comment_like', 'mention'].includes(n.type));
+      setActiveTab('reels');
+    } else if (n.targetTab === 'squads' || n.type === 'community_join') {
+      if (n.targetCommunitySlug) openCommunityPage(n.targetCommunitySlug);
+      else setActiveTab('squads');
+      if (n.targetPostId) setOpenSquadPostId(n.targetPostId);
+    } else if (n.targetCommunitySlug) {
+      openCommunityPage(n.targetCommunitySlug);
+    } else if (n.targetTab === 'chat') {
+      setActiveTab('chat');
+    } else if (n.targetPostId) {
+      setActiveTab('pulse');
+      setOpenPulsePostId(n.targetPostId);
+    } else if (n.actorHandle) {
+      openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
+    } else {
+      setActiveTab('pulse');
+    }
   };
 
   const deletePostEverywhere = (postId: string) => {
@@ -1739,6 +1920,7 @@ export function App() {
               }}
               onOpenPostMarket={openMarketForPulsePost}
               onOpenShareSheet={(post) => setShareSheetPulseId(post.id)}
+              onPlaySpaceReplay={(sp) => setReplaySpace(sp)}
               onVotePoll={(postId, optionId) => {
                 if (authUserId && isUuid(postId)) {
                   void supabase.rpc('toggle_poll_vote', { p_post_id: postId, p_option_id: optionId });
@@ -1984,6 +2166,14 @@ export function App() {
                   onOpenCreateSpace={() => setShowCreateSpace(true)}
                   onStartScheduledSpace={handleStartScheduledSpace}
                   onToggleSpaceReminder={handleToggleSpaceReminder}
+                  onPlaySpaceReplay={(sp) => setReplaySpace(sp)}
+                  onShareReply={(parentPost, reply) => setShareSheetComment({
+                    authorName: reply.author.name,
+                    authorHandle: reply.author.handle,
+                    body: reply.body,
+                    postId: parentPost.id,
+                    postKind: 'pulse',
+                  })}
                   onOpenProfile={(p) => { setOpenPulsePostId(null); setProfileInitialEdit(false); setProfileInitialVerifiedSheet(false); setProfileInitialTab('posts'); setProfileViewUser(p); }}
                   onOpenPostMarket={openMarketForPulsePost}
                   onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
@@ -2425,6 +2615,13 @@ export function App() {
                   onOpenPostMarket={openMarketForSquadPost}
                   onOpenRepostMenu={(sq) => setRepostSheetSquad(sq)}
                   onOpenShareSheet={(sq) => setShareSheetSquadId(sq.id)}
+                  onShareComment={(sq, c) => setShareSheetComment({
+                    authorName: c.author,
+                    authorHandle: c.author.replace(/^u\//, ''),
+                    body: c.body,
+                    postId: sq.id,
+                    postKind: 'squad',
+                  })}
                   onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
                   onOpenUrl={(url) => setBrowserUrl(url)}
                   onUncrosspost={handleUncrosspostSquad}
@@ -2701,6 +2898,13 @@ export function App() {
                     setTipTarget({ creatorId: reel.creator.id, handle: reel.creator.handle, postId: isUuid(reel.id) ? reel.id : undefined });
                   }}
                   onOpenShareSheet={(r) => setShareSheetReelId(r.id)}
+                  onShareComment={(reel, c) => setShareSheetComment({
+                    authorName: c.user,
+                    authorHandle: c.user.replace(/^@+/, ''),
+                    body: c.text,
+                    postId: reel.id,
+                    postKind: 'reel',
+                  })}
                   onOpenRepostNote={(r) => setRepostNoteReelId(r.id)}
                   onDeleteReel={deletePostEverywhere}
                   onToast={showToast}
@@ -2714,6 +2918,76 @@ export function App() {
                   isLoading={isHydratingFeed}
                   initialThreadId={chatInitialThreadId}
                   currentUserHandle={user.handle}
+                  currentUserTier={user.subscriptionTier || 'free'}
+                  onTogglePinThread={(tid) => {
+                    const cur = threads.find((t) => t.id === tid);
+                    if (!cur) return;
+                    const nextPinned = !cur.pinned;
+                    setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, pinned: nextPinned } : t)));
+                    if (authUserId && isUuid(tid)) {
+                      void togglePinConversation(tid).then((res) => {
+                        if (!res.ok) {
+                          setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, pinned: !nextPinned } : t)));
+                          showToast(res.error === 'limit_reached' ? `Pin limit reached (${res.limit} chats). Upgrade for more.` : 'Could not update pinned chat.');
+                        } else {
+                          showToast(nextPinned ? 'Chat pinned' : 'Chat unpinned');
+                        }
+                      });
+                    } else {
+                      showToast(nextPinned ? 'Chat pinned' : 'Chat unpinned');
+                    }
+                  }}
+                  onTogglePinMessage={(tid, mid) => {
+                    const cur = threads.find((t) => t.id === tid);
+                    if (!cur) return;
+                    const prevIds = cur.pinnedMessageIds || [];
+                    const already = prevIds.includes(mid);
+                    const nextIds = already ? prevIds.filter((x) => x !== mid) : [mid, ...prevIds];
+                    setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, pinnedMessageIds: nextIds } : t)));
+                    if (authUserId && isUuid(tid) && isUuid(mid)) {
+                      void togglePinMessage(tid, mid).then((res) => {
+                        if (!res.ok) {
+                          setThreads((prev) => prev.map((t) => (t.id === tid ? { ...t, pinnedMessageIds: prevIds } : t)));
+                          showToast(res.error === 'limit_reached' ? `Pin limit reached (${res.limit} messages). Upgrade for more.` : 'Could not update pinned message.');
+                        } else {
+                          showToast(already ? 'Message unpinned' : 'Message pinned');
+                        }
+                      });
+                    } else {
+                      showToast(already ? 'Message unpinned' : 'Message pinned');
+                    }
+                  }}
+                  onOpenStoryReply={({ storyId, authorHandle, mediaUrl, isVideo, authorName, caption }) => {
+                    const allGroups = selfStory && selfStory.slides.length > 0 ? [selfStory, ...stories] : stories;
+                    let hitIdx = -1;
+                    let hitSlideId: string | null = null;
+                    if (storyId) {
+                      allGroups.forEach((g, gi) => {
+                        const s = g.slides.find((sl) => sl.id === storyId);
+                        if (s) { hitIdx = gi; hitSlideId = s.id; }
+                      });
+                    }
+                    if (hitIdx < 0 && authorHandle) {
+                      const clean = authorHandle.replace(/^@+/, '').toLowerCase();
+                      hitIdx = allGroups.findIndex((g) => g.handle.toLowerCase() === clean);
+                    }
+                    if (hitIdx >= 0) {
+                      setOpenStorySlideId(hitSlideId);
+                      setOpenStoryIdx(selfStory && selfStory.slides.length > 0 ? (hitIdx === 0 ? -1 : hitIdx - 1) : hitIdx);
+                    } else if (mediaUrl) {
+                      setLightbox({
+                        items: [{ url: mediaUrl, type: isVideo ? 'video' : 'image' }],
+                        initialIndex: 0,
+                        authorName: authorName || authorHandle || 'Story',
+                        authorHandle: authorHandle || '',
+                        caption: caption || '',
+                        isChatMedia: true,
+                      });
+                    } else {
+                      showToast('This story has expired');
+                    }
+                  }}
+                  onLoadMessageReaders={(mid) => (authUserId && isUuid(mid) ? listMessageReaders(mid) : Promise.resolve({ totalMembers: 0, readers: [] }))}
                   feedPosts={posts}
                   feedSquads={squadPosts}
                   campus={campus}
@@ -2928,11 +3202,14 @@ export function App() {
                   onSendMessage={(threadId, text, replyTo) => {
                     const msgId = `m-${Date.now()}`;
                     if (authUserId && isUuid(threadId)) {
-                      void supabase.from('messages').insert({
-                        conversation_id: threadId,
-                        sender_id: authUserId,
-                        body: text,
-                        reply_to_preview: replyTo ? `${replyTo.author}: ${replyTo.text}` : null,
+                      void sendMessage(threadId, authUserId, text, null, { replyToId: replyTo?.messageId || null }).then((res) => {
+                        if (res?.id) {
+                          setThreads((prev) =>
+                            prev.map((t) =>
+                              t.id !== threadId ? t : { ...t, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) },
+                            ),
+                          );
+                        }
                       });
                     }
                     const targetThread = threads.find((t) => t.id === threadId);
@@ -3091,7 +3368,21 @@ export function App() {
             isHost={Boolean(activeSpace.hostId && activeSpace.hostId === authUserId)}
             onLeave={handleLeaveSpace}
             onEndSpace={() => void handleEndSpace(activeSpace)}
+            onRecordingSaved={(spaceId, audioUrl, durationSec) => {
+              setSpaces((prev) => prev.map((s) => (s.id === spaceId ? { ...s, audioUrl, durationSec } : s)));
+              setPosts((prev) => prev.map((p) => (p.space?.id === spaceId ? { ...p, space: { ...p.space, audioUrl, durationSec } } : p)));
+            }}
             onToast={showToast}
+          />
+        )}
+
+        {replaySpace && (
+          <SpaceReplayModal
+            space={replaySpace}
+            expanded={replaySpaceExpanded}
+            onToggleExpand={setReplaySpaceExpanded}
+            onOpenHost={(h) => { setReplaySpace(null); openProfileByHandle(h); }}
+            onClose={() => { setReplaySpace(null); setReplaySpaceExpanded(true); }}
           />
         )}
 
@@ -3445,12 +3736,56 @@ export function App() {
                 if (isUuid(sp.id)) syncEngagement(sp.id, 'bookmark', nextBm);
                 showToast(sp.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
               }}
+              friends={shareFriends}
+              currentUserId={authUserId || ''}
+              onAddToStory={() => {
+                const firstM = sp.mediaItems?.[0];
+                setStorySharedPostForComposer({
+                  postId: sp.id,
+                  postKind: 'pulse',
+                  authorName: sp.author.name,
+                  authorHandle: sp.author.handle,
+                  authorAvatarUrl: sp.author.avatarUrl,
+                  authorIsSquare: sp.author.avatarShape === 'square',
+                  authorVerified: Boolean(sp.author.verified),
+                  authorIsGov: Boolean(sp.author.isGov),
+                  authorAffiliatedOrg: sp.author.affiliatedOrg,
+                  authorAffiliatedOrgAvatarUrl: sp.author.affiliatedOrgAvatarUrl,
+                  body: sp.body,
+                  mediaUrl: firstM?.thumbnailUrl || sp.imageUrl || firstM?.url,
+                  isVideo: firstM?.type === 'video',
+                });
+                setShareSheetPulseId(null);
+                setShowStoryComposer(true);
+              }}
               onSecondaryAction={() => {
                 setQuotedPostForCompose(sp);
                 setComposeMode('post');
                 setSheet('compose');
               }}
-              onSendToFriend={(name) => showToast(`Sent post to ${name}`)}
+              onSendToFriend={(friend) => {
+                const firstM = sp.mediaItems?.[0];
+                void sendSharedItemToFriend(
+                  friend,
+                  {
+                    kind: 'post',
+                    postId: sp.id,
+                    postKind: 'pulse',
+                    authorName: sp.author.name,
+                    authorHandle: sp.author.handle,
+                    authorAvatarUrl: sp.author.avatarUrl,
+                    authorIsSquare: sp.author.avatarShape === 'square',
+                    authorVerified: sp.author.verified,
+                    authorIsGov: sp.author.isGov,
+                    authorAffiliatedOrg: sp.author.affiliatedOrg,
+                    authorAffiliatedOrgAvatarUrl: sp.author.affiliatedOrgAvatarUrl,
+                    body: sp.body,
+                    mediaUrl: firstM?.thumbnailUrl || sp.imageUrl || firstM?.url,
+                    isVideo: firstM?.type === 'video',
+                  },
+                  'Shared a post',
+                );
+              }}
               onToast={showToast}
               onDismiss={() => setShareSheetPulseId(null)}
             />
@@ -3490,7 +3825,51 @@ export function App() {
                   setCrosspostPickerSquad(sp);
                 }
               }}
-              onSendToFriend={(name) => showToast(`Sent thread to ${name}`)}
+              friends={shareFriends}
+              currentUserId={authUserId || ''}
+              onAddToStory={() => {
+                const firstM = sp.mediaItems?.[0];
+                setStorySharedPostForComposer({
+                  postId: sp.id,
+                  postKind: 'squad',
+                  authorName: sp.community,
+                  authorHandle: sp.author,
+                  authorAvatarUrl: sp.communityAvatarUrl || sp.authorAvatarUrl,
+                  authorIsSquare: Boolean(sp.authorIsOrg),
+                  authorVerified: Boolean(sp.authorVerified),
+                  authorIsGov: Boolean(sp.authorIsGov),
+                  authorAffiliatedOrg: sp.affiliatedOrg,
+                  authorAffiliatedOrgAvatarUrl: sp.affiliatedOrgAvatarUrl,
+                  body: sp.title || sp.body,
+                  mediaUrl: firstM?.thumbnailUrl || sp.imageUrl || firstM?.url,
+                  isVideo: firstM?.type === 'video',
+                });
+                setShareSheetSquadId(null);
+                setShowStoryComposer(true);
+              }}
+              onSendToFriend={(friend) => {
+                const firstM = sp.mediaItems?.[0];
+                void sendSharedItemToFriend(
+                  friend,
+                  {
+                    kind: 'post',
+                    postId: sp.id,
+                    postKind: 'squad',
+                    authorName: sp.community,
+                    authorHandle: sp.author,
+                    authorAvatarUrl: sp.communityAvatarUrl || sp.authorAvatarUrl,
+                    authorIsSquare: Boolean(sp.authorIsOrg),
+                    authorVerified: Boolean(sp.authorVerified),
+                    authorIsGov: Boolean(sp.authorIsGov),
+                    authorAffiliatedOrg: sp.affiliatedOrg,
+                    authorAffiliatedOrgAvatarUrl: sp.affiliatedOrgAvatarUrl,
+                    body: sp.title || sp.body,
+                    mediaUrl: firstM?.thumbnailUrl || sp.imageUrl || firstM?.url,
+                    isVideo: firstM?.type === 'video',
+                  },
+                  'Shared a thread',
+                );
+              }}
               onToast={showToast}
               onDismiss={() => setShareSheetSquadId(null)}
             />
@@ -3541,12 +3920,87 @@ export function App() {
                 if (isUuid(sr.id)) syncEngagement(sr.id, 'bookmark', nextBm);
                 showToast(sr.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
               }}
-              onSendToFriend={(name) => showToast(`Sent reel to ${name}`)}
+              friends={shareFriends}
+              currentUserId={authUserId || ''}
+              canDelete={Boolean(user.handle && sr.creator.handle.toLowerCase() === user.handle.toLowerCase())}
+              onDelete={() => {
+                setShareSheetReelId(null);
+                deletePostEverywhere(sr.id);
+              }}
+              onAddToStory={() => {
+                setStorySharedPostForComposer({
+                  postId: sr.id,
+                  postKind: 'reel',
+                  authorName: sr.creator.name,
+                  authorHandle: sr.creator.handle,
+                  authorAvatarUrl: sr.creator.avatarUrl,
+                  authorIsSquare: sr.creator.avatarShape === 'square',
+                  authorVerified: Boolean(sr.creator.verified),
+                  authorIsGov: Boolean(sr.creator.isGov),
+                  authorAffiliatedOrg: sr.creator.affiliatedOrg,
+                  authorAffiliatedOrgAvatarUrl: sr.creator.affiliatedOrgAvatarUrl,
+                  body: sr.caption,
+                  mediaUrl: sr.thumbnailUrl || sr.videoPosterUrl || sr.videoUrl,
+                  isVideo: Boolean(sr.videoUrl),
+                });
+                setShareSheetReelId(null);
+                setShowStoryComposer(true);
+              }}
+              onSendToFriend={(friend) => {
+                void sendSharedItemToFriend(
+                  friend,
+                  {
+                    kind: 'post',
+                    postId: sr.id,
+                    postKind: 'reel',
+                    authorName: sr.creator.name,
+                    authorHandle: sr.creator.handle,
+                    authorAvatarUrl: sr.creator.avatarUrl,
+                    authorIsSquare: sr.creator.avatarShape === 'square',
+                    authorVerified: Boolean(sr.creator.verified),
+                    authorIsGov: Boolean(sr.creator.isGov),
+                    authorAffiliatedOrg: sr.creator.affiliatedOrg,
+                    authorAffiliatedOrgAvatarUrl: sr.creator.affiliatedOrgAvatarUrl,
+                    body: sr.caption,
+                    mediaUrl: sr.thumbnailUrl || sr.videoPosterUrl || sr.videoUrl,
+                    isVideo: Boolean(sr.videoUrl),
+                  },
+                  'Shared a reel',
+                );
+              }}
               onToast={showToast}
               onDismiss={() => setShareSheetReelId(null)}
             />
           );
         })()}
+
+        {shareSheetComment && (
+          <ShareSheet
+            mode="comment"
+            title="Share comment"
+            shareUrl={postShareUrl(shareSheetComment.postId)}
+            shareTitle={`@${shareSheetComment.authorHandle} on Kruz`}
+            shareText={shareSheetComment.body.slice(0, 140)}
+            friends={shareFriends}
+            currentUserId={authUserId || ''}
+            onSendToFriend={(friend) => {
+              void sendSharedItemToFriend(
+                friend,
+                {
+                  kind: 'post',
+                  postId: shareSheetComment.postId,
+                  postKind: shareSheetComment.postKind,
+                  authorName: shareSheetComment.authorName,
+                  authorHandle: shareSheetComment.authorHandle,
+                  body: shareSheetComment.body,
+                },
+                'Shared a comment',
+              );
+            }}
+            onToast={showToast}
+            onDismiss={() => setShareSheetComment(null)}
+          />
+        )}
 
         {repostNoteReelId && (() => {
           const nr = reels.find((r) => r.id === repostNoteReelId);
@@ -3706,69 +4160,7 @@ export function App() {
               if (authUserId) void markNotificationsReadWeb(null);
               showToast('All caught up');
             }}
-            onSelectNotification={(n) => {
-              setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
-              if (authUserId) void markNotificationsReadWeb(n.id);
-              setSheet(null);
-              setProfileViewUser(null);
-              setProfileInitialVerifiedSheet(false);
-              if (n.type === 'message') {
-                const exact = n.targetConversationId || threads.find((t) => (n.actorId && t.peerUserId === n.actorId) || (n.actorHandle && t.peerHandle?.toLowerCase() === n.actorHandle.toLowerCase()))?.id;
-                if (exact) {
-                  setChatInitialThreadId(exact);
-                  setActiveTab('chat');
-                } else if (n.actorId && authUserId && isUuid(n.actorId)) {
-                  void supabase.rpc('start_or_get_dm', { p_other_user_id: n.actorId }).then(({ data }) => {
-                    if (data) setChatInitialThreadId(String(data));
-                    setActiveTab('chat');
-                  });
-                } else {
-                  setActiveTab('chat');
-                }
-              } else if (n.type === 'call') {
-                void refreshCallsAndFriends();
-                setShowCallsHub(true);
-              } else if (n.type === 'verification' || n.type === 'affiliate') {
-                setProfileInitialEdit(false);
-                setProfileInitialTab('posts');
-                setProfileInitialVerifiedSheet(true);
-                setProfileViewUser(user);
-              } else if (n.type === 'follow' && n.actorHandle) {
-                openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
-              } else if (n.type === 'space' || n.type === 'live') {
-                const targetSp = spaces.find((s) => s.postId && s.postId === n.targetPostId)
-                  || spaces.find((s) => s.status === 'live' || s.isLive)
-                  || spaces[0];
-                if (targetSp) {
-                  setSpaceInitialExpanded(true);
-                  setActiveSpace(targetSp);
-                } else {
-                  setActiveTab('pulse');
-                  setExpandSpacesNonce((x) => x + 1);
-                }
-              } else if (n.targetTab === 'vibe') {
-                setActiveTab('vibe');
-              } else if (n.targetTab === 'reels') {
-                setOpenReelId(n.targetPostId || null);
-                setOpenReelComments(n.type === 'reply' || n.type === 'comment' || n.type === 'mention');
-                setActiveTab('reels');
-              } else if (n.targetTab === 'squads') {
-                if (n.targetCommunitySlug) openCommunityPage(n.targetCommunitySlug);
-                else setActiveTab('squads');
-                if (n.targetPostId) setOpenSquadPostId(n.targetPostId);
-              } else if (n.targetCommunitySlug) {
-                openCommunityPage(n.targetCommunitySlug);
-              } else if (n.targetTab === 'chat') {
-                setActiveTab('chat');
-              } else if (n.targetPostId) {
-                setActiveTab('pulse');
-                setOpenPulsePostId(n.targetPostId);
-              } else if (n.actorHandle) {
-                openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
-              } else {
-                setActiveTab('pulse');
-              }
-            }}
+            onSelectNotification={(n) => handleSelectNotificationTarget(n)}
             onOpenSettings={() => {
               setSettingsInitialSection('notifications');
               setSheet('settings');
@@ -3884,6 +4276,7 @@ export function App() {
                   badgeText: isLivePk ? 'LIVE PK' : 'NEW',
                   category: isLivePk ? 'live' : 'for-you',
                   durationSec: 15,
+                  timeAgo: 'now',
                   likes: 1,
                   comments: [],
                   reposts: 0,
@@ -3957,6 +4350,22 @@ export function App() {
             <StoryViewerModal
               groups={allGroups}
               initialGroupIdx={mappedIdx}
+              initialSlideId={openStorySlideId}
+              onOpenSharedPost={(kind, pid) => {
+                setOpenStoryIdx(null);
+                setOpenStorySlideId(null);
+                if (kind === 'reel') {
+                  setOpenReelId(pid);
+                  setOpenReelComments(false);
+                  setActiveTab('reels');
+                } else if (kind === 'squad') {
+                  setOpenSquadPostId(pid);
+                  setActiveTab('squads');
+                } else {
+                  setOpenPulsePostId(pid);
+                  setActiveTab('pulse');
+                }
+              }}
               onMarkSeen={(gid) => {
                 if (selfStory && gid === selfStory.id) return;
                 setStories((prev) => prev.map((g) => (g.id === gid ? { ...g, seen: true } : g)));
@@ -4071,7 +4480,7 @@ export function App() {
                 if (authUserId && isUuid(sid)) void deleteOwnStory(sid);
               }}
               onToast={showToast}
-              onClose={() => setOpenStoryIdx(null)}
+              onClose={() => { setOpenStoryIdx(null); setOpenStorySlideId(null); }}
             />
           );
         })()}
@@ -4079,6 +4488,7 @@ export function App() {
         {showStoryComposer && (
           <StoryComposerModal
             campus={campus}
+            initialSharedPost={storySharedPostForComposer}
             onPostToFeed={(mediaUrl, isVideo, cap) => {
               const tempId = `p-cam-${Date.now()}`;
               const mediaType: 'image' | 'video' = isVideo ? 'video' : 'image';
@@ -4195,6 +4605,10 @@ export function App() {
                       location_offset_x: slide.locationOffsetX ?? 0,
                       location_offset_y: slide.locationOffsetY ?? 0,
                       music_tag: slide.musicTag || null,
+                      media_fit: slide.mediaFit || 'fit',
+                      bg_hex_start: slide.bgStart || '#141720',
+                      bg_hex_end: slide.bgEnd || '#0A0B0E',
+                      shared_post: slide.sharedPost || null,
                       is_close_friends: closeFriends,
                       expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
                     })
@@ -4223,7 +4637,7 @@ export function App() {
               setShowStoryComposer(false);
               showToast(closeFriends ? 'Shared to Close Friends' : 'Story published');
             }}
-            onClose={() => setShowStoryComposer(false)}
+            onClose={() => { setShowStoryComposer(false); setStorySharedPostForComposer(null); }}
           />
         )}
 
@@ -4620,6 +5034,21 @@ export function App() {
             © 2026 Kruz · app.kruzsocial.xyz
           </div>
         </aside>
+      )}
+      {liveNotifBanner && (
+        <button
+          type="button"
+          className="kchat-live-banner"
+          onClick={() => handleSelectNotificationTarget(liveNotifBanner)}
+        >
+          <Avatar initials={liveNotifBanner.actorInitials} color={liveNotifBanner.actorColor} src={liveNotifBanner.actorAvatarUrl} size={34} />
+          <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <strong style={{ fontSize: 13, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{liveNotifBanner.title}</strong>
+            {liveNotifBanner.body && (
+              <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{liveNotifBanner.body}</span>
+            )}
+          </span>
+        </button>
       )}
       {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
     </div>

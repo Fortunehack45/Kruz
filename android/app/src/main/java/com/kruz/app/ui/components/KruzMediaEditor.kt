@@ -111,7 +111,7 @@ suspend fun applyPhotoFilterToFile(context: Context, sourceUri: Uri, filterName:
             }
             canvas.drawBitmap(src, 0f, 0f, paint)
             val file = File(context.cacheDir, "kruz_edit_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(file).use { out.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            FileOutputStream(file).use { out.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             if (out != src) src.recycle()
             out.recycle()
             Uri.fromFile(file)

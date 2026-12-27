@@ -67,9 +67,10 @@ const STORY_MUSIC_TRACKS = [
   'Late Night Synth',
   'Acoustic Live',
 ];
-import type { StoryGroup, StorySlide, StoryViewerRow, UserProfile } from '../types';
+import type { StoryGroup, StorySharedPost, StorySlide, StoryViewerRow, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { StorySharedPostCard } from './StorySharedPostCard';
 
 const STORY_BG_PRESETS = [
   { label: 'Obsidian', start: '#141720', end: '#0A0B0E' },
@@ -198,6 +199,7 @@ export function StoriesRail({
 export function StoryViewerModal({
   groups,
   initialGroupIdx,
+  initialSlideId,
   onMarkSeen,
   onViewSlide,
   onLoadViewers,
@@ -205,11 +207,13 @@ export function StoryViewerModal({
   onSendReply,
   onOpenComposer,
   onDeleteSlide,
+  onOpenSharedPost,
   onToast,
   onClose,
 }: {
   groups: StoryGroup[];
   initialGroupIdx: number;
+  initialSlideId?: string | null;
   onMarkSeen: (gid: string) => void;
   onViewSlide?: (gid: string, sid: string) => void;
   onLoadViewers?: (sid: string) => Promise<StoryViewerRow[]>;
@@ -217,16 +221,23 @@ export function StoryViewerModal({
   onSendReply: (group: StoryGroup, slide: StorySlide, text: string) => void;
   onOpenComposer: () => void;
   onDeleteSlide: (gid: string, sid: string) => void;
+  onOpenSharedPost?: (postKind: string, postId: string) => void;
   onToast: (msg: string) => void;
   onClose: () => void;
 }) {
-  const [groupIdx, setGroupIdx] = useState(Math.max(0, Math.min(initialGroupIdx, groups.length - 1)));
-  const [slideIdx, setSlideIdx] = useState(0);
+  const safeInitGroup = Math.max(0, Math.min(initialGroupIdx, groups.length - 1));
+  const [groupIdx, setGroupIdx] = useState(safeInitGroup);
+  const [slideIdx, setSlideIdx] = useState(() => {
+    if (!initialSlideId) return 0;
+    const found = groups[safeInitGroup]?.slides.findIndex((s) => s.id === initialSlideId) ?? -1;
+    return found >= 0 ? found : 0;
+  });
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replyFocused, setReplyFocused] = useState(false);
   const [showViewers, setShowViewers] = useState(false);
+  const [showPostPrompt, setShowPostPrompt] = useState(false);
   const [liveViewers, setLiveViewers] = useState<StoryViewerRow[]>([]);
   const [viewersLoading, setViewersLoading] = useState(false);
 
@@ -239,6 +250,7 @@ export function StoryViewerModal({
       onViewSlide(activeGroup.id, slide.id);
     }
     setLiveViewers(slide?.viewerItems || []);
+    setShowPostPrompt(false);
     setProgress(0);
   }, [groupIdx, slideIdx]);
 
@@ -276,7 +288,7 @@ export function StoryViewerModal({
   };
 
   useEffect(() => {
-    if (!slide || paused || replyFocused || showViewers) return;
+    if (!slide || paused || replyFocused || showViewers || showPostPrompt) return;
     const t = window.setInterval(() => {
       setProgress((p) => {
         if (p >= 100) {
@@ -287,7 +299,7 @@ export function StoryViewerModal({
       });
     }, 100);
     return () => window.clearInterval(t);
-  }, [groupIdx, slideIdx, paused, replyFocused, showViewers]);
+  }, [groupIdx, slideIdx, paused, replyFocused, showViewers, showPostPrompt]);
 
   if (!activeGroup || !slide) return null;
 
@@ -305,7 +317,21 @@ export function StoryViewerModal({
       onPointerDown={() => setPaused(true)}
       onPointerUp={() => setPaused(false)}
     >
-      {slide.type === 'text' || !slide.mediaUrl ? (
+      {slide.type === 'post' && slide.sharedPost ? (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: `linear-gradient(180deg, ${slide.bgStart || '#141720'}, ${slide.bgEnd || '#0A0B0E'})`,
+          }}
+        >
+          {slide.caption && (
+            <div style={{ position: 'absolute', left: 18, right: 18, bottom: 84, fontSize: 15.5, fontWeight: 600, lineHeight: 1.35 }}>
+              {slide.caption}
+            </div>
+          )}
+        </div>
+      ) : slide.type === 'text' || !slide.mediaUrl ? (
         <div
           style={{
             position: 'absolute',
@@ -337,16 +363,23 @@ export function StoryViewerModal({
         </div>
       ) : (
         <>
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: `linear-gradient(180deg, ${slide.bgStart || '#141720'}, ${slide.bgEnd || '#0A0B0E'})`,
+            }}
+          />
           {(slide.type === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(slide.mediaUrl || '')) ? (
             <video
               src={slide.mediaUrl}
               autoPlay
               loop
               playsInline
-              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: slide.mediaFit === 'fill' ? 'cover' : 'contain', background: 'transparent' }}
             />
           ) : (
-            <img src={slide.mediaUrl} alt={slide.caption} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            <img src={slide.mediaUrl} alt={slide.caption} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: slide.mediaFit === 'fill' ? 'cover' : 'contain' }} />
           )}
           <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 156, background: 'linear-gradient(180deg, rgba(0,0,0,0.78), rgba(0,0,0,0.28) 55%, transparent)' }} />
           <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 220, background: 'linear-gradient(0deg, rgba(0,0,0,0.82), transparent)' }} />
@@ -412,8 +445,37 @@ export function StoryViewerModal({
       {/* Invisible tap zones */}
       <div style={{ position: 'absolute', inset: '108px 0 110px', display: 'flex', zIndex: 4 }}>
         <button type="button" style={{ width: '32%', height: '100%' }} aria-label="Previous slide" onClick={(e) => { e.stopPropagation(); goPrev(); }} />
-        <button type="button" style={{ width: '68%', height: '100%' }} aria-label="Next slide" onClick={(e) => { e.stopPropagation(); goNext(); }} />
+        <button type="button" style={{ width: '68%', height: '100%' }} aria-label="Next slide" onClick={(e) => { e.stopPropagation(); if (showPostPrompt) setShowPostPrompt(false); else goNext(); }} />
       </div>
+
+      {slide.type === 'post' && slide.sharedPost && (
+        <div
+          style={{
+            position: 'absolute',
+            left: `${50 + (slide.sharedPost.offsetX ?? 0) * 100}%`,
+            top: `${50 + (slide.sharedPost.offsetY ?? 0) * 100}%`,
+            transform: `translate(-50%, -50%) scale(${Math.max(0.75, Math.min(1.25, slide.sharedPost.scale ?? 1))})`,
+            zIndex: 5,
+          }}
+        >
+          <StorySharedPostCard
+            post={slide.sharedPost}
+            showTapPrompt={showPostPrompt}
+            onCardClick={() => {
+              if (showPostPrompt) {
+                onClose();
+                onOpenSharedPost?.(slide.sharedPost!.postKind, slide.sharedPost!.postId);
+              } else {
+                setShowPostPrompt(true);
+              }
+            }}
+            onOpenClick={() => {
+              onClose();
+              onOpenSharedPost?.(slide.sharedPost!.postKind, slide.sharedPost!.postId);
+            }}
+          />
+        </div>
+      )}
 
       {/* Top segmented bars + author header */}
       <div style={{ position: 'relative', zIndex: 6, padding: 'calc(10px + var(--safe-top)) 12px 0', opacity: paused ? 0 : 1, transition: 'opacity 0.14s' }}>
@@ -572,16 +634,21 @@ const STORY_FILTER_CSS: Record<string, string> = {
 
 export function StoryComposerModal({
   campus,
+  initialSharedPost,
   onPublish,
   onPostToFeed,
   onClose,
 }: {
   campus: string;
+  initialSharedPost?: StorySharedPost | null;
   onPublish: (slide: StorySlide, closeFriends: boolean) => void;
   onPostToFeed?: (mediaUrl: string, isVideo: boolean, caption: string) => void;
   onClose: () => void;
 }) {
-  const [mode, setMode] = useState<'photo' | 'video' | 'text'>('photo');
+  const [mode, setMode] = useState<'photo' | 'video' | 'text' | 'post'>(initialSharedPost ? 'post' : 'photo');
+  const [mediaFit, setMediaFit] = useState<'fit' | 'fill'>('fit');
+  const [cardOffset, setCardOffset] = useState<{ x: number; y: number }>({ x: initialSharedPost?.offsetX ?? 0, y: initialSharedPost?.offsetY ?? 0 });
+  const [cardScale, setCardScale] = useState<number>(initialSharedPost?.scale ?? 1);
   const [mediaUrl, setMediaUrl] = useState('');
   const [mediaIsVideo, setMediaIsVideo] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -810,9 +877,19 @@ export function StoryComposerModal({
         style={{ display: 'none' }}
         onChange={(e) => handleFile(e.target.files?.[0])}
       />
-      {mode === 'photo' || mode === 'video' ? (
+      {mode === 'post' && initialSharedPost ? (
+        <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${preset.start}, ${preset.end})`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ transform: `translate(${cardOffset.x * 100}%, ${cardOffset.y * 100}%) scale(${cardScale})` }}>
+            <StorySharedPostCard
+              post={initialSharedPost}
+              onCardClick={() => setCardScale((s) => (s < 0.9 ? 1 : s < 1.1 ? 1.15 : 0.85))}
+            />
+          </div>
+        </div>
+      ) : mode === 'photo' || mode === 'video' ? (
         mediaUrl ? (
           <>
+            <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${preset.start}, ${preset.end})` }} />
             {mediaIsVideo ? (
               <video
                 ref={previewPlayerRef}
@@ -832,7 +909,7 @@ export function StoryComposerModal({
                   inset: 0,
                   width: '100%',
                   height: '100%',
-                  objectFit: 'cover',
+                  objectFit: mediaFit === 'fill' ? 'cover' : 'contain',
                   filter: STORY_FILTER_CSS[filterName] || 'none',
                 }}
               />
@@ -845,7 +922,7 @@ export function StoryComposerModal({
                   inset: 0,
                   width: '100%',
                   height: '100%',
-                  objectFit: 'cover',
+                  objectFit: mediaFit === 'fill' ? 'cover' : 'contain',
                   filter: STORY_FILTER_CSS[filterName] || 'none',
                 }}
               />
@@ -895,6 +972,7 @@ export function StoryComposerModal({
         <button type="button" onClick={onClose} style={{ width: 36, height: 36, borderRadius: '50%', background: 'rgba(0,0,0,0.55)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <X size={16} weight="bold" />
         </button>
+        {mode === 'post' ? <div /> : (
         <div style={{ display: 'flex', background: 'rgba(18,20,26,0.72)', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 99, padding: 3 }}>
           {(['photo', 'video', 'text'] as const).map((m) => (
             <button
@@ -908,6 +986,7 @@ export function StoryComposerModal({
             </button>
           ))}
         </div>
+        )}
         <div style={{ display: 'flex', gap: 7 }}>
           <button type="button" onClick={() => setEditingOverlay((v) => !v)} style={{ width: 36, height: 36, borderRadius: '50%', background: editingOverlay || textOverlay ? '#FF4F04' : 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 13.5, fontWeight: 800 }}>
             Aa
@@ -1128,6 +1207,13 @@ export function StoryComposerModal({
                     >
                       Edit
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setMediaFit((f) => (f === 'fit' ? 'fill' : 'fit'))}
+                      style={{ height: 34, borderRadius: 99, padding: '0 12px', background: mediaFit === 'fit' ? '#FFFFFF' : 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.22)', color: mediaFit === 'fit' ? '#0A0B0E' : '#fff', fontSize: 12, fontWeight: 800 }}
+                    >
+                      {mediaFit === 'fit' ? 'Fit' : 'Fill'}
+                    </button>
                   </>
                 )}
               </div>
@@ -1226,13 +1312,15 @@ export function StoryComposerModal({
           )}
           <button
             type="button"
-            disabled={mode !== 'text' && !mediaUrl}
+            disabled={mode !== 'text' && mode !== 'post' && !mediaUrl}
             onClick={() =>
               onPublish(
                 {
                   id: `st-self-${Date.now()}`,
-                  type: mode !== 'text' ? (mediaIsVideo ? 'video' : 'photo') : 'text',
-                  mediaUrl: mode !== 'text' ? mediaUrl : undefined,
+                  type: mode === 'post' && initialSharedPost ? 'post' : mode !== 'text' ? (mediaIsVideo ? 'video' : 'photo') : 'text',
+                  mediaUrl: mode !== 'text' && mode !== 'post' ? mediaUrl : undefined,
+                  mediaFit,
+                  sharedPost: mode === 'post' && initialSharedPost ? { ...initialSharedPost, offsetX: cardOffset.x, offsetY: cardOffset.y, scale: cardScale } : undefined,
                   caption: caption.trim() || (mode === 'text' ? 'Good energy today' : ''),
                   bgStart: preset.start,
                   bgEnd: preset.end,
@@ -1249,7 +1337,7 @@ export function StoryComposerModal({
                 closeFriends,
               )
             }
-            style={{ flex: 1, height: 48, borderRadius: 99, opacity: mode === 'photo' && !mediaUrl ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14, fontWeight: 800 }}
+            style={{ flex: 1, height: 48, borderRadius: 99, opacity: mode !== 'text' && mode !== 'post' && !mediaUrl ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14, fontWeight: 800 }}
           >
             Share Story
           </button>

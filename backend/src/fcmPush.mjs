@@ -123,34 +123,54 @@ export async function sendFcmPush({ token, title, body, channel = 'kruz_social',
   return { ok: true };
 }
 
+let outboxRunning = false;
+let pendingDrain = false;
+
+function isStaleTokenError(errText, status) {
+  if (status === 404) return true;
+  return /UNREGISTERED|NotRegistered|INVALID_ARGUMENT/i.test(String(errText || ''));
+}
+
+export function getPushHealth() {
+  return {
+    ok: true,
+    fcmConfigured: Boolean(parseServiceAccount()),
+    supabaseConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),
+    webhookSecretConfigured: Boolean(process.env.KRUZ_PUSH_WEBHOOK_SECRET),
+  };
+}
+
 /**
- * Background worker that drains `public.push_outbox` every 5 seconds using the
- * Supabase service-role key (server-side ONLY on Railway) and dispatches real FCM pushes.
+ * Immediately drains pending rows in `public.push_outbox` and sends FCM HTTP v1 pushes.
+ * Coalesces concurrent calls so webhook bursts never drop a notification.
  */
-export function startPushOutboxWorker() {
+export async function drainPushOutboxNow() {
   const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-  if (!supabaseUrl || !serviceKey) return;
+  if (!supabaseUrl || !serviceKey) return { ok: false, skipped: true };
+  if (!parseServiceAccount()) return { ok: false, skipped: true };
 
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    const sa = parseServiceAccount();
-    if (!sa) return;
-    running = true;
-    try {
-      const headers = {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        'Content-Type': 'application/json',
-      };
+  if (outboxRunning) {
+    pendingDrain = true;
+    return { ok: true, queued: true };
+  }
+  outboxRunning = true;
+  let processed = 0;
+  try {
+    const headers = {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      'Content-Type': 'application/json',
+    };
+    do {
+      pendingDrain = false;
       const outRes = await fetch(
         `${supabaseUrl}/rest/v1/push_outbox?status=eq.pending&order=created_at.asc&limit=25`,
         { headers },
       );
-      if (!outRes.ok) return;
+      if (!outRes.ok) break;
       const items = await outRes.json();
-      if (!Array.isArray(items) || items.length === 0) return;
+      if (!Array.isArray(items) || items.length === 0) break;
 
       for (const item of items) {
         const tokRes = await fetch(
@@ -169,8 +189,17 @@ export function startPushOutboxWorker() {
             channel: item.channel || 'kruz_social',
             data: item.data_json || {},
           });
-          if (r.ok) delivered += 1;
-          else lastErr = r.error || r.reason || 'send failed';
+          if (r.ok) {
+            delivered += 1;
+          } else {
+            lastErr = r.error || r.reason || 'send failed';
+            if (isStaleTokenError(r.error, r.status)) {
+              await fetch(
+                `${supabaseUrl}/rest/v1/device_push_tokens?token=eq.${encodeURIComponent(t.token)}`,
+                { method: 'DELETE', headers },
+              ).catch(() => {});
+            }
+          }
         }
 
         await fetch(`${supabaseUrl}/rest/v1/push_outbox?id=eq.${encodeURIComponent(item.id)}`, {
@@ -183,15 +212,27 @@ export function startPushOutboxWorker() {
             sent_at: new Date().toISOString(),
           }),
         });
+        processed += 1;
       }
-    } catch {
-      // swallow transient network error; retry on next tick
-    } finally {
-      running = false;
-    }
-  };
+    } while (pendingDrain);
+    return { ok: true, processed };
+  } catch {
+    return { ok: false };
+  } finally {
+    outboxRunning = false;
+  }
+}
 
-  setInterval(tick, 5000);
+/**
+ * Fallback background worker draining `public.push_outbox` every 1.5s in addition to
+ * instant 0-delay dispatch via `POST /v1/internal/push-dispatch`.
+ */
+export function startPushOutboxWorker() {
+  const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!supabaseUrl || !serviceKey) return;
+  const timer = setInterval(() => { void drainPushOutboxNow(); }, 1500);
+  if (typeof timer.unref === 'function') timer.unref();
 }
 
 /**

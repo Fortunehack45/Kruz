@@ -141,6 +141,7 @@ export interface PulsePostCardProps {
   onJoinSpace?: (space: AudioSpace) => void;
   onStartScheduledSpace?: (space: AudioSpace) => void;
   onToggleSpaceReminder?: (space: AudioSpace) => void;
+  onPlaySpaceReplay?: (space: AudioSpace) => void;
   onOpenMedia?: (
     items: PostMediaItem[],
     initialIndex: number,
@@ -195,6 +196,7 @@ export function PulsePostCard({
   onJoinSpace,
   onStartScheduledSpace,
   onToggleSpaceReminder,
+  onPlaySpaceReplay,
   onOpenMedia,
   onToast,
 }: PulsePostCardProps) {
@@ -456,6 +458,7 @@ export function PulsePostCard({
           onJoin={onJoinSpace}
           onStartScheduled={onStartScheduledSpace}
           onToggleReminder={onToggleSpaceReminder}
+          onPlayReplay={onPlaySpaceReplay}
           onOpenHost={(h) => onOpenProfile?.({
             id: '',
             name: post.space?.hostName || h,

@@ -525,8 +525,13 @@ fun SettingsPrivacySheet(
                             notifPrefs.newFollowers,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(newFollowers = it)) }
                         SettingsToggleItem(
+                            "Profile visits",
+                            "When someone views your profile",
+                            notifPrefs.profileVisits,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(profileVisits = it)) }
+                        SettingsToggleItem(
                             "Direct & group messages",
-                            "New chat messages and group replies",
+                            "New messages, reactions, pinned messages & group joins",
                             notifPrefs.directMessages,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(directMessages = it)) }
                         SettingsToggleItem(
@@ -541,9 +546,14 @@ fun SettingsPrivacySheet(
                         ) { onUpdateNotifPrefs(notifPrefs.copy(liveSpaces = it)) }
                         SettingsToggleItem(
                             "Posts & campus highlights",
-                            "Post notifications from subscribed accounts",
+                            "Post notifications and community joins",
                             notifPrefs.campusHighlights,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(campusHighlights = it)) }
+                        SettingsToggleItem(
+                            "Wallet, tips & subscriptions",
+                            "Money received, creator tips, subs & post investments",
+                            notifPrefs.walletMonetization,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(walletMonetization = it)) }
                         SettingsToggleItem(
                             "Verification & affiliate alerts",
                             "Account status, verification & organization badges",

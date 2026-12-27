@@ -432,9 +432,16 @@ export function SearchPage({
                   <span style={{ position: 'absolute', top: 8, left: 8, borderRadius: 99, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <Play size={10} weight="fill" /> {fmt(r.likes)}
                   </span>
-                  <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, color: '#fff' }}>
-                    <div style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.3 }}>{r.caption.slice(0, 52)}</div>
-                    <div style={{ fontSize: 10.5, opacity: 0.78 }}>@{r.creator.handle}</div>
+                  <div style={{ position: 'absolute', left: 9, right: 9, bottom: 9, color: '#fff', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 6 }}>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 600, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{r.caption.slice(0, 52)}</div>
+                      <div style={{ fontSize: 10.5, opacity: 0.78 }}>@{r.creator.handle}</div>
+                    </div>
+                    {r.timeAgo && (
+                      <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.9)', background: 'rgba(0,0,0,0.6)', padding: '2px 5px', borderRadius: 6, flexShrink: 0 }}>
+                        {r.timeAgo}
+                      </span>
+                    )}
                   </div>
                 </button>
               ))}
@@ -550,7 +557,14 @@ export function SearchPage({
                       <span style={{ position: 'absolute', top: 8, left: 8, borderRadius: 99, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 10.5, fontWeight: 700, padding: '3px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <Play size={10} weight="fill" /> {fmt(r.likes)}
                       </span>
-                      <div style={{ position: 'absolute', left: 10, right: 10, bottom: 10, color: '#fff', fontSize: 11.5, fontWeight: 600 }}>{r.caption.slice(0, 50)}</div>
+                      <div style={{ position: 'absolute', left: 9, right: 9, bottom: 9, color: '#fff', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 6 }}>
+                        <div style={{ minWidth: 0, flex: 1, fontSize: 11.5, fontWeight: 600, lineHeight: 1.3 }}>{r.caption.slice(0, 50)}</div>
+                        {r.timeAgo && (
+                          <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.9)', background: 'rgba(0,0,0,0.6)', padding: '2px 5px', borderRadius: 6, flexShrink: 0 }}>
+                            {r.timeAgo}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   ))}
                 </div>

@@ -52,6 +52,7 @@ internal class Camera2StateHolder {
     @Volatile var recordingFile: File? = null
     @Volatile var recordingStartMs: Long = 0L
     @Volatile var bestSize: Size = Size(1280, 720)
+    @Volatile var bestVideoSize: Size = Size(1920, 1080)
     @Volatile var camId: String? = null
     @Volatile var isFront: Boolean = true
     @Volatile var appContext: Context? = null
@@ -92,26 +93,43 @@ class KruzCameraController {
         runCatching {
             val outFile = File(context.cacheDir, "kruz_vid_${System.currentTimeMillis()}.mp4")
             val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
-            if (hasMic) mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-            mr.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            mr.setOutputFile(outFile.absolutePath)
-            mr.setVideoEncodingBitRate(4_500_000)
-            mr.setVideoFrameRate(30)
-            val w = h.bestSize.width.coerceAtMost(1280)
-            val ht = h.bestSize.height.coerceAtMost(720)
-            mr.setVideoSize(w, ht)
-            mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-            if (hasMic) {
-                mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                mr.setAudioEncodingBitRate(96_000)
-                mr.setAudioSamplingRate(44_100)
-            }
             val mgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             val sensorOrient = h.camId?.let { mgr?.getCameraCharacteristics(it)?.get(CameraCharacteristics.SENSOR_ORIENTATION) } ?: 90
-            mr.setOrientationHint(if (h.isFront) (sensorOrient + 180) % 360 else sensorOrient)
-            mr.prepare()
+            val orientHint = if (h.isFront) (sensorOrient + 180) % 360 else sensorOrient
+
+            fun prepareRecorder(w: Int, ht: Int, bitrate: Int): MediaRecorder {
+                val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else @Suppress("DEPRECATION") MediaRecorder()
+                try {
+                    if (hasMic) r.setAudioSource(MediaRecorder.AudioSource.MIC)
+                    r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+                    r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    r.setOutputFile(outFile.absolutePath)
+                    r.setVideoEncodingBitRate(bitrate)
+                    r.setVideoFrameRate(30)
+                    r.setVideoSize(w, ht)
+                    r.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                    if (hasMic) {
+                        r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                        r.setAudioEncodingBitRate(128_000)
+                        r.setAudioSamplingRate(48_000)
+                    }
+                    r.setOrientationHint(orientHint)
+                    r.prepare()
+                    return r
+                } catch (e: Throwable) {
+                    runCatching { r.release() }
+                    throw e
+                }
+            }
+
+            val vSize = h.bestVideoSize
+            val is1080p = vSize.width >= 1920 || vSize.height >= 1080
+            val targetW = vSize.width.coerceAtMost(1920)
+            val targetH = vSize.height.coerceAtMost(1080)
+            val targetBitrate = if (is1080p) 10_000_000 else 8_000_000
+            val mr = runCatching { prepareRecorder(targetW, targetH, targetBitrate) }.getOrElse {
+                prepareRecorder(1280, 720, 6_000_000)
+            }
             val recSurface = mr.surface
             h.recorder = mr
             h.recorderSurface = recSurface
@@ -365,6 +383,11 @@ private fun openBestCamera(
 
         st.setDefaultBufferSize(best.width, best.height)
         holder.bestSize = best
+        val recSizes = map?.getOutputSizes(MediaRecorder::class.java) ?: sizes
+        holder.bestVideoSize = recSizes
+            .filter { it.width <= 1920 && it.height <= 1080 }
+            .maxByOrNull { it.width.toLong() * it.height.toLong() }
+            ?: best
         holder.camId = camId
         holder.isFront = frontCamera
         holder.appContext = context.applicationContext

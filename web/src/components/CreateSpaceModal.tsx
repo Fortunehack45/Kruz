@@ -44,7 +44,7 @@ export function CreateSpaceModal({
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState('General');
   const [postBody, setPostBody] = useState('');
-  const [recordSpace, setRecordSpace] = useState(false);
+  const [recordSpace, setRecordSpace] = useState(true);
   const [mode, setMode] = useState<'now' | 'schedule'>('now');
 
   const defaultSched = useMemo(() => {
@@ -225,7 +225,7 @@ export function CreateSpaceModal({
           >
             <div>
               <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Record Space</div>
-              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Keep replay details on the post card after it ends</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Save an X-style replay on the post card when the Space ends</div>
             </div>
             <input type="checkbox" checked={recordSpace} onChange={(e) => setRecordSpace(e.target.checked)} style={{ width: 18, height: 18, accentColor: 'var(--brand)' }} />
           </label>
@@ -262,6 +262,7 @@ export function EmbeddedSpaceCard({
   onJoin,
   onStartScheduled,
   onToggleReminder,
+  onPlayReplay,
   onOpenHost,
 }: {
   space: AudioSpace;
@@ -270,6 +271,7 @@ export function EmbeddedSpaceCard({
   onJoin?: (sp: AudioSpace) => void;
   onStartScheduled?: (sp: AudioSpace) => void;
   onToggleReminder?: (sp: AudioSpace) => void;
+  onPlayReplay?: (sp: AudioSpace) => void;
   onOpenHost?: (handle: string) => void;
 }) {
   const status = space.status || (space.isLive ? 'live' : space.endedAt ? 'ended' : 'scheduled');
@@ -433,16 +435,38 @@ export function EmbeddedSpaceCard({
       {status === 'ended' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>
-            Space ended{space.durationSec && space.durationSec > 0 ? ` · ${space.durationSec >= 60 ? `${Math.floor(space.durationSec / 60)}m ${space.durationSec % 60}s` : `${space.durationSec}s`}` : dur ? ` · ${dur}` : ''}{space.audioUrl ? ' · Replay ready' : ''}
+            Space ended{space.durationSec && space.durationSec > 0 ? ` · ${space.durationSec >= 60 ? `${Math.floor(space.durationSec / 60)}m ${space.durationSec % 60}s` : `${space.durationSec}s`}` : dur ? ` · ${dur}` : ''}{space.audioUrl ? ' · Replay ready' : ' · No recording saved'}
           </div>
           {space.audioUrl && (
-            <audio
-              controls
-              preload="metadata"
-              src={space.audioUrl}
-              onClick={(e) => e.stopPropagation()}
-              style={{ width: '100%', height: 34, borderRadius: 99 }}
-            />
+            onPlayReplay ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onPlayReplay(space);
+                }}
+                style={{
+                  height: 38,
+                  borderRadius: 99,
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-hairline)',
+                  color: 'var(--ink-primary)',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                ▶ Play recording
+              </button>
+            ) : (
+              <audio
+                controls
+                preload="metadata"
+                src={space.audioUrl}
+                onClick={(e) => e.stopPropagation()}
+                style={{ width: '100%', height: 34, borderRadius: 99 }}
+              />
+            )
           )}
         </div>
       )}

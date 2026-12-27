@@ -25,6 +25,7 @@ import type { AudioSpace } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { KruzRtcSession } from '../services/kruzRtcEngine';
+import { clearWebMediaSession, updateWebMediaSession } from '../services/mediaSession';
 
 interface SpaceMiniPlayerProps {
   space: AudioSpace;
@@ -33,6 +34,7 @@ interface SpaceMiniPlayerProps {
   isHost?: boolean;
   onLeave: () => void;
   onEndSpace?: () => void;
+  onRecordingSaved?: (spaceId: string, audioUrl: string, durationSec?: number) => void;
   onToast: (msg: string) => void;
 }
 
@@ -53,6 +55,7 @@ export function SpaceMiniPlayer({
   isHost = false,
   onLeave,
   onEndSpace,
+  onRecordingSaved,
   onToast,
 }: SpaceMiniPlayerProps) {
   const [expanded, setExpanded] = useState(initialExpanded);
@@ -152,12 +155,15 @@ export function SpaceMiniPlayer({
     if (blob.size < 512 || !currentUserId || !isUuidSpace) return;
     setIsUploadingReplay(true);
     try {
-      const ext = blob.type.includes('mp4') ? 'm4a' : 'webm';
-      const file = new File([blob], `replay_${space.id}.${ext}`, { type: blob.type || 'audio/webm' });
+      const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+      const safeMime = ['audio/mp4', 'audio/webm', 'audio/ogg', 'audio/mpeg'].includes(cleanMime) ? cleanMime : 'audio/webm';
+      const ext = safeMime.includes('mp4') ? 'm4a' : 'webm';
+      const file = new File([blob], `replay_${space.id}.${ext}`, { type: safeMime });
       const url = await uploadKruzMedia(currentUserId, file, 'spaces');
       if (url) {
         const durSec = started > 0 ? Math.max(1, Math.round((Date.now() - started) / 1000)) : undefined;
         await saveSpaceRecording(space.id, url, durSec);
+        onRecordingSaved?.(space.id, url, durSec);
         onToast('Space replay saved');
       }
     } finally {
@@ -280,6 +286,19 @@ export function SpaceMiniPlayer({
   useEffect(() => {
     void rtcRef.current?.setRole(iAmOnStage ? 'speaker' : 'listener');
   }, [iAmOnStage]);
+
+  useEffect(() => {
+    updateWebMediaSession({
+      title: space.title || 'Live Space',
+      artist: `Live Space · ${Math.max(1, listenerCount)} listening`,
+      artworkUrl: space.hostAvatarUrl,
+      isPlaying: true,
+      canSeek: false,
+      onPlayPause: () => { void handleToggleMic(); },
+      onStop: () => (iAmHost ? setConfirmEnd(true) : onLeave()),
+    });
+    return () => { clearWebMediaSession(); };
+  }, [space.id, space.title, listenerCount]);
 
   const stageParticipants = effectiveParticipants.filter((pt) => pt.role === 'host' || pt.role === 'cohost' || pt.role === 'speaker');
   const requestParticipants = effectiveParticipants.filter((pt) => pt.role === 'listener' && pt.handRaised);

@@ -483,13 +483,26 @@ private data class ShareActionItem(
     val onClick: () -> Unit,
 )
 
-private val SHARE_CONTACTS = emptyList<ShareContact>()
+data class KruzShareFriend(
+    val userId: String = "",
+    val name: String,
+    val handle: String,
+    val initials: String,
+    val colorHex: Long = 0xFF2E323B,
+    val avatarUrl: String? = null,
+    val isSquare: Boolean = false,
+    val verified: Boolean = false,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val conversationId: String? = null,
+)
 
 /**
  * Unified Kruz Share & Reshare Sheet supporting:
- * - "tiktok": Send to row + prominent gold Repost circle, Copy link, Add to Story, Save, Duet, Report
- * - "reddit": Send via DM row + Crosspost, Copy link, Save post, Hide, More
- * - "x": Send via DM row + Quote, Repost, Copy link, Bookmark, Share via...
+ * - "tiktok": Real friends DM row + Repost, Copy link, Add to Story, Save, Duet, Delete (if self), Report
+ * - "reddit": Real friends DM row + Crosspost, Add to Story, Copy link, Save post, Hide, More
+ * - "x": Real friends DM row + Quote, Repost, Add to Story, Copy link, Bookmark, Share via...
+ * - "comment": Real friends DM row + Copy text, Copy link, System Share
  */
 @Composable
 fun KruzShareSheet(
@@ -498,32 +511,97 @@ fun KruzShareSheet(
     shareUrl: String = "",
     shareTitle: String = "Kruz",
     shareText: String = "",
+    friends: List<KruzShareFriend> = emptyList(),
     reposted: Boolean = false,
     bookmarked: Boolean = false,
     crossposted: Boolean = false,
+    canDelete: Boolean = false,
     onToggleRepost: () -> Unit = {},
     onToggleBookmark: () -> Unit = {},
     onToggleCrosspost: () -> Unit = {},
+    onAddToStory: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onSecondaryAction: () -> Unit = {},
-    onSendToFriend: (String) -> Unit,
+    onSendToFriend: (KruzShareFriend) -> Unit,
     onToast: (String) -> Unit,
     panelModifier: Modifier = Modifier,
     onDismiss: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
     val shareCtx = androidx.compose.ui.platform.LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
+    var remoteFriends by remember { mutableStateOf<List<KruzShareFriend>>(emptyList()) }
+    var sentHandles by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(searchQuery) {
+        val q = searchQuery.trim().removePrefix("@")
+        if (q.length < 2 || !com.kruz.app.data.KruzSupabaseClient.isSignedIn) {
+            remoteFriends = emptyList()
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(200)
+        val arr = com.kruz.app.data.KruzSupabaseClient.searchProfiles(q, limit = 12)
+        val myUid = com.kruz.app.data.KruzSupabaseClient.currentUserId
+        remoteFriends = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uid = o.optString("id")
+                if (uid == myUid) continue
+                val h = com.kruz.app.data.KruzSupabaseClient.optClean(o, "handle") ?: continue
+                val dn = com.kruz.app.data.KruzSupabaseClient.optClean(o, "display_name") ?: h
+                val tier = (com.kruz.app.data.KruzSupabaseClient.optClean(o, "account_tier") ?: "free").lowercase()
+                val shape = (com.kruz.app.data.KruzSupabaseClient.optClean(o, "avatar_shape") ?: "circle").lowercase()
+                val isOrg = tier.startsWith("org_")
+                val isGov = tier == "gov" || tier == "gov_school"
+                add(
+                    KruzShareFriend(
+                        userId = uid,
+                        name = dn,
+                        handle = h,
+                        initials = dn.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "U" },
+                        avatarUrl = com.kruz.app.data.KruzSupabaseClient.optClean(o, "avatar_url"),
+                        isSquare = isOrg && shape == "square",
+                        verified = tier != "free" && tier.isNotBlank(),
+                        isOrg = isOrg,
+                        isGov = isGov,
+                    ),
+                )
+            }
+        }
+    }
+
+    val displayedFriends = remember(friends, remoteFriends, searchQuery) {
+        val q = searchQuery.trim().removePrefix("@").lowercase()
+        val filteredLocal = if (q.isEmpty()) friends else friends.filter {
+            it.handle.lowercase().contains(q) || it.name.lowercase().contains(q)
+        }
+        val seen = mutableSetOf<String>()
+        buildList {
+            (filteredLocal + remoteFriends).forEach { f ->
+                val key = f.handle.lowercase()
+                if (seen.add(key)) add(f)
+            }
+        }
+    }
+
     val actions = when (mode) {
-        "tiktok" -> listOf(
+        "comment" -> listOf(
             ShareActionItem(
-                key = "repost",
-                label = if (reposted) "Reposted" else "Repost",
-                icon = KruzIcons.RepeatBold,
-                bg = if (reposted) p.emerald else Color(0xFFF5B82E),
-                fg = if (reposted) Color.White else Color(0xFF0C0C0E),
-                onClick = { onToggleRepost(); onDismiss() },
+                key = "copy_text",
+                label = "Copy text",
+                icon = KruzIcons.LinkSimple,
+                bg = p.bgCard,
+                fg = p.inkPrimary,
+                borderColor = p.borderHairline,
+                onClick = {
+                    val text = shareText.ifBlank { shareUrl }
+                    if (text.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, text)
+                    onToast("Comment copied")
+                    onDismiss()
+                },
             ),
             ShareActionItem(
-                key = "copy",
+                key = "copy_link",
                 label = "Copy link",
                 icon = KruzIcons.LinkSimple,
                 bg = p.bgCard,
@@ -531,141 +609,9 @@ fun KruzShareSheet(
                 borderColor = p.borderHairline,
                 onClick = {
                     if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
-                    onToast("Reel link copied")
+                    onToast("Link copied")
                     onDismiss()
                 },
-            ),
-            ShareActionItem(
-                key = "story",
-                label = "Story",
-                icon = KruzIcons.PlusCircle,
-                bg = p.brand.copy(alpha = 0.16f),
-                fg = p.brand,
-                borderColor = p.brand.copy(alpha = 0.32f),
-                onClick = { onSecondaryAction(); onToast("Shared to your Story"); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "save",
-                label = if (bookmarked) "Saved" else "Save",
-                icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
-                bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
-                fg = if (bookmarked) p.brand else p.inkPrimary,
-                borderColor = if (bookmarked) p.brand.copy(alpha = 0.32f) else p.borderHairline,
-                onClick = { onToggleBookmark(); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "duet",
-                label = "Duet",
-                icon = KruzIcons.UsersThree,
-                bg = p.bgCard,
-                fg = p.inkPrimary,
-                borderColor = p.borderHairline,
-                onClick = { onToast("Opening Duet recorder…"); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "report",
-                label = "Report",
-                icon = KruzIcons.FlagFill,
-                bg = p.crimson.copy(alpha = 0.14f),
-                fg = p.crimson,
-                onClick = { onToast("Report submitted"); onDismiss() },
-            ),
-        )
-        "reddit" -> listOf(
-            ShareActionItem(
-                key = "crosspost",
-                label = if (crossposted) "Uncrosspost" else "Crosspost",
-                icon = KruzIcons.RepeatBold,
-                bg = if (crossposted) p.crimson.copy(alpha = 0.14f) else p.brand.copy(alpha = 0.16f),
-                fg = if (crossposted) p.crimson else p.brand,
-                borderColor = if (crossposted) p.crimson.copy(alpha = 0.32f) else p.brand.copy(alpha = 0.32f),
-                onClick = { onToggleCrosspost(); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "copy",
-                label = "Copy link",
-                icon = KruzIcons.LinkSimple,
-                bg = p.bgCard,
-                fg = p.inkPrimary,
-                borderColor = p.borderHairline,
-                onClick = {
-                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
-                    onToast("Thread link copied")
-                    onDismiss()
-                },
-            ),
-            ShareActionItem(
-                key = "save",
-                label = if (bookmarked) "Saved" else "Save",
-                icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
-                bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
-                fg = if (bookmarked) p.brand else p.inkPrimary,
-                borderColor = if (bookmarked) p.brand.copy(alpha = 0.32f) else p.borderHairline,
-                onClick = { onToggleBookmark(); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "hide",
-                label = "Hide",
-                icon = KruzIcons.EyeSlash,
-                bg = p.bgCard,
-                fg = p.inkPrimary,
-                borderColor = p.borderHairline,
-                onClick = { onToast("Thread hidden"); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "more",
-                label = "More",
-                icon = KruzIcons.Export,
-                bg = p.bgCard,
-                fg = p.inkPrimary,
-                borderColor = p.borderHairline,
-                onClick = {
-                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.shareLink(shareCtx, shareTitle, shareText, shareUrl)
-                    else onToast("Opened system share")
-                    onDismiss()
-                },
-            ),
-        )
-        else -> listOf(
-            ShareActionItem(
-                key = "quote",
-                label = "Quote",
-                icon = KruzIcons.PencilSimpleLine,
-                bg = p.brand.copy(alpha = 0.16f),
-                fg = p.brand,
-                borderColor = p.brand.copy(alpha = 0.32f),
-                onClick = { onSecondaryAction(); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "repost",
-                label = if (reposted) "Undo" else "Repost",
-                icon = KruzIcons.RepeatBold,
-                bg = if (reposted) p.emerald.copy(alpha = 0.18f) else p.bgCard,
-                fg = if (reposted) p.emerald else p.inkPrimary,
-                borderColor = if (reposted) p.emerald.copy(alpha = 0.35f) else p.borderHairline,
-                onClick = { onToggleRepost(); onDismiss() },
-            ),
-            ShareActionItem(
-                key = "copy",
-                label = "Copy link",
-                icon = KruzIcons.LinkSimple,
-                bg = p.bgCard,
-                fg = p.inkPrimary,
-                borderColor = p.borderHairline,
-                onClick = {
-                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
-                    onToast("Post link copied")
-                    onDismiss()
-                },
-            ),
-            ShareActionItem(
-                key = "save",
-                label = if (bookmarked) "Saved" else "Save",
-                icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
-                bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
-                fg = if (bookmarked) p.brand else p.inkPrimary,
-                borderColor = if (bookmarked) p.brand.copy(alpha = 0.32f) else p.borderHairline,
-                onClick = { onToggleBookmark(); onDismiss() },
             ),
             ShareActionItem(
                 key = "more",
@@ -681,6 +627,226 @@ fun KruzShareSheet(
                 },
             ),
         )
+        "tiktok" -> buildList {
+            add(
+                ShareActionItem(
+                    key = "repost",
+                    label = if (reposted) "Reposted" else "Repost",
+                    icon = KruzIcons.RepeatBold,
+                    bg = if (reposted) p.emerald else Color(0xFFF5B82E),
+                    fg = if (reposted) Color.White else Color(0xFF0C0C0E),
+                    onClick = { onToggleRepost(); onDismiss() },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "story",
+                    label = "Story",
+                    icon = KruzIcons.PlusCircle,
+                    bg = p.brand.copy(alpha = 0.16f),
+                    fg = p.brand,
+                    borderColor = p.brand.copy(alpha = 0.32f),
+                    onClick = {
+                        onAddToStory?.invoke() ?: onSecondaryAction()
+                        onDismiss()
+                    },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "copy",
+                    label = "Copy link",
+                    icon = KruzIcons.LinkSimple,
+                    bg = p.bgCard,
+                    fg = p.inkPrimary,
+                    borderColor = p.borderHairline,
+                    onClick = {
+                        if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
+                        onToast("Reel link copied")
+                        onDismiss()
+                    },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "save",
+                    label = if (bookmarked) "Saved" else "Save",
+                    icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                    bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
+                    fg = if (bookmarked) p.brand else p.inkPrimary,
+                    borderColor = if (bookmarked) p.brand.copy(alpha = 0.32f) else p.borderHairline,
+                    onClick = { onToggleBookmark(); onDismiss() },
+                ),
+            )
+            if (canDelete && onDelete != null) {
+                add(
+                    ShareActionItem(
+                        key = "delete",
+                        label = "Delete",
+                        icon = KruzIcons.XBold,
+                        bg = p.crimson.copy(alpha = 0.15f),
+                        fg = p.crimson,
+                        borderColor = p.crimson.copy(alpha = 0.35f),
+                        onClick = { onDelete(); onDismiss() },
+                    ),
+                )
+            }
+            add(
+                ShareActionItem(
+                    key = "report",
+                    label = "Report",
+                    icon = KruzIcons.FlagFill,
+                    bg = p.crimson.copy(alpha = 0.14f),
+                    fg = p.crimson,
+                    onClick = { onToast("Report submitted"); onDismiss() },
+                ),
+            )
+        }
+        "reddit" -> buildList {
+            if (onAddToStory != null) {
+                add(
+                    ShareActionItem(
+                        key = "story",
+                        label = "Story",
+                        icon = KruzIcons.PlusCircle,
+                        bg = p.brand.copy(alpha = 0.16f),
+                        fg = p.brand,
+                        borderColor = p.brand.copy(alpha = 0.32f),
+                        onClick = { onAddToStory(); onDismiss() },
+                    ),
+                )
+            }
+            add(
+                ShareActionItem(
+                    key = "crosspost",
+                    label = if (crossposted) "Uncrosspost" else "Crosspost",
+                    icon = KruzIcons.RepeatBold,
+                    bg = if (crossposted) p.crimson.copy(alpha = 0.14f) else p.bgCard,
+                    fg = if (crossposted) p.crimson else p.inkPrimary,
+                    borderColor = if (crossposted) p.crimson.copy(alpha = 0.32f) else p.borderHairline,
+                    onClick = { onToggleCrosspost(); onDismiss() },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "copy",
+                    label = "Copy link",
+                    icon = KruzIcons.LinkSimple,
+                    bg = p.bgCard,
+                    fg = p.inkPrimary,
+                    borderColor = p.borderHairline,
+                    onClick = {
+                        if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
+                        onToast("Thread link copied")
+                        onDismiss()
+                    },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "save",
+                    label = if (bookmarked) "Saved" else "Save",
+                    icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                    bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
+                    fg = if (bookmarked) p.brand else p.inkPrimary,
+                    borderColor = if (bookmarked) p.brand.copy(alpha = 0.32f) else p.borderHairline,
+                    onClick = { onToggleBookmark(); onDismiss() },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "more",
+                    label = "More",
+                    icon = KruzIcons.Export,
+                    bg = p.bgCard,
+                    fg = p.inkPrimary,
+                    borderColor = p.borderHairline,
+                    onClick = {
+                        if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.shareLink(shareCtx, shareTitle, shareText, shareUrl)
+                        else onToast("Opened system share")
+                        onDismiss()
+                    },
+                ),
+            )
+        }
+        else -> buildList {
+            if (onAddToStory != null) {
+                add(
+                    ShareActionItem(
+                        key = "story",
+                        label = "Story",
+                        icon = KruzIcons.PlusCircle,
+                        bg = p.brand.copy(alpha = 0.16f),
+                        fg = p.brand,
+                        borderColor = p.brand.copy(alpha = 0.32f),
+                        onClick = { onAddToStory(); onDismiss() },
+                    ),
+                )
+            }
+            add(
+                ShareActionItem(
+                    key = "quote",
+                    label = "Quote",
+                    icon = KruzIcons.PencilSimpleLine,
+                    bg = p.bgCard,
+                    fg = p.inkPrimary,
+                    borderColor = p.borderHairline,
+                    onClick = { onSecondaryAction(); onDismiss() },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "repost",
+                    label = if (reposted) "Undo" else "Repost",
+                    icon = KruzIcons.RepeatBold,
+                    bg = if (reposted) p.emerald.copy(alpha = 0.18f) else p.bgCard,
+                    fg = if (reposted) p.emerald else p.inkPrimary,
+                    borderColor = if (reposted) p.emerald.copy(alpha = 0.35f) else p.borderHairline,
+                    onClick = { onToggleRepost(); onDismiss() },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "copy",
+                    label = "Copy link",
+                    icon = KruzIcons.LinkSimple,
+                    bg = p.bgCard,
+                    fg = p.inkPrimary,
+                    borderColor = p.borderHairline,
+                    onClick = {
+                        if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
+                        onToast("Post link copied")
+                        onDismiss()
+                    },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "save",
+                    label = if (bookmarked) "Saved" else "Save",
+                    icon = if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                    bg = if (bookmarked) p.brand.copy(alpha = 0.16f) else p.bgCard,
+                    fg = if (bookmarked) p.brand else p.inkPrimary,
+                    borderColor = if (bookmarked) p.brand.copy(alpha = 0.32f) else p.borderHairline,
+                    onClick = { onToggleBookmark(); onDismiss() },
+                ),
+            )
+            add(
+                ShareActionItem(
+                    key = "more",
+                    label = "Share",
+                    icon = KruzIcons.Export,
+                    bg = p.bgCard,
+                    fg = p.inkPrimary,
+                    borderColor = p.borderHairline,
+                    onClick = {
+                        if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.shareLink(shareCtx, shareTitle, shareText, shareUrl)
+                        else onToast("Opened system share")
+                        onDismiss()
+                    },
+                ),
+            )
+        }
     }
 
     KruzDraggableSheet(
@@ -716,33 +882,91 @@ fun KruzShareSheet(
                 }
             }
 
+            // Friend search pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(horizontal = 20.dp)
+                    .height(38.dp)
+                    .clip(CircleShape)
+                    .background(p.bgCard)
+                    .padding(horizontal = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SHARE_CONTACTS.forEach { c ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .width(68.dp)
-                            .clickable {
-                                onSendToFriend(c.name)
-                                onDismiss()
-                            },
-                    ) {
-                        KruzAvatar(c.initials, c.colorHex, c.avatarRes, size = 50.dp)
-                        Text(
-                            c.name,
-                            color = p.inkSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center,
-                        )
+                Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                    cursorBrush = SolidColor(p.brand),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        if (searchQuery.isEmpty()) Text("Search friends to send...", color = p.inkMuted, fontSize = 13.5.sp)
+                        inner()
+                    },
+                )
+            }
+
+            if (displayedFriends.isEmpty()) {
+                Text(
+                    if (searchQuery.isBlank()) "Search a @username to send via DM" else "No matching users found",
+                    color = p.inkMuted,
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    displayedFriends.forEach { c ->
+                        val wasSent = sentHandles.contains(c.handle.lowercase())
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .width(68.dp)
+                                .clickable(enabled = !wasSent) {
+                                    sentHandles = sentHandles + c.handle.lowercase()
+                                    onSendToFriend(c)
+                                },
+                        ) {
+                            Box(contentAlignment = Alignment.BottomEnd) {
+                                KruzAvatar(
+                                    initials = c.initials,
+                                    colorHex = c.colorHex,
+                                    avatarUrl = c.avatarUrl,
+                                    isSquare = c.isSquare && c.isOrg,
+                                    size = 50.dp,
+                                )
+                                if (wasSent) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(p.brand)
+                                            .border(1.5.dp, p.sheetBg, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(KruzIcons.CheckBold, contentDescription = "Sent", tint = Color.White, modifier = Modifier.size(10.dp))
+                                    }
+                                }
+                            }
+                            Text(
+                                if (wasSent) "Sent" else c.name,
+                                color = if (wasSent) p.brand else p.inkSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
             }

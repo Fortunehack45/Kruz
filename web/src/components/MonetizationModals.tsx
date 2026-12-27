@@ -24,6 +24,9 @@ import {
   receiptTypeLabel,
 } from '../services/receiptExport';
 import { KruzLogoMark } from './KruzBrandMotion';
+import { Avatar } from './Avatar';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { supabase } from '../services/supabase';
 import type { CreatorSubscriptionPlan, VirtualAccount } from '../types';
 
 const DEPOSIT_PRESETS = [1000, 2500, 5000, 10000, 25000];
@@ -495,12 +498,45 @@ export function SendMoneyModal({
   onToast: (msg: string) => void;
 }) {
   const [handle, setHandle] = useState(initialHandle.replace(/^@+/, ''));
+  const [pickedHandle, setPickedHandle] = useState(initialHandle.replace(/^@+/, ''));
+  const [suggestions, setSuggestions] = useState<Array<{
+    id: string;
+    handle: string;
+    display_name: string;
+    avatar_url?: string;
+    account_tier?: string;
+    avatar_shape?: string;
+    affiliated_org?: string;
+    affiliated_org_avatar_url?: string;
+  }>>([]);
   const [amountNgn, setAmountNgn] = useState('1000');
   const [note, setNote] = useState('');
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
 
   const kobo = Math.floor((Number(amountNgn) || 0) * 100);
+
+  useEffect(() => {
+    const q = handle.trim().replace(/^@+/, '');
+    if (!q || q.toLowerCase() === pickedHandle.toLowerCase()) {
+      setSuggestions([]);
+      return;
+    }
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void supabase
+        .from('profiles')
+        .select('id,handle,display_name,avatar_url,account_tier,avatar_shape,affiliated_org,affiliated_org_avatar_url')
+        .or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`)
+        .order('followers_count', { ascending: false })
+        .limit(5)
+        .then(({ data }) => {
+          if (!alive || !Array.isArray(data)) return;
+          setSuggestions(data as any[]);
+        });
+    }, 180);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [handle, pickedHandle]);
 
   const handleSend = async () => {
     if (!hasPin) { onNeedPin(); return; }
@@ -557,6 +593,40 @@ export function SendMoneyModal({
           onChange={(e) => setHandle(e.target.value.replace(/^@+/, ''))}
           style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }}
         />
+        {suggestions.length > 0 && (
+          <div style={{ borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '4px 0', display: 'flex', flexDirection: 'column' }}>
+            {suggestions.map((s) => {
+              const tier = String(s.account_tier || 'free').toLowerCase();
+              const isOrg = tier.startsWith('org_');
+              const isGov = tier === 'gov' || tier === 'gov_school';
+              const isSq = isOrg && String(s.avatar_shape || 'circle').toLowerCase() === 'square';
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    setHandle(s.handle);
+                    setPickedHandle(s.handle);
+                    setSuggestions([]);
+                  }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer' }}
+                >
+                  <Avatar initials={(s.display_name || s.handle).slice(0, 2).toUpperCase()} color="#2E323B" src={s.avatar_url} shape={isSq ? 'square' : 'circle'} size={34} />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {s.display_name || s.handle}
+                      </strong>
+                      {tier !== 'free' && tier !== '' && <VerifiedSeal size={12} variant={isGov ? 'gov' : isOrg ? 'org' : 'premium'} />}
+                      {s.affiliated_org && <AffiliateBadge orgName={s.affiliated_org} avatarUrl={s.affiliated_org_avatar_url} size={12} />}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{s.handle}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {P2P_PRESETS.map((n) => (
             <button key={n} onClick={() => setAmountNgn(String(n))} style={{ padding: '5px 11px', borderRadius: 99, fontSize: 12, fontWeight: 700, background: amountNgn === String(n) ? 'rgba(255,90,54,0.16)' : 'var(--bg-subtle)', color: amountNgn === String(n) ? 'var(--brand)' : 'var(--ink-primary)', border: `1px solid ${amountNgn === String(n) ? 'var(--brand)' : 'var(--border-hairline)'}` }}>

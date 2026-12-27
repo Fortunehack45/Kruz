@@ -19,9 +19,10 @@ export const supabase = createClient(KRUZ_SUPABASE_URL, KRUZ_SUPABASE_PUBLISHABL
 export async function uploadKruzMedia(userId: string, file: File, folder = 'uploads'): Promise<string | null> {
   const ext = (file.name.split('.').pop() || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
   const path = `${userId}/${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const cleanType = (file.type || 'image/jpeg').split(';')[0].trim().toLowerCase() || 'image/jpeg';
   const { error } = await supabase.storage.from('kruz-media').upload(path, file, {
     upsert: true,
-    contentType: file.type || 'image/jpeg',
+    contentType: cleanType,
   });
   if (error) return null;
   const { data } = supabase.storage.from('kruz-media').getPublicUrl(path);

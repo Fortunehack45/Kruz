@@ -1,40 +1,59 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookmarkSimple,
   CaretRight,
+  Check,
   Copy,
   Export,
-  EyeSlash,
   Flag,
   LinkSimple,
+  MagnifyingGlass,
   PencilSimpleLine,
   PlusCircle,
   Repeat,
-  UsersThree,
+  Trash,
   X,
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
 import type { CommunityItem } from '../types';
 import { copyShareUrl, nativeShareUrl } from '../services/shareLinks';
+import { supabase } from '../services/supabase';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
 
-const SHARE_CONTACTS: { name: string; initials: string; color: string; avatar?: string }[] = [];
+export interface ShareFriendContact {
+  userId: string;
+  name: string;
+  handle: string;
+  initials: string;
+  color: string;
+  avatarUrl?: string;
+  isSquare?: boolean;
+  verified?: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
+  conversationId?: string;
+}
 
 interface ShareSheetProps {
-  mode: 'tiktok' | 'x' | 'reddit';
+  mode: 'tiktok' | 'x' | 'reddit' | 'comment';
   title?: string;
   shareUrl?: string;
   shareTitle?: string;
   shareText?: string;
+  friends?: ShareFriendContact[];
+  currentUserId?: string;
   reposted?: boolean;
   bookmarked?: boolean;
   crossposted?: boolean;
+  canDelete?: boolean;
   onToggleRepost?: () => void;
   onToggleBookmark?: () => void;
   onToggleCrosspost?: () => void;
+  onAddToStory?: () => void;
+  onDelete?: () => void;
   onSecondaryAction?: () => void; // Quote (X) / Crosspost (Reddit) / Add to Story (TikTok)
-  onSendToFriend: (name: string) => void;
+  onSendToFriend: (friend: ShareFriendContact) => void;
   onToast: (msg: string) => void;
   onDismiss: () => void;
 }
@@ -45,22 +64,127 @@ export function ShareSheet({
   shareUrl = '',
   shareTitle = 'Kruz',
   shareText = '',
+  friends = [],
+  currentUserId = '',
   reposted = false,
   bookmarked = false,
   crossposted = false,
+  canDelete = false,
   onToggleRepost,
   onToggleBookmark,
   onToggleCrosspost,
+  onAddToStory,
+  onDelete,
   onSecondaryAction,
   onSendToFriend,
   onToast,
   onDismiss,
 }: ShareSheetProps) {
   const { panelStyle, backdropStyle, handleProps } = useDraggableSheet({ onDismiss, allowExpand: false });
+  const [query, setQuery] = useState('');
+  const [remoteFriends, setRemoteFriends] = useState<ShareFriendContact[]>([]);
+  const [sentHandles, setSentHandles] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const q = query.trim().replace(/^@+/, '');
+    if (q.length < 2) {
+      setRemoteFriends([]);
+      return;
+    }
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void supabase
+        .from('profiles')
+        .select('id,handle,display_name,avatar_url,avatar_shape,account_tier')
+        .or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`)
+        .order('followers_count', { ascending: false })
+        .limit(10)
+        .then(({ data }) => {
+          if (!alive || !Array.isArray(data)) return;
+          setRemoteFriends(
+            data
+              .filter((r: any) => r.id !== currentUserId)
+              .map((r: any) => {
+                const tier = String(r.account_tier || 'free').toLowerCase();
+                const isOrg = tier.startsWith('org_');
+                const isGov = tier === 'gov' || tier === 'gov_school';
+                const dn = String(r.display_name || r.handle || 'User');
+                return {
+                  userId: String(r.id),
+                  name: dn,
+                  handle: String(r.handle || ''),
+                  initials: dn.slice(0, 2).toUpperCase(),
+                  color: '#2E323B',
+                  avatarUrl: r.avatar_url || undefined,
+                  isSquare: isOrg && String(r.avatar_shape || 'circle').toLowerCase() === 'square',
+                  verified: tier !== 'free' && tier !== '',
+                  isOrg,
+                  isGov,
+                };
+              }),
+          );
+        });
+    }, 200);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [query, currentUserId]);
+
+  const displayedFriends = useMemo(() => {
+    const q = query.trim().replace(/^@+/, '').toLowerCase();
+    const local = q ? friends.filter((f) => f.handle.toLowerCase().includes(q) || f.name.toLowerCase().includes(q)) : friends;
+    const seen = new Set<string>();
+    const out: ShareFriendContact[] = [];
+    for (const f of [...local, ...remoteFriends]) {
+      const k = f.handle.toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(f);
+    }
+    return out;
+  }, [friends, remoteFriends, query]);
 
   const actions =
-    mode === 'tiktok'
+    mode === 'comment'
       ? [
+          {
+            key: 'copy_text',
+            label: 'Copy text',
+            bg: 'var(--bg-input)',
+            fg: 'var(--ink-primary)',
+            border: '1px solid var(--border-hairline)',
+            icon: <Copy size={20} weight="bold" />,
+            onClick: () => {
+              const txt = shareText || shareUrl;
+              if (txt) void copyShareUrl(txt, 'Comment copied', onToast);
+              onDismiss();
+            },
+          },
+          {
+            key: 'copy_link',
+            label: 'Copy link',
+            bg: 'var(--bg-input)',
+            fg: 'var(--ink-primary)',
+            border: '1px solid var(--border-hairline)',
+            icon: <LinkSimple size={20} weight="bold" />,
+            onClick: () => {
+              if (shareUrl) void copyShareUrl(shareUrl, 'Link copied', onToast);
+              onDismiss();
+            },
+          },
+          {
+            key: 'more',
+            label: 'Share',
+            bg: 'var(--bg-input)',
+            fg: 'var(--ink-primary)',
+            border: '1px solid var(--border-hairline)',
+            icon: <Export size={20} weight="bold" />,
+            onClick: () => {
+              if (shareUrl) void nativeShareUrl({ title: shareTitle, text: shareText, url: shareUrl, onToast });
+              onDismiss();
+            },
+          },
+        ]
+      : mode === 'tiktok'
+        ? [
           {
             key: 'repost',
             label: reposted ? 'Reposted' : 'Repost',
@@ -68,6 +192,15 @@ export function ShareSheet({
             fg: '#0C0C0E',
             icon: <Repeat size={21} weight="bold" />,
             onClick: () => { onToggleRepost?.(); onDismiss(); },
+          },
+          {
+            key: 'story',
+            label: 'Story',
+            bg: 'rgba(255,90,54,0.16)',
+            fg: 'var(--brand)',
+            border: '1px solid rgba(255,90,54,0.32)',
+            icon: <PlusCircle size={20} weight="bold" />,
+            onClick: () => { (onAddToStory ?? onSecondaryAction)?.(); onDismiss(); },
           },
           {
             key: 'copy',
@@ -82,15 +215,6 @@ export function ShareSheet({
             },
           },
           {
-            key: 'story',
-            label: 'Story',
-            bg: 'rgba(255,90,54,0.16)',
-            fg: 'var(--brand)',
-            border: '1px solid rgba(255,90,54,0.32)',
-            icon: <PlusCircle size={20} weight="bold" />,
-            onClick: () => { onSecondaryAction?.(); onToast('Shared to your Story'); onDismiss(); },
-          },
-          {
             key: 'save',
             label: bookmarked ? 'Saved' : 'Save',
             bg: bookmarked ? 'rgba(255,90,54,0.16)' : 'var(--bg-input)',
@@ -99,15 +223,15 @@ export function ShareSheet({
             icon: <BookmarkSimple size={20} weight={bookmarked ? 'fill' : 'bold'} />,
             onClick: () => { onToggleBookmark?.(); onDismiss(); },
           },
-          {
-            key: 'duet',
-            label: 'Duet',
-            bg: 'var(--bg-input)',
-            fg: 'var(--ink-primary)',
-            border: '1px solid var(--border-hairline)',
-            icon: <UsersThree size={20} weight="bold" />,
-            onClick: () => { onToast('Opening Duet recorder…'); onDismiss(); },
-          },
+          ...(canDelete && onDelete ? [{
+            key: 'delete',
+            label: 'Delete',
+            bg: 'rgba(239,68,68,0.15)',
+            fg: 'var(--crimson)',
+            border: '1px solid rgba(239,68,68,0.35)',
+            icon: <Trash size={20} weight="bold" />,
+            onClick: () => { onDelete(); onDismiss(); },
+          }] : []),
           {
             key: 'report',
             label: 'Report',
@@ -119,12 +243,21 @@ export function ShareSheet({
         ]
       : mode === 'reddit'
         ? [
+            ...(onAddToStory ? [{
+              key: 'story',
+              label: 'Story',
+              bg: 'rgba(255,90,54,0.16)',
+              fg: 'var(--brand)',
+              border: '1px solid rgba(255,90,54,0.32)',
+              icon: <PlusCircle size={20} weight="bold" />,
+              onClick: () => { onAddToStory(); onDismiss(); },
+            }] : []),
             {
               key: 'crosspost',
               label: crossposted ? 'Uncrosspost' : 'Crosspost',
-              bg: crossposted ? 'rgba(239,68,68,0.14)' : 'rgba(255,90,54,0.16)',
-              fg: crossposted ? 'var(--crimson)' : 'var(--brand)',
-              border: crossposted ? '1px solid rgba(239,68,68,0.32)' : '1px solid rgba(255,90,54,0.32)',
+              bg: crossposted ? 'rgba(239,68,68,0.14)' : 'var(--bg-input)',
+              fg: crossposted ? 'var(--crimson)' : 'var(--ink-primary)',
+              border: crossposted ? '1px solid rgba(239,68,68,0.32)' : '1px solid var(--border-hairline)',
               icon: <Repeat size={20} weight="bold" />,
               onClick: () => { (onToggleCrosspost ?? onSecondaryAction)?.(); onDismiss(); },
             },
@@ -151,15 +284,6 @@ export function ShareSheet({
               onClick: () => { onToggleBookmark?.(); onDismiss(); },
             },
             {
-              key: 'hide',
-              label: 'Hide',
-              bg: 'var(--bg-input)',
-              fg: 'var(--ink-primary)',
-              border: '1px solid var(--border-hairline)',
-              icon: <EyeSlash size={20} weight="bold" />,
-              onClick: () => { onToast('Thread hidden'); onDismiss(); },
-            },
-            {
               key: 'more',
               label: 'More',
               bg: 'var(--bg-input)',
@@ -174,12 +298,21 @@ export function ShareSheet({
             },
           ]
         : [
-            {
-              key: 'quote',
-              label: 'Quote',
+            ...(onAddToStory ? [{
+              key: 'story',
+              label: 'Story',
               bg: 'rgba(255,90,54,0.16)',
               fg: 'var(--brand)',
               border: '1px solid rgba(255,90,54,0.32)',
+              icon: <PlusCircle size={20} weight="bold" />,
+              onClick: () => { onAddToStory(); onDismiss(); },
+            }] : []),
+            {
+              key: 'quote',
+              label: 'Quote',
+              bg: 'var(--bg-input)',
+              fg: 'var(--ink-primary)',
+              border: '1px solid var(--border-hairline)',
               icon: <PencilSimpleLine size={20} weight="bold" />,
               onClick: () => { onSecondaryAction?.(); onDismiss(); },
             },
@@ -251,19 +384,51 @@ export function ShareSheet({
             </button>
           </div>
 
-          <div className="h-scroll" style={{ gap: 14, padding: '0 20px 2px' }}>
-            {SHARE_CONTACTS.map((c) => (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => { onSendToFriend(c.name); onDismiss(); }}
-                style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flexShrink: 0, width: 68 }}
-              >
-                <Avatar initials={c.initials} color={c.color} src={c.avatar} shape="circle" size={50} />
-                <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)', whiteSpace: 'nowrap' }}>{c.name}</span>
-              </button>
-            ))}
+          <div style={{ margin: '0 20px', height: 38, borderRadius: 99, background: 'var(--bg-input)', display: 'flex', alignItems: 'center', gap: 8, padding: '0 13px' }}>
+            <MagnifyingGlass size={15} color="var(--ink-muted)" weight="bold" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search friends to send..."
+              style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 13.5 }}
+            />
           </div>
+
+          {displayedFriends.length === 0 ? (
+            <div style={{ padding: '4px 20px', fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              {query.trim() ? 'No matching users found' : 'Search a @username to send via DM'}
+            </div>
+          ) : (
+            <div className="h-scroll" style={{ gap: 14, padding: '0 20px 2px' }}>
+              {displayedFriends.map((c) => {
+                const wasSent = Boolean(sentHandles[c.handle.toLowerCase()]);
+                return (
+                  <button
+                    key={c.handle}
+                    type="button"
+                    disabled={wasSent}
+                    onClick={() => {
+                      setSentHandles((prev) => ({ ...prev, [c.handle.toLowerCase()]: true }));
+                      onSendToFriend(c);
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flexShrink: 0, width: 68 }}
+                  >
+                    <span style={{ position: 'relative', display: 'inline-flex' }}>
+                      <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={c.isSquare && c.isOrg ? 'square' : 'circle'} size={50} />
+                      {wasSent && (
+                        <span style={{ position: 'absolute', right: -1, bottom: -1, width: 18, height: 18, borderRadius: '50%', background: '#FF5A36', border: '1.5px solid var(--sheet-bg, #15171F)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Check size={10} weight="bold" />
+                        </span>
+                      )}
+                    </span>
+                    <span style={{ fontSize: 11.5, fontWeight: 600, color: wasSent ? '#FF5A36' : 'var(--ink-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 68 }}>
+                      {wasSent ? 'Sent' : c.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="verified-sheet-divider" style={{ margin: '0 20px' }} />
 

@@ -1832,7 +1832,8 @@ img { display: block; }
 .reel-progress-fill.paused { animation-play-state: paused; }
 @keyframes reelTick { from { width: 0%; } to { width: 100%; } }
 
-.heart-burst { position: absolute; top: 44%; left: 50%; transform: translate(-50%, -50%); z-index: 15; pointer-events: none; animation: popHeart 0.65s ease-out forwards; }
+.heart-burst { position: absolute; z-index: 15; pointer-events: none; animation: popHeart 0.65s ease-out forwards; }
+@keyframes kruzSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @keyframes popHeart { 0% { transform: translate(-50%, -50%) scale(0.4); opacity: 1; } 45% { transform: translate(-50%, -58%) scale(1.18); opacity: 1; } 100% { transform: translate(-50%, -70%) scale(1.32); opacity: 0; } }
 
 .pk-split-grid { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; }
@@ -4299,4 +4300,51 @@ img { display: block; }
   background: linear-gradient(90deg, var(--bg-input) 25%, var(--border-strong) 50%, var(--bg-input) 75%);
   background-size: 200% 100%;
   animation: kruzSkelSweep 1.25s linear infinite;
+}
+
+@keyframes kchatMsgFlash {
+  0% { background-color: rgba(255, 90, 54, 0.28); }
+  100% { background-color: transparent; }
+}
+
+.kchat-msg-flash {
+  animation: kchatMsgFlash 1.4s ease-out;
+  border-radius: 14px;
+}
+
+.kchat-pin-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  background: var(--bg-subtle);
+  border-bottom: 0.5px solid var(--border-hairline);
+  cursor: pointer;
+}
+
+.kchat-pin-bar {
+  width: 2.5px;
+  height: 28px;
+  border-radius: 99px;
+  background: var(--brand);
+  flex-shrink: 0;
+}
+
+.kchat-live-banner {
+  position: fixed;
+  top: calc(10px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(410px, calc(100vw - 24px));
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: var(--sheet-bg, var(--bg-subtle));
+  border: 1px solid rgba(255, 90, 54, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  text-align: left;
+  cursor: pointer;
 }

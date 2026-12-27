@@ -105,6 +105,7 @@ fun SpaceMiniPlayer(
     onExpandedChange: (Boolean) -> Unit = {},
     onLeave: () -> Unit,
     onEndSpace: () -> Unit = onLeave,
+    onRecordingSaved: (spaceId: String, audioUrl: String, durationSec: Int) -> Unit = { _, _, _ -> },
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -133,6 +134,9 @@ fun SpaceMiniPlayer(
     var selfMuted by remember(space.id) { mutableStateOf(!isHost) }
     var draft by remember(space.id) { mutableStateOf("") }
     var confirmEnd by remember(space.id) { mutableStateOf(false) }
+    var endRecordingNonce by remember(space.id) { mutableIntStateOf(0) }
+    var isSavingReplay by remember(space.id) { mutableStateOf(false) }
+    var endFallbackJob by remember(space.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var modTarget by remember(space.id) { mutableStateOf<LiveSpaceParticipant?>(null) }
 
     var participants by remember(space.id) { mutableStateOf<List<LiveSpaceParticipant>>(emptyList()) }
@@ -403,6 +407,32 @@ fun SpaceMiniPlayer(
         }
     }
 
+    // Sync live Space into Android system MediaSession dropdown notification
+    LaunchedEffect(space.id, space.title, totalListening, selfMuted) {
+        com.kruz.app.media.KruzMediaSessionBridge.update(
+            context = ctx,
+            state = com.kruz.app.media.KruzNowPlayingState(
+                mediaId = "space:${space.id}",
+                kind = "live_space",
+                title = space.title.ifBlank { "Live Space" },
+                subtitle = "Live Space · $totalListening listening",
+                artworkUrl = space.hostAvatarUrl,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = 0L,
+                canSeek = false,
+            ),
+            onPlayPause = { toggleMic() },
+            onStop = { if (iAmHost) onEndSpace() else onLeave() },
+        )
+    }
+    DisposableEffect(space.id) {
+        onDispose {
+            endFallbackJob?.cancel()
+            com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${space.id}")
+        }
+    }
+
     // Keep real-time WebRTC Space audio alive whether expanded or minimized
     if (isUuidSpace && KruzSupabaseClient.isSignedIn && (!iAmOnStage || hasMicPerm)) {
         KruzRtcBridge(
@@ -414,10 +444,26 @@ fun SpaceMiniPlayer(
             camOn = false,
             speakerOn = true,
             showVideoSurface = false,
+            recordEnabled = iAmHost && space.recordSpace,
+            spaceId = space.id,
+            stopAndUploadNonce = endRecordingNonce,
             onConnectionChange = { connected, _, _ ->
                 rtcConnected = connected
             },
             onSpeakingPeersChange = { rtcSpeakingIds = it },
+            onRecordingFinished = { audioUrl, durSec ->
+                endFallbackJob?.cancel()
+                endFallbackJob = null
+                scope.launch {
+                    if (!audioUrl.isNullOrBlank() && isUuidSpace) {
+                        KruzSupabaseClient.saveSpaceRecording(space.id, audioUrl, durSec.takeIf { it > 0 })
+                        onRecordingSaved(space.id, audioUrl, durSec)
+                        onToast("Space replay saved")
+                    }
+                    isSavingReplay = false
+                    onEndSpace()
+                }
+            },
             modifier = Modifier.size(1.dp).alpha(0.01f),
         )
     }
@@ -491,16 +537,30 @@ fun SpaceMiniPlayer(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Cancel", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { confirmEnd = false }.padding(horizontal = 6.dp, vertical = 4.dp))
                             Text(
-                                "End",
+                                if (isSavingReplay) "Saving..." else "End",
                                 color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(p.crimson)
-                                    .clickable {
-                                        confirmEnd = false
-                                        onEndSpace()
+                                    .clickable(enabled = !isSavingReplay) {
+                                        if (iAmHost && space.recordSpace && isUuidSpace) {
+                                            isSavingReplay = true
+                                            endRecordingNonce += 1
+                                            endFallbackJob?.cancel()
+                                            endFallbackJob = scope.launch {
+                                                delay(8_000L)
+                                                if (isSavingReplay) {
+                                                    isSavingReplay = false
+                                                    confirmEnd = false
+                                                    onEndSpace()
+                                                }
+                                            }
+                                        } else {
+                                            confirmEnd = false
+                                            onEndSpace()
+                                        }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 5.dp),
                             )

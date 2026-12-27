@@ -13,13 +13,28 @@ import com.kruz.app.R
 
 /**
  * Native Android Notification Channel & Delivery Helper for Kruz.
- * Supports high-priority calls, messages, social alerts, and account verification/affiliate badges.
+ * Supports high-priority calls, messages, social alerts, profile visits,
+ * wallet alerts, and account verification/affiliate badges with deep links.
  */
 object KruzNotificationHelper {
     const val CHANNEL_CALLS = "kruz_calls"
     const val CHANNEL_MESSAGES = "kruz_messages"
     const val CHANNEL_SOCIAL = "kruz_social"
     const val CHANNEL_ACCOUNT = "kruz_account"
+
+    const val EXTRA_NOTIF_KIND = "kruz_notif_kind"
+    const val EXTRA_TARGET_TAB = "kruz_target_tab"
+    const val EXTRA_TARGET_POST_ID = "kruz_target_post_id"
+    const val EXTRA_TARGET_CONV_ID = "kruz_target_conv_id"
+    const val EXTRA_TARGET_COMMUNITY_SLUG = "kruz_target_comm_slug"
+    const val EXTRA_ACTOR_HANDLE = "kruz_actor_handle"
+
+    fun channelForKind(kind: String): String = when (kind.lowercase()) {
+        "call" -> CHANNEL_CALLS
+        "message", "message_reaction", "pinned_message", "group_join" -> CHANNEL_MESSAGES
+        "verification", "affiliate", "account", "tip", "transfer", "subscribe" -> CHANNEL_ACCOUNT
+        else -> CHANNEL_SOCIAL
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -31,14 +46,14 @@ object KruzNotificationHelper {
             setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), null)
         }
         val messages = NotificationChannel(CHANNEL_MESSAGES, "Direct & Group Messages", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "New chat messages and group replies"
+            description = "New chat messages, reactions, pinned messages, and group updates"
             enableVibration(true)
         }
-        val social = NotificationChannel(CHANNEL_SOCIAL, "Posts, Likes & Replies", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Replies, comments, likes, reposts, quotes, live spaces, and suggested posts"
+        val social = NotificationChannel(CHANNEL_SOCIAL, "Activity & Profile Visits", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Likes, replies, comments, mentions, follows, profile visits, stories, and live spaces"
         }
-        val account = NotificationChannel(CHANNEL_ACCOUNT, "Account & Verification", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Verification badges, affiliate badges, and security alerts"
+        val account = NotificationChannel(CHANNEL_ACCOUNT, "Wallet, Tips & Verification", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Transfers, tips, creator subscriptions, verification, and security alerts"
             enableVibration(true)
         }
 
@@ -54,6 +69,12 @@ object KruzNotificationHelper {
         body: String,
         channelId: String = CHANNEL_SOCIAL,
         notifId: Int = (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
+        kind: String = "",
+        targetTab: String = "",
+        targetPostId: String = "",
+        targetConversationId: String = "",
+        targetCommunitySlug: String = "",
+        actorHandle: String = "",
     ) {
         runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -66,7 +87,13 @@ object KruzNotificationHelper {
             ensureChannels(context)
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (kind.isNotBlank()) putExtra(EXTRA_NOTIF_KIND, kind)
+                if (targetTab.isNotBlank()) putExtra(EXTRA_TARGET_TAB, targetTab)
+                if (targetPostId.isNotBlank()) putExtra(EXTRA_TARGET_POST_ID, targetPostId)
+                if (targetConversationId.isNotBlank()) putExtra(EXTRA_TARGET_CONV_ID, targetConversationId)
+                if (targetCommunitySlug.isNotBlank()) putExtra(EXTRA_TARGET_COMMUNITY_SLUG, targetCommunitySlug)
+                if (actorHandle.isNotBlank()) putExtra(EXTRA_ACTOR_HANDLE, actorHandle)
             }
             val pi = PendingIntent.getActivity(
                 context,

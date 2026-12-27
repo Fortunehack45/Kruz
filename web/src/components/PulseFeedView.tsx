@@ -6,6 +6,7 @@ import {
   At,
   Check,
   CheckCircle,
+  Export,
   EyeSlash,
   Flag,
   Globe,
@@ -55,6 +56,7 @@ interface PulseFeedViewProps {
   onOpenCreateSpace?: () => void;
   onStartScheduledSpace?: (space: AudioSpace) => void;
   onToggleSpaceReminder?: (space: AudioSpace) => void;
+  onPlaySpaceReplay?: (space: AudioSpace) => void;
   currentUserId?: string | null;
   activeSpaceId?: string | null;
   onOpenProfile: (user: UserProfile) => void;
@@ -65,6 +67,7 @@ interface PulseFeedViewProps {
   onToggleReplyRepost: (postId: string, replyId: string) => void;
   onToggleReplyBookmark: (postId: string, replyId: string) => void;
   onQuoteReply?: (post: PulsePost, reply: PostReply) => void;
+  onShareReply?: (post: PulsePost, reply: PostReply) => void;
   onVotePoll: (postId: string, optionId: string) => void;
   onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
@@ -123,6 +126,7 @@ export function PulseFeedView({
   onOpenCreateSpace,
   onStartScheduledSpace,
   onToggleSpaceReminder,
+  onPlaySpaceReplay,
   currentUserId,
   activeSpaceId,
   onOpenProfile,
@@ -133,6 +137,7 @@ export function PulseFeedView({
   onToggleReplyRepost,
   onToggleReplyBookmark,
   onQuoteReply,
+  onShareReply,
   onVotePoll,
   onAddReply,
   onOpenPostMarket,
@@ -501,13 +506,24 @@ export function PulseFeedView({
                   {(reply.reposts ?? 0) + (reply.quotes ?? 0) > 0 && <span>{(reply.reposts ?? 0) + (reply.quotes ?? 0)}</span>}
                 </button>
               </div>
-              <button
-                className={`x-action ${reply.bookmarked ? 'bookmarked' : ''}`}
-                onClick={() => onToggleReplyBookmark(activePost.id, reply.id)}
-                aria-label="Bookmark reply"
-              >
-                <BookmarkGlyph active={Boolean(reply.bookmarked)} size={15.5} />
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <button
+                  className={`x-action ${reply.bookmarked ? 'bookmarked' : ''}`}
+                  onClick={() => onToggleReplyBookmark(activePost.id, reply.id)}
+                  aria-label="Bookmark reply"
+                >
+                  <BookmarkGlyph active={Boolean(reply.bookmarked)} size={15.5} />
+                </button>
+                {onShareReply && (
+                  <button
+                    className="x-action"
+                    onClick={() => onShareReply(activePost, reply)}
+                    aria-label="Share reply"
+                  >
+                    <Export size={15.5} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -752,6 +768,7 @@ export function PulseFeedView({
                 onJoin={onJoinSpace}
                 onStartScheduled={onStartScheduledSpace}
                 onToggleReminder={onToggleSpaceReminder}
+                onPlayReplay={onPlaySpaceReplay}
                 onOpenHost={(h) => onOpenProfile({
                   id: '',
                   name: activePost.space?.hostName || h,
@@ -1215,6 +1232,7 @@ export function PulseFeedView({
           onJoinSpace={onJoinSpace}
           onStartScheduledSpace={onStartScheduledSpace}
           onToggleSpaceReminder={onToggleSpaceReminder}
+          onPlaySpaceReplay={onPlaySpaceReplay}
           onOpenMedia={onOpenMedia}
           onToast={onToast}
         />

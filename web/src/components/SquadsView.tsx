@@ -9,6 +9,7 @@ import {
   ChatCircle,
   Check,
   Clock,
+  Export,
   EyeSlash,
   Flag,
   Flame,
@@ -79,6 +80,7 @@ interface SquadsViewProps {
   onToggleCommentRepost?: (postId: string, commentId: string) => void;
   onToggleCommentBookmark?: (postId: string, commentId: string) => void;
   onQuoteComment?: (post: SquadPost, comment: SquadComment) => void;
+  onShareComment?: (post: SquadPost, comment: SquadComment) => void;
   onToggleBookmarkSquad?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
   onOpenPostMarket?: (post: SquadPost) => void;
@@ -107,6 +109,7 @@ function CommentNode({
   onRepostComment,
   onBookmarkComment,
   onQuoteComment,
+  onShareComment,
   onOpenProfile,
   onSearchHashtag,
   onOpenCommunity,
@@ -122,6 +125,7 @@ function CommentNode({
   onRepostComment?: (id: string) => void;
   onBookmarkComment?: (id: string) => void;
   onQuoteComment?: (comment: SquadComment) => void;
+  onShareComment?: (comment: SquadComment) => void;
   onOpenProfile?: (handle: string) => void;
   onSearchHashtag?: (tag: string) => void;
   onOpenCommunity?: (slug: string) => void;
@@ -274,6 +278,11 @@ function CommentNode({
               <button type="button" onClick={() => onBookmarkComment?.(comment.id)} aria-label="Bookmark comment" style={{ display: 'inline-flex', alignItems: 'center', color: comment.bookmarked ? 'var(--brand)' : 'var(--ink-secondary)' }}>
                 <BookmarkSimple size={14} weight={comment.bookmarked ? 'fill' : 'regular'} />
               </button>
+              {onShareComment && (
+                <button type="button" onClick={() => onShareComment(comment)} aria-label="Share comment" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--ink-secondary)' }}>
+                  <Export size={14} />
+                </button>
+              )}
               <button
                 type="button"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 12.5 }}
@@ -302,6 +311,7 @@ function CommentNode({
                 onRepostComment={onRepostComment}
                 onBookmarkComment={onBookmarkComment}
                 onQuoteComment={onQuoteComment}
+                onShareComment={onShareComment}
                 onOpenProfile={onOpenProfile}
                 onSearchHashtag={onSearchHashtag}
                 onOpenCommunity={onOpenCommunity}
@@ -348,6 +358,11 @@ function CommentNode({
             <button type="button" onClick={() => onBookmarkComment?.(comment.id)} aria-label="Bookmark comment" style={{ display: 'inline-flex', alignItems: 'center', color: comment.bookmarked ? 'var(--brand)' : 'var(--ink-secondary)' }}>
               <BookmarkSimple size={14} weight={comment.bookmarked ? 'fill' : 'regular'} />
             </button>
+            {onShareComment && (
+              <button type="button" onClick={() => onShareComment(comment)} aria-label="Share comment" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--ink-secondary)' }}>
+                <Export size={14} />
+              </button>
+            )}
             <button
               type="button"
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-secondary)', fontWeight: 600, fontSize: 12.5 }}
@@ -401,6 +416,7 @@ export function SquadsView({
   onToggleCommentRepost,
   onToggleCommentBookmark,
   onQuoteComment,
+  onShareComment,
   onToggleBookmarkSquad,
   onDeletePost,
   onOpenPostMarket,
@@ -912,6 +928,7 @@ export function SquadsView({
                     onRepostComment={(cid) => onToggleCommentRepost?.(activePost.id, cid)}
                     onBookmarkComment={(cid) => onToggleCommentBookmark?.(activePost.id, cid)}
                     onQuoteComment={onQuoteComment ? (target) => setRepostCommentTarget(target) : undefined}
+                    onShareComment={onShareComment ? (target) => onShareComment(activePost, target) : undefined}
                     onOpenProfile={onOpenProfile}
                     onSearchHashtag={onSearchHashtag}
                     onOpenCommunity={(s) => { onOpenPost(null); openCommunityPage(s); }}

@@ -122,6 +122,59 @@ fun KruzMediaLightbox(
 
     val activeItem = items.getOrNull(pagerState.currentPage)
     val activeIsVideo = activeItem?.isVideo == true
+    val pipHost = com.kruz.app.media.LocalKruzPipHost.current
+    val inPip = pipHost.isInPipMode
+    var videoW by remember(pagerState.currentPage) { mutableIntStateOf(9) }
+    var videoH by remember(pagerState.currentPage) { mutableIntStateOf(16) }
+
+    LaunchedEffect(activeIsVideo, videoPaused, videoW, videoH, positionMs, durationMs, playbackSpeed, pagerState.currentPage) {
+        if (activeIsVideo) {
+            val title = payload.caption.ifBlank { "Kruz Video" }
+            val sub = payload.authorName.ifBlank { if (payload.authorHandle.isNotBlank()) "@${payload.authorHandle}" else "Kruz" }
+            pipHost.activeVideo = com.kruz.app.media.ActivePipVideo(
+                id = "${payload.postId}-${pagerState.currentPage}",
+                title = title,
+                subtitle = sub,
+                isPlaying = !videoPaused,
+                aspectW = videoW.coerceAtLeast(1),
+                aspectH = videoH.coerceAtLeast(1),
+                onTogglePlayPause = { videoPaused = !videoPaused },
+            )
+            com.kruz.app.media.KruzMediaSessionBridge.update(
+                context = ctx,
+                state = com.kruz.app.media.KruzNowPlayingState(
+                    mediaId = "video:${payload.postId}:${pagerState.currentPage}",
+                    kind = "video",
+                    title = title,
+                    subtitle = sub,
+                    artworkUrl = activeItem?.thumbnailUrl ?: payload.authorAvatarUrl,
+                    isPlaying = !videoPaused,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    speed = playbackSpeed,
+                    canSeek = true,
+                ),
+                onPlayPause = { videoPaused = !videoPaused },
+                onSeekTo = { target ->
+                    positionMs = target
+                    seekTargetMs = target
+                    seekNonce += 1
+                },
+                onSkipBy = { delta -> seekRelative(delta) },
+                onStop = { onDismiss() },
+            )
+        } else {
+            pipHost.activeVideo = null
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            pipHost.activeVideo = null
+            if (activeIsVideo) {
+                com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "video:${payload.postId}:${pagerState.currentPage}")
+            }
+        }
+    }
 
     LaunchedEffect(showChrome, videoPaused, isScrubbing, activeIsVideo, pagerState.currentPage, seekNonce) {
         if (activeIsVideo && showChrome && !videoPaused && !isScrubbing) {
@@ -244,9 +297,15 @@ fun KruzMediaLightbox(
                             }
                         } else null,
                         onBufferingChange = if (isCurrent) { b -> buffering = b } else null,
+                        onVideoSizeChanged = if (isCurrent) { w, h ->
+                            if (w > 0 && h > 0) {
+                                videoW = w
+                                videoH = h
+                            }
+                        } else null,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (isCurrent && (showChrome || videoPaused || buffering)) {
+                    if (isCurrent && !inPip && (showChrome || videoPaused || buffering)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -299,7 +358,7 @@ fun KruzMediaLightbox(
                             }
                         }
                     }
-                    if (isCurrent && seekBadgeText != null) {
+                    if (isCurrent && !inPip && seekBadgeText != null) {
                         Box(
                             modifier = Modifier
                                 .align(if (seekBadgeText!!.startsWith("-")) Alignment.CenterStart else Alignment.CenterEnd)
@@ -317,6 +376,7 @@ fun KruzMediaLightbox(
                         url = media.url,
                         contentDescription = media.altText.ifBlank { "Media ${page + 1} of ${items.size}" },
                         contentScale = ContentScale.Fit,
+                        maxDecodeDim = 2160,
                         modifier = Modifier
                             .fillMaxWidth()
                             .fillMaxHeight()
@@ -333,7 +393,7 @@ fun KruzMediaLightbox(
 
         // Top overlay chrome
         AnimatedVisibility(
-            visible = showChrome,
+            visible = !inPip && showChrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -420,7 +480,7 @@ fun KruzMediaLightbox(
 
         // Bottom overlay chrome with video scrubber bar + live counts & synced states
         AnimatedVisibility(
-            visible = showChrome || (activeIsVideo && videoPaused),
+            visible = !inPip && (showChrome || (activeIsVideo && videoPaused)),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -489,6 +549,23 @@ fun KruzMediaLightbox(
                                         }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 )
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF20222A))
+                                            .clickable { pipHost.enterPip() },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = KruzIcons.ArrowsOutSimple,
+                                            contentDescription = "Floating player",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)

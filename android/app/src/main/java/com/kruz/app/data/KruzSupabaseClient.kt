@@ -278,7 +278,7 @@ object KruzSupabaseClient {
                     }
                 }
                 if (res.first !in 200..299) {
-                    throw IllegalStateException(parseErrorMessage(res.second, "Could not create account (${res.first})"))
+                    throw IllegalStateException(parseErrorMessage(res.second, "Could not create your account. Please try again."))
                 }
                 val json = JSONObject(res.second)
                 saveSession(context, json)
@@ -320,13 +320,13 @@ object KruzSupabaseClient {
             runCatching {
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val verifier = prefs.getString("kruz_pkce_verifier", null)
-                    ?: throw IllegalStateException("Missing OAuth session verifier. Please try again.")
+                    ?: throw IllegalStateException("Google sign-in expired. Please try again.")
                 val body = JSONObject()
                     .put("auth_code", code)
                     .put("code_verifier", verifier)
                 val res = request("POST", "$SUPABASE_URL/auth/v1/token?grant_type=pkce", body.toString(), null)
                 if (res.first !in 200..299) {
-                    throw IllegalStateException(parseErrorMessage(res.second, "Google sign-in failed (${res.first})"))
+                    throw IllegalStateException(parseErrorMessage(res.second, "Google sign-in failed. Please try again."))
                 }
                 val json = JSONObject(res.second)
                 saveSession(context, json)
@@ -418,7 +418,7 @@ object KruzSupabaseClient {
             val redirect = URLEncoder.encode("https://app.kruzsocial.xyz?reset_password=1", "UTF-8")
             val res = request("POST", "$SUPABASE_URL/auth/v1/recover?redirect_to=$redirect", body.toString(), null)
             if (res.first !in 200..299) {
-                throw IllegalStateException(parseErrorMessage(res.second, "Could not send reset email (${res.first})"))
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not send password reset email. Please try again."))
             }
         }
     }
@@ -429,7 +429,7 @@ object KruzSupabaseClient {
             val redirect = URLEncoder.encode("https://app.kruzsocial.xyz", "UTF-8")
             val res = request("POST", "$SUPABASE_URL/auth/v1/resend?redirect_to=$redirect", body.toString(), null)
             if (res.first !in 200..299) {
-                throw IllegalStateException(parseErrorMessage(res.second, "Could not resend confirmation (${res.first})"))
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not resend confirmation email. Please try again."))
             }
         }
     }
@@ -455,7 +455,7 @@ object KruzSupabaseClient {
                 }
             }
             if (res.first !in 200..299) {
-                throw IllegalStateException(parseErrorMessage(res.second, "Username check failed (${res.first})"))
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not check username right now. Please try again."))
             }
             val obj = JSONObject(res.second)
             HandleCheckResult(
@@ -496,7 +496,7 @@ object KruzSupabaseClient {
                 }
             }
             if (res.first !in 200..299) {
-                throw IllegalStateException(parseErrorMessage(res.second, "Could not fetch suggestions (${res.first})"))
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not load username suggestions right now."))
             }
             val trimmed = res.second.trim()
             val arr = if (trimmed.startsWith("{")) {
@@ -641,35 +641,77 @@ object KruzSupabaseClient {
             val encoded = URLEncoder.encode(fnName, "UTF-8")
             val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/$encoded", params.toString(), accessToken)
             if (res.first !in 200..299) {
-                throw IllegalStateException(parseErrorMessage(res.second, "RPC $fnName failed (${res.first})"))
+                throw IllegalStateException(parseErrorMessage(res.second, "Something went wrong. Please try again."))
             }
             res.second
         }
     }
 
-    suspend fun uploadMedia(folder: String, fileName: String, bytes: ByteArray, contentType: String = "image/jpeg"): String? =
-        withContext(Dispatchers.IO) {
-            val uid = currentUserId ?: return@withContext null
-            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val path = "$uid/$folder/${System.currentTimeMillis()}_$safeName"
-            val url = URL("$SUPABASE_URL/storage/v1/object/kruz-media/$path")
-            runCatching {
+    suspend fun uploadMediaStream(
+        folder: String,
+        fileName: String,
+        contentType: String,
+        contentLength: Long = -1L,
+        openStream: () -> java.io.InputStream?,
+    ): String? = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext null
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val path = "$uid/$folder/${System.currentTimeMillis()}_$safeName"
+        val rawMime = contentType.substringBefore(';').trim().lowercase()
+        val allowed = setOf(
+            "video/mp4", "video/webm", "video/quicktime",
+            "audio/mp4", "audio/webm", "audio/mpeg", "audio/ogg",
+            "image/jpeg", "image/png", "image/webp", "image/gif",
+        )
+        val cleanMime = when {
+            rawMime in allowed -> rawMime
+            rawMime.startsWith("video/") -> "video/mp4"
+            rawMime.startsWith("audio/") -> "audio/mp4"
+            rawMime == "image/jpg" -> "image/jpeg"
+            rawMime.startsWith("image/") -> "image/jpeg"
+            else -> "image/jpeg"
+        }
+        val url = URL("$SUPABASE_URL/storage/v1/object/kruz-media/$path")
+        runCatching {
+            val stream = openStream() ?: return@runCatching null
+            stream.use { input ->
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 10_000
-                    readTimeout = 20_000
+                    connectTimeout = 20_000
+                    readTimeout = 180_000
                     setRequestProperty("apikey", PUBLISHABLE_KEY)
                     setRequestProperty("Authorization", "Bearer ${accessToken ?: PUBLISHABLE_KEY}")
-                    setRequestProperty("Content-Type", contentType)
+                    setRequestProperty("Content-Type", cleanMime)
                     setRequestProperty("x-upsert", "true")
+                    if (contentLength in 1L..(100L * 1024L * 1024L)) {
+                        setFixedLengthStreamingMode(contentLength)
+                    } else {
+                        setChunkedStreamingMode(64 * 1024)
+                    }
                 }
-                conn.outputStream.use { it.write(bytes) }
-                if (conn.responseCode in 200..299) {
-                    "$SUPABASE_URL/storage/v1/object/public/kruz-media/$path"
-                } else null
-            }.getOrNull()
-        }
+                try {
+                    conn.outputStream.use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                    }
+                    if (conn.responseCode in 200..299) {
+                        "$SUPABASE_URL/storage/v1/object/public/kruz-media/$path"
+                    } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun uploadMedia(folder: String, fileName: String, bytes: ByteArray, contentType: String = "image/jpeg"): String? =
+        uploadMediaStream(folder, fileName, contentType, bytes.size.toLong()) { java.io.ByteArrayInputStream(bytes) }
 
     suspend fun checkCommunitySlugAvailable(slug: String): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
@@ -677,7 +719,7 @@ object KruzSupabaseClient {
             val fullSlug = URLEncoder.encode("k/$clean", "UTF-8")
             val res = request("GET", "$SUPABASE_URL/rest/v1/communities?select=slug&slug=eq.$fullSlug&limit=1", null, accessToken)
             if (res.first !in 200..299) {
-                throw IllegalStateException(parseErrorMessage(res.second, "Slug check failed (${res.first})"))
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not check community name right now."))
             }
             JSONArray(res.second).length() == 0
         }
@@ -1206,12 +1248,14 @@ object KruzSupabaseClient {
         val conversations: JSONArray,
         val messages: JSONArray,
         val peerProfilesByConvId: Map<String, JSONObject>,
+        val pinnedMsgIdsByConvId: Map<String, List<String>> = emptyMap(),
+        val profilesByUserId: Map<String, JSONObject> = emptyMap(),
     )
 
     suspend fun fetchMyConversations(): ConversationHydration = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap())
         runCatching {
-            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role&user_id=eq.$uid")
+            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned&user_id=eq.$uid")
             val ids = buildList {
                 for (i in 0 until memberships.length()) {
                     memberships.optJSONObject(i)?.optString("conversation_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -1227,6 +1271,22 @@ object KruzSupabaseClient {
                 "conversation_members",
                 "select=conversation_id,user_id,role&conversation_id=in.($inList)",
             )
+            val msgs = fetchTable(
+                "messages",
+                "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=in.($inList)&order=created_at.asc",
+            )
+            val pinnedArr = runCatching {
+                fetchTable("pinned_messages", "select=conversation_id,message_id,pinned_at&conversation_id=in.($inList)&order=pinned_at.desc")
+            }.getOrDefault(JSONArray())
+            val pinnedMsgIdsByConvId = mutableMapOf<String, MutableList<String>>()
+            for (i in 0 until pinnedArr.length()) {
+                val pm = pinnedArr.optJSONObject(i) ?: continue
+                val cid = pm.optString("conversation_id")
+                val mid = pm.optString("message_id")
+                if (cid.isNotBlank() && mid.isNotBlank()) {
+                    pinnedMsgIdsByConvId.getOrPut(cid) { mutableListOf() }.add(mid)
+                }
+            }
             val peerIdByConv = mutableMapOf<String, String>()
             val peerIds = linkedSetOf<String>()
             for (i in 0 until allMembers.length()) {
@@ -1237,6 +1297,11 @@ object KruzSupabaseClient {
                     if (!peerIdByConv.containsKey(cid)) peerIdByConv[cid] = memberUid
                     peerIds.add(memberUid)
                 }
+            }
+            for (i in 0 until msgs.length()) {
+                val m = msgs.optJSONObject(i) ?: continue
+                val sUid = m.optString("sender_id")
+                if (sUid.isNotBlank()) peerIds.add(sUid)
             }
             val profileById = mutableMapOf<String, JSONObject>()
             if (peerIds.isNotEmpty()) {
@@ -1256,11 +1321,7 @@ object KruzSupabaseClient {
                     profileById[pid]?.let { put(cid, it) }
                 }
             }
-            val msgs = fetchTable(
-                "messages",
-                "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,edited_at,unsent_at,status,created_at&conversation_id=in.($inList)&order=created_at.asc",
-            )
-            ConversationHydration(memberships, convs, msgs, peerProfilesByConvId)
+            ConversationHydration(memberships, convs, msgs, peerProfilesByConvId, pinnedMsgIdsByConvId, profileById)
         }.getOrDefault(ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap()))
     }
 
@@ -1326,6 +1387,8 @@ object KruzSupabaseClient {
     suspend fun markConversationRead(conversationId: String): Boolean = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext false
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
+        val rpcRes = rpc("mark_conversation_messages_read", JSONObject().put("p_conversation_id", conversationId))
+        if (rpcRes.isSuccess) return@withContext true
         runCatching {
             val body = JSONObject().put("unread_count", 0)
             val res = request(
@@ -1336,6 +1399,38 @@ object KruzSupabaseClient {
             )
             res.first in 200..299
         }.getOrDefault(false)
+    }
+
+    suspend fun togglePinMessage(conversationId: String, messageId: String): Result<JSONObject> =
+        rpc(
+            "toggle_pin_message",
+            JSONObject()
+                .put("p_conversation_id", conversationId)
+                .put("p_message_id", messageId),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun togglePinConversation(conversationId: String): Result<JSONObject> =
+        rpc(
+            "toggle_pin_conversation",
+            JSONObject().put("p_conversation_id", conversationId),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun listMessageReaders(messageId: String): Result<Pair<Int, JSONArray>> =
+        rpc("list_message_readers", JSONObject().put("p_message_id", messageId)).mapCatching { raw ->
+            val obj = JSONObject(raw)
+            obj.optInt("total_members", 0) to (obj.optJSONArray("readers") ?: JSONArray())
+        }
+
+    suspend fun recordProfileVisit(targetHandle: String?, targetUserId: String? = null): Boolean = withContext(Dispatchers.IO) {
+        if (!isSignedIn) return@withContext false
+        val clean = targetHandle?.trim()?.removePrefix("@").orEmpty()
+        if (clean.isBlank() && targetUserId.isNullOrBlank()) return@withContext false
+        rpc(
+            "record_profile_visit",
+            JSONObject()
+                .put("p_target_handle", if (clean.isNotBlank()) clean else JSONObject.NULL)
+                .put("p_target_user_id", if (!targetUserId.isNullOrBlank()) targetUserId else JSONObject.NULL),
+        ).isSuccess
     }
 
     suspend fun extractVideoThumbnailJpeg(context: Context, uriString: String): ByteArray? = withContext(Dispatchers.IO) {
@@ -1350,7 +1445,7 @@ object KruzSupabaseClient {
                 val raw = mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: mmr.getFrameAtTime(0L)
                     ?: return@runCatching null
-                val maxDim = 720
+                val maxDim = 1080
                 val scale = if (maxOf(raw.width, raw.height) > maxDim) {
                     maxDim.toFloat() / maxOf(raw.width, raw.height).toFloat()
                 } else 1f
@@ -1363,7 +1458,7 @@ object KruzSupabaseClient {
                     )
                 } else raw
                 val out = java.io.ByteArrayOutputStream()
-                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
                 if (bmp !== raw) bmp.recycle()
                 raw.recycle()
                 out.toByteArray()
@@ -1517,8 +1612,16 @@ object KruzSupabaseClient {
         if (uriString.startsWith("http://") || uriString.startsWith("https://")) return@withContext uriString
         runCatching {
             val uri = android.net.Uri.parse(uriString)
-            val mime = context.contentResolver.getType(uri)
-                ?: if (isVideo) "video/mp4" else "image/jpeg"
+            val rawMime = context.contentResolver.getType(uri)
+                ?: when {
+                    uriString.lowercase().endsWith(".webm") -> if (isVideo) "video/webm" else "image/webp"
+                    uriString.lowercase().endsWith(".mov") -> "video/quicktime"
+                    uriString.lowercase().endsWith(".png") -> "image/png"
+                    uriString.lowercase().endsWith(".webp") -> "image/webp"
+                    isVideo -> "video/mp4"
+                    else -> "image/jpeg"
+                }
+            val mime = rawMime.substringBefore(';').trim().lowercase()
             val ext = when {
                 mime.contains("webm") -> "webm"
                 mime.contains("quicktime") -> "mov"
@@ -1528,15 +1631,19 @@ object KruzSupabaseClient {
                 isVideo -> "mp4"
                 else -> "jpg"
             }
-            val bytes = if (uri.scheme.equals("file", ignoreCase = true) || uriString.startsWith("/")) {
+            val isFileUri = uri.scheme.equals("file", ignoreCase = true) || uriString.startsWith("/")
+            val localFile = if (isFileUri) {
                 val fPath = if (uri.scheme.equals("file", ignoreCase = true)) uri.path else uriString
-                fPath?.let { java.io.File(it) }?.takeIf { it.exists() }?.readBytes()
-                    ?: context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            } else {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                fPath?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 0L }
+            } else null
+            val contentLength = localFile?.length() ?: runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getLong(0) else -1L
+                } ?: -1L
+            }.getOrDefault(-1L)
+            uploadMediaStream(folder, "media.$ext", mime, contentLength) {
+                localFile?.inputStream() ?: context.contentResolver.openInputStream(uri)
             }
-            if (bytes == null || bytes.isEmpty()) return@runCatching null
-            uploadMedia(folder, "media.$ext", bytes, mime)
         }.getOrNull()
     }
 
@@ -1657,7 +1764,14 @@ object KruzSupabaseClient {
             val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (code !in 200..299 || !json.optBoolean("ok", true)) {
-                return@withContext Result.failure(IllegalStateException(json.optString("error").ifBlank { "Request failed ($code)" }))
+                return@withContext Result.failure(
+                    IllegalStateException(
+                        com.kruz.app.util.KruzErrorFormatter.friendly(
+                            json.optString("error"),
+                            "Something went wrong. Please try again.",
+                        ),
+                    ),
+                )
             }
             Result.success(json)
         } catch (e: Exception) {
@@ -1821,29 +1935,17 @@ object KruzSupabaseClient {
             e is java.io.IOException ||
             (e.message?.contains("Unable to resolve host", ignoreCase = true) == true)
 
-    fun toFriendlyErrorMessage(e: Throwable, fallback: String = "Something went wrong. Please try again."): String {
-        val raw = e.message.orEmpty()
-        return when {
-            e is java.net.UnknownHostException || raw.contains("Unable to resolve host", ignoreCase = true) || raw.contains("No address associated", ignoreCase = true) ->
-                "Can't reach Kruz right now. Check your internet connection and try again."
-            e is java.net.SocketTimeoutException || raw.contains("timed out", ignoreCase = true) ->
-                "Connection timed out. Please try again."
-            e is java.net.ConnectException || raw.contains("Failed to connect", ignoreCase = true) ->
-                "Could not connect to Kruz servers. Please try again."
-            raw.isBlank() -> fallback
-            raw.length > 180 -> fallback
-            else -> raw
-        }
-    }
+    fun toFriendlyErrorMessage(e: Throwable, fallback: String = "Something went wrong. Please try again."): String =
+        com.kruz.app.util.KruzErrorFormatter.friendly(e, fallback)
 
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {
             val obj = JSONObject(raw)
-            obj.optString("msg")
+            val extracted = obj.optString("msg")
                 .ifBlank { obj.optString("error_description") }
                 .ifBlank { obj.optString("error") }
                 .ifBlank { obj.optString("message") }
-                .ifBlank { fallback }
+            com.kruz.app.util.KruzErrorFormatter.friendly(extracted, fallback)
         }.getOrDefault(fallback)
 
     private fun requestRailwayRaw(

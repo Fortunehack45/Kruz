@@ -15,6 +15,7 @@ import {
 } from '@phosphor-icons/react';
 import type { AvatarShape, PostMediaItem } from '../types';
 import { nativeShareUrl, postShareUrl } from '../services/shareLinks';
+import { clearWebMediaSession, toggleElementPip, updateWebMediaSession } from '../services/mediaSession';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 
@@ -118,6 +119,30 @@ export function MediaLightbox({
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = speed;
   }, [speed, idx]);
+
+  useEffect(() => {
+    if (!isVideo) return;
+    updateWebMediaSession({
+      title: payload.caption || 'Kruz Video',
+      artist: payload.authorName || (payload.authorHandle ? `@${payload.authorHandle}` : 'Kruz'),
+      artworkUrl: cur.thumbnailUrl || payload.authorAvatarUrl,
+      isPlaying: videoPlaying,
+      positionSec: currentTime,
+      durationSec: duration,
+      playbackRate: speed,
+      canSeek: true,
+      onPlayPause: togglePlay,
+      onSeekTo: (sec) => {
+        if (videoRef.current) {
+          videoRef.current.currentTime = sec;
+          setCurrentTime(sec);
+        }
+      },
+      onSkipBy: seekBy,
+      onStop: onClose,
+    });
+    return () => { clearWebMediaSession(); };
+  }, [isVideo, videoPlaying, Math.floor(currentTime), Math.floor(duration), speed, idx]);
 
   const togglePlay = () => {
     const v = videoRef.current;
@@ -450,6 +475,25 @@ export function MediaLightbox({
                   >
                     {speed}x
                   </button>
+                  {typeof document !== 'undefined' && document.pictureInPictureEnabled && (
+                    <button
+                      type="button"
+                      onClick={() => { void toggleElementPip(videoRef.current); }}
+                      style={{
+                        background: '#20222A',
+                        color: '#fff',
+                        fontSize: 11,
+                        fontWeight: 700,
+                        border: 'none',
+                        borderRadius: 99,
+                        padding: '4px 9px',
+                        cursor: 'pointer',
+                      }}
+                      aria-label="Picture in Picture"
+                    >
+                      PiP
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setVideoMuted((m) => !m)}

@@ -31,11 +31,13 @@ fun KruzVideoPlayer(
     isMuted: Boolean = false,
     looping: Boolean = true,
     playbackSpeed: Float = 1f,
+    scaleMode: String = "fit", // "fit" (lossless any ratio) | "fill" (edge-to-edge crop)
     seekToMs: Long? = null,
     seekNonce: Int = 0,
     onProgress: ((Float) -> Unit)? = null,
     onTimeUpdate: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
     onBufferingChange: ((Boolean) -> Unit)? = null,
+    onVideoSizeChanged: ((width: Int, height: Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
@@ -45,7 +47,7 @@ fun KruzVideoPlayer(
                 resId = fallbackResId,
                 url = videoUrl,
                 contentDescription = "Video",
-                contentScale = ContentScale.Fit,
+                contentScale = if (scaleMode == "fill") ContentScale.Crop else ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -59,6 +61,8 @@ fun KruzVideoPlayer(
     val latestLooping by rememberUpdatedState(looping)
     val latestSpeed by rememberUpdatedState(playbackSpeed)
     val latestBuffering by rememberUpdatedState(onBufferingChange)
+    val latestScaleMode by rememberUpdatedState(scaleMode)
+    val latestSizeChanged by rememberUpdatedState(onVideoSizeChanged)
 
     LaunchedEffect(isPlaying, preparedRef.value) {
         val mp = mediaPlayerRef.value ?: return@LaunchedEffect
@@ -149,23 +153,34 @@ fun KruzVideoPlayer(
                     var videoW = 0
                     var videoH = 0
 
-                    fun applyFitInsideMatrix(viewW: Int, viewH: Int) {
+                    fun applyScaleMatrix(viewW: Int, viewH: Int, mode: String) {
                         if (viewW <= 0 || viewH <= 0 || videoW <= 0 || videoH <= 0) return
                         val viewRatio = viewW.toFloat() / viewH.toFloat()
                         val videoRatio = videoW.toFloat() / videoH.toFloat()
                         val scaleX: Float
                         val scaleY: Float
-                        if (videoRatio > viewRatio) {
-                            scaleX = 1f
-                            scaleY = viewRatio / videoRatio
+                        if (mode == "fill") {
+                            if (videoRatio > viewRatio) {
+                                scaleX = videoRatio / viewRatio
+                                scaleY = 1f
+                            } else {
+                                scaleX = 1f
+                                scaleY = viewRatio / videoRatio
+                            }
                         } else {
-                            scaleX = videoRatio / viewRatio
-                            scaleY = 1f
+                            if (videoRatio > viewRatio) {
+                                scaleX = 1f
+                                scaleY = viewRatio / videoRatio
+                            } else {
+                                scaleX = videoRatio / viewRatio
+                                scaleY = 1f
+                            }
                         }
                         val matrix = Matrix()
                         matrix.setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
                         setTransform(matrix)
                     }
+                    tag = { mode: String -> applyScaleMatrix(width, height, mode) }
 
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
@@ -192,14 +207,16 @@ fun KruzVideoPlayer(
                                 mp.setOnVideoSizeChangedListener { _, w, h ->
                                     videoW = w
                                     videoH = h
-                                    post { applyFitInsideMatrix(this@apply.width, this@apply.height) }
+                                    latestSizeChanged?.invoke(w, h)
+                                    post { applyScaleMatrix(this@apply.width, this@apply.height, latestScaleMode) }
                                 }
                                 mp.setOnPreparedListener { player ->
                                     preparedRef.value = true
                                     latestBuffering?.invoke(false)
                                     videoW = player.videoWidth
                                     videoH = player.videoHeight
-                                    post { applyFitInsideMatrix(this@apply.width, this@apply.height) }
+                                    if (videoW > 0 && videoH > 0) latestSizeChanged?.invoke(videoW, videoH)
+                                    post { applyScaleMatrix(this@apply.width, this@apply.height, latestScaleMode) }
                                     val vol = if (latestMuted) 0f else 1f
                                     player.setVolume(vol, vol)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && latestSpeed != 1f) {
@@ -219,7 +236,7 @@ fun KruzVideoPlayer(
                         }
 
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
-                            applyFitInsideMatrix(width, height)
+                            applyScaleMatrix(width, height, latestScaleMode)
                         }
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
@@ -238,6 +255,10 @@ fun KruzVideoPlayer(
                         override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
                     }
                 }
+            },
+            update = { tv ->
+                @Suppress("UNCHECKED_CAST")
+                (tv.tag as? (String) -> Unit)?.invoke(scaleMode)
             },
         )
     }

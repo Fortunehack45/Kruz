@@ -533,12 +533,32 @@ fun SendMoneySheet(
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
     var handle by remember { mutableStateOf(initialHandle.removePrefix("@")) }
+    var pickedHandle by remember { mutableStateOf(initialHandle.removePrefix("@")) }
+    var userSuggestions by remember { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
     var amountNgn by remember { mutableStateOf("1000") }
     var note by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
 
     val kobo = (amountNgn.toLongOrNull() ?: 0L) * 100L
+
+    LaunchedEffect(handle, pickedHandle) {
+        val q = handle.trim().removePrefix("@")
+        if (q.isEmpty() || q.equals(pickedHandle, ignoreCase = true) || !KruzSupabaseClient.isSignedIn) {
+            userSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(180)
+        val arr = KruzSupabaseClient.searchProfiles(q, limit = 5)
+        val myUid = KruzSupabaseClient.currentUserId
+        userSuggestions = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("id") == myUid) continue
+                add(o)
+            }
+        }
+    }
 
     KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
@@ -550,6 +570,56 @@ fun SendMoneySheet(
             }
             Text("Available: ${fmtNgn(availableKobo)} · Credits recipient's Kruz Cash Wallet", color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             MonSheetField(handle, { handle = it.removePrefix("@") }, "Recipient @username")
+            if (userSuggestions.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.bgSubtle)
+                        .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                        .padding(vertical = 4.dp),
+                ) {
+                    userSuggestions.forEach { o ->
+                        val h = KruzSupabaseClient.optClean(o, "handle").orEmpty()
+                        val dn = KruzSupabaseClient.optClean(o, "display_name") ?: h
+                        val avUrl = KruzSupabaseClient.optClean(o, "avatar_url")
+                        val tier = (KruzSupabaseClient.optClean(o, "account_tier") ?: "free").lowercase()
+                        val shape = (KruzSupabaseClient.optClean(o, "avatar_shape") ?: "circle").lowercase()
+                        val isOrg = tier.startsWith("org_")
+                        val isGov = tier == "gov" || tier == "gov_school"
+                        val affil = KruzSupabaseClient.optClean(o, "affiliated_org")
+                        val affilAv = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    handle = h
+                                    pickedHandle = h
+                                    userSuggestions = emptyList()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            KruzAvatar(
+                                initials = dn.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "U" },
+                                colorHex = 0xFF2E323B,
+                                avatarUrl = avUrl,
+                                isSquare = isOrg && shape == "square",
+                                size = 34.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(dn, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (tier != "free" && tier.isNotBlank()) VerifiedBadge(size = 12.dp, isOrg = isOrg, isGov = isGov)
+                                    if (!affil.isNullOrBlank()) KruzAffiliateBadge(orgName = affil, avatarUrl = affilAv, size = 12.dp)
+                                }
+                                Text("@$h", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(500, 1000, 2500, 5000, 10000).forEach { amt ->
                     val active = amountNgn == amt.toString()

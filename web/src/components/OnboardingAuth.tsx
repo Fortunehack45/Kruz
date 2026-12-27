@@ -749,7 +749,7 @@ export function OnboardingAuth({
                   if (res.ok) {
                     const settings = await res.json();
                     if (settings?.external?.google === false) {
-                      setLoginErr('Google sign-in is being configured on the server. Enable Google in Supabase Auth Providers or sign in with email.');
+                      setLoginErr('Google sign-in is temporarily unavailable. Please sign in with your email for now.');
                       return;
                     }
                   }

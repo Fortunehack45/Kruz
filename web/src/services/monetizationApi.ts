@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { friendlyError } from '../utils/friendlyError';
 import type { CreatorPublicMonetization, MonetizationStatus, NigerianBank, VirtualAccount } from '../types';
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
@@ -45,11 +46,11 @@ async function apiJson<T>(path: string, init: RequestInit = {}): Promise<{ ok: t
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.ok === false) {
-      return { ok: false, error: String(json.error || json.message || `Request failed (${res.status})`) };
+      return { ok: false, error: friendlyError(json.error || json.message, 'Something went wrong. Please try again.') };
     }
     return { ok: true, data: (json.data !== undefined ? json.data : json) as T };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+    return { ok: false, error: friendlyError(err, 'Check your internet connection and try again.') };
   }
 }
 

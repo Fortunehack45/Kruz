@@ -208,6 +208,7 @@ fun KruzStoriesRail(
 fun StoryViewerOverlay(
     groups: List<StoryUserGroup>,
     initialGroupIdx: Int = 0,
+    initialSlideIdx: Int = 0,
     autoAdvance: Boolean = true,
     onMarkSeen: (String) -> Unit,
     onViewSlide: (String, String) -> Unit = { _, _ -> },
@@ -216,6 +217,7 @@ fun StoryViewerOverlay(
     onSendReply: (StoryUserGroup, StorySlideItem, String) -> Unit,
     onOpenComposer: () -> Unit,
     onDeleteSlide: (String, String) -> Unit = { _, _ -> },
+    onOpenSharedPost: (postKind: String, postId: String) -> Unit = { _, _ -> },
     onToast: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
@@ -231,11 +233,18 @@ fun StoryViewerOverlay(
     }
 
     var groupIdx by remember(initialGroupIdx) { mutableIntStateOf(initialGroupIdx.coerceIn(0, groups.lastIndex)) }
-    var slideIdx by remember(groupIdx) { mutableIntStateOf(0) }
+    var slideIdx by remember(groupIdx, initialSlideIdx) {
+        val targetG = groups[groupIdx.coerceIn(0, groups.lastIndex)]
+        val init = if (groupIdx == initialGroupIdx.coerceIn(0, groups.lastIndex)) {
+            initialSlideIdx.coerceIn(0, targetG.slides.lastIndex)
+        } else 0
+        mutableIntStateOf(init)
+    }
     var isHolding by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
     var replyFocused by remember { mutableStateOf(false) }
     var showViewersSheet by remember { mutableStateOf(false) }
+    var showPostTooltip by remember(groupIdx, slideIdx) { mutableStateOf(false) }
     var liveViewers by remember { mutableStateOf<List<StoryViewerItem>>(emptyList()) }
     var viewersLoading by remember { mutableStateOf(false) }
     val dragOffsetY = remember { Animatable(0f) }
@@ -243,7 +252,7 @@ fun StoryViewerOverlay(
     val activeGroup = groups[groupIdx.coerceIn(0, groups.lastIndex)]
     val safeSlideIdx = slideIdx.coerceIn(0, activeGroup.slides.lastIndex)
     val slide = activeGroup.slides[safeSlideIdx]
-    val paused = isHolding || replyFocused || showViewersSheet
+    val paused = isHolding || replyFocused || showViewersSheet || showPostTooltip
 
     val progress = remember(groupIdx, safeSlideIdx, autoAdvance) { Animatable(if (autoAdvance) 0f else 0.42f) }
 
@@ -341,7 +350,27 @@ fun StoryViewerOverlay(
         val locFg = if (slide.locationStyle == 0) Color(0xFF121216) else Color.White
         val locPinTint = if (slide.locationStyle == 2) Color.White else Color(0xFFFF4F04)
 
-        if (slide.type == "text" || (slide.mediaRes == null && slide.mediaUri.isNullOrBlank())) {
+        if (slide.type == "post" && slide.sharedPost != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(slide.bgHexStart), Color(slide.bgHexEnd)))),
+            )
+            if (slide.caption.isNotBlank()) {
+                Text(
+                    text = slide.caption,
+                    color = Color.White,
+                    fontSize = 15.5.sp,
+                    lineHeight = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .kruzImeNavPadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 84.dp),
+                )
+            }
+        } else if (slide.type == "text" || (slide.mediaRes == null && slide.mediaUri.isNullOrBlank())) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -367,17 +396,25 @@ fun StoryViewerOverlay(
                 }
             }
         } else {
+            // Ambient gradient backdrop behind lossless fit-inside media (zero cutout / zero ratio distortion)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(slide.bgHexStart), Color(slide.bgHexEnd)))),
+            )
             val isVideoSlide = slide.type == "video" ||
                 slide.mediaUri?.substringBefore('?')?.substringBefore('#')?.lowercase()?.let {
                     it.endsWith(".mp4") || it.endsWith(".mov") || it.endsWith(".webm") || it.endsWith(".mkv") || it.endsWith(".m4v")
                 } == true
+            val fitMode = if (slide.mediaFit.equals("fill", ignoreCase = true)) "fill" else "fit"
             if (isVideoSlide && !slide.mediaUri.isNullOrBlank()) {
                 KruzVideoPlayer(
                     videoUrl = slide.mediaUri,
                     fallbackResId = slide.mediaRes,
-                    isPlaying = !isHolding && !showViewersSheet && !replyFocused,
+                    isPlaying = !isHolding && !showViewersSheet && !replyFocused && !showPostTooltip,
                     isMuted = false,
                     looping = true,
+                    scaleMode = fitMode,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -385,7 +422,8 @@ fun StoryViewerOverlay(
                     resId = slide.mediaRes,
                     url = slide.mediaUri,
                     contentDescription = slide.caption,
-                    contentScale = ContentScale.Crop,
+                    contentScale = if (fitMode == "fill") ContentScale.Crop else ContentScale.Fit,
+                    maxDecodeDim = 2160,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -494,7 +532,9 @@ fun StoryViewerOverlay(
                     .fillMaxHeight()
                     .pointerInput(groupIdx, safeSlideIdx) {
                         detectTapGestures(
-                            onTap = { goNext() },
+                            onTap = {
+                                if (showPostTooltip) showPostTooltip = false else goNext()
+                            },
                             onPress = {
                                 val job = scope.launch { delay(180); isHolding = true }
                                 tryAwaitRelease()
@@ -504,6 +544,47 @@ fun StoryViewerOverlay(
                         )
                     },
             )
+        }
+
+        // Interactive TikTok/Kruz Shared Post Card rendered ABOVE tap zones so tapping opens post
+        val spCard = slide.sharedPost
+        if (slide.type == "post" && spCard != null) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val maxW = with(LocalDensity.current) { maxWidth.toPx() }
+                val maxH = with(LocalDensity.current) { maxHeight.toPx() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .offset {
+                            IntOffset(
+                                x = (spCard.offsetX * maxW).roundToInt(),
+                                y = (spCard.offsetY * maxH).roundToInt(),
+                            )
+                        }
+                        .graphicsLayer {
+                            val s = spCard.scale.coerceIn(0.75f, 1.25f)
+                            scaleX = s
+                            scaleY = s
+                        },
+                ) {
+                    KruzStorySharedPostCard(
+                        post = spCard,
+                        showTapPrompt = showPostTooltip,
+                        onCardClick = {
+                            if (showPostTooltip) {
+                                onClose()
+                                onOpenSharedPost(spCard.postKind, spCard.postId)
+                            } else {
+                                showPostTooltip = true
+                            }
+                        },
+                        onOpenClick = {
+                            onClose()
+                            onOpenSharedPost(spCard.postKind, spCard.postId)
+                        },
+                    )
+                }
+            }
         }
 
         // Protective top gradient scrim so author name, badges & timeAgo stay sharp on bright photos
@@ -964,6 +1045,7 @@ private val STORY_MUSIC_TRACKS = listOf(
 @Composable
 fun StoryComposerOverlay(
     campus: String,
+    initialSharedPost: com.kruz.app.model.StorySharedPostData? = null,
     onPublish: (slide: StorySlideItem, isCloseFriends: Boolean) -> Unit,
     onPostToFeed: ((mediaUri: String, isVideo: Boolean, caption: String) -> Unit)? = null,
     onClose: () -> Unit,
@@ -972,7 +1054,12 @@ fun StoryComposerOverlay(
     val ctx = LocalContext.current
     val editorScope = rememberCoroutineScope()
     val cameraController = remember { KruzCameraController() }
-    var mode by remember { mutableStateOf("photo") } // "photo" | "video" | "text"
+    var mode by remember(initialSharedPost?.postId) { mutableStateOf(if (initialSharedPost != null) "post" else "photo") } // "photo" | "video" | "text" | "post"
+    var mediaFit by remember { mutableStateOf("fit") } // "fit" (lossless any ratio) | "fill"
+    var sharedPostCard by remember(initialSharedPost?.postId) { mutableStateOf(initialSharedPost) }
+    var cardOffsetX by remember(initialSharedPost?.postId) { mutableFloatStateOf(initialSharedPost?.offsetX ?: 0f) }
+    var cardOffsetY by remember(initialSharedPost?.postId) { mutableFloatStateOf(initialSharedPost?.offsetY ?: 0f) }
+    var cardScale by remember(initialSharedPost?.postId) { mutableFloatStateOf(initialSharedPost?.scale ?: 1f) }
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIsVideo by remember { mutableStateOf(false) }
     var isRecordingVideo by remember { mutableStateOf(false) }
@@ -1096,9 +1183,53 @@ fun StoryComposerOverlay(
         val canvasW = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
         val canvasH = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
 
-        if (mode == "photo" || mode == "video") {
+        if (mode == "post" && sharedPostCard != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(bgStart), Color(bgEnd)))),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset {
+                        IntOffset(
+                            x = (cardOffsetX * canvasW).roundToInt(),
+                            y = (cardOffsetY * canvasH).roundToInt(),
+                        )
+                    }
+                    .graphicsLayer {
+                        val s = cardScale.coerceIn(0.75f, 1.25f)
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            cardOffsetX = (cardOffsetX + dragAmount.x / canvasW).coerceIn(-0.28f, 0.28f)
+                            cardOffsetY = (cardOffsetY + dragAmount.y / canvasH).coerceIn(-0.28f, 0.28f)
+                        }
+                    },
+            ) {
+                KruzStorySharedPostCard(
+                    post = sharedPostCard!!,
+                    showTapPrompt = false,
+                    onCardClick = {
+                        cardScale = when {
+                            cardScale < 0.9f -> 1f
+                            cardScale < 1.1f -> 1.15f
+                            else -> 0.85f
+                        }
+                    },
+                )
+            }
+        } else if (mode == "photo" || mode == "video") {
             if (selectedMediaUri != null) {
-                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color(bgStart), Color(bgEnd)))),
+                ) {
                     if (selectedIsVideo) {
                         KruzVideoPlayer(
                             videoUrl = selectedMediaUri.toString(),
@@ -1106,6 +1237,7 @@ fun StoryComposerOverlay(
                             isMuted = muteVideo,
                             looping = true,
                             playbackSpeed = videoSpeed,
+                            scaleMode = mediaFit,
                             seekToMs = seekToMs,
                             seekNonce = seekNonce,
                             onTimeUpdate = { posMs, durMs ->
@@ -1126,7 +1258,8 @@ fun StoryComposerOverlay(
                             resId = null,
                             url = selectedMediaUri.toString(),
                             contentDescription = "Captured story media",
-                            contentScale = ContentScale.Crop,
+                            contentScale = if (mediaFit == "fill") ContentScale.Crop else ContentScale.Fit,
+                            maxDecodeDim = 2160,
                             colorFilter = kruzFilterColorFilter(selectedFilter),
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -1172,6 +1305,22 @@ fun StoryComposerOverlay(
                         ) {
                             Icon(KruzIcons.SlidersHorizontal, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                             Text("Edit", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (mediaFit == "fit") Color.White else Color(0x9912141A))
+                                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                                .clickable { mediaFit = if (mediaFit == "fit") "fill" else "fit" }
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (mediaFit == "fit") "Fit" else "Fill",
+                                color = if (mediaFit == "fit") Color(0xFF0A0B0E) else Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }
@@ -1279,7 +1428,7 @@ fun StoryComposerOverlay(
                                                 shutterFlash = true
                                                 val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
                                                 java.io.FileOutputStream(outFile).use { fos ->
-                                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos)
+                                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, fos)
                                                 }
                                                 selectedMediaUri = Uri.fromFile(outFile)
                                                 selectedIsVideo = false
@@ -1347,7 +1496,9 @@ fun StoryComposerOverlay(
                 Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
             }
 
-            if (selectedMediaUri == null) {
+            if (mode == "post") {
+                Spacer(Modifier.weight(1f))
+            } else if (selectedMediaUri == null) {
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -1669,6 +1820,27 @@ fun StoryComposerOverlay(
                         trimEndFrac = trimEndFrac,
                         onTrimChange = { s, e -> trimStartFrac = s; trimEndFrac = e },
                     )
+                    if (mediaFit == "fit") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            STORY_BG_PRESETS.forEachIndexed { idx, (label, pair) ->
+                                val active = presetIdx == idx
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Brush.verticalGradient(listOf(Color(pair.first), Color(pair.second))))
+                                        .border(if (active) 2.dp else 1.dp, if (active) Color.White else Color.White.copy(alpha = 0.25f), CircleShape)
+                                        .clickable { presetIdx = idx },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (active) Icon(KruzIcons.CheckBold, contentDescription = label, tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                    }
                 }
                 BasicTextField(
                     value = caption,
@@ -1763,26 +1935,46 @@ fun StoryComposerOverlay(
                     }
                 }
             } else {
-                val activeFont = storyFontFromStyle(textStyle)
-                val activePill = storyPillFromStyle(textStyle)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    STORY_FONTS.forEach { f ->
-                        val selected = activeFont.id == f.id
-                        Text(
-                            f.label,
-                            color = if (selected) Color(0xFF0A0B0E) else Color.White,
-                            fontSize = 12.sp,
-                            fontFamily = f.family,
-                            fontWeight = f.weight,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (selected) Color.White else Color(0xB312141A))
-                                .clickable { textStyle = f.id * 3 + activePill }
-                                .padding(horizontal = 13.dp, vertical = 6.dp),
-                        )
+                if (mode == "post") {
+                    BasicTextField(
+                        value = caption,
+                        onValueChange = { if (it.length <= 120) caption = it },
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
+                        cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(Color(0xCC151821))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        decorationBox = { inner ->
+                            if (caption.isEmpty()) Text("Add a caption...", color = Color.White.copy(alpha = 0.6f), fontSize = 14.5.sp)
+                            inner()
+                        },
+                    )
+                } else {
+                    val activeFont = storyFontFromStyle(textStyle)
+                    val activePill = storyPillFromStyle(textStyle)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        STORY_FONTS.forEach { f ->
+                            val selected = activeFont.id == f.id
+                            Text(
+                                f.label,
+                                color = if (selected) Color(0xFF0A0B0E) else Color.White,
+                                fontSize = 12.sp,
+                                fontFamily = f.family,
+                                fontWeight = f.weight,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color.White else Color(0xB312141A))
+                                    .clickable { textStyle = f.id * 3 + activePill }
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
                 Row(
@@ -1836,7 +2028,7 @@ fun StoryComposerOverlay(
                     )
                 }
 
-                val canShareStory = !isExporting && (mode == "text" || selectedMediaUri != null)
+                val canShareStory = !isExporting && (mode == "text" || mode == "post" || selectedMediaUri != null)
                 if (selectedMediaUri != null && onPostToFeed != null && (mode == "photo" || mode == "video")) {
                     Box(
                         modifier = Modifier
@@ -1885,7 +2077,7 @@ fun StoryComposerOverlay(
                             val rawUri = selectedMediaUri
                             editorScope.launch {
                                 isExporting = true
-                                val finalUri = if (mode != "text" && rawUri != null) {
+                                val finalUri = if (mode != "text" && mode != "post" && rawUri != null) {
                                     if (selectedIsVideo) {
                                         val sMs = (videoDurationMs * trimStartFrac).toLong()
                                         val eMs = (videoDurationMs * trimEndFrac).toLong()
@@ -1895,11 +2087,25 @@ fun StoryComposerOverlay(
                                     }
                                 } else null
                                 isExporting = false
+                                val finalSharedPost = if (mode == "post" && sharedPostCard != null) {
+                                    sharedPostCard!!.copy(
+                                        offsetX = cardOffsetX,
+                                        offsetY = cardOffsetY,
+                                        scale = cardScale,
+                                    )
+                                } else null
                                 val slide = StorySlideItem(
                                     id = "st-self-${System.currentTimeMillis()}",
-                                    type = if (mode != "text" && selectedIsVideo) "video" else if (mode == "text") "text" else "photo",
+                                    type = when {
+                                        mode == "post" && finalSharedPost != null -> "post"
+                                        mode != "text" && selectedIsVideo -> "video"
+                                        mode == "text" -> "text"
+                                        else -> "photo"
+                                    },
                                     mediaRes = null,
                                     mediaUri = finalUri?.toString(),
+                                    mediaFit = mediaFit,
+                                    sharedPost = finalSharedPost,
                                     caption = caption.trim().ifBlank {
                                         if (mode == "text") "Good energy today" else ""
                                     },

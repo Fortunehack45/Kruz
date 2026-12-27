@@ -73,8 +73,8 @@ val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
 /** Lightweight memory cache + in-flight deduplication for remote HTTPS and content:// media images. */
 private object KruzRemoteImageCache {
-    // Byte-bounded 40 MB memory cache (measured in KB) so bitmaps stay hot across fast 120Hz flings without OOM.
-    val bitmaps = object : LruCache<String, ImageBitmap>(40 * 1024) {
+    // Byte-bounded 56 MB memory cache (measured in KB) so HD bitmaps stay hot across fast 120Hz flings without OOM.
+    val bitmaps = object : LruCache<String, ImageBitmap>(56 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
     }
@@ -107,7 +107,7 @@ private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io
     return java.io.File(dir, "$hex.img")
 }
 
-private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int = 10 * 1024 * 1024): ByteArray? {
+private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int = 25 * 1024 * 1024): ByteArray? {
     val out = java.io.ByteArrayOutputStream()
     val buf = ByteArray(16 * 1024)
     var total = 0
@@ -140,7 +140,7 @@ fun KruzMediaImage(
     contentDescription: String?,
     contentScale: ContentScale = ContentScale.Crop,
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
-    maxDecodeDim: Int = 960,
+    maxDecodeDim: Int = 1080,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current

@@ -40,15 +40,17 @@ fun NotificationsScreen(
     onBack: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val filters = listOf("All", "Mentions", "Replies", "Follows", "Campus")
+    val filters = listOf("All", "Visits", "Mentions", "Replies", "Follows", "Wallet", "Campus")
     var selectedFilter by remember { mutableStateOf("All") }
 
     val filtered = notifications.filter { n ->
         when (selectedFilter) {
+            "Visits" -> n.category == "visit" || n.type == "profile_visit"
             "Mentions" -> n.category == "mention" || n.type == "mention" || n.type == "quote"
-            "Replies" -> n.category == "reply" || n.type == "reply" || n.type == "comment"
+            "Replies" -> n.category == "reply" || n.type == "reply" || n.type == "comment" || n.type == "comment_reply"
             "Follows" -> n.category == "follow" || n.type == "follow"
-            "Campus" -> n.category == "campus" || n.category == "space" || n.type == "post" || n.type == "live" || n.type == "space"
+            "Wallet" -> n.category == "wallet" || n.type in setOf("tip", "transfer", "subscribe", "market_trade")
+            "Campus" -> n.category == "campus" || n.category == "space" || n.type in setOf("post", "live", "space", "community_join")
             else -> true
         }
     }
@@ -182,27 +184,34 @@ private fun NotificationRow(
 ) {
     val p = LocalKruzPalette.current
     val badgeBg = when (n.type.lowercase()) {
-        "like" -> p.brand
-        "reply", "comment" -> p.brand
+        "like", "story_like", "comment_like" -> p.brand
+        "reply", "comment", "comment_reply" -> p.brand
         "repost", "quote" -> p.emerald
         "follow" -> Color(0xFF3B82F6)
+        "profile_visit" -> Color(0xFF8B5CF6)
         "mention" -> p.brand
-        "message" -> Color(0xFF0EA5E9)
+        "message", "message_reaction", "group_join" -> Color(0xFF0EA5E9)
+        "pinned_message" -> p.brand
         "vibe", "call" -> p.downvote
         "space", "live" -> p.brand
+        "tip", "transfer", "subscribe", "market_trade" -> p.emerald
+        "community_join" -> p.amber
         "verification", "affiliate", "account" -> p.emerald
         else -> p.amber
     }
     val badgeIcon = when (n.type.lowercase()) {
-        "like" -> KruzIcons.HeartFill
-        "reply", "comment" -> KruzIcons.ChatCircleFill
+        "like", "story_like", "comment_like" -> KruzIcons.HeartFill
+        "reply", "comment", "comment_reply" -> KruzIcons.ChatCircleFill
         "repost" -> KruzIcons.RepeatBold
         "quote" -> KruzIcons.PencilSimpleLine
-        "follow" -> KruzIcons.User
+        "follow", "profile_visit" -> KruzIcons.User
         "mention" -> KruzIcons.At
-        "message" -> KruzIcons.ChatCircleDotsFill
+        "message", "message_reaction" -> KruzIcons.ChatCircleDotsFill
+        "pinned_message" -> KruzIcons.PushPinFill
+        "group_join", "community_join" -> KruzIcons.UsersThree
         "vibe", "call" -> KruzIcons.VideoCameraFill
         "space", "live" -> KruzIcons.Broadcast
+        "tip", "transfer", "subscribe", "market_trade" -> KruzIcons.Coins
         "verification", "affiliate", "account" -> KruzIcons.ShieldCheckFill
         else -> KruzIcons.MapPin
     }

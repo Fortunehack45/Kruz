@@ -6,6 +6,7 @@ import {
   CaretDown,
   Check,
   Coins,
+  Export,
   Heart,
   MusicNotes,
   PencilSimpleLine,
@@ -20,6 +21,7 @@ import { AffiliateBadge, CommentFillGlyph, KzCoinMark, ShareFatFillGlyph, Verifi
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
 import { getCreatorMonetizationPublic } from '../services/monetizationApi';
+import { updateWebMediaSession } from '../services/mediaSession';
 
 const QUICK_EMOJIS = ['😂', '❤️', '🔥', '😭', '💀', '👏', '😍'];
 
@@ -40,6 +42,7 @@ interface ReelsViewProps {
   onToggleCommentRepost?: (reelId: string, commentId: string) => void;
   onToggleCommentBookmark?: (reelId: string, commentId: string) => void;
   onQuoteComment?: (reel: ReelItem, comment: import('../types').ReelComment) => void;
+  onShareComment?: (reel: ReelItem, comment: import('../types').ReelComment) => void;
   onOpenPostMarket?: (reel: ReelItem) => void;
   onTipCreator?: (reel: ReelItem) => void;
   onOpenShareSheet?: (reel: ReelItem) => void;
@@ -69,6 +72,7 @@ export function ReelsView({
   onToggleCommentRepost,
   onToggleCommentBookmark,
   onQuoteComment,
+  onShareComment,
   onOpenPostMarket,
   onTipCreator,
   onOpenShareSheet,
@@ -78,7 +82,8 @@ export function ReelsView({
 }: ReelsViewProps) {
   const [feedTab, setFeedTab] = useState<'following' | 'for-you' | 'live'>('for-you');
   const [pausedIds, setPausedIds] = useState<string[]>([]);
-  const [burstId, setBurstId] = useState<string | null>(null);
+  const [heartBursts, setHeartBursts] = useState<{ id: number; reelId: string; x: number; y: number; tilt: number }[]>([]);
+  const singleTapTimerRef = useRef<number | null>(null);
   const [commentReelId, setCommentReelId] = useState<string | null>(initialCommentReelId);
   const [commentDraft, setCommentDraft] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; user: string } | null>(null);
@@ -127,19 +132,45 @@ export function ReelsView({
     }
   }, [initialReelId, initialOpenComments, reels]);
 
-  const handleStageTap = (reel: ReelItem) => {
+  const handleStageTap = (reel: ReelItem, e: React.MouseEvent<HTMLElement>) => {
     const now = Date.now();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
     if (now - lastTapRef.current < 260) {
+      if (singleTapTimerRef.current) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
       if (!reel.liked) onToggleLike(reel.id);
-      setBurstId(reel.id);
-      window.setTimeout(() => setBurstId((cur) => (cur === reel.id ? null : cur)), 650);
+      const bId = Date.now() + Math.random();
+      const tilt = Math.random() * 24 - 12;
+      setHeartBursts((prev) => [...prev.slice(-5), { id: bId, reelId: reel.id, x, y, tilt }]);
+      window.setTimeout(() => setHeartBursts((prev) => prev.filter((b) => b.id !== bId)), 700);
     } else {
-      setPausedIds((prev) =>
-        prev.includes(reel.id) ? prev.filter((x) => x !== reel.id) : [...prev, reel.id],
-      );
+      singleTapTimerRef.current = window.setTimeout(() => {
+        setPausedIds((prev) =>
+          prev.includes(reel.id) ? prev.filter((r) => r !== reel.id) : [...prev, reel.id],
+        );
+        singleTapTimerRef.current = null;
+      }, 220);
     }
     lastTapRef.current = now;
   };
+
+  useEffect(() => {
+    const first = visible[0];
+    if (!first) return;
+    const isPaused = pausedIds.includes(first.id);
+    updateWebMediaSession({
+      title: first.caption || `@${first.creator.handle}`,
+      artist: `${first.creator.name || first.creator.handle} · Reel`,
+      artworkUrl: first.thumbnailUrl || first.creator.avatarUrl,
+      isPlaying: !isPaused,
+      canSeek: false,
+      onPlayPause: () => setPausedIds((prev) => (prev.includes(first.id) ? prev.filter((x) => x !== first.id) : [...prev, first.id])),
+    });
+  }, [visible[0]?.id, pausedIds.length]);
 
   const submitComment = () => {
     if (!activeReel || !commentDraft.trim()) return;
@@ -187,7 +218,7 @@ export function ReelsView({
           const creatorShape = isOrgCreator ? 'square' : 'circle';
 
           return (
-            <section key={reel.id} data-reel-id={reel.id} className="reel-slide" onClick={() => handleStageTap(reel)} style={{ background: '#000' }}>
+            <section key={reel.id} data-reel-id={reel.id} className="reel-slide" onClick={(e) => handleStageTap(reel, e)} style={{ background: '#000' }}>
               {reel.isLivePk && reel.pkOpponent ? (
                 <div className="pk-split-grid">
                   <video src={reel.videoPosterUrl} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
@@ -230,11 +261,20 @@ export function ReelsView({
                 </div>
               )}
 
-              {burstId === reel.id && (
-                <div className="heart-burst">
-                  <Heart size={88} weight="fill" color="#FF2D55" />
+              {heartBursts.filter((b) => b.reelId === reel.id).map((b) => (
+                <div
+                  key={b.id}
+                  className="heart-burst"
+                  style={{
+                    left: b.x - 42,
+                    top: b.y - 42,
+                    transform: `rotate(${b.tilt}deg)`,
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <Heart size={84} weight="fill" color="#FF5A36" />
                 </div>
-              )}
+              ))}
 
               <div className="tk-rail" onClick={(e) => e.stopPropagation()} style={{ gap: 20 }}>
                 <button
@@ -315,12 +355,32 @@ export function ReelsView({
                   <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#FF4F04' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
-                {isSelfReel && onDeleteReel && (
-                  <button className="tk-rail-btn" onClick={() => onDeleteReel(reel.id)} aria-label="Delete reel" style={{ color: '#F87171' }}>
-                    <X size={22} weight="bold" />
-                    Delete
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onToast(`Sound: ${reel.soundTitle}`)}
+                  aria-label="Audio track"
+                  style={{
+                    width: 42,
+                    height: 42,
+                    borderRadius: '50%',
+                    background: 'conic-gradient(#14151A, #2D2F38, #121318, #2A2C34, #14151A)',
+                    border: '1px solid rgba(255,255,255,0.22)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 0,
+                    animation: 'kruzSpin 5.2s linear infinite',
+                    animationPlayState: paused ? 'paused' : 'running',
+                  }}
+                >
+                  <Avatar
+                    initials={reel.creator.initials}
+                    color={reel.creator.accentColor}
+                    src={reel.creator.avatarUrl || (isSelfReel ? currentUser.avatarUrl : undefined)}
+                    shape="circle"
+                    size={24}
+                  />
+                </button>
               </div>
 
               <div className="reel-info">
@@ -509,6 +569,16 @@ export function ReelsView({
                           >
                             <BookmarkSimple size={13} weight={c.bookmarked ? 'fill' : 'regular'} />
                           </button>
+                          {onShareComment && (
+                            <button
+                              className="tt-comment-reply-btn"
+                              style={{ display: 'inline-flex', alignItems: 'center' }}
+                              onClick={() => onShareComment(activeReel, c)}
+                              aria-label="Share comment"
+                            >
+                              <Export size={13} />
+                            </button>
+                          )}
                           {isSelfComment && onDeleteComment && (
                             <button
                               className="tt-comment-reply-btn"
@@ -594,6 +664,16 @@ export function ReelsView({
                                   >
                                     <BookmarkSimple size={12.5} weight={r.bookmarked ? 'fill' : 'regular'} />
                                   </button>
+                                  {onShareComment && (
+                                    <button
+                                      className="tt-comment-reply-btn"
+                                      style={{ display: 'inline-flex', alignItems: 'center' }}
+                                      onClick={() => onShareComment(activeReel, r)}
+                                      aria-label="Share reply"
+                                    >
+                                      <Export size={12.5} />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                               <button

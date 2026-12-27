@@ -476,8 +476,8 @@ private fun renderCroppedBitmap(
     offsetX: Float,
     offsetY: Float,
 ): KruzCroppedImage {
-    val outW = if (aspect == KruzCropAspect.BANNER_3_1) 1200 else 512
-    val outH = if (aspect == KruzCropAspect.BANNER_3_1) 400 else 512
+    val outW = if (aspect == KruzCropAspect.BANNER_3_1) 1800 else 1080
+    val outH = if (aspect == KruzCropAspect.BANNER_3_1) 600 else 1080
 
     val baseScale = max(cropRect.width / src.width.toFloat(), cropRect.height / src.height.toFloat())
     val totalScale = baseScale * zoom
@@ -505,6 +505,6 @@ private fun renderCroppedBitmap(
     if (scaled !== cropped && cropped !== src) cropped.recycle()
 
     val baos = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+    scaled.compress(Bitmap.CompressFormat.JPEG, 92, baos)
     return KruzCroppedImage(bitmap = scaled.asImageBitmap(), jpegBytes = baos.toByteArray())
 }

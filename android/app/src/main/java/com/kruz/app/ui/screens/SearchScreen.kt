@@ -1156,12 +1156,33 @@ private fun ReelSearchGrid(
                             Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
                             Text(fmtCompact(reel.likes), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                         }
-                        Column(
-                            modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 9.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(reel.caption, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
-                            Text("@${reel.creatorHandle}", color = Color.White.copy(alpha = 0.78f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(reel.caption, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                                Text("@${reel.creatorHandle}", color = Color.White.copy(alpha = 0.78f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+                            }
+                            if (reel.timeAgo.isNotBlank()) {
+                                Text(
+                                    reel.timeAgo,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0x99000000))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                 }

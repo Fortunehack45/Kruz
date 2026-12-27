@@ -57,7 +57,20 @@ import {
   renderPostOgPng,
   renderProfileOgPng,
 } from './ogRenderer.mjs';
-import { startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
+import { drainPushOutboxNow, getPushHealth, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
+
+const DEV_ERROR_RE = /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d)/i;
+function sanitizeUserError(raw, fallback = 'Something went wrong. Please try again.') {
+  const msg = String(raw || '').trim();
+  if (!msg) return fallback;
+  const lower = msg.toLowerCase();
+  if (lower.includes('invalid login credentials') || lower.includes('invalid_grant')) return 'Incorrect email or password.';
+  if (lower.includes('email not confirmed')) return 'Please confirm your email address before signing in.';
+  if (lower.includes('already registered') || lower.includes('duplicate key')) return 'That account or username is already taken.';
+  if (lower.includes('rate limit') || lower.includes('too many requests')) return 'Too many attempts. Please wait a moment and try again.';
+  if (msg.length > 160 || DEV_ERROR_RE.test(msg)) return fallback;
+  return msg;
+}
 
 const PORT = Number(process.env.PORT || 8080);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
@@ -314,7 +327,7 @@ async function fetchLinkPreview(rawUrl) {
 
 async function requireUser(req, res) {
   if (!isSupabaseConfigured()) {
-    sendJson(req, res, 503, { ok: false, error: 'Supabase environment variables not configured' });
+    sendJson(req, res, 503, { ok: false, error: 'Service is temporarily unavailable. Please try again shortly.' });
     return null;
   }
   const user = await verifyBearerUser(req.headers.authorization || '');
@@ -1305,20 +1318,36 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/push/health') {
+      return sendJson(req, res, 200, getPushHealth());
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/internal/push-dispatch') {
+      const expected = String(process.env.KRUZ_PUSH_WEBHOOK_SECRET || '').trim();
+      if (expected) {
+        const provided = String(req.headers['x-kruz-webhook-secret'] || url.searchParams.get('secret') || '').trim();
+        if (provided !== expected) {
+          return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' });
+        }
+      }
+      void drainPushOutboxNow();
+      return sendJson(req, res, 200, { ok: true, dispatched: true });
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/payments/paystack/initialize') {
       const auth = await requireUser(req, res);
       if (!auth) return;
       if (!isPaystackConfigured() || !hasServiceRoleKey()) {
         return sendJson(req, res, 503, {
           ok: false,
-          error: 'Paystack checkout is not configured yet on the server (set PAYSTACK_SECRET_KEY and SUPABASE_SERVICE_ROLE_KEY on Railway).',
+          error: 'Payments are temporarily unavailable. Please try again shortly.',
         });
       }
       const body = await readJsonBody(req);
       const kind = String(body.kind || body.planId || '').trim();
       const email = String(auth.user.email || body.email || '').trim();
       if (!email || !email.includes('@')) {
-        return sendJson(req, res, 400, { ok: false, error: 'A valid account email is required for Paystack checkout.' });
+        return sendJson(req, res, 400, { ok: false, error: 'A valid account email is required to continue.' });
       }
       const callbackUrl = typeof body.callbackUrl === 'string' && /^(https:\/\/|kruz:\/\/)/i.test(body.callbackUrl.trim())
         ? body.callbackUrl.trim()
@@ -1436,7 +1465,7 @@ const server = http.createServer(async (req, res) => {
         metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId },
       });
       if (!initRes.ok) {
-        return sendJson(req, res, initRes.status || 502, { ok: false, error: initRes.error || 'Could not initialize Paystack checkout.' });
+        return sendJson(req, res, initRes.status || 502, { ok: false, error: sanitizeUserError(initRes.error, 'Could not start payment. Please try again.') });
       }
       return sendJson(req, res, 200, {
         ok: true,
@@ -1452,7 +1481,7 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireUser(req, res);
       if (!auth) return;
       if (!isPaystackConfigured() || !hasServiceRoleKey()) {
-        return sendJson(req, res, 503, { ok: false, error: 'Payments are being configured on the server. Try again shortly.' });
+        return sendJson(req, res, 503, { ok: false, error: 'Payments are temporarily unavailable. Try again shortly.' });
       }
       const body = await readJsonBody(req);
       const kind = String(body.kind || body.planId || '').trim();
@@ -1685,7 +1714,7 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireUser(req, res);
       if (!auth) return;
       if (!isPaystackConfigured() || !hasServiceRoleKey()) {
-        return sendJson(req, res, 503, { ok: false, error: 'Paystack deposits are not configured on this server.' });
+        return sendJson(req, res, 503, { ok: false, error: 'Deposits are temporarily unavailable. Please try again shortly.' });
       }
       const body = await readJsonBody(req);
       const channel = body.channel === 'ussd' ? 'ussd' : 'bank_transfer';
@@ -1739,7 +1768,7 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireUser(req, res);
       if (!auth) return;
       if (!isPaystackConfigured() || !hasServiceRoleKey()) {
-        return sendJson(req, res, 503, { ok: false, error: 'Paystack deposits are not configured on this server.' });
+        return sendJson(req, res, 503, { ok: false, error: 'Deposits are temporarily unavailable. Please try again shortly.' });
       }
       const body = await readJsonBody(req);
       const amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
@@ -1779,7 +1808,7 @@ const server = http.createServer(async (req, res) => {
         callbackUrl: `${callbackUrl}${sep}paystack_ref=${encodeURIComponent(reference)}`,
         metadata: { user_id: auth.user.id, purpose: 'wallet_deposit' },
       });
-      if (!initRes.ok) return sendJson(req, res, initRes.status || 502, { ok: false, error: initRes.error || 'Paystack error.' });
+      if (!initRes.ok) return sendJson(req, res, initRes.status || 502, { ok: false, error: sanitizeUserError(initRes.error, 'Could not start your deposit. Please try again.') });
       return sendJson(req, res, 200, {
         ok: true,
         reference,
@@ -1960,7 +1989,7 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireUser(req, res);
       if (!auth) return;
       if (!isPaystackConfigured() || !hasServiceRoleKey()) {
-        return sendJson(req, res, 503, { ok: false, error: 'Paystack payouts are not configured on this server.' });
+        return sendJson(req, res, 503, { ok: false, error: 'Withdrawals are temporarily unavailable. Please try again shortly.' });
       }
       const body = await readJsonBody(req);
       const accountNumber = String(body.accountNumber || '').replace(/\D/g, '');
@@ -2019,9 +2048,9 @@ const server = http.createServer(async (req, res) => {
             p_reference: String(reqRow.reference),
             p_status: 'failed',
             p_transfer_code: null,
-            p_failure_reason: tr.error || 'Transfer rejected by Paystack',
+            p_failure_reason: sanitizeUserError(tr.error, 'Transfer could not be completed.'),
           });
-          return sendJson(req, res, tr.status || 502, { ok: false, error: tr.error || 'Transfer failed and was refunded to your Cash Wallet.' });
+          return sendJson(req, res, tr.status || 502, { ok: false, error: sanitizeUserError(tr.error, 'Transfer failed and was refunded to your Cash Wallet.') });
         }
       }
       return sendJson(req, res, 200, { ok: true, request: reqRow, fees: feePreview });
@@ -2061,7 +2090,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (decision === 'approve') {
         if (!isPaystackConfigured() || !hasServiceRoleKey()) {
-          return sendJson(req, res, 503, { ok: false, error: 'Marked processing, but PAYSTACK_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY is missing on Railway.' });
+          return sendJson(req, res, 503, { ok: false, error: 'Payout service is temporarily unavailable. Please try again shortly.' });
         }
         const tr = await initiateTransfer({
           amountKobo: Number(rpc.data.net_kobo || 0),
