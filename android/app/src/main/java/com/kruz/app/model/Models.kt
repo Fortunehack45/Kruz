@@ -829,6 +829,11 @@ data class CashLedgerEntryItem(
     val status: String,
     val title: String,
     val subtitle: String,
+    val sourceRef: String = "",
+    val createdAt: String = "",
+    val availableAt: String = "",
+    val reference: String = "",
+    val note: String = "",
 )
 
 @Immutable

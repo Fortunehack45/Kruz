@@ -595,6 +595,10 @@ private fun parseMonetizationStatusJson(obj: org.json.JSONObject): MonetizationS
         if (arr != null) {
             for (i in 0 until arr.length()) {
                 val l = arr.optJSONObject(i) ?: continue
+                val meta = l.optJSONObject("metadata")
+                val srcRef = l.optString("source_ref")
+                val parsedRef = meta?.optString("reference").orEmpty()
+                    .ifBlank { srcRef.substringAfter(":", srcRef) }
                 add(
                     CashLedgerEntryItem(
                         id = l.optString("id"),
@@ -603,6 +607,11 @@ private fun parseMonetizationStatusJson(obj: org.json.JSONObject): MonetizationS
                         status = l.optString("status", "available"),
                         title = l.optString("title"),
                         subtitle = l.optString("subtitle"),
+                        sourceRef = srcRef,
+                        createdAt = l.optString("created_at"),
+                        availableAt = l.optString("available_at"),
+                        reference = parsedRef,
+                        note = meta?.optString("note").orEmpty(),
                     ),
                 )
             }

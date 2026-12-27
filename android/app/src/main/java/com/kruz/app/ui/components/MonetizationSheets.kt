@@ -2,6 +2,7 @@ package com.kruz.app.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +19,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -34,8 +37,18 @@ import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CreatorSubPlanModel
 import com.kruz.app.model.VirtualAccountModel
 import com.kruz.app.ui.theme.LocalKruzPalette
+import com.kruz.app.util.KruzReceiptData
+import com.kruz.app.util.formatReceiptDate
+import com.kruz.app.util.formatReceiptNgn
+import com.kruz.app.util.receiptStatusLabel
+import com.kruz.app.util.receiptTypeLabel
+import com.kruz.app.util.saveReceiptPdf
+import com.kruz.app.util.saveReceiptPng
+import com.kruz.app.util.shareReceipt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private fun fmtNgn(kobo: Long): String = "₦${String.format("%,.2f", kobo / 100.0)}"
 private fun fmtNgnShort(kobo: Long): String = if (kobo % 100L == 0L) "₦${String.format("%,d", kobo / 100L)}" else fmtNgn(kobo)
@@ -173,6 +186,7 @@ private fun formatCountdown(remainingSec: Long): String {
 fun DepositCashSheet(
     virtualAccount: VirtualAccountModel?,
     onVirtualAccountCreated: () -> Unit,
+    onViewReceipt: ((KruzReceiptData) -> Unit)? = null,
     onDismiss: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -237,6 +251,34 @@ fun DepositCashSheet(
                     Icon(KruzIcons.CheckCircleFill, contentDescription = null, tint = p.emerald, modifier = Modifier.size(40.dp))
                     Text("Deposit Confirmed", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                     Text("${fmtNgnShort(activeCharge!!.amountKobo)} has been added to your Cash Wallet.", color = p.inkSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                }
+                if (onViewReceipt != null) {
+                    val ch = activeCharge!!
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(p.brand)
+                            .clickable {
+                                onViewReceipt(
+                                    KruzReceiptData(
+                                        id = ch.reference,
+                                        reference = ch.reference,
+                                        entryType = "wallet_deposit",
+                                        status = "available",
+                                        amountKobo = ch.amountKobo,
+                                        title = "Wallet Deposit (${if (ch.channel == "ussd") "USSD" else "Bank Transfer"})",
+                                        subtitle = ch.bankName.ifBlank { "Paystack Direct Charge" },
+                                        createdAtIso = runCatching { java.time.Instant.now().toString() }.getOrDefault(""),
+                                        channelLabel = if (ch.channel == "ussd") "USSD" else "Bank Transfer",
+                                    ),
+                                )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("View Receipt", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
                 Box(
                     Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(p.btnSolidBg).clickable(onClick = onDismiss),
@@ -494,6 +536,7 @@ fun SendMoneySheet(
     hasPin: Boolean,
     onNeedPin: () -> Unit,
     onSuccess: () -> Unit,
+    onViewReceipt: ((KruzReceiptData) -> Unit)? = null,
     onDismiss: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -539,7 +582,29 @@ fun SendMoneySheet(
                     busy = true
                     scope.launch {
                         KruzSupabaseClient.sendWalletP2P(handle.trim(), kobo, note.trim(), pin, conversationId)
-                            .onSuccess { onToast("Sent ${fmtNgnShort(kobo)} to @${handle.trim()}!"); onSuccess(); onDismiss() }
+                            .onSuccess { res ->
+                                val ref = res.optString("reference").ifBlank { "kp2p_${System.currentTimeMillis()}" }
+                                onToast("Sent ${fmtNgnShort(kobo)} to @${handle.trim()}!")
+                                onSuccess()
+                                if (onViewReceipt != null) {
+                                    onViewReceipt(
+                                        KruzReceiptData(
+                                            id = ref,
+                                            reference = ref,
+                                            entryType = "p2p_sent",
+                                            status = "available",
+                                            amountKobo = -kobo,
+                                            title = "Sent to @${handle.trim()}",
+                                            subtitle = note.trim().ifBlank { "Instant P2P transfer · ₦0 fee" },
+                                            note = note.trim(),
+                                            createdAtIso = runCatching { java.time.Instant.now().toString() }.getOrDefault(""),
+                                            channelLabel = "Kruz Cash Wallet",
+                                        ),
+                                    )
+                                } else {
+                                    onDismiss()
+                                }
+                            }
                             .onFailure { onToast(it.message ?: "Transfer failed") }
                         busy = false
                     }
@@ -721,6 +786,337 @@ fun CreatorSubscribeSheet(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(if (busy) "Processing..." else "Subscribe · ${fmtNgnShort(plan.monthlyPriceKobo)}/mo", color = p.btnSolidInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+fun TransactionReceiptSheet(
+    receipt: KruzReceiptData,
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var busyAction by remember { mutableStateOf<String?>(null) }
+
+    val statusLower = receipt.status.lowercase()
+    val isPending = statusLower == "pending" || statusLower == "processing"
+    val isFailed = statusLower == "failed" || statusLower == "rejected" || statusLower == "reversed"
+    val statusBg = when {
+        isFailed -> p.crimsonBg
+        isPending -> p.brand.copy(alpha = 0.14f)
+        else -> p.emeraldBg
+    }
+    val statusInk = when {
+        isFailed -> p.crimson
+        isPending -> p.brand
+        else -> p.emerald
+    }
+    val amountColor = when {
+        isFailed -> p.crimson
+        receipt.amountKobo >= 0L && !isPending -> p.emerald
+        else -> p.inkPrimary
+    }
+
+    val rows = remember(receipt) {
+        buildList {
+            if (receipt.title.isNotBlank()) add("Description" to receipt.title)
+            if (receipt.subtitle.isNotBlank()) add("Details" to receipt.subtitle)
+            if (receipt.note.isNotBlank() && !receipt.note.equals(receipt.subtitle, ignoreCase = true)) {
+                add("Note" to receipt.note)
+            }
+            if (receipt.channelLabel.isNotBlank()) add("Channel" to receipt.channelLabel)
+            val dateStr = formatReceiptDate(receipt.createdAtIso)
+            if (dateStr.isNotBlank()) add("Date & Time" to dateStr)
+            val settlement = when {
+                isFailed -> "Reversed / Failed"
+                isPending -> {
+                    val clears = formatReceiptDate(receipt.availableAtIso)
+                    if (clears.isNotBlank()) "Clears $clears" else "Pending hold"
+                }
+                else -> "Available now"
+            }
+            add("Settlement" to settlement)
+        }
+    }
+    val displayRef = receipt.reference.ifBlank { receipt.id.take(12) }
+
+    KruzDraggableSheet(defaultHeightFraction = null, allowExpand = false, onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    KruzLogoMark(size = 22.dp)
+                    Text("Kruz Pay", color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "RECEIPT",
+                        color = p.inkMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(14.dp))
+                }
+            }
+
+            // Clean elevated receipt card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(p.bgSubtle)
+                    .padding(vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(statusBg)
+                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(statusInk),
+                        )
+                        Text(receiptStatusLabel(receipt.status), color = statusInk, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        formatReceiptNgn(receipt.amountKobo),
+                        color = amountColor,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.8).sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        receiptTypeLabel(receipt.entryType),
+                        color = p.inkSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                // Subtle dashed tear line with edge notches
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val lineColor = p.borderStrong
+                    val notchColor = p.sheetBg
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cy = size.height / 2f
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(14.dp.toPx(), cy),
+                            end = Offset(size.width - 14.dp.toPx(), cy),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+                        )
+                        drawCircle(color = notchColor, radius = 8.dp.toPx(), center = Offset(0f, cy))
+                        drawCircle(color = notchColor, radius = 8.dp.toPx(), center = Offset(size.width, cy))
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rows.forEach { (label, value) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                label,
+                                color = p.inkMuted,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.padding(end = 12.dp),
+                            )
+                            Text(
+                                value,
+                                color = p.inkPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
+                    }
+
+                    if (displayRef.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.bgCard)
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(displayRef))
+                                    onToast("Reference copied")
+                                }
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Reference", color = p.inkMuted, fontSize = 12.sp)
+                            Text(
+                                displayRef,
+                                color = p.inkPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(1f, fill = false).padding(start = 10.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Primary download actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(45.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .clickable(enabled = busyAction == null) {
+                            busyAction = "png"
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { saveReceiptPng(ctx, receipt) }
+                                res.onSuccess { onToast(it) }
+                                    .onFailure { onToast(it.message ?: "Could not save image") }
+                                busyAction = null
+                            }
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(KruzIcons.Image, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (busyAction == "png") "Saving..." else "Save Image",
+                        color = p.inkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(45.dp)
+                        .clip(CircleShape)
+                        .background(p.brand)
+                        .clickable(enabled = busyAction == null) {
+                            busyAction = "pdf"
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { saveReceiptPdf(ctx, receipt) }
+                                res.onSuccess { onToast(it) }
+                                    .onFailure { onToast(it.message ?: "Could not save PDF") }
+                                busyAction = null
+                            }
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(KruzIcons.Export, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (busyAction == "pdf") "Saving..." else "Save PDF",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            // Secondary share links
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = busyAction == null) {
+                            busyAction = "share_png"
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { shareReceipt(ctx, receipt, asPdf = false) }
+                                res.onFailure { onToast(it.message ?: "Could not share image") }
+                                busyAction = null
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(KruzIcons.ShareFat, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(13.dp))
+                    Text("Share Image", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text("·", color = p.inkMuted, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = busyAction == null) {
+                            busyAction = "share_pdf"
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) { shareReceipt(ctx, receipt, asPdf = true) }
+                                res.onFailure { onToast(it.message ?: "Could not share PDF") }
+                                busyAction = null
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(KruzIcons.ShareFat, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(13.dp))
+                    Text("Share PDF", color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

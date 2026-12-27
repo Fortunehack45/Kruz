@@ -15,6 +15,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
+import { KruzRtcSession, type KruzRtcState } from '../services/kruzRtcEngine';
 
 export interface MutualFriendWeb {
   id: string;
@@ -346,8 +347,17 @@ export function ActiveCallOverlay({
   const [camOn, setCamOn] = useState(call.call_type === 'video');
   const [showInvite, setShowInvite] = useState(false);
   const [elapsed, setElapsed] = useState(0);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [rtcState, setRtcState] = useState<KruzRtcState>({
+    connected: false,
+    peerCount: 0,
+    statusText: 'Connecting...',
+    speakingIds: [],
+    remoteStreams: new Map(),
+    localStream: null,
+    error: null,
+  });
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const rtcRef = useRef<KruzRtcSession | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setElapsed((s) => s + 1), 1000);
@@ -355,38 +365,38 @@ export function ActiveCallOverlay({
   }, [call.id]);
 
   useEffect(() => {
-    let active = true;
-    const startMedia = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: camOn
-            ? { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 60 }, facingMode: 'user' }
-            : false,
-        });
-        if (!active) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        streamRef.current = stream;
-        if (videoRef.current) videoRef.current.srcObject = stream;
-      } catch {
-        // permission denied or no camera
-      }
-    };
-    void startMedia();
+    const rtc = new KruzRtcSession({
+      room: `call:${call.id}`,
+      mode: 'call',
+      role: 'caller',
+      displayName: call.title || 'Caller',
+      initialMuted: muted,
+      initialCamOn: camOn,
+      onStateChange: (next) => setRtcState(next),
+    });
+    rtcRef.current = rtc;
     return () => {
-      active = false;
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+      rtc.destroy();
+      rtcRef.current = null;
     };
+  }, [call.id]);
+
+  useEffect(() => {
+    rtcRef.current?.setMuted(muted);
+  }, [muted]);
+
+  useEffect(() => {
+    void rtcRef.current?.setCamera(camOn);
   }, [camOn]);
 
   useEffect(() => {
-    streamRef.current?.getAudioTracks().forEach((t) => {
-      t.enabled = !muted;
-    });
-  }, [muted]);
+    if (localVideoRef.current && rtcState.localStream && camOn) {
+      if (localVideoRef.current.srcObject !== rtcState.localStream) {
+        localVideoRef.current.srcObject = rtcState.localStream;
+      }
+      void localVideoRef.current.play().catch(() => {});
+    }
+  }, [rtcState.localStream, camOn]);
 
   const timer = `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
 
@@ -394,29 +404,70 @@ export function ActiveCallOverlay({
     <div style={{ position: 'fixed', inset: 0, zIndex: 200, background: '#0C0C0E', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '24px 20px calc(24px + var(--safe-bottom))' }}>
       <div style={{ textAlign: 'center' }}>
         <div style={{ fontSize: 19, fontWeight: 800, color: '#fff' }}>{call.title}</div>
-        <div style={{ fontSize: 13, color: '#9CA3AF', marginTop: 4 }}>
-          {call.call_type === 'video' ? 'Video' : 'Voice'} · {timer} · Code {call.invite_code}
+        <div style={{ fontSize: 13, color: rtcState.connected ? '#22C55E' : '#9CA3AF', marginTop: 4 }}>
+          {call.call_type === 'video' ? 'Video' : 'Voice'} · {timer} · {rtcState.statusText} · Code {call.invite_code}
         </div>
       </div>
 
       <div style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, alignContent: 'center', maxWidth: 820, width: '100%', margin: '0 auto', padding: '20px 0' }}>
-        <div style={{ borderRadius: 22, background: '#151519', overflow: 'hidden', position: 'relative', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          {camOn ? (
-            <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
+        <div style={{ borderRadius: 22, background: '#151519', overflow: 'hidden', position: 'relative', minHeight: 220, display: 'flex', alignItems: 'center', justifyContent: 'center', border: rtcState.speakingIds.length > 0 && !muted ? '2px solid #FF5A36' : '2px solid transparent' }}>
+          {camOn && rtcState.localStream ? (
+            <video ref={localVideoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', background: '#000', transform: 'scaleX(-1)' }} />
           ) : (
             <div style={{ textAlign: 'center', color: '#fff' }}>
               <Avatar initials="ME" color="#2E323B" size={64} />
               <div style={{ marginTop: 10, fontWeight: 700, fontSize: 14 }}>You</div>
+              <div style={{ fontSize: 11.5, color: muted ? '#9CA3AF' : '#22C55E', marginTop: 2 }}>{muted ? 'Muted' : 'Mic live'}</div>
             </div>
           )}
         </div>
-        {call.participants.filter((p) => p.status !== 'left').slice(0, 5).map((pt) => (
-          <div key={pt.user_id} style={{ borderRadius: 22, background: '#151519', minHeight: 220, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 16 }}>
-            <Avatar initials={pt.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={pt.avatar_url || undefined} size={64} />
-            <div style={{ fontWeight: 700, color: '#fff', fontSize: 14.5 }}>{pt.display_name}</div>
-            <div style={{ fontSize: 12, color: '#9CA3AF' }}>{pt.status === 'joined' ? 'Connected' : pt.status === 'ringing' ? 'Ringing...' : pt.status}</div>
-          </div>
-        ))}
+        {call.participants.filter((p) => p.status !== 'left').slice(0, 5).map((pt) => {
+          const remoteStream = rtcState.remoteStreams.get(pt.user_id);
+          const hasRemoteVideo = Boolean(remoteStream && remoteStream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live'));
+          const isSpeaking = rtcState.speakingIds.includes(pt.user_id);
+          return (
+            <div
+              key={pt.user_id}
+              style={{
+                borderRadius: 22,
+                background: '#151519',
+                minHeight: 220,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10,
+                padding: hasRemoteVideo ? 0 : 16,
+                overflow: 'hidden',
+                position: 'relative',
+                border: isSpeaking ? '2px solid #FF5A36' : '2px solid transparent',
+              }}
+            >
+              {hasRemoteVideo && remoteStream ? (
+                <video
+                  autoPlay
+                  playsInline
+                  muted
+                  ref={(el) => {
+                    if (el && el.srcObject !== remoteStream) {
+                      el.srcObject = remoteStream;
+                      void el.play().catch(() => {});
+                    }
+                  }}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover', background: '#000' }}
+                />
+              ) : (
+                <>
+                  <Avatar initials={pt.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={pt.avatar_url || undefined} size={64} />
+                  <div style={{ fontWeight: 700, color: '#fff', fontSize: 14.5 }}>{pt.display_name}</div>
+                  <div style={{ fontSize: 12, color: isSpeaking ? '#FF5A36' : remoteStream ? '#22C55E' : '#9CA3AF' }}>
+                    {isSpeaking ? 'Speaking...' : remoteStream ? 'Audio live' : pt.status === 'joined' ? 'Connecting audio...' : pt.status === 'ringing' ? 'Ringing...' : pt.status}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16, background: '#17171C', borderRadius: 32, padding: '14px 22px', width: 'fit-content', margin: '0 auto' }}>

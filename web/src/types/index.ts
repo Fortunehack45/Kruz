@@ -718,6 +718,8 @@ export interface CashLedgerEntry {
   amount_kobo: number;
   status: string;
   available_at?: string;
+  source_ref?: string;
+  metadata?: Record<string, any>;
   title: string;
   subtitle?: string;
   created_at: string;

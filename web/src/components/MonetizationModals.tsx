@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bank, Check, CheckCircle, Copy, Crown, Lock, PaperPlaneTilt, ShieldCheck, X } from '@phosphor-icons/react';
+import { Bank, CaretRight, Check, CheckCircle, Copy, Crown, DownloadSimple, FilePdf, Image as ImageIcon, Lock, PaperPlaneTilt, ShieldCheck, X } from '@phosphor-icons/react';
 import {
   chargeWalletDeposit,
   type DirectDepositCharge,
@@ -14,6 +14,16 @@ import {
   tipCreatorFromWalletRemote,
   verifyPaystackPayment,
 } from '../services/monetizationApi';
+import {
+  buildReceiptRows,
+  downloadReceiptPdf,
+  downloadReceiptPng,
+  formatReceiptNgn,
+  type KruzReceiptData,
+  receiptStatusLabel,
+  receiptTypeLabel,
+} from '../services/receiptExport';
+import { KruzLogoMark } from './KruzBrandMotion';
 import type { CreatorSubscriptionPlan, VirtualAccount } from '../types';
 
 const DEPOSIT_PRESETS = [1000, 2500, 5000, 10000, 25000];
@@ -108,11 +118,13 @@ const USSD_BANKS = [
 export function DepositModal({
   virtualAccount,
   onVirtualAccountCreated,
+  onViewReceipt,
   onClose,
   onToast,
 }: {
   virtualAccount?: VirtualAccount | null;
   onVirtualAccountCreated: () => void;
+  onViewReceipt?: (receipt: KruzReceiptData) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -245,6 +257,27 @@ export function DepositModal({
                 {formatNgnCompact(activeCharge.amount_kobo)} has been added to your Cash Wallet.
               </span>
             </div>
+            {onViewReceipt && (
+              <button
+                className="btn-primary"
+                style={{ justifyContent: 'center', background: 'var(--brand)', color: '#FFFFFF', border: 'none' }}
+                onClick={() =>
+                  onViewReceipt({
+                    id: activeCharge.reference,
+                    reference: activeCharge.reference,
+                    entryType: 'wallet_deposit',
+                    status: 'available',
+                    amountKobo: activeCharge.amount_kobo,
+                    title: `Wallet Deposit (${activeCharge.channel === 'ussd' ? 'USSD' : 'Bank Transfer'})`,
+                    subtitle: activeCharge.bank_name || 'Paystack Direct Charge',
+                    createdAtIso: new Date().toISOString(),
+                    channelLabel: activeCharge.channel === 'ussd' ? 'USSD' : 'Bank Transfer',
+                  })
+                }
+              >
+                View Receipt
+              </button>
+            )}
             <button className="btn-primary" onClick={onClose} style={{ justifyContent: 'center' }}>Done</button>
           </>
         ) : activeCharge ? (
@@ -447,6 +480,7 @@ export function SendMoneyModal({
   hasPin,
   onNeedPin,
   onSuccess,
+  onViewReceipt,
   onClose,
   onToast,
 }: {
@@ -456,6 +490,7 @@ export function SendMoneyModal({
   hasPin: boolean;
   onNeedPin: () => void;
   onSuccess: () => void;
+  onViewReceipt?: (receipt: KruzReceiptData) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
@@ -485,7 +520,23 @@ export function SendMoneyModal({
     if (!res.ok) { onToast(res.error || 'Transfer failed'); return; }
     onToast(`Sent ${formatNgnCompact(kobo)} to @${handle.trim()}!`);
     onSuccess();
-    onClose();
+    if (onViewReceipt) {
+      const ref = res.reference || `kp2p_${Date.now()}`;
+      onViewReceipt({
+        id: ref,
+        reference: ref,
+        entryType: 'p2p_sent',
+        status: 'available',
+        amountKobo: -kobo,
+        title: `Sent to @${handle.trim()}`,
+        subtitle: note.trim() || 'Instant P2P transfer · ₦0 fee',
+        note: note.trim(),
+        createdAtIso: new Date().toISOString(),
+        channelLabel: 'Kruz Cash Wallet',
+      });
+    } else {
+      onClose();
+    }
   };
 
   return (
@@ -523,6 +574,203 @@ export function SendMoneyModal({
         <button className="btn-primary" disabled={busy || !hasPin || pin.length !== 4 || kobo < 10_000} onClick={() => void handleSend()} style={{ justifyContent: 'center' }}>
           {busy ? 'Sending...' : `Send ${formatNgnCompact(kobo)}`}
         </button>
+      </div>
+    </div>
+  );
+}
+
+export function ReceiptModal({
+  receipt,
+  onClose,
+  onToast,
+}: {
+  receipt: KruzReceiptData;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const [busy, setBusy] = useState<'png' | 'pdf' | null>(null);
+  const [copiedRef, setCopiedRef] = useState(false);
+
+  const s = (receipt.status || '').toLowerCase();
+  const isPending = s === 'pending' || s === 'processing';
+  const isFailed = s === 'failed' || s === 'rejected' || s === 'reversed';
+  const statusBg = isFailed ? 'rgba(220,38,38,0.14)' : isPending ? 'rgba(255,90,54,0.14)' : 'rgba(16,185,129,0.14)';
+  const statusInk = isFailed ? '#DC2626' : isPending ? 'var(--brand)' : 'var(--emerald)';
+  const amountColor = isFailed ? '#DC2626' : receipt.amountKobo >= 0 && !isPending ? 'var(--emerald)' : 'var(--ink-primary)';
+
+  const rows = buildReceiptRows(receipt).filter(([label]) => label !== 'Reference');
+  const displayRef = receipt.reference || receipt.id.slice(0, 12);
+
+  const handleDownload = async (kind: 'png' | 'pdf') => {
+    setBusy(kind);
+    try {
+      if (kind === 'png') {
+        await downloadReceiptPng(receipt);
+        onToast('Receipt image downloaded');
+      } else {
+        await downloadReceiptPdf(receipt);
+        onToast('Receipt PDF downloaded');
+      }
+    } catch (e: any) {
+      onToast(e?.message || `Could not download ${kind.toUpperCase()}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div
+        className="sheet-card"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 420, width: '92%', padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <KruzLogoMark size={22} />
+            <strong style={{ fontSize: 16.5 }}>Kruz Pay</strong>
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+                color: 'var(--ink-muted)',
+                background: 'var(--bg-card)',
+                borderRadius: 99,
+                padding: '3px 8px',
+              }}
+            >
+              RECEIPT
+            </span>
+          </div>
+          <button className="top-circle-btn" onClick={onClose} aria-label="Close"><X size={16} weight="bold" /></button>
+        </div>
+
+        {/* Clean elevated Kruz receipt card */}
+        <div
+          style={{
+            borderRadius: 20,
+            background: 'var(--bg-subtle)',
+            padding: '18px 0 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 14,
+            position: 'relative',
+            overflow: 'hidden',
+          }}
+        >
+          <div style={{ textAlign: 'center', padding: '0 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                background: statusBg,
+                color: statusInk,
+                fontSize: 11.5,
+                fontWeight: 700,
+                padding: '4px 11px',
+                borderRadius: 99,
+              }}
+            >
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: statusInk }} />
+              {receiptStatusLabel(receipt.status)}
+            </span>
+            <strong style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', color: amountColor }}>
+              {formatReceiptNgn(receipt.amountKobo)}
+            </strong>
+            <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+              {receiptTypeLabel(receipt.entryType)}
+            </span>
+          </div>
+
+          {/* Dashed tear divider with subtle side notches */}
+          <div style={{ position: 'relative', height: 16, display: 'flex', alignItems: 'center' }}>
+            <span style={{ position: 'absolute', left: -8, width: 16, height: 16, borderRadius: '50%', background: 'var(--sheet-bg, var(--bg-canvas))' }} />
+            <div style={{ flex: 1, margin: '0 14px', borderTop: '1.5px dashed var(--border-strong)' }} />
+            <span style={{ position: 'absolute', right: -8, width: 16, height: 16, borderRadius: '50%', background: 'var(--sheet-bg, var(--bg-canvas))' }} />
+          </div>
+
+          <div style={{ padding: '0 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {rows.map(([label, value]) => (
+              <div key={label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, fontSize: 12.5 }}>
+                <span style={{ color: 'var(--ink-muted)', flexShrink: 0 }}>{label}</span>
+                <strong style={{ color: 'var(--ink-primary)', textAlign: 'right', fontWeight: 600, wordBreak: 'break-word' }}>{value}</strong>
+              </div>
+            ))}
+
+            {displayRef && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(displayRef).catch(() => {});
+                  setCopiedRef(true);
+                  onToast('Reference copied');
+                  window.setTimeout(() => setCopiedRef(false), 1800);
+                }}
+                style={{
+                  marginTop: 2,
+                  padding: '9px 11px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: 'var(--bg-card)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}>Reference</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700, color: 'var(--ink-primary)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', wordBreak: 'break-all', textAlign: 'right' }}>
+                  {displayRef}
+                  {copiedRef ? <Check size={13} weight="bold" color="var(--emerald)" /> : <Copy size={13} color="var(--ink-muted)" />}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--ink-muted)', paddingTop: 2 }}>
+            Verified digital receipt · kruzsocial.xyz
+          </div>
+          <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, background: 'var(--brand)' }} />
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy !== null}
+            onClick={() => void handleDownload('png')}
+            style={{ justifyContent: 'center', height: 44, fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+          >
+            {busy === 'png' ? <DownloadSimple size={16} /> : <ImageIcon size={16} />}
+            {busy === 'png' ? 'Saving...' : 'Save Image'}
+          </button>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void handleDownload('pdf')}
+            style={{
+              justifyContent: 'center',
+              height: 44,
+              borderRadius: 99,
+              border: 'none',
+              background: 'var(--brand)',
+              color: '#FFFFFF',
+              fontSize: 13,
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              cursor: 'pointer',
+            }}
+          >
+            {busy === 'pdf' ? <DownloadSimple size={16} /> : <FilePdf size={16} weight="bold" />}
+            {busy === 'pdf' ? 'Saving...' : 'Save PDF'}
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { attachRtcSignaling, getIceServers } from './rtcSignaling.mjs';
 import {
   getEngineVersion,
   initWasmEngine,
@@ -1472,6 +1473,12 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { ok: true, received: event || 'unknown' });
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/rtc/ice-servers') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      return sendJson(req, res, 200, { ok: true, iceServers: getIceServers() });
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/monetization/status') {
       const auth = await requireUser(req, res);
       if (!auth) return;
@@ -1937,6 +1944,7 @@ const server = http.createServer(async (req, res) => {
 
 startPushOutboxWorker();
 startExpiredStoriesCleanupWorker();
+attachRtcSignaling(server, { verifyBearerUser });
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`kruz-backend listening on http://0.0.0.0:${PORT} (wasm v${getEngineVersion()}, app=${PUBLIC_APP_URL}, supabase=${isSupabaseConfigured()})`);

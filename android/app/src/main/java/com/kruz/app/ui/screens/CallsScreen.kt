@@ -1,5 +1,9 @@
 package com.kruz.app.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,10 +20,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -29,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzRtcBridge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.delay
@@ -598,11 +605,50 @@ fun KruzActiveCallOverlay(
     onEndOrLeave: () -> Unit,
     onToast: (String) -> Unit,
 ) {
+    val ctx = LocalContext.current
     var muted by remember { mutableStateOf(false) }
     var camOn by remember { mutableStateOf(call.callType == "video") }
     var speakerOn by remember { mutableStateOf(call.callType == "video") }
     var showInviteSheet by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableIntStateOf(0) }
+    var rtcConnected by remember { mutableStateOf(false) }
+    var rtcStatusText by remember { mutableStateOf("Connecting...") }
+    var speakingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var hasAudioPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var hasCamPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { res ->
+        hasAudioPerm = res[Manifest.permission.RECORD_AUDIO] == true || hasAudioPerm
+        hasCamPerm = res[Manifest.permission.CAMERA] == true || hasCamPerm
+        if (!hasAudioPerm) {
+            onToast("Allow microphone access for live call audio")
+        }
+    }
+
+    LaunchedEffect(call.id, call.callType) {
+        val needed = buildList {
+            if (!hasAudioPerm) add(Manifest.permission.RECORD_AUDIO)
+            if (call.callType == "video" && !hasCamPerm) add(Manifest.permission.CAMERA)
+        }
+        if (needed.isNotEmpty()) {
+            permLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(camOn) {
+        if (camOn && !hasCamPerm) {
+            permLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+        }
+    }
 
     LaunchedEffect(call.id) {
         while (true) {
@@ -613,6 +659,7 @@ fun KruzActiveCallOverlay(
     val mm = elapsedSec / 60
     val ss = elapsedSec % 60
     val timerLabel = String.format("%02d:%02d", mm, ss)
+    val showVideoStage = camOn && hasCamPerm
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C0C0E))) {
         Column(
@@ -624,55 +671,112 @@ fun KruzActiveCallOverlay(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(call.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
-                    "${if (call.callType == "video") "Video" else "Voice"} · $timerLabel · Code ${call.inviteCode}",
-                    color = Color(0xFF9CA3AF),
+                    "${if (call.callType == "video") "Video" else "Voice"} · $timerLabel · $rtcStatusText · Code ${call.inviteCode}",
+                    color = if (rtcConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF),
                     fontSize = 13.sp,
                 )
             }
 
-            // Participant Tiles Grid
-            val participants = call.participants.ifEmpty {
-                listOf(KruzCallParticipant("me", "You", "you", null, "host", "joined"))
-            }
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                participants.chunked(2).forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                    ) {
-                        row.forEach { pt ->
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(if (participants.size <= 2) 220.dp else 156.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(Color(0xFF151519))
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                KruzAvatar(
-                                    initials = pt.displayName.take(2).uppercase(),
-                                    colorHex = 0xFF2E323B,
-                                    drawableRes = null,
-                                    avatarUrl = pt.avatarUrl,
-                                    size = 64.dp,
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Text(pt.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                                Text(
-                                    when (pt.status) {
-                                        "joined" -> if (camOn) "Connected" else "Audio on"
-                                        "ringing" -> "Ringing..."
-                                        else -> pt.status
-                                    },
-                                    color = Color(0xFF9CA3AF),
-                                    fontSize = 11.5.sp,
-                                )
+            // Center Stage: live WebRTC video grid when camera is on, or native avatar tiles with audio bridge
+            if (showVideoStage) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF151519)),
+                ) {
+                    if (hasAudioPerm) {
+                        KruzRtcBridge(
+                            roomKey = "call:${call.id}",
+                            mode = "call",
+                            role = "caller",
+                            displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
+                            muted = muted,
+                            camOn = camOn,
+                            speakerOn = speakerOn,
+                            showVideoSurface = true,
+                            onConnectionChange = { connected, _, label ->
+                                rtcConnected = connected
+                                rtcStatusText = label
+                            },
+                            onSpeakingPeersChange = { speakingIds = it },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            } else {
+                // Hidden 1dp WebRTC audio bridge keeps real-time voice audio alive with native tiles
+                if (hasAudioPerm) {
+                    KruzRtcBridge(
+                        roomKey = "call:${call.id}",
+                        mode = "call",
+                        role = "caller",
+                        displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
+                        muted = muted,
+                        camOn = false,
+                        speakerOn = speakerOn,
+                        showVideoSurface = false,
+                        onConnectionChange = { connected, _, label ->
+                            rtcConnected = connected
+                            rtcStatusText = label
+                        },
+                        onSpeakingPeersChange = { speakingIds = it },
+                        modifier = Modifier.size(1.dp).alpha(0.01f),
+                    )
+                }
+                val participants = call.participants.ifEmpty {
+                    listOf(KruzCallParticipant("me", "You", "you", null, "host", "joined"))
+                }
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    participants.chunked(2).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        ) {
+                            row.forEach { pt ->
+                                val isSpeaking = speakingIds.contains(pt.userId)
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(if (participants.size <= 2) 220.dp else 156.dp)
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(Color(0xFF151519))
+                                        .border(
+                                            width = if (isSpeaking) 2.dp else 0.dp,
+                                            color = if (isSpeaking) Color(0xFFFF5A36) else Color.Transparent,
+                                            shape = RoundedCornerShape(22.dp),
+                                        )
+                                        .padding(16.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    KruzAvatar(
+                                        initials = pt.displayName.take(2).uppercase(),
+                                        colorHex = 0xFF2E323B,
+                                        drawableRes = null,
+                                        avatarUrl = pt.avatarUrl,
+                                        size = 64.dp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(pt.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(
+                                        when {
+                                            isSpeaking -> "Speaking..."
+                                            rtcConnected && pt.status == "joined" -> "Audio live"
+                                            pt.status == "joined" -> "Connecting audio..."
+                                            pt.status == "ringing" -> "Ringing..."
+                                            else -> pt.status
+                                        },
+                                        color = if (isSpeaking) Color(0xFFFF5A36) else if (rtcConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF),
+                                        fontSize = 11.5.sp,
+                                    )
+                                }
                             }
                         }
                     }

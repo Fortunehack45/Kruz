@@ -113,108 +113,19 @@ fun SpaceMiniPlayer(
     val currentUid = KruzSupabaseClient.currentUserId.orEmpty()
     val isUuidSpace = remember(space.id) { Regex("^[0-9a-fA-F-]{36}$").matches(space.id) }
 
-    // Real host microphone audio recording (saved & uploaded on End Space for replay)
-    val recorderRef = remember(space.id) { mutableStateOf<MediaRecorder?>(null) }
-    val recFileRef = remember(space.id) { mutableStateOf<File?>(null) }
-    val recStartMsRef = remember(space.id) { mutableLongStateOf(0L) }
-    var isRecordingAudio by remember(space.id) { mutableStateOf(false) }
-    var isUploadingReplay by remember(space.id) { mutableStateOf(false) }
+    // Live WebRTC state (no concurrent MediaRecorder stealing AudioSource.MIC)
+    var rtcConnected by remember(space.id) { mutableStateOf(false) }
+    var rtcSpeakingIds by remember(space.id) { mutableStateOf<Set<String>>(emptySet()) }
     var hasMicPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         )
     }
 
-    fun startHostRecording() {
-        if (!hasMicPerm || recorderRef.value != null) return
-        runCatching {
-            val outFile = File(ctx.cacheDir, "space_${space.id}_${System.currentTimeMillis()}.m4a")
-            @Suppress("DEPRECATION")
-            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(ctx) else MediaRecorder()
-            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            mr.setAudioEncodingBitRate(32_000)
-            mr.setAudioSamplingRate(22_050)
-            mr.setOutputFile(outFile.absolutePath)
-            mr.prepare()
-            mr.start()
-            recorderRef.value = mr
-            recFileRef.value = outFile
-            recStartMsRef.value = System.currentTimeMillis()
-            isRecordingAudio = true
-        }.onFailure {
-            recorderRef.value = null
-            recFileRef.value = null
-            isRecordingAudio = false
-        }
-    }
-
-    fun stopAndUploadRecording(onDone: () -> Unit) {
-        val mr = recorderRef.value
-        val file = recFileRef.value
-        val startedAt = recStartMsRef.value
-        recorderRef.value = null
-        recFileRef.value = null
-        isRecordingAudio = false
-        if (mr == null || file == null) {
-            onDone()
-            return
-        }
-        runCatching {
-            mr.stop()
-        }
-        runCatching { mr.release() }
-        val durSec = if (startedAt > 0L) ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(1) else null
-        if (!file.exists() || file.length() < 512L || !isUuidSpace || !KruzSupabaseClient.isSignedIn) {
-            runCatching { file.delete() }
-            onDone()
-            return
-        }
-        isUploadingReplay = true
-        scope.launch {
-            runCatching {
-                val bytes = file.readBytes()
-                val url = KruzSupabaseClient.uploadMedia("spaces", "replay_${space.id}.m4a", bytes, "audio/mp4")
-                if (!url.isNullOrBlank()) {
-                    KruzSupabaseClient.saveSpaceRecording(space.id, url, durSec)
-                    onToast("Space replay saved")
-                }
-            }
-            runCatching { file.delete() }
-            isUploadingReplay = false
-            onDone()
-        }
-    }
-
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasMicPerm = granted
-        if (granted && isHost) {
-            startHostRecording()
-        } else if (!granted) {
-            onToast("Allow microphone access to record Space audio")
-        }
-    }
-
-    LaunchedEffect(space.id, isHost, space.recordSpace, hasMicPerm) {
-        if (isHost && isUuidSpace && space.recordSpace) {
-            if (!hasMicPerm) {
-                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            } else if (recorderRef.value == null) {
-                startHostRecording()
-            }
-        }
-    }
-
-    DisposableEffect(space.id) {
-        onDispose {
-            recorderRef.value?.let { mr ->
-                runCatching { mr.stop() }
-                runCatching { mr.release() }
-            }
-            recorderRef.value = null
-            recFileRef.value?.let { runCatching { it.delete() } }
-            recFileRef.value = null
+        if (!granted) {
+            onToast("Allow microphone access to speak in this Space")
         }
     }
 
@@ -287,6 +198,13 @@ fun SpaceMiniPlayer(
     val iAmHost = isHost || (space.hostId.isNotBlank() && space.hostId == currentUid) || meRow?.role == "host"
     val iAmModerator = iAmHost || meRow?.role == "cohost"
     val iAmOnStage = iAmHost || meRow?.role == "cohost" || meRow?.role == "speaker"
+
+    // Request mic permission only when speaking on stage (never prompt listeners!)
+    LaunchedEffect(iAmOnStage, space.id) {
+        if (iAmOnStage && isUuidSpace && !hasMicPerm) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val stageParticipants = remember(effectiveParticipants) {
         effectiveParticipants.filter { it.role == "host" || it.role == "cohost" || it.role == "speaker" }
@@ -421,13 +339,12 @@ fun SpaceMiniPlayer(
     }
 
     fun toggleMic() {
+        if (!hasMicPerm) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
         val next = !selfMuted
         selfMuted = next
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            recorderRef.value?.let { mr ->
-                runCatching { if (next) mr.pause() else mr.resume() }
-            }
-        }
         participants = participants.map {
             if (it.userId == currentUid) it.copy(isMuted = next, speaking = !next) else it
         }
@@ -486,6 +403,25 @@ fun SpaceMiniPlayer(
         }
     }
 
+    // Keep real-time WebRTC Space audio alive whether expanded or minimized
+    if (isUuidSpace && KruzSupabaseClient.isSignedIn && (!iAmOnStage || hasMicPerm)) {
+        KruzRtcBridge(
+            roomKey = "space:${space.id}",
+            mode = "space",
+            role = if (iAmOnStage) "speaker" else "listener",
+            displayName = meRow?.name ?: space.hostName.ifBlank { "Listener" },
+            muted = selfMuted,
+            camOn = false,
+            speakerOn = true,
+            showVideoSurface = false,
+            onConnectionChange = { connected, _, _ ->
+                rtcConnected = connected
+            },
+            onSpeakingPeersChange = { rtcSpeakingIds = it },
+            modifier = Modifier.size(1.dp).alpha(0.01f),
+        )
+    }
+
     if (expanded) {
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
             Column(
@@ -520,11 +456,7 @@ fun SpaceMiniPlayer(
                     ) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(p.brand))
                         Text(
-                            buildString {
-                                append("LIVE · $totalListening listening")
-                                if (isRecordingAudio) append(" · REC")
-                                else if (isUploadingReplay) append(" · Saving")
-                            },
+                            "${if (rtcConnected) "LIVE AUDIO" else "LIVE"} · $totalListening listening",
                             color = p.brand,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -566,13 +498,9 @@ fun SpaceMiniPlayer(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(p.crimson)
-                                    .clickable(enabled = !isUploadingReplay) {
+                                    .clickable {
                                         confirmEnd = false
-                                        if (recorderRef.value != null) {
-                                            stopAndUploadRecording { onEndSpace() }
-                                        } else {
-                                            onEndSpace()
-                                        }
+                                        onEndSpace()
                                     }
                                     .padding(horizontal = 14.dp, vertical = 5.dp),
                             )
@@ -651,6 +579,7 @@ fun SpaceMiniPlayer(
                                         val outerShape = if (s.isSquare) RoundedCornerShape(ringSize * 0.26f) else CircleShape
                                         val activeEmoji = avatarReactions[s.userId]
                                         val canManage = iAmModerator && s.userId != currentUid
+                                        val isActivelySpeaking = rtcSpeakingIds.contains(s.userId) || (!s.isMuted && s.speaking)
 
                                         Column(
                                             modifier = Modifier
@@ -667,7 +596,7 @@ fun SpaceMiniPlayer(
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 // Animated outer pulse ring matching frame shape
-                                                if (s.speaking) {
+                                                if (isActivelySpeaking) {
                                                     Box(
                                                         modifier = Modifier
                                                             .size(ringSize)
@@ -681,8 +610,8 @@ fun SpaceMiniPlayer(
                                                     modifier = Modifier
                                                         .size(ringSize)
                                                         .border(
-                                                            width = if (s.speaking) 2.5.dp else 1.5.dp,
-                                                            color = if (s.speaking) p.brand else Color.Transparent,
+                                                            width = if (isActivelySpeaking) 2.5.dp else 1.5.dp,
+                                                            color = if (isActivelySpeaking) p.brand else Color.Transparent,
                                                             shape = outerShape,
                                                         )
                                                         .padding(3.dp),
@@ -718,14 +647,14 @@ fun SpaceMiniPlayer(
                                                         .align(Alignment.BottomEnd)
                                                         .size(22.dp)
                                                         .clip(if (s.isSquare) RoundedCornerShape(7.dp) else CircleShape)
-                                                        .background(if (s.speaking) p.brand else p.bgCard)
+                                                        .background(if (isActivelySpeaking) p.brand else p.bgCard)
                                                         .border(2.dp, p.bgSubtle, if (s.isSquare) RoundedCornerShape(7.dp) else CircleShape),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     Icon(
-                                                        if (s.speaking) KruzIcons.WaveformBold else KruzIcons.MicrophoneSlashFill,
-                                                        contentDescription = if (s.speaking) "Speaking" else "Muted",
-                                                        tint = if (s.speaking) Color.White else p.inkMuted,
+                                                        if (isActivelySpeaking) KruzIcons.WaveformBold else KruzIcons.MicrophoneSlashFill,
+                                                        contentDescription = if (isActivelySpeaking) "Speaking" else "Muted",
+                                                        tint = if (isActivelySpeaking) Color.White else p.inkMuted,
                                                         modifier = Modifier.size(11.dp),
                                                     )
                                                 }
@@ -752,10 +681,10 @@ fun SpaceMiniPlayer(
                                             }
 
                                             Text(
-                                                s.roleLabel,
-                                                color = if (s.speaking) p.brand else p.inkMuted,
+                                                if (isActivelySpeaking) "Speaking" else s.roleLabel,
+                                                color = if (isActivelySpeaking) p.brand else p.inkMuted,
                                                 fontSize = 11.5.sp,
-                                                fontWeight = if (s.speaking) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontWeight = if (isActivelySpeaking) FontWeight.SemiBold else FontWeight.Medium,
                                                 maxLines = 1,
                                             )
                                         }

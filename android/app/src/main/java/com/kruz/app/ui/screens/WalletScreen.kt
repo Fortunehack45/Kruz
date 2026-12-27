@@ -42,7 +42,10 @@ import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KzCoinMark
 import com.kruz.app.ui.components.SendMoneySheet
 import com.kruz.app.ui.components.SetWalletPinSheet
+import com.kruz.app.ui.components.TransactionReceiptSheet
 import com.kruz.app.ui.theme.LocalKruzPalette
+import com.kruz.app.util.KruzReceiptData
+import com.kruz.app.util.toReceiptData
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -125,6 +128,7 @@ fun WalletScreen(
     var showDepositSheet by remember { mutableStateOf(false) }
     var showSendSheet by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
+    var activeReceipt by remember { mutableStateOf<KruzReceiptData?>(null) }
 
     var showBankSheet by remember { mutableStateOf(false) }
     var banks by remember { mutableStateOf<List<NigerianBankItem>>(emptyList()) }
@@ -559,6 +563,7 @@ fun WalletScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(p.bgSubtle)
+                                    .clickable { activeReceipt = entry.toReceiptData() }
                                     .padding(horizontal = 14.dp, vertical = 13.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -580,9 +585,12 @@ fun WalletScreen(
                                         Text(entry.subtitle.ifBlank { if (isPending) "Pending hold" else "Settled" }, color = p.inkMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("${if (credit) "+" else "-"}${formatNgn(abs(entry.amountKobo))}", color = if (credit && !isPending) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                    Text(entry.status.replaceFirstChar { it.uppercase() }, color = if (isPending) p.brand else p.inkMuted, fontSize = 10.5.sp)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("${if (credit) "+" else "-"}${formatNgn(abs(entry.amountKobo))}", color = if (credit && !isPending) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(entry.status.replaceFirstChar { it.uppercase() }, color = if (isPending) p.brand else p.inkMuted, fontSize = 10.5.sp)
+                                    }
+                                    Icon(KruzIcons.CaretRightBold, contentDescription = "View receipt", tint = p.inkMuted, modifier = Modifier.size(12.dp))
                                 }
                             }
                         }
@@ -923,6 +931,10 @@ fun WalletScreen(
             DepositCashSheet(
                 virtualAccount = ms.virtualAccount,
                 onVirtualAccountCreated = onRefreshMonetization,
+                onViewReceipt = { rec ->
+                    showDepositSheet = false
+                    activeReceipt = rec
+                },
                 onDismiss = { showDepositSheet = false },
                 onToast = onToast,
             )
@@ -933,7 +945,18 @@ fun WalletScreen(
                 hasPin = ms.hasPin,
                 onNeedPin = { showSendSheet = false; showPinSheet = true },
                 onSuccess = onRefreshMonetization,
+                onViewReceipt = { rec ->
+                    showSendSheet = false
+                    activeReceipt = rec
+                },
                 onDismiss = { showSendSheet = false },
+                onToast = onToast,
+            )
+        }
+        if (activeReceipt != null) {
+            TransactionReceiptSheet(
+                receipt = activeReceipt!!,
+                onDismiss = { activeReceipt = null },
                 onToast = onToast,
             )
         }

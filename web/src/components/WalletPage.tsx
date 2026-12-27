@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Bank,
+  CaretRight,
   CheckCircle,
   Clock,
   Gift,
@@ -16,7 +17,8 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { formatKz, kzSpotPrice } from '../engine/rustCore';
-import { DepositModal, SendMoneyModal, SetWalletPinModal } from './MonetizationModals';
+import { DepositModal, ReceiptModal, SendMoneyModal, SetWalletPinModal } from './MonetizationModals';
+import { type KruzReceiptData, ledgerEntryToReceipt } from '../services/receiptExport';
 import {
   calcWithdrawalFeesKobo,
   enrollCreatorProgram,
@@ -108,6 +110,7 @@ export function WalletPage({
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [showSendModal, setShowSendModal] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
+  const [activeReceipt, setActiveReceipt] = useState<KruzReceiptData | null>(null);
 
   // Link bank modal state
   const [showBankModal, setShowBankModal] = useState(false);
@@ -502,9 +505,14 @@ export function WalletPage({
                 const credit = entry.amount_kobo >= 0;
                 const isPending = entry.status === 'pending';
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={entry.id}
+                    onClick={() => setActiveReceipt(ledgerEntryToReceipt(entry))}
                     style={{
+                      width: '100%',
+                      border: 'none',
+                      textAlign: 'left',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
@@ -512,6 +520,7 @@ export function WalletPage({
                       padding: '13px 14px',
                       borderRadius: 18,
                       background: 'var(--bg-subtle)',
+                      cursor: 'pointer',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
@@ -519,19 +528,22 @@ export function WalletPage({
                         {isPending ? <Clock size={16} weight="bold" color="var(--brand)" /> : credit ? <ArrowDownLeft size={16} weight="bold" color="var(--emerald)" /> : <ArrowUpRight size={16} weight="bold" color="var(--ink-muted)" />}
                       </span>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 1 }}>{entry.subtitle || (isPending ? 'Pending hold' : 'Settled')}</div>
                       </div>
                     </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div className={credit && !isPending ? 'v11-pos' : ''} style={{ fontSize: 13.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                        {credit ? '+' : '-'}{formatNgn(Math.abs(entry.amount_kobo))}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <div style={{ textAlign: 'right' }}>
+                        <div className={credit && !isPending ? 'v11-pos' : ''} style={{ fontSize: 13.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: credit && !isPending ? 'var(--emerald)' : 'var(--ink-primary)' }}>
+                          {credit ? '+' : '-'}{formatNgn(Math.abs(entry.amount_kobo))}
+                        </div>
+                        <div style={{ fontSize: 10.5, color: isPending ? 'var(--brand)' : 'var(--ink-muted)', textTransform: 'capitalize' }}>
+                          {entry.status}
+                        </div>
                       </div>
-                      <div style={{ fontSize: 10.5, color: isPending ? 'var(--brand)' : 'var(--ink-muted)', textTransform: 'capitalize' }}>
-                        {entry.status}
-                      </div>
+                      <CaretRight size={13} weight="bold" color="var(--ink-muted)" />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -841,6 +853,10 @@ export function WalletPage({
         <DepositModal
           virtualAccount={virtualAccount}
           onVirtualAccountCreated={() => void onRefreshMonetization()}
+          onViewReceipt={(rec) => {
+            setShowDepositModal(false);
+            setActiveReceipt(rec);
+          }}
           onClose={() => setShowDepositModal(false)}
           onToast={onToast}
         />
@@ -851,7 +867,18 @@ export function WalletPage({
           hasPin={hasPin}
           onNeedPin={() => { setShowSendModal(false); setShowPinModal(true); }}
           onSuccess={() => void onRefreshMonetization()}
+          onViewReceipt={(rec) => {
+            setShowSendModal(false);
+            setActiveReceipt(rec);
+          }}
           onClose={() => setShowSendModal(false)}
+          onToast={onToast}
+        />
+      )}
+      {activeReceipt && (
+        <ReceiptModal
+          receipt={activeReceipt}
+          onClose={() => setActiveReceipt(null)}
           onToast={onToast}
         />
       )}

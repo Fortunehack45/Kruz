@@ -24,6 +24,7 @@ import {
 import type { AudioSpace } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { KruzRtcSession } from '../services/kruzRtcEngine';
 
 interface SpaceMiniPlayerProps {
   space: AudioSpace;
@@ -73,6 +74,9 @@ export function SpaceMiniPlayer({
   const recStartRef = useRef<number>(0);
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [isUploadingReplay, setIsUploadingReplay] = useState(false);
+  const [rtcConnected, setRtcConnected] = useState(false);
+  const [rtcSpeakingIds, setRtcSpeakingIds] = useState<string[]>([]);
+  const rtcRef = useRef<KruzRtcSession | null>(null);
   const isUuidSpace = UUID_RE.test(space.id);
 
   // Real browser microphone recording for Host when Record Space is enabled
@@ -245,6 +249,38 @@ export function SpaceMiniPlayer({
   const iAmModerator = iAmHost || meRow?.role === 'cohost';
   const iAmOnStage = iAmHost || meRow?.role === 'cohost' || meRow?.role === 'speaker';
 
+  // Real-time WebRTC audio session for this Space (listeners do NOT get prompted for mic)
+  useEffect(() => {
+    if (!isUuidSpace) return;
+    const rtc = new KruzRtcSession({
+      room: `space:${space.id}`,
+      mode: 'space',
+      role: iAmOnStage ? 'speaker' : 'listener',
+      displayName: meRow?.name || space.hostName || 'Listener',
+      initialMuted: selfMuted,
+      initialCamOn: false,
+      onStateChange: (next) => {
+        setRtcConnected(next.connected);
+        setRtcSpeakingIds(next.speakingIds);
+      },
+    });
+    rtcRef.current = rtc;
+    return () => {
+      rtc.destroy();
+      rtcRef.current = null;
+      setRtcConnected(false);
+      setRtcSpeakingIds([]);
+    };
+  }, [space.id, isUuidSpace]);
+
+  useEffect(() => {
+    rtcRef.current?.setMuted(selfMuted);
+  }, [selfMuted]);
+
+  useEffect(() => {
+    void rtcRef.current?.setRole(iAmOnStage ? 'speaker' : 'listener');
+  }, [iAmOnStage]);
+
   const stageParticipants = effectiveParticipants.filter((pt) => pt.role === 'host' || pt.role === 'cohost' || pt.role === 'speaker');
   const requestParticipants = effectiveParticipants.filter((pt) => pt.role === 'listener' && pt.handRaised);
   const listenerParticipants = effectiveParticipants.filter((pt) => pt.role === 'listener' && !pt.handRaised);
@@ -348,7 +384,7 @@ export function SpaceMiniPlayer({
 
           <span className="space-live-pill">
             <span className="live-dot" />
-            LIVE · {totalListening} listening{isRecordingAudio ? ' · REC' : isUploadingReplay ? ' · Saving' : ''}
+            {rtcConnected ? 'LIVE AUDIO' : 'LIVE'} · {totalListening} listening{isRecordingAudio ? ' · REC' : isUploadingReplay ? ' · Saving' : ''}
           </span>
 
           <button className="space-leave-pill" onClick={() => (iAmHost ? setConfirmEnd(true) : onLeave())}>
@@ -412,7 +448,8 @@ export function SpaceMiniPlayer({
                 const activeEmoji = avatarReactions[s.userId];
                 const isOrg = s.accountTier.startsWith('org_');
                 const isGov = s.accountTier === 'gov_school' || s.accountTier === 'gov';
-                const roleLabel = s.speaking ? 'Speaking' : s.role === 'host' ? 'Host · Muted' : s.role === 'cohost' ? 'Co-host' : 'Speaker';
+                const isActivelySpeaking = rtcSpeakingIds.includes(s.userId) || (!s.isMuted && s.speaking);
+                const roleLabel = isActivelySpeaking ? 'Speaking' : s.role === 'host' ? 'Host · Muted' : s.role === 'cohost' ? 'Co-host' : 'Speaker';
                 return (
                   <button
                     key={s.userId}
@@ -428,15 +465,15 @@ export function SpaceMiniPlayer({
                     }}
                   >
                     <div
-                      className={`space-avatar-ring ${s.speaking ? 'speaking' : ''} ${isSq ? 'is-square' : ''}`}
+                      className={`space-avatar-ring ${isActivelySpeaking ? 'speaking' : ''} ${isSq ? 'is-square' : ''}`}
                       style={{ borderRadius: isSq ? '26%' : '50%' }}
                     >
                       <Avatar initials={s.name.slice(0, 2).toUpperCase()} color="#2E323B" src={s.avatarUrl} shape={s.avatarShape} size={58} />
                       {activeEmoji && (
                         <span className="space-avatar-react-bubble">{activeEmoji}</span>
                       )}
-                      <span className={`space-mic-badge ${s.speaking ? 'speaking' : ''}`} style={{ borderRadius: isSq ? 7 : '50%' }}>
-                        {s.speaking ? <Waveform size={11} weight="bold" /> : <MicrophoneSlash size={11} weight="bold" />}
+                      <span className={`space-mic-badge ${isActivelySpeaking ? 'speaking' : ''}`} style={{ borderRadius: isSq ? 7 : '50%' }}>
+                        {isActivelySpeaking ? <Waveform size={11} weight="bold" /> : <MicrophoneSlash size={11} weight="bold" />}
                       </span>
                     </div>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, maxWidth: '100%' }}>
@@ -446,7 +483,7 @@ export function SpaceMiniPlayer({
                       {s.accountTier !== 'free' && <VerifiedSeal size={12} variant={isOrg ? 'org' : isGov ? 'gov' : 'premium'} />}
                       {s.affiliatedOrg && <AffiliateBadge orgName={s.affiliatedOrg} avatarUrl={s.affiliatedOrgAvatarUrl} size={12} />}
                     </div>
-                    <span style={{ fontSize: 11.5, color: s.speaking ? 'var(--brand)' : 'var(--ink-muted)', fontWeight: s.speaking ? 600 : 500 }}>
+                    <span style={{ fontSize: 11.5, color: isActivelySpeaking ? 'var(--brand)' : 'var(--ink-muted)', fontWeight: isActivelySpeaking ? 600 : 500 }}>
                       {roleLabel}
                     </span>
                   </button>
