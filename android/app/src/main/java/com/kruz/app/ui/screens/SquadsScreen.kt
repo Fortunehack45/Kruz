@@ -1656,7 +1656,7 @@ fun SquadsScreen(
             }
         }
 
-        items(visible, key = { it.id }) { item ->
+        items(visible, key = { it.id }, contentType = { "squad-post" }) { item ->
             KruzSquadPostCard(
                 item = item,
                 communities = communities,

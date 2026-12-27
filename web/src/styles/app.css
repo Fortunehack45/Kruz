@@ -8,6 +8,10 @@
 .mobile-shell * {
   scrollbar-width: none;
   -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.mobile-shell {
+  overscroll-behavior-y: contain;
 }
 .mobile-shell::-webkit-scrollbar,
 .mobile-shell *::-webkit-scrollbar {

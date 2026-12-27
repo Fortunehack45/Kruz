@@ -55,6 +55,7 @@ import com.kruz.app.model.PostMediaItem
 import com.kruz.app.ui.theme.KruzThemeMode
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -70,12 +71,31 @@ val LocalUserIsSquareAvatar = staticCompositionLocalOf { false }
 /** Holds the user's real picked cover banner bitmap (when selected via Photo Picker). */
 val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
-/** Lightweight memory cache for remote HTTPS and content:// media images. */
+/** Lightweight memory cache + in-flight deduplication for remote HTTPS and content:// media images. */
 private object KruzRemoteImageCache {
-    // Byte-bounded 32 MB memory cache (measured in KB) so 1080px bitmaps cannot OOM.
-    val bitmaps = object : LruCache<String, ImageBitmap>(32 * 1024) {
+    // Byte-bounded 40 MB memory cache (measured in KB) so bitmaps stay hot across fast 120Hz flings without OOM.
+    val bitmaps = object : LruCache<String, ImageBitmap>(40 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
             ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
+
+    private val inflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<ImageBitmap?>>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    suspend fun getOrLoad(cacheKey: String, loader: suspend () -> ImageBitmap?): ImageBitmap? {
+        bitmaps.get(cacheKey)?.let { return it }
+        val existing = inflight[cacheKey]
+        if (existing != null) return existing.await()
+        val deferred = scope.async {
+            try {
+                loader()?.also { bitmaps.put(cacheKey, it) }
+            } finally {
+                inflight.remove(cacheKey)
+            }
+        }
+        val winner = inflight.putIfAbsent(cacheKey, deferred) ?: deferred
+        if (winner !== deferred) deferred.cancel()
+        return winner.await()
     }
 }
 
@@ -101,13 +121,13 @@ private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int = 10 * 1
     return out.toByteArray()
 }
 
-private fun decodeSampledBytes(bytes: ByteArray, maxDim: Int = 1080): android.graphics.Bitmap? = runCatching {
+private fun decodeSampledBytes(bytes: ByteArray, maxDim: Int = 960): android.graphics.Bitmap? = runCatching {
     if (bytes.isEmpty()) return@runCatching null
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
     var sample = 1
-    while (opts.outWidth / sample > maxDim * 2 || opts.outHeight / sample > maxDim * 2) {
+    while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
         sample *= 2
     }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
@@ -120,24 +140,26 @@ fun KruzMediaImage(
     contentDescription: String?,
     contentScale: ContentScale = ContentScale.Crop,
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
+    maxDecodeDim: Int = 960,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
     val ctx = LocalContext.current
-    var remoteBmp by remember(url) {
-        mutableStateOf(if (!url.isNullOrBlank()) KruzRemoteImageCache.bitmaps.get(url) else null)
+    val cacheKey = remember(url, maxDecodeDim) { if (url.isNullOrBlank()) "" else "$url#@$maxDecodeDim" }
+    var remoteBmp by remember(cacheKey) {
+        mutableStateOf(if (cacheKey.isNotEmpty()) KruzRemoteImageCache.bitmaps.get(cacheKey) else null)
     }
 
-    LaunchedEffect(url) {
-        if (url.isNullOrBlank()) {
+    LaunchedEffect(cacheKey) {
+        if (url.isNullOrBlank() || cacheKey.isEmpty()) {
             remoteBmp = null
             return@LaunchedEffect
         }
-        KruzRemoteImageCache.bitmaps.get(url)?.let {
+        KruzRemoteImageCache.bitmaps.get(cacheKey)?.let {
             remoteBmp = it
             return@LaunchedEffect
         }
-        val loaded = withContext(Dispatchers.IO) {
+        val loaded = KruzRemoteImageCache.getOrLoad(cacheKey) {
             runCatching {
                 when {
                     url.startsWith("http://") || url.startsWith("https://") -> {
@@ -150,8 +172,8 @@ fun KruzMediaImage(
                         val diskFile = runCatching { kruzImgCacheFile(ctx, url) }.getOrNull()
                         if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
                             val cached = runCatching {
-                                if (isVideoUrl) BitmapFactory.decodeFile(diskFile.absolutePath)?.asImageBitmap()
-                                else decodeSampledBytes(diskFile.readBytes())?.asImageBitmap()
+                                if (isVideoUrl) decodeSampledBytes(diskFile.readBytes(), maxDecodeDim)?.asImageBitmap()
+                                else decodeSampledBytes(diskFile.readBytes(), maxDecodeDim)?.asImageBitmap()
                             }.getOrNull()
                             if (cached != null) return@runCatching cached
                         }
@@ -188,7 +210,7 @@ fun KruzMediaImage(
                                 if (bytes.isNotEmpty() && diskFile != null) {
                                     runCatching { diskFile.writeBytes(bytes) }
                                 }
-                                decodeSampledBytes(bytes)?.asImageBitmap()
+                                decodeSampledBytes(bytes, maxDecodeDim)?.asImageBitmap()
                             } finally {
                                 runCatching { conn.disconnect() }
                             }
@@ -198,14 +220,14 @@ fun KruzMediaImage(
                         val uri = Uri.parse(url)
                         val decoded = runCatching {
                             ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                                readBoundedBytes(stream)?.let { decodeSampledBytes(it)?.asImageBitmap() }
+                                readBoundedBytes(stream)?.let { decodeSampledBytes(it, maxDecodeDim)?.asImageBitmap() }
                             }
                         }.getOrNull()
                         if (decoded != null) {
                             decoded
                         } else if (android.os.Build.VERSION.SDK_INT >= 29) {
                             runCatching {
-                                ctx.contentResolver.loadThumbnail(uri, android.util.Size(720, 720), null).asImageBitmap()
+                                ctx.contentResolver.loadThumbnail(uri, android.util.Size(maxDecodeDim.coerceAtMost(720), maxDecodeDim.coerceAtMost(720)), null).asImageBitmap()
                             }.getOrNull()
                         } else {
                             val mmr = android.media.MediaMetadataRetriever()
@@ -221,7 +243,7 @@ fun KruzMediaImage(
                         val path = if (url.startsWith("file://")) Uri.parse(url).path else url
                         if (!path.isNullOrBlank()) {
                             val f = java.io.File(path)
-                            if (f.exists()) runCatching { decodeSampledBytes(f.readBytes())?.asImageBitmap() }.getOrNull()
+                            if (f.exists()) runCatching { decodeSampledBytes(f.readBytes(), maxDecodeDim)?.asImageBitmap() }.getOrNull()
                             else null
                         } else null
                     }
@@ -230,7 +252,6 @@ fun KruzMediaImage(
             }.getOrNull()
         }
         if (loaded != null) {
-            KruzRemoteImageCache.bitmaps.put(url, loaded)
             remoteBmp = loaded
         }
     }
@@ -322,6 +343,7 @@ fun KruzAvatar(
                 url = resolvedUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                maxDecodeDim = if (size.value >= 72f) 320 else 192,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (drawableRes != null) {

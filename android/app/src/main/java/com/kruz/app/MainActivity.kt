@@ -98,6 +98,17 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT,
             ),
         )
+        // Adaptive 60-120Hz display mode selection matching the current screen resolution
+        runCatching {
+            val disp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            val cur = disp?.mode
+            val best = disp?.supportedModes
+                ?.filter { cur == null || (it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight) }
+                ?.maxByOrNull { it.refreshRate }
+            if (best != null && (cur == null || best.modeId != cur.modeId)) {
+                window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+            }
+        }
         setContent {
             KruzAppRoot(
                 initialDeepLinkUri = deepLinkUriState.value,
@@ -6691,10 +6702,12 @@ fun KruzAppRoot(
                             if (!KruzSupabaseClient.isSignedIn) continue
                             try {
                                 val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
-                                myCalls = liveCalls
+                                if (liveCalls != myCalls) myCalls = liveCalls
                                 val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
                                 if (ringing != null && activeCall == null) {
-                                    incomingCall = ringing
+                                    if (incomingCall?.id != ringing.id || incomingCall?.status != ringing.status) {
+                                        incomingCall = ringing
+                                    }
                                 } else if (ringing == null && incomingCall != null && activeCall == null) {
                                     incomingCall = null
                                 }
@@ -6716,34 +6729,49 @@ fun KruzAppRoot(
                                 val pArr = KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1")
                                 pArr.optJSONObject(0)?.let { row ->
                                     KruzSupabaseClient.saveCachedProfile(ctx, row)
-                                    userName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
-                                    selfHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
-                                    userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url")
-                                    userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url")
-                                    userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
-                                    userAffiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(row, "affiliated_org_avatar_url")
-                                    pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id")
+                                    val nextName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
+                                    if (nextName != userName) userName = nextName
+                                    val nextHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
+                                    if (nextHandle != selfHandle) selfHandle = nextHandle
+                                    val nextAvatar = KruzSupabaseClient.optClean(row, "avatar_url")
+                                    if (nextAvatar != userAvatarUrl) userAvatarUrl = nextAvatar
+                                    val nextBanner = KruzSupabaseClient.optClean(row, "banner_url")
+                                    if (nextBanner != userBannerUrl) userBannerUrl = nextBanner
+                                    val nextAffOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                                    if (nextAffOrg != userAffiliatedOrg) userAffiliatedOrg = nextAffOrg
+                                    val nextAffUrl = KruzSupabaseClient.optClean(row, "affiliated_org_avatar_url")
+                                    if (nextAffUrl != userAffiliatedOrgAvatarUrl) userAffiliatedOrgAvatarUrl = nextAffUrl
+                                    val nextPin = KruzSupabaseClient.optClean(row, "pinned_post_id")
+                                    if (nextPin != pinnedPostId) pinnedPostId = nextPin
                                     val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
-                                    subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
-                                    isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
-                                    followersCount = row.optInt("followers_count", followersCount)
-                                    followingCount = row.optInt("following_count", followingCount)
-                                    kzBalance = row.optDouble("kz_balance", kzBalance)
-                                    lifetimeEarnedKz = row.optDouble("lifetime_earned_kz", lifetimeEarnedKz)
-                                    streakCount = row.optInt("streak_count", streakCount)
+                                    val nextTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                                    if (nextTier != subscriptionTier) subscriptionTier = nextTier
+                                    val nextSq = nextTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
+                                    if (nextSq != isSquareAvatar) isSquareAvatar = nextSq
+                                    val nextFollowers = row.optInt("followers_count", followersCount)
+                                    if (nextFollowers != followersCount) followersCount = nextFollowers
+                                    val nextFollowing = row.optInt("following_count", followingCount)
+                                    if (nextFollowing != followingCount) followingCount = nextFollowing
+                                    val nextKz = row.optDouble("kz_balance", kzBalance)
+                                    if (nextKz != kzBalance) kzBalance = nextKz
+                                    val nextLife = row.optDouble("lifetime_earned_kz", lifetimeEarnedKz)
+                                    if (nextLife != lifetimeEarnedKz) lifetimeEarnedKz = nextLife
+                                    val nextStreak = row.optInt("streak_count", streakCount)
+                                    if (nextStreak != streakCount) streakCount = nextStreak
                                     val todayUtcSync = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
                                         timeZone = java.util.TimeZone.getTimeZone("UTC")
                                     }.format(java.util.Date())
-                                    claimedToday = KruzSupabaseClient.optClean(row, "last_daily_claim_date")?.take(10) == todayUtcSync
+                                    val nextClaimed = KruzSupabaseClient.optClean(row, "last_daily_claim_date")?.take(10) == todayUtcSync
+                                    if (nextClaimed != claimedToday) claimedToday = nextClaimed
                                     KruzSupabaseClient.upsertSavedAccount(
                                         ctx,
-                                        displayName = userName,
-                                        handle = selfHandle,
-                                        avatarUrl = userAvatarUrl,
+                                        displayName = nextName,
+                                        handle = nextHandle,
+                                        avatarUrl = nextAvatar,
                                         accountTier = tierRaw,
-                                        avatarShape = KruzSupabaseClient.optClean(row, "avatar_shape") ?: if (isSquareAvatar) "square" else "circle",
-                                        affiliatedOrg = userAffiliatedOrg ?: "",
-                                        affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl ?: "",
+                                        avatarShape = KruzSupabaseClient.optClean(row, "avatar_shape") ?: if (nextSq) "square" else "circle",
+                                        affiliatedOrg = nextAffOrg ?: "",
+                                        affiliatedOrgAvatarUrl = nextAffUrl ?: "",
                                     )
                                 }
                                 val syncStArr = KruzSupabaseClient.fetchActiveStories()
@@ -6816,8 +6844,8 @@ fun KruzAppRoot(
                                         )
                                         if (isS) nextSelf = g else nextOthers.add(g)
                                     }
-                                    selfStory = nextSelf
-                                    stories = nextOthers
+                                    if (nextSelf != selfStory) selfStory = nextSelf
+                                    if (nextOthers != stories) stories = nextOthers
                                 }
                                 val syncCommArr = KruzSupabaseClient.fetchCommunities(60)
                                 val syncJoined = KruzSupabaseClient.fetchJoinedCommunitySlugs()
@@ -6854,12 +6882,17 @@ fun KruzAppRoot(
                                             ),
                                         )
                                     }
-                                    communities = refreshed
+                                    if (refreshed != communities) communities = refreshed
                                 }
-                                threads = threads.map { t ->
+                                var threadsChanged = false
+                                val syncedThreads = threads.map { t ->
                                     val shouldJoin = t.community.lowercase() in syncJoinedLower
-                                    if (t.joined == shouldJoin) t else t.copy(joined = shouldJoin)
+                                    if (t.joined == shouldJoin) t else {
+                                        threadsChanged = true
+                                        t.copy(joined = shouldJoin)
+                                    }
                                 }
+                                if (threadsChanged) threads = syncedThreads
                                 val syncSpacesArr = KruzSupabaseClient.fetchSpaces(40)
                                 val syncSpaceRems = KruzSupabaseClient.fetchMySpaceReminderIds()
                                 val refreshedSpaces = buildList {
@@ -6868,19 +6901,25 @@ fun KruzAppRoot(
                                     }
                                 }
                                 if (refreshedSpaces.isNotEmpty() || spaces.isNotEmpty()) {
-                                    spaces = refreshedSpaces
+                                    if (refreshedSpaces != spaces) spaces = refreshedSpaces
                                     val spById = refreshedSpaces.associateBy { it.id }
-                                    posts = posts.map { p ->
+                                    var postsChanged = false
+                                    val syncedPosts = posts.map { p ->
                                         val ps = p.space ?: return@map p
                                         val latestSp = spById[ps.id] ?: return@map p
-                                        if (latestSp != ps) p.copy(space = latestSp) else p
+                                        if (latestSp != ps) {
+                                            postsChanged = true
+                                            p.copy(space = latestSp)
+                                        } else p
                                     }
-                                    activeSpace?.let { cur -> spById[cur.id]?.let { latestSp -> activeSpace = latestSp } }
+                                    if (postsChanged) posts = syncedPosts
+                                    activeSpace?.let { cur -> spById[cur.id]?.let { latestSp -> if (latestSp != cur) activeSpace = latestSp } }
                                 }
-                                osNotifEnabled = checkOsNotifEnabled(ctx)
+                                val nextOsNotif = checkOsNotifEnabled(ctx)
+                                if (nextOsNotif != osNotifEnabled) osNotifEnabled = nextOsNotif
                                 val nArr = KruzSupabaseClient.fetchNotifications(60)
                                 val parsedSyncNotifs = parseNotificationRows(nArr)
-                                if (parsedSyncNotifs.isNotEmpty() || nArr.length() == 0) {
+                                if ((parsedSyncNotifs.isNotEmpty() || nArr.length() == 0) && parsedSyncNotifs != notifications) {
                                     notifications = parsedSyncNotifs
                                 }
                                 val latest = nArr.optJSONObject(0)
@@ -6903,9 +6942,9 @@ fun KruzAppRoot(
                                     lastNotifId = latestId
                                 }
                                 val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
-                                myCalls = liveCalls
+                                if (liveCalls != myCalls) myCalls = liveCalls
                                 val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
-                                if (ringing != null && activeCall == null) {
+                                if (ringing != null && activeCall == null && (incomingCall?.id != ringing.id || incomingCall?.status != ringing.status)) {
                                     incomingCall = ringing
                                 }
                             } catch (ce: kotlinx.coroutines.CancellationException) {

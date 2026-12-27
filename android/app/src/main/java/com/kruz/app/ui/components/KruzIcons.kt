@@ -985,6 +985,7 @@ fun KruzAffiliateBadge(
                 url = cleanUrl,
                 contentDescription = "Affiliated with $orgName",
                 contentScale = ContentScale.Crop,
+                maxDecodeDim = 96,
                 modifier = Modifier.fillMaxSize(),
             )
             resolvedRes != null -> Image(

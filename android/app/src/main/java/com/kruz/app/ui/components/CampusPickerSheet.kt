@@ -88,6 +88,7 @@ fun KruzCampusLogoBadge(
                 url = logoUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Fit,
+                maxDecodeDim = 128,
                 modifier = Modifier.fillMaxSize().padding(3.dp),
             )
         } else {

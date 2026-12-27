@@ -980,7 +980,7 @@ fun PulseFeedScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(tabs.size) { index ->
+                items(tabs.size, contentType = { "tab-pill" }) { index ->
                     val active = subTab == index
                     Box(
                         modifier = Modifier
@@ -1069,7 +1069,7 @@ fun PulseFeedScreen(
                         }
                     }
                     val activeSpaces = spaces.filter { it.status == "live" || it.status == "scheduled" }
-                    items(activeSpaces, key = { it.id }) { sp ->
+                    items(activeSpaces, key = { it.id }, contentType = { "space-tile" }) { sp ->
                         val isSched = sp.status == "scheduled"
                         val isHost = !currentUserId.isNullOrBlank() && sp.hostId == currentUserId
                         Column(
