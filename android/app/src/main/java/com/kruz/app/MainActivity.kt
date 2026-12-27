@@ -6928,8 +6928,8 @@ fun KruzAppRoot(
 
                     val shareFriends = remember(chats) {
                         val seen = mutableSetOf<String>()
-                        chats.filter { !it.isGroup && it.peerHandle.isNotBlank() }.mapNotNull { ch ->
-                            val h = ch.peerHandle.removePrefix("@")
+                        chats.filter { it.type != "group" && !it.peerHandle.isNullOrBlank() }.mapNotNull { ch ->
+                            val h = ch.peerHandle.orEmpty().removePrefix("@")
                             if (!seen.add(h.lowercase())) null
                             else KruzShareFriend(
                                 userId = ch.peerUserId.orEmpty(),
@@ -6960,7 +6960,7 @@ fun KruzAppRoot(
                         )
                         val existingConv = chats.find {
                             (!friend.conversationId.isNullOrBlank() && it.id == friend.conversationId) ||
-                                (!it.isGroup && it.peerHandle.equals(friend.handle, ignoreCase = true))
+                                (it.type != "group" && it.peerHandle.orEmpty().removePrefix("@").equals(friend.handle.removePrefix("@"), ignoreCase = true))
                         }
                         if (existingConv != null) {
                             chats = chats.map {

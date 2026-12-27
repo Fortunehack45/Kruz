@@ -127,6 +127,16 @@ fun KruzMediaLightbox(
     var videoW by remember(pagerState.currentPage) { mutableIntStateOf(9) }
     var videoH by remember(pagerState.currentPage) { mutableIntStateOf(16) }
 
+    fun seekRelative(deltaMs: Long) {
+        val dur = durationMs.coerceAtLeast(0L)
+        val next = (positionMs + deltaMs).coerceIn(0L, if (dur > 0L) dur else (positionMs + deltaMs).coerceAtLeast(0L))
+        positionMs = next
+        seekTargetMs = next
+        seekNonce += 1
+        seekBadgeText = if (deltaMs < 0) "-10s" else "+10s"
+        seekBadgeNonce += 1
+    }
+
     LaunchedEffect(activeIsVideo, videoPaused, videoW, videoH, positionMs, durationMs, playbackSpeed, pagerState.currentPage) {
         if (activeIsVideo) {
             val title = payload.caption.ifBlank { "Kruz Video" }
@@ -188,16 +198,6 @@ fun KruzMediaLightbox(
             delay(650)
             seekBadgeText = null
         }
-    }
-
-    fun seekRelative(deltaMs: Long) {
-        val dur = durationMs.coerceAtLeast(0L)
-        val next = (positionMs + deltaMs).coerceIn(0L, if (dur > 0L) dur else (positionMs + deltaMs).coerceAtLeast(0L))
-        positionMs = next
-        seekTargetMs = next
-        seekNonce += 1
-        seekBadgeText = if (deltaMs < 0) "-10s" else "+10s"
-        seekBadgeNonce += 1
     }
 
     val scrimAlpha = (1f - (abs(dragDismissY) / 420f)).coerceIn(0.25f, 1f)
