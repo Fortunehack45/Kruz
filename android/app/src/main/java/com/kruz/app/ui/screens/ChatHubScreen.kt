@@ -145,7 +145,8 @@ fun ChatHubScreen(
     var infoSearchQuery by remember { mutableStateOf("") }
     var searchQuery by remember { mutableStateOf("") }
     var dmFilter by remember { mutableStateOf("All") }
-    var draft by remember { mutableStateOf("") }
+    var draftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val draft = draftField.text
     var replyTarget by remember { mutableStateOf<ReplyRef?>(null) }
     var playingVoiceId by remember { mutableStateOf<String?>(null) }
     var reactedMap by remember { mutableStateOf(mapOf<String, Boolean>()) }
@@ -177,11 +178,11 @@ fun ChatHubScreen(
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optString("id")
                 if (id.isBlank()) continue
-                val title = obj.optString("title").ifBlank { "Group" }
-                val desc = obj.optString("description")
+                val title = KruzSupabaseClient.optClean(obj, "title") ?: "Group"
+                val desc = KruzSupabaseClient.optClean(obj, "description").orEmpty()
                 val rulesArr = obj.optJSONArray("rules")
                 val parsedRules = buildList {
-                    if (rulesArr != null) for (ri in 0 until rulesArr.length()) rulesArr.optString(ri).takeIf { it.isNotBlank() }?.let { add(it) }
+                    if (rulesArr != null) for (ri in 0 until rulesArr.length()) rulesArr.optString(ri).takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }?.let { add(it) }
                 }
                 add(
                     ChatThreadItem(
@@ -190,12 +191,12 @@ fun ChatHubScreen(
                         name = title,
                         subtitle = desc.ifBlank { "Public group" },
                         initials = title.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "GC" },
-                        accentHex = runCatching { android.graphics.Color.parseColor(obj.optString("accent_color", "#FF4F04")).toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04),
-                        avatarUrl = obj.optString("avatar_url").ifBlank { null },
-                        bannerUrl = obj.optString("banner_url").ifBlank { null },
+                        accentHex = runCatching { android.graphics.Color.parseColor(KruzSupabaseClient.optClean(obj, "accent_color") ?: "#FF4F04").toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04),
+                        avatarUrl = KruzSupabaseClient.optClean(obj, "avatar_url"),
+                        bannerUrl = KruzSupabaseClient.optClean(obj, "banner_url"),
                         description = desc,
                         rules = parsedRules,
-                        inviteCode = obj.optString("invite_code").ifBlank { null },
+                        inviteCode = KruzSupabaseClient.optClean(obj, "invite_code"),
                         isPublic = obj.optBoolean("is_public", true),
                         memberCount = obj.optInt("members_count", 1),
                         encrypted = false,
@@ -1596,7 +1597,14 @@ fun ChatHubScreen(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(p.bgSubtle)
-                                    .clickable { draft += em; showEmojiStrip = false }
+                                    .clickable {
+                                        val cur = draftField
+                                        val start = cur.selection.min.coerceIn(0, cur.text.length)
+                                        val end = cur.selection.max.coerceIn(0, cur.text.length)
+                                        val next = cur.text.substring(0, start) + em + cur.text.substring(end)
+                                        draftField = androidx.compose.ui.text.input.TextFieldValue(next, androidx.compose.ui.text.TextRange(start + em.length))
+                                        showEmojiStrip = false
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
@@ -1624,7 +1632,7 @@ fun ChatHubScreen(
                             }
                         }
                         Box(
-                            modifier = Modifier.size(24.dp).clip(CircleShape).background(p.bgCard).clickable { editingMsg = null; draft = "" },
+                            modifier = Modifier.size(24.dp).clip(CircleShape).background(p.bgCard).clickable { editingMsg = null; draftField = androidx.compose.ui.text.input.TextFieldValue("") },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(KruzIcons.XBold, contentDescription = "Cancel edit", tint = p.inkMuted, modifier = Modifier.size(12.dp))
@@ -1695,8 +1703,8 @@ fun ChatHubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         BasicTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
+                            value = draftField,
+                            onValueChange = { draftField = it },
                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp),
                             cursorBrush = SolidColor(p.brand),
                             modifier = Modifier.weight(1f),
@@ -1736,7 +1744,7 @@ fun ChatHubScreen(
                                     } else {
                                         onSendServerMessage(activeServer!!.id, openChannel!!.id, txt, replyTarget)
                                     }
-                                    draft = ""
+                                    draftField = androidx.compose.ui.text.input.TextFieldValue("")
                                     replyTarget = null
                                 } else {
                                     onToast("Hold to record voice note")
@@ -1865,7 +1873,7 @@ fun ChatHubScreen(
                                         .clickable {
                                             replyTarget = null
                                             editingMsg = menuMsg
-                                            draft = menuMsg.text
+                                            draftField = com.kruz.app.ui.components.textFieldValueAtEnd(menuMsg.text)
                                             actionMenuMsgId = null
                                         }
                                         .padding(horizontal = 18.dp, vertical = 13.dp),

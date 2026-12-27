@@ -98,8 +98,8 @@ fun parseCallRecords(arr: org.json.JSONArray): List<KruzCallRecord> = buildList 
                             displayName = KruzSupabaseClient.optClean(po, "display_name") ?: KruzSupabaseClient.optClean(po, "handle") ?: "User",
                             handle = KruzSupabaseClient.optClean(po, "handle") ?: "user",
                             avatarUrl = KruzSupabaseClient.optClean(po, "avatar_url"),
-                            role = po.optString("role", "participant"),
-                            status = po.optString("status", "invited"),
+                            role = KruzSupabaseClient.optClean(po, "role") ?: "participant",
+                            status = KruzSupabaseClient.optClean(po, "status") ?: "invited",
                         ),
                     )
                 }
@@ -109,13 +109,13 @@ fun parseCallRecords(arr: org.json.JSONArray): List<KruzCallRecord> = buildList 
             KruzCallRecord(
                 id = id,
                 hostId = o.optString("host_id"),
-                callType = o.optString("call_type", "voice"),
-                mode = o.optString("mode", "direct"),
+                callType = KruzSupabaseClient.optClean(o, "call_type") ?: "voice",
+                mode = KruzSupabaseClient.optClean(o, "mode") ?: "direct",
                 title = KruzSupabaseClient.optClean(o, "title") ?: "Kruz Call",
-                status = o.optString("status", "ended"),
-                inviteCode = o.optString("invite_code"),
+                status = KruzSupabaseClient.optClean(o, "status") ?: "ended",
+                inviteCode = KruzSupabaseClient.optClean(o, "invite_code") ?: "",
                 scheduledFor = KruzSupabaseClient.optClean(o, "scheduled_for"),
-                myStatus = o.optString("my_status", "invited"),
+                myStatus = KruzSupabaseClient.optClean(o, "my_status") ?: "invited",
                 participants = pList,
             ),
         )

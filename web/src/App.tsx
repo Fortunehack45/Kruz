@@ -1445,6 +1445,7 @@ export function App() {
               isSelf={profileViewUser.id === user.id}
               posts={posts}
               squads={squadPosts}
+              communities={communities}
               reels={reels}
               marketAssets={marketAssets}
               kzBalance={kzBalance}
@@ -1457,11 +1458,108 @@ export function App() {
                 if (authUserId) void supabase.from('profiles').update({ pinned_post_id: nextPin }).eq('id', authUserId);
               }}
               onDeletePost={deletePostEverywhere}
+              onOpenPost={(id) => {
+                setProfileViewUser(null);
+                setActiveTab('pulse');
+                setOpenPulsePostId(id);
+              }}
+              onToggleLike={(id) => {
+                const target = posts.find((p) => p.id === id);
+                const nextLiked = !target?.liked;
+                setPosts((prev) =>
+                  prev.map((p) =>
+                    p.id === id ? { ...p, liked: nextLiked, likes: Math.max(0, p.likes + (nextLiked ? 1 : -1)) } : p,
+                  ),
+                );
+                if (isUuid(id)) syncEngagement(id, 'like', nextLiked);
+              }}
+              onOpenRepostMenu={(post) => setRepostSheetPost(post)}
+              onToggleBookmark={(id) => {
+                const target = posts.find((p) => p.id === id);
+                const nextSaved = !target?.bookmarked;
+                setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, bookmarked: nextSaved } : p)));
+                if (isUuid(id)) syncEngagement(id, 'bookmark', nextSaved);
+                showToast(nextSaved ? 'Added to Bookmarks' : 'Removed from Bookmarks');
+              }}
+              onOpenPostMarket={openMarketForPulsePost}
+              onOpenShareSheet={(post) => setShareSheetPulseId(post.id)}
+              onVotePoll={(postId, optionId) => {
+                if (authUserId && isUuid(postId)) {
+                  void supabase.rpc('toggle_poll_vote', { p_post_id: postId, p_option_id: optionId });
+                }
+                setPosts((prev) =>
+                  prev.map((p) => {
+                    if (p.id !== postId || !p.poll) return p;
+                    const prevId = p.poll.userVotedId;
+                    if (prevId === optionId) {
+                      return {
+                        ...p,
+                        poll: {
+                          ...p.poll,
+                          userVotedId: undefined,
+                          totalVotes: Math.max(0, p.poll.totalVotes - 1),
+                          options: p.poll.options.map((o) =>
+                            o.id === optionId ? { ...o, votes: Math.max(0, o.votes - 1) } : o,
+                          ),
+                        },
+                      };
+                    }
+                    return {
+                      ...p,
+                      poll: {
+                        ...p.poll,
+                        userVotedId: optionId,
+                        totalVotes: prevId ? p.poll.totalVotes : p.poll.totalVotes + 1,
+                        options: p.poll.options.map((o) => {
+                          if (o.id === optionId) return { ...o, votes: o.votes + 1 };
+                          if (o.id === prevId) return { ...o, votes: Math.max(0, o.votes - 1) };
+                          return o;
+                        }),
+                      },
+                    };
+                  }),
+                );
+              }}
               onOpenSquad={(sqId) => {
                 setProfileViewUser(null);
                 setActiveTab('squads');
                 setOpenSquadPostId(sqId);
               }}
+              onVoteSquad={(id, dir) => {
+                if (authUserId && isUuid(id)) {
+                  const target = squadPosts.find((p) => p.id === id);
+                  const next = (target?.userVote || 0) === dir ? 0 : dir;
+                  if (next === 0) {
+                    void supabase.from('squad_votes').delete().eq('post_id', id).eq('user_id', authUserId);
+                  } else {
+                    void supabase.from('squad_votes').upsert({ post_id: id, user_id: authUserId, direction: next });
+                  }
+                }
+                setSquadPosts((prev) =>
+                  prev.map((p) => {
+                    if (p.id !== id) return p;
+                    const cur = p.userVote || 0;
+                    const next = cur === dir ? 0 : dir;
+                    return { ...p, userVote: next, score: p.score + (next - cur) };
+                  }),
+                );
+              }}
+              onToggleJoinSquad={(id) => {
+                const target = squadPosts.find((p) => p.id === id);
+                if (target) void toggleJoinCommunityBySlug(target.community);
+              }}
+              onToggleBookmarkSquad={(id) => {
+                const target = squadPosts.find((p) => p.id === id);
+                const nextSaved = !target?.bookmarked;
+                setSquadPosts((prev) => prev.map((s) => (s.id === id ? { ...s, bookmarked: nextSaved } : s)));
+                if (isUuid(id)) syncEngagement(id, 'bookmark', nextSaved);
+                showToast(nextSaved ? 'Added to Bookmarks' : 'Removed from Bookmarks');
+              }}
+              onDeleteSquad={deletePostEverywhere}
+              onOpenSquadMarket={openMarketForSquadPost}
+              onOpenSquadRepostMenu={(sq) => setRepostSheetSquad(sq)}
+              onOpenSquadShareSheet={(sq) => setShareSheetSquadId(sq.id)}
+              onUncrosspostSquad={handleUncrosspostSquad}
               onOpenReels={() => {
                 setProfileViewUser(null);
                 setActiveTab('reels');
@@ -3210,32 +3308,38 @@ export function App() {
                 views: 1,
                 replies: [],
               }));
-              setPosts((prev) => [
-                {
-                  id: tempId,
-                  author: { ...user, campus },
-                  timeAgo: 'now',
-                  category: 'for-you',
-                  topic: opts?.topic,
-                  tags: [],
-                  body,
-                  imageUrl: opts?.imageUrl,
-                  mediaItems: opts?.mediaItems,
-                  quotedPost: opts?.quotedPost,
-                  views: 1,
-                  likes: 0,
-                  reposts: 0,
-                  replies: extraReplies,
-                  poll: opts?.pollOptions
-                    ? {
-                        totalVotes: 0,
-                        endsIn: '24h left',
-                        options: opts.pollOptions.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })),
-                      }
-                    : undefined,
-                },
-                ...prev,
-              ]);
+              setPosts((prev) => {
+                const updatedPrev = qp && !qp.isComment && qp.id
+                  ? prev.map((p) => (p.id === qp.id ? { ...p, quotes: (p.quotes ?? 0) + 1 } : p))
+                  : prev;
+                return [
+                  {
+                    id: tempId,
+                    author: { ...user, campus },
+                    timeAgo: 'now',
+                    category: 'for-you',
+                    topic: opts?.topic,
+                    tags: [],
+                    body,
+                    imageUrl: opts?.imageUrl,
+                    mediaItems: opts?.mediaItems,
+                    quotedPost: opts?.quotedPost,
+                    views: 1,
+                    likes: 0,
+                    reposts: 0,
+                    quotes: 0,
+                    replies: extraReplies,
+                    poll: opts?.pollOptions
+                      ? {
+                          totalVotes: 0,
+                          endsIn: '24h left',
+                          options: opts.pollOptions.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })),
+                        }
+                      : undefined,
+                  },
+                  ...updatedPrev,
+                ];
+              });
               setQuotedPostForCompose(null);
               setProfileViewUser(null);
               setActiveTab('pulse');

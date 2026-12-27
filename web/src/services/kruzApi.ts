@@ -137,9 +137,12 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   }
   const missingQuotedPostIds = new Set<string>();
   const quotedCommentIds = new Set<string>();
+  const quotesCountByPostId = new Map<string, number>();
   for (const r of postRows || []) {
-    if (r?.quoted_post_id && !rawPostsById.has(String(r.quoted_post_id))) {
-      missingQuotedPostIds.add(String(r.quoted_post_id));
+    if (r?.quoted_post_id) {
+      const qpid = String(r.quoted_post_id);
+      quotesCountByPostId.set(qpid, (quotesCountByPostId.get(qpid) ?? 0) + 1);
+      if (!rawPostsById.has(qpid)) missingQuotedPostIds.add(qpid);
     }
     if (r?.quoted_comment_id) {
       quotedCommentIds.add(String(r.quoted_comment_id));
@@ -361,6 +364,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         liked: likedPosts.has(pid),
         reposts: Number(r.reposts_count || 0),
         reposted: repostedPosts.has(pid),
+        quotes: quotesCountByPostId.get(pid) ?? 0,
         bookmarks: Number(r.bookmarks_count || 0),
         bookmarked: bookmarkedPosts.has(pid),
         replies: replyItems,

@@ -567,10 +567,10 @@ fun OnboardingAuthScreen(
                             val prof = if (!uid.isNullOrBlank()) {
                                 KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1").optJSONObject(0)
                             } else null
-                            val resolvedName = prof?.optString("display_name")?.ifBlank { null }?.take(16) ?: "Kruz User"
-                            val resolvedHandle = prof?.optString("handle")?.ifBlank { null } ?: email.substringBefore("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
-                            val resolvedHub = prof?.optString("campus")?.ifBlank { null } ?: selectedHub
-                            val resolvedAvatarUrl = prof?.optString("avatar_url")?.ifBlank { null }
+                            val resolvedName = prof?.let { KruzSupabaseClient.optClean(it, "display_name") }?.take(16) ?: "Kruz User"
+                            val resolvedHandle = prof?.let { KruzSupabaseClient.optClean(it, "handle") } ?: email.substringBefore("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
+                            val resolvedHub = prof?.let { KruzSupabaseClient.optClean(it, "campus") } ?: selectedHub
+                            val resolvedAvatarUrl = prof?.let { KruzSupabaseClient.optClean(it, "avatar_url") }
                             loginBusy = false
                             onComplete(resolvedName, resolvedHandle, resolvedHub, null, null, resolvedAvatarUrl, false)
                         }

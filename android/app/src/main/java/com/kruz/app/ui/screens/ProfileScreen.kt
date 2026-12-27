@@ -118,6 +118,7 @@ fun ProfileScreen(
     onPickBannerCropped: (ImageBitmap, ByteArray) -> Unit = { _, _ -> },
     allPosts: List<PulsePostItem> = emptyList(),
     squads: List<SquadThreadItem> = emptyList(),
+    communities: List<CommunityItem> = emptyList(),
     reels: List<ReelCardItem> = emptyList(),
     marketAssets: List<PostMarketAssetItem> = emptyList(),
     kzBalance: Double = 0.0,
@@ -148,8 +149,18 @@ fun ProfileScreen(
     onToggleBookmark: (String) -> Unit = {},
     onTogglePinPost: (String) -> Unit = {},
     onDeletePost: (String) -> Unit = {},
+    onVotePoll: (String, String) -> Unit = { _, _ -> },
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenRepostMenu: (PulsePostItem) -> Unit = {},
+    onOpenShareSheet: (PulsePostItem) -> Unit = {},
+    onVoteSquad: (String, Int) -> Unit = { _, _ -> },
+    onToggleJoinSquad: (String) -> Unit = {},
+    onToggleBookmarkSquad: (String) -> Unit = {},
+    onDeleteSquad: (String) -> Unit = {},
+    onOpenSquadMarket: (SquadThreadItem) -> Unit = {},
+    onOpenSquadRepostMenu: (SquadThreadItem) -> Unit = {},
+    onOpenSquadShareSheet: (SquadThreadItem) -> Unit = {},
+    onUncrosspostSquad: (SquadThreadItem) -> Unit = {},
     onMessageUser: () -> Unit = {},
     onToast: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -186,7 +197,7 @@ fun ProfileScreen(
             KruzSupabaseClient.getProfileRelationship(handle).onSuccess { rel ->
                 isFollowing = rel.optBoolean("following", false)
                 followsMe = rel.optBoolean("follows_me", false)
-                notifMode = rel.optString("notif_mode", "off").ifBlank { "off" }
+                notifMode = KruzSupabaseClient.optClean(rel, "notif_mode") ?: "off"
                 if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
                 if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
             }
@@ -270,7 +281,8 @@ fun ProfileScreen(
     }
 
     var editName by remember(userName) { mutableStateOf(userName) }
-    var editHandle by remember(handle) { mutableStateOf(handle) }
+    var editHandleField by remember(handle) { mutableStateOf(com.kruz.app.ui.components.textFieldValueAtEnd(handle)) }
+    val editHandle = editHandleField.text
     var handleState by remember { mutableStateOf("current") } // current | checking | available | taken | invalid
     var editBio by remember(userBio) { mutableStateOf(userBio) }
     var editCampus by remember(campus) { mutableStateOf(campus) }
@@ -615,9 +627,14 @@ fun ProfileScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("@", color = p.brand, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                                 BasicTextField(
-                                    value = editHandle,
-                                    onValueChange = { raw ->
-                                        editHandle = raw.lowercase().replace(Regex("[^a-z0-9_]"), "").take(24)
+                                    value = editHandleField,
+                                    onValueChange = { next ->
+                                        val sanitized = next.text.lowercase().replace(Regex("[^a-z0-9_]"), "").take(24)
+                                        val cursor = next.selection.end.coerceIn(0, sanitized.length)
+                                        editHandleField = androidx.compose.ui.text.input.TextFieldValue(
+                                            text = sanitized,
+                                            selection = androidx.compose.ui.text.TextRange(cursor),
+                                        )
                                     },
                                     singleLine = true,
                                     textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
@@ -1450,122 +1467,39 @@ fun ProfileScreen(
                                 }
                             }
                         } else items(sortedPosts, key = { it.id }) { post ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(p.bgSubtle)
-                                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
-                                    .clickable { onOpenPost(post.id) }
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (post.id == pinnedPostId) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Icon(KruzIcons.MapPin, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
-                                        Text("Pinned", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        KruzAvatar(
-                                            initials = post.initials,
-                                            colorHex = post.accentHex,
-                                            drawableRes = if (handle.isNotBlank() && post.handle == handle) userAvatarRes else post.avatarRes,
-                                            avatarUrl = post.avatarUrl,
-                                            isSelfAvatar = handle.isNotBlank() && post.handle == handle,
-                                            size = 36.dp,
-                                            isSquare = post.isSquareAvatar || (isSelf && isSquareAvatar),
-                                        )
-                                        Column {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Text(post.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                                if (post.verified) VerifiedBadge(size = 13.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
-                                                if (!post.affiliatedOrg.isNullOrBlank()) {
-                                                    KruzAffiliateBadge(
-                                                        orgName = post.affiliatedOrg,
-                                                        avatarUrl = post.affiliatedOrgAvatarUrl,
-                                                        size = 13.dp,
-                                                        onClick = { onOpenProfile(post.affiliatedOrg.removePrefix("@")) },
-                                                    )
-                                                }
-                                            }
-                                            Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
-                                        }
-                                    }
-                                    KruzMoreMenu(
-                                        iconSize = 18.dp,
-                                        items = if (isSelf) listOf(
-                                            KruzMenuAction(if (post.id == pinnedPostId) "Unpin from profile" else "Pin to profile", KruzIcons.MapPin) {
-                                                onTogglePinPost(post.id)
-                                                onToast(if (post.id == pinnedPostId) "Unpinned" else "Pinned to profile")
-                                            },
-                                            KruzMenuAction("Change who can reply", KruzIcons.Globe) { onToast("Reply permission updated") },
-                                            KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) { onDeletePost(post.id); onToast("Post deleted") },
-                                        ) else listOf(
-                                            KruzMenuAction("Not interested", KruzIcons.EyeSlash) { onToast("Showing less like this") },
-                                            KruzMenuAction("Mute @${post.handle}", KruzIcons.SpeakerSimpleHigh) { onToast("Muted @${post.handle}") },
-                                            KruzMenuAction("Report post", KruzIcons.FlagFill, destructive = true) { onToast("Report submitted") },
-                                        ),
-                                    )
-                                }
-                                KruzRichText(
-                                    text = post.body,
-                                    color = p.inkPrimary,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 21.sp,
-                                    onMentionClick = { onOpenProfile(it.removePrefix("@")) },
-                                    onHashtagClick = { onSearchHashtag("#$it") },
-                                    onCommunityClick = { onOpenCommunity(it) },
-                                    onTextClick = { onOpenPost(post.id) },
-                                )
-                                val pMedia = post.effectiveMedia
-                                if (pMedia.isNotEmpty()) {
-                                    KruzMediaGrid(
-                                        media = pMedia,
-                                        maxHeightDp = 220.dp,
-                                        postId = post.id,
-                                        authorName = post.authorName,
-                                        authorHandle = post.handle,
-                                        authorAvatarUrl = post.avatarUrl,
-                                        authorIsSquare = post.isSquareAvatar,
-                                        authorVerified = post.verified,
-                                        authorIsOrg = post.isSquareAvatar,
-                                        authorIsGov = post.isGov,
-                                        authorAffiliatedOrg = post.affiliatedOrg,
-                                        authorAffiliatedOrgAvatarUrl = post.affiliatedOrgAvatarUrl,
-                                        caption = post.body,
-                                        likes = post.likes,
-                                        reposts = post.reposts,
-                                        replies = post.replies.size,
-                                        liked = post.liked,
-                                        reposted = post.reposted,
-                                        bookmarked = post.bookmarked,
-                                    )
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Row(modifier = Modifier.clickable { onOpenPost(post.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
-                                            if (post.replies.isNotEmpty()) Text("${post.replies.size}", color = p.inkSecondary, fontSize = 12.5.sp)
-                                        }
-                                        Row(modifier = Modifier.clickable { onToggleLike(post.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Icon(if (post.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = null, tint = if (post.liked) p.brand else p.inkSecondary, modifier = Modifier.size(16.dp))
-                                            Text("${post.likes}", color = if (post.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp)
-                                        }
-                                        Row(modifier = Modifier.clickable { onOpenRepostMenu(post) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Icon(if (post.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = null, tint = if (post.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(16.dp))
-                                            Text("${post.reposts}", color = if (post.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp)
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        KruzMarketPill(onClick = { onOpenPostMarket(post) })
-                                        Icon(if (post.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple, contentDescription = null, tint = if (post.bookmarked) p.brand else p.inkSecondary, modifier = Modifier.size(16.dp).clickable { onToggleBookmark(post.id) })
-                                        Icon(KruzIcons.Export, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp).clickable { onToast("Link copied") })
-                                    }
-                                }
-                            }
+                            KruzPulsePostCard(
+                                post = post,
+                                currentUserHandle = if (isSelf) handle else "",
+                                selfAvatarRes = if (isSelf) userAvatarRes else null,
+                                isPinned = post.id == pinnedPostId,
+                                menuActions = if (isSelf) listOf(
+                                    KruzMenuAction(if (post.id == pinnedPostId) "Unpin from profile" else "Pin to profile", KruzIcons.MapPin) {
+                                        onTogglePinPost(post.id)
+                                        onToast(if (post.id == pinnedPostId) "Unpinned" else "Pinned to profile")
+                                    },
+                                    KruzMenuAction("Change who can reply", KruzIcons.Globe) { onToast("Reply permission updated") },
+                                    KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) { onDeletePost(post.id); onToast("Post deleted") },
+                                ) else listOf(
+                                    KruzMenuAction("Not interested", KruzIcons.EyeSlash) { onToast("Showing less like this") },
+                                    KruzMenuAction("Mute @${post.handle}", KruzIcons.SpeakerSimpleHigh) { onToast("Muted @${post.handle}") },
+                                    KruzMenuAction("Report post", KruzIcons.FlagFill, destructive = true) { onToast("Report submitted") },
+                                ),
+                                onOpenPost = onOpenPost,
+                                onOpenQuotedPost = { qid ->
+                                    if (allPosts.any { it.id == qid }) onOpenPost(qid)
+                                    else if (squads.any { it.id == qid }) onOpenSquad(qid)
+                                    else onOpenPost(qid)
+                                },
+                                onOpenProfile = onOpenProfile,
+                                onSearchHashtag = onSearchHashtag,
+                                onOpenCommunity = onOpenCommunity,
+                                onToggleLike = onToggleLike,
+                                onOpenRepostMenu = onOpenRepostMenu,
+                                onToggleBookmark = onToggleBookmark,
+                                onOpenPostMarket = onOpenPostMarket,
+                                onOpenShareSheet = { onOpenShareSheet(it) },
+                                onVotePoll = onVotePoll,
+                            )
                         }
                     }
                     "Affiliates" -> {
@@ -1610,22 +1544,34 @@ fun ProfileScreen(
                             }
                         } else {
                             items(userSquads, key = { "psq-${it.id}" }) { sq ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(p.bgSubtle)
-                                        .clickable { onOpenSquad(sq.id) }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text("${sq.community} · ${sq.timeAgo}", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text(sq.title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                    if (sq.body.isNotBlank()) {
-                                        Text(sq.body, color = p.inkSecondary, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
+                                val isMineSq = isSelf || (handle.isNotBlank() && sq.author.equals(handle, ignoreCase = true))
+                                KruzSquadPostCard(
+                                    item = sq,
+                                    communities = communities,
+                                    showJoinButton = true,
+                                    canOpenCrosspostSource = sq.crosspostSourceId != null && squads.any { it.id == sq.crosspostSourceId },
+                                    menuActions = buildList {
+                                        if (isSelf && isMineSq) {
+                                            add(KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) { onDeleteSquad(sq.id) })
+                                        }
+                                        add(
+                                            KruzMenuAction(
+                                                if (sq.bookmarked) "Unsave post" else "Save post",
+                                                if (sq.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                                            ) { onToggleBookmarkSquad(sq.id) },
+                                        )
+                                    },
+                                    onOpenPost = onOpenSquad,
+                                    onOpenCommunity = onOpenCommunity,
+                                    onOpenProfile = onOpenProfile,
+                                    onSearchHashtag = onSearchHashtag,
+                                    onToggleJoin = onToggleJoinSquad,
+                                    onVote = onVoteSquad,
+                                    onOpenRepostMenu = onOpenSquadRepostMenu,
+                                    onOpenPostMarket = onOpenSquadMarket,
+                                    onOpenShareSheet = onOpenSquadShareSheet,
+                                    onUncrosspost = onUncrosspostSquad,
+                                )
                             }
                         }
                     }
@@ -1699,28 +1645,50 @@ fun ProfileScreen(
                         }
                     }
                     "Reposts" -> {
-                        val repostedPosts = allPosts.filter { it.reposted && isSelf }
-                        if (repostedPosts.isEmpty()) {
+                        val repostedIds = if (isSelf) allPosts.filter { it.reposted }.map { it.id }.toSet() else emptySet()
+                        val repostEntries = buildList {
+                            val seen = mutableSetOf<String>()
+                            if (isSelf) {
+                                allPosts.filter { it.reposted }.forEach {
+                                    if (seen.add(it.id)) add(it)
+                                }
+                            }
+                            posts.filter { it.quotedPost != null }.forEach {
+                                if (seen.add(it.id)) add(it)
+                            }
+                        }
+                        if (repostEntries.isEmpty()) {
                             item {
                                 Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                                    Text("Reposts appear here.", color = p.inkMuted, fontSize = 14.sp)
+                                    Text("Reposts & quotes appear here.", color = p.inkMuted, fontSize = 14.sp)
                                 }
                             }
                         } else {
-                            items(repostedPosts, key = { "prp-${it.id}" }) { rp ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(p.bgSubtle)
-                                        .clickable { onOpenPost(rp.id) }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text("Reposted · @${rp.handle}", color = p.emerald, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                                    Text(rp.body, color = p.inkPrimary, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                }
+                            items(repostEntries, key = { "prp-${it.id}" }) { rp ->
+                                KruzPulsePostCard(
+                                    post = rp,
+                                    currentUserHandle = if (isSelf) handle else "",
+                                    selfAvatarRes = if (isSelf) userAvatarRes else null,
+                                    repostBannerText = if (rp.id in repostedIds) "You reposted" else null,
+                                    menuActions = if (isSelf && rp.handle.equals(handle, ignoreCase = true)) listOf(
+                                        KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) { onDeletePost(rp.id); onToast("Post deleted") },
+                                    ) else emptyList(),
+                                    onOpenPost = onOpenPost,
+                                    onOpenQuotedPost = { qid ->
+                                        if (allPosts.any { it.id == qid }) onOpenPost(qid)
+                                        else if (squads.any { it.id == qid }) onOpenSquad(qid)
+                                        else onOpenPost(qid)
+                                    },
+                                    onOpenProfile = onOpenProfile,
+                                    onSearchHashtag = onSearchHashtag,
+                                    onOpenCommunity = onOpenCommunity,
+                                    onToggleLike = onToggleLike,
+                                    onOpenRepostMenu = onOpenRepostMenu,
+                                    onToggleBookmark = onToggleBookmark,
+                                    onOpenPostMarket = onOpenPostMarket,
+                                    onOpenShareSheet = { onOpenShareSheet(it) },
+                                    onVotePoll = onVotePoll,
+                                )
                             }
                         }
                     }
@@ -1960,19 +1928,26 @@ fun ProfileScreen(
                             }
                         } else {
                             items(likedPosts, key = { "plk-${it.id}" }) { sp ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(p.bgSubtle)
-                                        .clickable { onOpenPost(sp.id) }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text("${sp.authorName} · @${sp.handle}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                    Text(sp.body, color = p.inkSecondary, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                }
+                                KruzPulsePostCard(
+                                    post = sp,
+                                    currentUserHandle = if (isSelf) handle else "",
+                                    selfAvatarRes = if (isSelf) userAvatarRes else null,
+                                    onOpenPost = onOpenPost,
+                                    onOpenQuotedPost = { qid ->
+                                        if (allPosts.any { it.id == qid }) onOpenPost(qid)
+                                        else if (squads.any { it.id == qid }) onOpenSquad(qid)
+                                        else onOpenPost(qid)
+                                    },
+                                    onOpenProfile = onOpenProfile,
+                                    onSearchHashtag = onSearchHashtag,
+                                    onOpenCommunity = onOpenCommunity,
+                                    onToggleLike = onToggleLike,
+                                    onOpenRepostMenu = onOpenRepostMenu,
+                                    onToggleBookmark = onToggleBookmark,
+                                    onOpenPostMarket = onOpenPostMarket,
+                                    onOpenShareSheet = { onOpenShareSheet(it) },
+                                    onVotePoll = onVotePoll,
+                                )
                             }
                         }
                     }

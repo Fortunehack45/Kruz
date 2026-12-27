@@ -56,12 +56,14 @@ import com.kruz.app.ui.components.KruzMenuAction
 import com.kruz.app.ui.components.KruzMoreMenu
 import com.kruz.app.ui.components.KruzMentionSuggestions
 import com.kruz.app.ui.components.KruzRichText
+import com.kruz.app.ui.components.KruzSquadPostCard
 import com.kruz.app.ui.components.KruzVoteArrow
 import com.kruz.app.ui.components.MediaFrame
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.activeMentionQuery
 import com.kruz.app.ui.components.insertMentionHandle
 import com.kruz.app.ui.components.kruzImeNavPadding
+import com.kruz.app.ui.components.squadTotalComments
 import com.kruz.app.ui.theme.LocalKruzPalette
 
 private data class CommunityMemberRow(
@@ -155,11 +157,13 @@ fun SquadsScreen(
     var commentSort by remember { mutableStateOf("Best") }
     var collapsedIds by remember { mutableStateOf(setOf<String>()) }
     var commentVotes by remember { mutableStateOf(mapOf<String, Int>()) }
-    var commentDraft by remember { mutableStateOf("") }
+    var commentDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val commentDraft = commentDraftField.text
     var useMask by remember { mutableStateOf(false) }
     var replyTarget by remember(openPostId) { mutableStateOf<Pair<String, String>?>(null) }
     var hiddenIds by remember { mutableStateOf(setOf<String>()) }
     var mutedCommunities by remember { mutableStateOf(setOf<String>()) }
+    var repostSheetComment by remember { mutableStateOf<SquadCommentItem?>(null) }
 
     fun squadMenuActions(post: SquadThreadItem): List<KruzMenuAction> = buildList {
         val isMine = currentUserHandle.isNotBlank() && post.author.equals(currentUserHandle, ignoreCase = true)
@@ -229,6 +233,7 @@ fun SquadsScreen(
             else -> activePost.comments.sortedByDescending { it.score + countTree(it) * 15 }
         }
 
+        Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
         Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
             Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
                 Row(
@@ -346,16 +351,19 @@ fun SquadsScreen(
                                 }
                                 Text("· ${activePost.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
                             }
-                            Text(
-                                activePost.flair,
-                                color = if (isAnonFlair) p.brand else p.inkSecondary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (isAnonFlair) p.brand.copy(alpha = 0.14f) else p.bgCard)
-                                    .padding(horizontal = 10.dp, vertical = 3.5.dp),
-                            )
+                            val cleanDetailFlair = activePost.flair.trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+                            if (cleanDetailFlair != null) {
+                                Text(
+                                    cleanDetailFlair,
+                                    color = if (isAnonFlair) p.brand else p.inkSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isAnonFlair) p.brand.copy(alpha = 0.14f) else p.bgCard)
+                                        .padding(horizontal = 10.dp, vertical = 3.5.dp),
+                                )
+                            }
                         }
                         if (activePost.crosspostOriginCommunity != null) {
                             Row(
@@ -571,7 +579,17 @@ fun SquadsScreen(
                                 onVote = { id, dir -> commentVotes = commentVotes + (id to if (commentVotes[id] == dir) 0 else dir) },
                                 onReply = { target -> replyTarget = target.id to target.author },
                                 onLike = { id -> onToggleCommentLike(activePost.id, id) },
-                                onRepost = { id -> onToggleCommentRepost(activePost.id, id) },
+                                onRepost = { id ->
+                                    fun findC(list: List<SquadCommentItem>): SquadCommentItem? {
+                                        for (item in list) {
+                                            if (item.id == id) return item
+                                            val sub = findC(item.children)
+                                            if (sub != null) return sub
+                                        }
+                                        return null
+                                    }
+                                    repostSheetComment = findC(activePost.comments)
+                                },
                                 onBookmark = { id -> onToggleCommentBookmark(activePost.id, id) },
                                 onQuote = { target -> onQuoteComment(activePost, target) },
                                 onMentionClick = onOpenProfile,
@@ -594,7 +612,10 @@ fun SquadsScreen(
             if (sqMentionQuery != null) {
                 KruzMentionSuggestions(
                     query = sqMentionQuery,
-                    onSelect = { handle -> commentDraft = insertMentionHandle(commentDraft, handle) },
+                    onSelect = { handle ->
+                        val next = insertMentionHandle(commentDraft, handle)
+                        commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(next)
+                    },
                 )
             }
             HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
@@ -677,8 +698,8 @@ fun SquadsScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BasicTextField(
-                            value = commentDraft,
-                            onValueChange = { commentDraft = it },
+                            value = commentDraftField,
+                            onValueChange = { commentDraftField = it },
                             textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
                             cursorBrush = SolidColor(p.brand),
                             modifier = Modifier.weight(1f),
@@ -700,7 +721,16 @@ fun SquadsScreen(
                             contentDescription = "Mention",
                             tint = p.inkSecondary,
                             modifier = Modifier.size(17.dp).clickable {
-                                commentDraft = "$commentDraft${if (commentDraft.isNotBlank() && !commentDraft.endsWith(" ")) " " else ""}@"
+                                val cur = commentDraftField
+                                val start = cur.selection.min.coerceIn(0, cur.text.length)
+                                val end = cur.selection.max.coerceIn(0, cur.text.length)
+                                val before = cur.text.substring(0, start)
+                                val after = cur.text.substring(end)
+                                val ins = if (before.isNotEmpty() && !before.last().isWhitespace()) " @" else "@"
+                                commentDraftField = androidx.compose.ui.text.input.TextFieldValue(
+                                    before + ins + after,
+                                    androidx.compose.ui.text.TextRange(before.length + ins.length),
+                                )
                             },
                         )
                     }
@@ -712,7 +742,7 @@ fun SquadsScreen(
                             .border(if (canSendComment) 0.dp else 1.dp, if (canSendComment) Color.Transparent else p.borderHairline, CircleShape)
                             .clickable(enabled = canSendComment) {
                                 onAddComment(activePost.id, commentDraft.trim(), useMask, replyTarget?.first)
-                                commentDraft = ""
+                                commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                 replyTarget = null
                             },
                         contentAlignment = Alignment.Center,
@@ -726,6 +756,21 @@ fun SquadsScreen(
                     }
                 }
             }
+        }
+        repostSheetComment?.let { targetComment ->
+            RepostActionSheet(
+                reposted = targetComment.reposted,
+                onRepost = {
+                    onToggleCommentRepost(activePost.id, targetComment.id)
+                    repostSheetComment = null
+                },
+                onQuote = {
+                    repostSheetComment = null
+                    onQuoteComment(activePost, targetComment)
+                },
+                onDismiss = { repostSheetComment = null },
+            )
+        }
         }
         return
     }
@@ -1020,130 +1065,23 @@ fun SquadsScreen(
                         }
                     } else {
                         items(commPosts, key = { "cp-${it.id}" }) { item ->
-                            val cnt = item.commentCount + item.comments.sumOf { countTree(it) }
-                            val vBg = when (item.userVote) { 1 -> p.brand; -1 -> p.downvote; else -> p.bgCard }
-                            val vInk = if (item.userVote != 0) Color.White else p.inkPrimary
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(p.bgSubtle)
-                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                                    .clickable { onOpenPost(item.id) }
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable(enabled = !item.anonymousMask) { onOpenProfile(item.author) },
-                                    ) {
-                                        if (item.anonymousMask) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(20.dp)
-                                                    .clip(CircleShape)
-                                                    .background(p.bgCard)
-                                                    .border(1.dp, p.borderHairline, CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(11.dp))
-                                            }
-                                        } else {
-                                            KruzAvatar(
-                                                initials = item.author.take(2),
-                                                colorHex = 0xFF2C2C32,
-                                                drawableRes = squadAvatarFor(item.author, false),
-                                                avatarUrl = item.authorAvatarUrl,
-                                                size = 20.dp,
-                                                isSquare = item.authorIsSquare,
-                                            )
-                                        }
-                                        Text(
-                                            "u/${item.author}",
-                                            color = p.inkPrimary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (!item.anonymousMask && item.authorVerified) {
-                                            VerifiedBadge(size = 12.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
-                                        }
-                                        if (!item.anonymousMask && !item.affiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = item.affiliatedOrg, avatarUrl = item.affiliatedOrgAvatarUrl, size = 12.dp)
-                                        }
-                                        Text("· ${item.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
-                                    }
-                                    Text(
-                                        item.flair,
-                                        color = p.inkSecondary,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                }
-                                Text(item.title, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, lineHeight = 21.sp)
-                                val sqM = item.effectiveMedia
-                                if (sqM.isNotEmpty()) {
-                                    KruzMediaGrid(
-                                        media = sqM,
-                                        maxHeightDp = 220.dp,
-                                        postId = item.id,
-                                        authorName = if (item.anonymousMask) "Anonymous" else item.author,
-                                        authorHandle = if (item.anonymousMask) "" else item.author,
-                                        authorAvatarUrl = if (item.anonymousMask) null else item.authorAvatarUrl,
-                                        authorIsSquare = !item.anonymousMask && item.authorIsSquare,
-                                        authorVerified = !item.anonymousMask && item.authorVerified,
-                                        authorIsOrg = !item.anonymousMask && item.authorIsSquare,
-                                        authorIsGov = !item.anonymousMask && item.authorIsGov,
-                                        authorAffiliatedOrg = if (item.anonymousMask) null else item.affiliatedOrg,
-                                        authorAffiliatedOrgAvatarUrl = if (item.anonymousMask) null else item.affiliatedOrgAvatarUrl,
-                                        caption = item.title,
-                                        likes = item.score,
-                                        reposts = item.reposts,
-                                        replies = cnt,
-                                        liked = item.userVote == 1,
-                                        reposted = item.reposted,
-                                        bookmarked = item.bookmarked,
-                                    )
-                                } else {
-                                    KruzRichText(
-                                        text = item.body,
-                                        color = p.inkSecondary,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 19.sp,
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                        onMentionClick = onOpenProfile,
-                                        onHashtagClick = { onSearchHashtag("#$it") },
-                                        onCommunityClick = { openCommunitySlug = it },
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Row(
-                                        modifier = Modifier.height(30.dp).clip(CircleShape).background(vBg).padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        KruzVoteArrow(up = true, filled = item.userVote == 1, tint = vInk, size = 15.dp, modifier = Modifier.clickable { onVote(item.id, 1) })
-                                        Text("${item.score}", color = vInk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                        KruzVoteArrow(up = false, filled = item.userVote == -1, tint = vInk, size = 15.dp, modifier = Modifier.clickable { onVote(item.id, -1) })
-                                    }
-                                    Row(
-                                        modifier = Modifier.height(30.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenPost(item.id) }.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(KruzIcons.ChatCircle, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(14.dp))
-                                        Text("$cnt", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
+                            KruzSquadPostCard(
+                                item = item,
+                                communities = communities,
+                                showJoinButton = false,
+                                canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
+                                menuActions = squadMenuActions(item),
+                                onOpenPost = { onOpenPost(it) },
+                                onOpenCommunity = { openCommunitySlug = it },
+                                onOpenProfile = onOpenProfile,
+                                onSearchHashtag = onSearchHashtag,
+                                onToggleJoin = onToggleJoin,
+                                onVote = onVote,
+                                onOpenRepostMenu = onOpenRepostMenu,
+                                onOpenPostMarket = onOpenPostMarket,
+                                onOpenShareSheet = onOpenShareSheet,
+                                onUncrosspost = onUncrosspost,
+                            )
                         }
                     }
                 } else {
@@ -1566,226 +1504,23 @@ fun SquadsScreen(
         }
 
         items(visible, key = { it.id }) { item ->
-            val count = item.commentCount + item.comments.sumOf { countTree(it) }
-            val voteBg = when (item.userVote) { 1 -> p.brand; -1 -> p.downvote; else -> p.bgCard }
-            val voteInk = if (item.userVote != 0) Color.White else p.inkPrimary
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(p.bgSubtle)
-                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
-                    .clickable { onOpenPost(item.id) }
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { openCommunitySlug = item.community },
-                    ) {
-                        val commAvatarUrl = item.communityAvatarUrl
-                            ?: communities.find { it.slug.equals(item.community, ignoreCase = true) }?.avatarUrl
-                        KruzAvatar(item.communityMono, item.communityBg, item.communityAvatarRes, avatarUrl = commAvatarUrl, size = 26.dp)
-                        Text("${item.community} · ${item.timeAgo}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            if (item.joined) "Joined" else "Join",
-                            color = if (item.joined) p.inkMuted else p.inkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(p.bgCard)
-                                .clickable { onToggleJoin(item.id) }
-                                .padding(horizontal = 13.dp, vertical = 5.dp),
-                        )
-                        KruzMoreMenu(items = squadMenuActions(item), iconSize = 18.dp, tint = p.inkSecondary)
-                    }
-                }
-                val cardIsAnon = item.anonymousMask || item.flair.equals("Anonymous", ignoreCase = true)
-                if (!cardIsAnon) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable { onOpenProfile(item.author) },
-                    ) {
-                        KruzAvatar(
-                            initials = item.author.take(2),
-                            colorHex = 0xFF2C2C32,
-                            drawableRes = squadAvatarFor(item.author, false),
-                            avatarUrl = item.authorAvatarUrl,
-                            size = 18.dp,
-                            isSquare = item.authorIsSquare,
-                        )
-                        Text(
-                            "u/${item.author}",
-                            color = p.inkSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (item.authorVerified) {
-                            VerifiedBadge(size = 11.5.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
-                        }
-                        if (!item.affiliatedOrg.isNullOrBlank()) {
-                            KruzAffiliateBadge(orgName = item.affiliatedOrg, avatarUrl = item.affiliatedOrgAvatarUrl, size = 11.5.dp)
-                        }
-                    }
-                }
-                if (item.crosspostOriginCommunity != null) {
-                    Row(
-                        modifier = Modifier
-                            .clickable(enabled = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId }) {
-                                item.crosspostSourceId?.let { onOpenPost(it) }
-                            },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
-                        Text(
-                            "Crossposted from ${item.crosspostOriginCommunity} · u/${item.crosspostOriginAuthor ?: item.author}",
-                            color = p.inkMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-                if (item.crosspostedTo != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
-                        Text("Crossposted to ${item.crosspostedTo}", color = p.inkMuted, fontSize = 12.5.sp)
-                        Text(
-                            "Undo",
-                            color = p.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { onUncrosspost(item) }.padding(horizontal = 2.dp),
-                        )
-                    }
-                }
-                Text(item.title, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, lineHeight = 22.sp)
-                Text(
-                    item.flair,
-                    color = if (cardIsAnon) p.brand else p.inkSecondary,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (cardIsAnon) p.brand.copy(alpha = 0.14f) else p.bgCard)
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                )
-                val sqMedia = item.effectiveMedia
-                if (sqMedia.isNotEmpty()) {
-                    KruzMediaGrid(
-                        media = sqMedia,
-                        maxHeightDp = 224.dp,
-                        postId = item.id,
-                        authorName = if (cardIsAnon) "Anonymous" else item.author,
-                        authorHandle = if (cardIsAnon) "" else item.author,
-                        authorAvatarUrl = if (cardIsAnon) null else item.authorAvatarUrl,
-                        authorIsSquare = !cardIsAnon && item.authorIsSquare,
-                        authorVerified = !cardIsAnon && item.authorVerified,
-                        authorIsOrg = !cardIsAnon && item.authorIsSquare,
-                        authorIsGov = !cardIsAnon && item.authorIsGov,
-                        authorAffiliatedOrg = if (cardIsAnon) null else item.affiliatedOrg,
-                        authorAffiliatedOrgAvatarUrl = if (cardIsAnon) null else item.affiliatedOrgAvatarUrl,
-                        caption = item.title,
-                        likes = item.score,
-                        reposts = item.reposts,
-                        replies = count,
-                        liked = item.userVote == 1,
-                        reposted = item.reposted,
-                        bookmarked = item.bookmarked,
-                    )
-                } else {
-                    KruzRichText(
-                        text = item.body,
-                        color = p.inkSecondary,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        onMentionClick = onOpenProfile,
-                        onHashtagClick = { onSearchHashtag("#$it") },
-                        onCommunityClick = { openCommunitySlug = it },
-                        onTextClick = { onOpenPost(item.id) },
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier.height(32.dp).clip(CircleShape).background(voteBg).padding(horizontal = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        KruzVoteArrow(
-                            up = true,
-                            filled = item.userVote == 1,
-                            tint = voteInk,
-                            size = 16.dp,
-                            modifier = Modifier.clickable { onVote(item.id, 1) },
-                        )
-                        Text("${item.score}", color = voteInk, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
-                        KruzVoteArrow(
-                            up = false,
-                            filled = item.userVote == -1,
-                            tint = voteInk,
-                            size = 16.dp,
-                            modifier = Modifier.clickable { onVote(item.id, -1) },
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenPost(item.id) }.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
-                        Text("$count", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .height(32.dp)
-                            .clip(CircleShape)
-                            .background(if (item.reposted) p.emerald.copy(alpha = 0.14f) else p.bgCard)
-                            .clickable { onOpenRepostMenu(item) }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            if (item.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
-                            contentDescription = "Repost or quote",
-                            tint = if (item.reposted) p.emerald else p.inkPrimary,
-                            modifier = Modifier.size(14.5.dp),
-                        )
-                        Text(
-                            "${item.reposts}",
-                            color = if (item.reposted) p.emerald else p.inkPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    KruzMarketPill(onClick = { onOpenPostMarket(item) }, compactSquad = true)
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenShareSheet(item) }.padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.ShareFat, contentDescription = "Share", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
-                    }
-                }
-            }
+            KruzSquadPostCard(
+                item = item,
+                communities = communities,
+                showJoinButton = true,
+                canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
+                menuActions = squadMenuActions(item),
+                onOpenPost = { onOpenPost(it) },
+                onOpenCommunity = { openCommunitySlug = it },
+                onOpenProfile = onOpenProfile,
+                onSearchHashtag = onSearchHashtag,
+                onToggleJoin = onToggleJoin,
+                onVote = onVote,
+                onOpenRepostMenu = onOpenRepostMenu,
+                onOpenPostMarket = onOpenPostMarket,
+                onOpenShareSheet = onOpenShareSheet,
+                onUncrosspost = onUncrosspost,
+            )
         }
     }
 }
@@ -2102,19 +1837,12 @@ private fun CommentActionStrip(
         ) {
             Icon(
                 if (reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
-                contentDescription = "Repost comment",
+                contentDescription = "Repost or quote comment",
                 tint = if (reposted) p.emerald else p.inkSecondary,
                 modifier = Modifier.size(14.5.dp),
             )
-            if (reposts > 0) Text("$reposts", color = if (reposted) p.emerald else p.inkSecondary, fontSize = 11.5.sp)
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            modifier = Modifier.clickable(onClick = onQuote),
-        ) {
-            Icon(KruzIcons.PencilSimpleLine, contentDescription = "Quote comment", tint = p.inkSecondary, modifier = Modifier.size(13.5.dp))
-            if (quotes > 0) Text("$quotes", color = p.inkSecondary, fontSize = 11.5.sp)
+            val repTot = reposts + quotes
+            if (repTot > 0) Text("$repTot", color = if (reposted) p.emerald else p.inkSecondary, fontSize = 11.5.sp)
         }
         Icon(
             if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,

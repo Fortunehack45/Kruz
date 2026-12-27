@@ -34,7 +34,7 @@ import {
   toggleFollow,
   uploadKruzMedia,
 } from '../services/kruzApi';
-import type { AvatarShape, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, SquadPost, UserProfile } from '../types';
+import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { CampusPickerSheet } from './CampusPickerSheet';
 import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, RepostGlyph, ShareUpGlyph, VerifiedSeal } from './Icons';
@@ -43,7 +43,9 @@ import { ImageCropModal, type CropAspect } from './ImageCropModal';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { KruzPullToRefresh } from './KruzBrandMotion';
 import { MediaGrid } from './MediaGrid';
+import { PulsePostCard } from './PulsePostCard';
 import { RichText } from './RichText';
+import { SquadPostCard } from './SquadPostCard';
 import { VerifiedAccountSheet } from './VerifiedAccountSheet';
 
 const LEVELS = ['100L', '200L', '300L', '400L', '500L'];
@@ -53,6 +55,7 @@ interface ProfilePageProps {
   isSelf: boolean;
   posts: PulsePost[];
   squads?: SquadPost[];
+  communities?: CommunityItem[];
   reels: ReelItem[];
   marketAssets?: PostMarketAsset[];
   kzBalance?: number;
@@ -61,7 +64,22 @@ interface ProfilePageProps {
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
+  onOpenPost?: (postId: string) => void;
+  onToggleLike?: (postId: string) => void;
+  onOpenRepostMenu?: (post: PulsePost) => void;
+  onToggleBookmark?: (postId: string) => void;
+  onOpenPostMarket?: (post: PulsePost) => void;
+  onOpenShareSheet?: (post: PulsePost) => void;
+  onVotePoll?: (postId: string, optionId: string) => void;
   onOpenSquad?: (postId: string) => void;
+  onVoteSquad?: (postId: string, dir: 1 | -1) => void;
+  onToggleJoinSquad?: (postId: string) => void;
+  onToggleBookmarkSquad?: (postId: string) => void;
+  onDeleteSquad?: (postId: string) => void;
+  onOpenSquadMarket?: (post: SquadPost) => void;
+  onOpenSquadRepostMenu?: (post: SquadPost) => void;
+  onOpenSquadShareSheet?: (post: SquadPost) => void;
+  onUncrosspostSquad?: (post: SquadPost) => void;
   onOpenReels?: () => void;
   onOpenReel?: (reelId: string) => void;
   onOpenProfile?: (handle: string) => void;
@@ -84,6 +102,7 @@ export function ProfilePage({
   isSelf,
   posts,
   squads = [],
+  communities = [],
   reels,
   marketAssets = [],
   kzBalance = 0,
@@ -92,7 +111,22 @@ export function ProfilePage({
   pinnedPostId = null,
   onTogglePinPost,
   onDeletePost,
+  onOpenPost,
+  onToggleLike,
+  onOpenRepostMenu,
+  onToggleBookmark,
+  onOpenPostMarket,
+  onOpenShareSheet,
+  onVotePoll,
   onOpenSquad,
+  onVoteSquad,
+  onToggleJoinSquad,
+  onToggleBookmarkSquad,
+  onDeleteSquad,
+  onOpenSquadMarket,
+  onOpenSquadRepostMenu,
+  onOpenSquadShareSheet,
+  onUncrosspostSquad,
   onOpenReels,
   onOpenReel,
   onOpenProfile,
@@ -1105,82 +1139,29 @@ export function ProfilePage({
               .slice()
               .sort((a, b) => (a.id === pinnedPostId ? -1 : b.id === pinnedPostId ? 1 : 0))
               .map((post) => (
-              <div key={post.id} className="k-card">
-                {post.id === pinnedPostId && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: 'var(--ink-muted)', marginBottom: 8 }}>
-                    <MapPin size={12} weight="fill" /> Pinned
-                  </div>
-                )}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Avatar initials={post.author.initials} color={post.author.accentColor} src={post.author.avatarUrl} shape={post.author.avatarShape} size={36} />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <span className="t-author" style={{ fontSize: 14 }}>{post.author.name}</span>
-                      {post.author.verified && <VerifiedSeal size={12.5} />}
-                      {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} avatarUrl={post.author.affiliatedOrgAvatarUrl} size={13} />}
-                      <span className="t-time">· {post.timeAgo}</span>
-                    </div>
-                  </div>
-                  <KruzMoreMenu
-                    iconSize={18}
-                    items={
-                      isSelf
-                        ? [
-                            { label: post.id === pinnedPostId ? 'Unpin from profile' : 'Pin to profile', icon: <MapPin size={17} />, onClick: () => { onTogglePinPost?.(post.id); onToast(post.id === pinnedPostId ? 'Unpinned' : 'Pinned to profile'); } },
-                            { label: 'Change who can reply', icon: <Globe size={17} />, onClick: () => onToast('Reply permission updated') },
-                            { label: 'Delete post', icon: <X size={17} weight="bold" />, destructive: true, onClick: () => { onDeletePost?.(post.id); onToast('Post deleted'); } },
-                          ]
-                        : [
-                            { label: 'Not interested', icon: <EyeSlash size={17} />, onClick: () => onToast('Showing less like this') },
-                            { label: `Mute @${post.author.handle}`, icon: <SpeakerSimpleHigh size={17} />, onClick: () => onToast(`Muted @${post.author.handle}`) },
-                            { label: 'Report post', icon: <Flag size={17} weight="fill" />, destructive: true, onClick: () => onToast('Report submitted') },
-                          ]
-                    }
-                  />
-                </div>
-                <p className="t-body">
-                  <RichText
-                    text={post.body}
-                    onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
-                    onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
-                    onCommunityClick={(slug) => (onOpenCommunity ? onOpenCommunity(slug) : onToast(slug))}
-                    onUrlClick={onOpenUrl}
-                  />
-                </p>
-                {post.mediaItems?.length ? (
-                  <div style={{ marginTop: 6 }}>
-                    <MediaGrid
-                      media={post.mediaItems}
-                      maxHeight={220}
-                      onOpenMedia={(items, idx) =>
-                        onOpenMedia?.(items, idx, { authorName: post.author.name, authorHandle: post.author.handle, caption: post.body })
-                      }
-                    />
-                  </div>
-                ) : post.imageUrl ? (
-                  <div
-                    className="x-media-frame"
-                    style={{ cursor: 'pointer' }}
-                    onClick={() =>
-                      onOpenMedia?.([{ url: post.imageUrl!, type: 'image' }], 0, { authorName: post.author.name, authorHandle: post.author.handle, caption: post.body })
-                    }
-                  >
-                    <img src={post.imageUrl} alt="" />
-                  </div>
-                ) : null}
-                <div className="k-card-footer">
-                  <div className="k-footer-left">
-                    <span className="x-action"><ReplyGlyph size={17} />{post.replies.length || ''}</span>
-                    <span className="x-action"><HeartGlyph size={17} />{post.likes}</span>
-                    <span className="x-action"><RepostGlyph size={17} />{post.reposts}</span>
-                  </div>
-                  <div className="k-footer-right">
-                    <BookmarkGlyph active={Boolean(post.bookmarked)} size={16} />
-                    <ShareUpGlyph size={16} />
-                  </div>
-                </div>
-              </div>
-            ))
+                <PulsePostCard
+                  key={post.id}
+                  post={post}
+                  allPosts={posts}
+                  currentUserHandle={isSelf ? profile.handle : ''}
+                  isPinned={post.id === pinnedPostId}
+                  onOpenPost={onOpenPost}
+                  onOpenProfile={(u) => onOpenProfile?.(u.handle)}
+                  onSearchHashtag={onSearchHashtag}
+                  onOpenCommunity={onOpenCommunity}
+                  onOpenUrl={onOpenUrl}
+                  onToggleLike={onToggleLike}
+                  onOpenRepostMenu={onOpenRepostMenu}
+                  onToggleBookmark={onToggleBookmark}
+                  onOpenPostMarket={onOpenPostMarket}
+                  onOpenShareSheet={onOpenShareSheet}
+                  onVotePoll={onVotePoll}
+                  onTogglePinPost={isSelf ? onTogglePinPost : undefined}
+                  onDeletePost={isSelf ? onDeletePost : undefined}
+                  onOpenMedia={onOpenMedia}
+                  onToast={onToast}
+                />
+              ))
           )
         )}
 
@@ -1190,11 +1171,28 @@ export function ProfilePage({
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No Squad posts yet.</div>
           ) : (
             userSquads.map((sq) => (
-              <div key={sq.id} className="k-card" style={{ cursor: 'pointer' }} onClick={() => onOpenSquad?.(sq.id)}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', marginBottom: 4 }}>{sq.community} · {sq.timeAgo}</div>
-                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 4 }}>{sq.title}</div>
-                {sq.body && <p className="t-body" style={{ color: 'var(--ink-secondary)', margin: 0 }}>{sq.body}</p>}
-              </div>
+              <SquadPostCard
+                key={sq.id}
+                post={sq}
+                allSquads={squads}
+                communities={communities}
+                currentUserHandle={isSelf ? profile.handle : ''}
+                onOpenPost={onOpenSquad}
+                onOpenCommunity={onOpenCommunity}
+                onOpenProfile={onOpenProfile}
+                onSearchHashtag={onSearchHashtag}
+                onOpenUrl={onOpenUrl}
+                onVote={onVoteSquad}
+                onToggleJoin={onToggleJoinSquad}
+                onToggleBookmark={onToggleBookmarkSquad}
+                onDeletePost={isSelf ? onDeleteSquad : undefined}
+                onOpenRepostMenu={onOpenSquadRepostMenu}
+                onOpenPostMarket={onOpenSquadMarket}
+                onOpenShareSheet={onOpenSquadShareSheet}
+                onUncrosspost={onUncrosspostSquad}
+                onOpenMedia={onOpenMedia}
+                onToast={onToast}
+              />
             ))
           );
         })()}
@@ -1235,15 +1233,48 @@ export function ProfilePage({
         })()}
 
         {tab === 'reposts' && (() => {
-          const reposted = isSelf ? posts.filter((p) => p.reposted) : [];
-          return reposted.length === 0 ? (
-            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Reposts appear here.</div>
+          const repostEntries: Array<{ post: PulsePost; banner?: string }> = [];
+          const seen = new Set<string>();
+          if (isSelf) {
+            for (const p of posts) {
+              if (p.reposted && !seen.has(p.id)) {
+                seen.add(p.id);
+                repostEntries.push({ post: p, banner: 'You reposted' });
+              }
+            }
+          }
+          for (const p of userPosts) {
+            if (p.quotedPost && !seen.has(p.id)) {
+              seen.add(p.id);
+              repostEntries.push({ post: p });
+            }
+          }
+          return repostEntries.length === 0 ? (
+            <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Reposts and quote posts appear here.</div>
           ) : (
-            reposted.map((rp) => (
-              <div key={rp.id} className="k-card">
-                <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--emerald)', marginBottom: 4 }}>Reposted · @{rp.author.handle}</div>
-                <p className="t-body" style={{ margin: 0 }}>{rp.body}</p>
-              </div>
+            repostEntries.map(({ post: rp, banner }) => (
+              <PulsePostCard
+                key={rp.id}
+                post={rp}
+                allPosts={posts}
+                currentUserHandle={isSelf ? profile.handle : ''}
+                repostBannerText={banner}
+                onOpenPost={onOpenPost}
+                onOpenProfile={(u) => onOpenProfile?.(u.handle)}
+                onSearchHashtag={onSearchHashtag}
+                onOpenCommunity={onOpenCommunity}
+                onOpenUrl={onOpenUrl}
+                onToggleLike={onToggleLike}
+                onOpenRepostMenu={onOpenRepostMenu}
+                onToggleBookmark={onToggleBookmark}
+                onOpenPostMarket={onOpenPostMarket}
+                onOpenShareSheet={onOpenShareSheet}
+                onVotePoll={onVotePoll}
+                onTogglePinPost={isSelf ? onTogglePinPost : undefined}
+                onDeletePost={isSelf ? onDeletePost : undefined}
+                onOpenMedia={onOpenMedia}
+                onToast={onToast}
+              />
             ))
           );
         })()}
@@ -1259,10 +1290,27 @@ export function ProfilePage({
                 <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No liked posts yet.</div>
               ) : (
                 liked.map((lp) => (
-                  <div key={lp.id} className="k-card">
-                    <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', marginBottom: 4 }}>{lp.author.name} · @{lp.author.handle}</div>
-                    <p className="t-body" style={{ margin: 0, color: 'var(--ink-secondary)' }}>{lp.body}</p>
-                  </div>
+                  <PulsePostCard
+                    key={lp.id}
+                    post={lp}
+                    allPosts={posts}
+                    currentUserHandle={profile.handle}
+                    onOpenPost={onOpenPost}
+                    onOpenProfile={(u) => onOpenProfile?.(u.handle)}
+                    onSearchHashtag={onSearchHashtag}
+                    onOpenCommunity={onOpenCommunity}
+                    onOpenUrl={onOpenUrl}
+                    onToggleLike={onToggleLike}
+                    onOpenRepostMenu={onOpenRepostMenu}
+                    onToggleBookmark={onToggleBookmark}
+                    onOpenPostMarket={onOpenPostMarket}
+                    onOpenShareSheet={onOpenShareSheet}
+                    onVotePoll={onVotePoll}
+                    onTogglePinPost={onTogglePinPost}
+                    onDeletePost={onDeletePost}
+                    onOpenMedia={onOpenMedia}
+                    onToast={onToast}
+                  />
                 ))
               )}
             </>

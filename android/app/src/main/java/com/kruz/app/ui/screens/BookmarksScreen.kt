@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.BookmarkedCommentItem
+import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.SquadThreadItem
@@ -36,6 +37,8 @@ import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMenuAction
 import com.kruz.app.ui.components.KruzMoreMenu
+import com.kruz.app.ui.components.KruzPulsePostCard
+import com.kruz.app.ui.components.KruzSquadPostCard
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
 
@@ -45,12 +48,26 @@ fun BookmarksScreen(
     posts: List<PulsePostItem>,
     squads: List<SquadThreadItem>,
     reels: List<ReelCardItem>,
+    communities: List<CommunityItem> = emptyList(),
     savedComments: List<BookmarkedCommentItem> = emptyList(),
     userHandle: String = "",
     onOpenPulsePost: (String) -> Unit,
     onOpenSquadPost: (String) -> Unit,
     onOpenReels: () -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
     onOpenCommentPost: (String, String) -> Unit = { _, _ -> },
+    onToggleLikePulse: (String) -> Unit = {},
+    onOpenRepostMenuPulse: (PulsePostItem) -> Unit = {},
+    onOpenShareSheetPulse: (PulsePostItem) -> Unit = {},
+    onOpenPostMarketPulse: (PulsePostItem) -> Unit = {},
+    onVotePollPulse: (String, String) -> Unit = { _, _ -> },
+    onVoteSquad: (String, Int) -> Unit = { _, _ -> },
+    onToggleJoinSquad: (String) -> Unit = {},
+    onOpenRepostMenuSquad: (SquadThreadItem) -> Unit = {},
+    onOpenShareSheetSquad: (SquadThreadItem) -> Unit = {},
+    onOpenPostMarketSquad: (SquadThreadItem) -> Unit = {},
     onToggleBookmarkPulse: (String) -> Unit,
     onToggleBookmarkSquad: (String) -> Unit,
     onToggleBookmarkReel: (String) -> Unit,
@@ -162,66 +179,54 @@ fun BookmarksScreen(
                 Text("Bookmark anything you want to revisit. Only you can see what you save.", color = p.inkMuted, fontSize = 13.5.sp, textAlign = TextAlign.Center, lineHeight = 19.sp)
             }
         } else {
-            LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 if (tab == "all" || tab == "posts") {
                     items(savedPosts, key = { "bp-${it.id}" }) { post ->
-                        Column(modifier = Modifier.fillMaxWidth().clickable { onOpenPulsePost(post.id) }) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        KruzAvatar(post.initials, post.accentHex, post.avatarRes, avatarUrl = post.avatarUrl, size = 34.dp, isSquare = post.isSquareAvatar)
-                                        Column {
-                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text(post.authorName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                                if (post.verified) VerifiedBadge(size = 12.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
-                                            }
-                                            Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
-                                        }
-                                    }
-                                    Icon(
-                                        KruzIcons.BookmarkSimpleFill,
-                                        contentDescription = "Remove bookmark",
-                                        tint = p.brand,
-                                        modifier = Modifier.size(18.dp).clickable { onToggleBookmarkPulse(post.id) },
-                                    )
-                                }
-                                Text(post.body, color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.5.sp)
-                                if (post.imageRes != null) {
-                                    Image(
-                                        painter = painterResource(post.imageRes),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)),
-                                    )
-                                }
-                            }
-                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
-                        }
+                        KruzPulsePostCard(
+                            post = post,
+                            currentUserHandle = userHandle,
+                            onOpenPost = onOpenPulsePost,
+                            onOpenQuotedPost = { qid ->
+                                if (posts.any { it.id == qid }) onOpenPulsePost(qid)
+                                else if (squads.any { it.id == qid }) onOpenSquadPost(qid)
+                                else onOpenPulsePost(qid)
+                            },
+                            onOpenProfile = onOpenProfile,
+                            onSearchHashtag = onSearchHashtag,
+                            onOpenCommunity = onOpenCommunity,
+                            onToggleLike = onToggleLikePulse,
+                            onOpenRepostMenu = onOpenRepostMenuPulse,
+                            onToggleBookmark = onToggleBookmarkPulse,
+                            onOpenPostMarket = onOpenPostMarketPulse,
+                            onOpenShareSheet = onOpenShareSheetPulse,
+                            onVotePoll = onVotePollPulse,
+                        )
                     }
                 }
 
                 if (tab == "all" || tab == "squads") {
                     items(savedSquads, key = { "bs-${it.id}" }) { sq ->
-                        Column(modifier = Modifier.fillMaxWidth().clickable { onOpenSquadPost(sq.id) }) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("${sq.community} · ${sq.flair} · ${sq.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
-                                    Text(sq.title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 20.sp)
-                                    Text("${sq.score} upvotes · ${sq.campus}", color = p.inkSecondary, fontSize = 12.5.sp)
-                                }
-                                Icon(
-                                    KruzIcons.BookmarkSimpleFill,
-                                    contentDescription = "Remove saved thread",
-                                    tint = p.brand,
-                                    modifier = Modifier.size(18.dp).clickable { onToggleBookmarkSquad(sq.id) },
-                                )
-                            }
-                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
-                        }
+                        KruzSquadPostCard(
+                            item = sq,
+                            communities = communities,
+                            showJoinButton = true,
+                            menuActions = listOf(
+                                KruzMenuAction("Remove bookmark", KruzIcons.BookmarkSimpleFill) { onToggleBookmarkSquad(sq.id) },
+                            ),
+                            onOpenPost = onOpenSquadPost,
+                            onOpenCommunity = onOpenCommunity,
+                            onOpenProfile = onOpenProfile,
+                            onSearchHashtag = onSearchHashtag,
+                            onToggleJoin = onToggleJoinSquad,
+                            onVote = onVoteSquad,
+                            onOpenRepostMenu = onOpenRepostMenuSquad,
+                            onOpenPostMarket = onOpenPostMarketSquad,
+                            onOpenShareSheet = onOpenShareSheetSquad,
+                        )
                     }
                 }
 

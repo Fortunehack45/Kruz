@@ -324,9 +324,9 @@ fun SettingsPrivacySheet(
                         affiliates = buildList {
                             for (i in 0 until arr.length()) {
                                 val obj = arr.optJSONObject(i) ?: continue
-                                val h = obj.optString("handle")
-                                val n = obj.optString("display_name", h)
-                                val st = obj.optString("status", "pending")
+                                val h = KruzSupabaseClient.optClean(obj, "handle") ?: ""
+                                val n = KruzSupabaseClient.optClean(obj, "display_name") ?: h
+                                val st = KruzSupabaseClient.optClean(obj, "status") ?: "pending"
                                 if (h.isNotBlank()) add(Triple(h, n, st))
                             }
                         }

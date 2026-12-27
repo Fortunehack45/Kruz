@@ -77,6 +77,7 @@ export function ReelsView({
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
   const [likedComments, setLikedComments] = useState<Record<string, boolean>>({});
   const [followStage, setFollowStage] = useState<Record<string, 'plus' | 'confirming' | 'gone'>>({});
+  const [repostCommentTarget, setRepostCommentTarget] = useState<import('../types').ReelComment | null>(null);
   const lastTapRef = useRef<number>(0);
   const commentSheet = useDraggableSheet({
     allowExpand: true,
@@ -382,8 +383,8 @@ export function ReelsView({
       {activeReel && (
         <div
           className="sheet-backdrop"
-          style={commentSheet.backdropStyle}
-          onClick={() => { setCommentReelId(null); setReplyTo(null); }}
+          style={{ ...commentSheet.backdropStyle, zIndex: 120 }}
+          onClick={() => { setCommentReelId(null); setReplyTo(null); setRepostCommentTarget(null); }}
         >
           <div
             className="tt-comment-sheet"
@@ -399,7 +400,7 @@ export function ReelsView({
                 <button
                   className="icon-btn tt-comment-close"
                   style={{ width: 32, height: 32 }}
-                  onClick={() => { setCommentReelId(null); setReplyTo(null); }}
+                  onClick={() => { setCommentReelId(null); setReplyTo(null); setRepostCommentTarget(null); }}
                   aria-label="Close comments"
                 >
                   <X size={18} weight="bold" />
@@ -447,25 +448,12 @@ export function ReelsView({
                           <button
                             className="tt-comment-reply-btn"
                             style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: c.reposted ? '#22C55E' : undefined }}
-                            onClick={() => onToggleCommentRepost?.(activeReel.id, c.id)}
-                            aria-label="Repost comment"
+                            onClick={() => (onQuoteComment ? setRepostCommentTarget(c) : onToggleCommentRepost?.(activeReel.id, c.id))}
+                            aria-label="Repost or quote comment"
                           >
                             <Repeat size={13} weight={c.reposted ? 'bold' : 'regular'} />
-                            {(c.reposts ?? 0) > 0 && <span>{fmt(c.reposts ?? 0)}</span>}
+                            {(c.reposts ?? 0) + (c.quotes ?? 0) > 0 && <span>{fmt((c.reposts ?? 0) + (c.quotes ?? 0))}</span>}
                           </button>
-                          {onQuoteComment && (
-                            <button
-                              className="tt-comment-reply-btn"
-                              style={{ display: 'inline-flex', alignItems: 'center' }}
-                              onClick={() => {
-                                setCommentReelId(null);
-                                onQuoteComment(activeReel, c);
-                              }}
-                              aria-label="Quote comment"
-                            >
-                              <PencilSimpleLine size={13} />
-                            </button>
-                          )}
                           <button
                             className="tt-comment-reply-btn"
                             style={{ display: 'inline-flex', alignItems: 'center', color: c.bookmarked ? 'var(--brand)' : undefined }}
@@ -546,8 +534,8 @@ export function ReelsView({
                                   <button
                                     className="tt-comment-reply-btn"
                                     style={{ display: 'inline-flex', alignItems: 'center', color: r.reposted ? '#22C55E' : undefined }}
-                                    onClick={() => onToggleCommentRepost?.(activeReel.id, r.id)}
-                                    aria-label="Repost reply"
+                                    onClick={() => (onQuoteComment ? setRepostCommentTarget(r) : onToggleCommentRepost?.(activeReel.id, r.id))}
+                                    aria-label="Repost or quote reply"
                                   >
                                     <Repeat size={12.5} weight={r.reposted ? 'bold' : 'regular'} />
                                   </button>
@@ -648,6 +636,68 @@ export function ReelsView({
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeReel && repostCommentTarget && (
+        <div
+          className="sheet-backdrop"
+          style={{ zIndex: 130 }}
+          onClick={() => setRepostCommentTarget(null)}
+        >
+          <div
+            className="sheet-panel"
+            style={{ paddingBottom: 'calc(18px + var(--safe-bottom))' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sheet-handle" />
+            <div style={{ padding: '10px 8px 0', display: 'flex', flexDirection: 'column' }}>
+              <button
+                type="button"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 14,
+                  padding: '14px 16px',
+                  fontSize: 15.5,
+                  fontWeight: 600,
+                  color: repostCommentTarget.reposted ? 'var(--emerald)' : 'var(--ink-primary)',
+                  textAlign: 'left',
+                }}
+                onClick={() => {
+                  onToggleCommentRepost?.(activeReel.id, repostCommentTarget.id);
+                  setRepostCommentTarget(null);
+                }}
+              >
+                <Repeat size={21} weight={repostCommentTarget.reposted ? 'bold' : 'regular'} />
+                <span>{repostCommentTarget.reposted ? 'Undo repost' : 'Repost'}</span>
+              </button>
+              {onQuoteComment && (
+                <button
+                  type="button"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 14,
+                    padding: '14px 16px',
+                    fontSize: 15.5,
+                    fontWeight: 600,
+                    color: 'var(--ink-primary)',
+                    textAlign: 'left',
+                  }}
+                  onClick={() => {
+                    const target = repostCommentTarget;
+                    setRepostCommentTarget(null);
+                    setCommentReelId(null);
+                    onQuoteComment(activeReel, target);
+                  }}
+                >
+                  <PencilSimpleLine size={21} />
+                  <span>Quote</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -92,16 +92,21 @@ fun ReelsScreen(
     onSearchHashtag: (String) -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
     onDeleteReel: (String) -> Unit = {},
+    onCommentSheetOpenChange: (Boolean) -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
     var commentReelIdx by remember { mutableStateOf<Int?>(initialCommentReelIdx) }
+    var repostSheetReelComment by remember { mutableStateOf<Pair<ReelCardItem, ReelCommentItem>?>(null) }
+    LaunchedEffect(commentReelIdx != null) { onCommentSheetOpenChange(commentReelIdx != null) }
+    DisposableEffect(Unit) { onDispose { onCommentSheetOpenChange(false) } }
     var expandedReplies by remember { mutableStateOf(setOf<String>()) }
     var likedComments by remember { mutableStateOf(setOf<String>()) }
     var likedReels by remember { mutableStateOf(setOf<String>()) }
     var followedReels by remember { mutableStateOf(setOf<String>()) }
     var pausedReels by remember { mutableStateOf(setOf<String>()) }
-    var commentDraft by remember { mutableStateOf("") }
+    var commentDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
+    val commentDraft = commentDraftField.text
     var editingCommentId by remember { mutableStateOf<String?>(null) }
     var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var deletedCommentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -575,7 +580,7 @@ fun ReelsScreen(
                                         likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id
                                         onToggleCommentLike(reel.id, id)
                                     },
-                                    onRepost = { id -> onToggleCommentRepost(reel.id, id) },
+                                    onRepost = { _ -> repostSheetReelComment = reel to c },
                                     onBookmark = { id -> onToggleCommentBookmark(reel.id, id) },
                                     onQuote = { target ->
                                         commentReelIdx = null
@@ -588,7 +593,7 @@ fun ReelsScreen(
                                     onEdit = { target ->
                                         replyTarget = null
                                         editingCommentId = target.id
-                                        commentDraft = target.text
+                                        commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(target.text)
                                     },
                                     onDelete = { target ->
                                         deletedCommentIds = deletedCommentIds + target.id
@@ -617,7 +622,7 @@ fun ReelsScreen(
                                                     likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id
                                                     onToggleCommentLike(reel.id, id)
                                                 },
-                                                onRepost = { id -> onToggleCommentRepost(reel.id, id) },
+                                                onRepost = { _ -> repostSheetReelComment = reel to r },
                                                 onBookmark = { id -> onToggleCommentBookmark(reel.id, id) },
                                                 onQuote = { target ->
                                                     commentReelIdx = null
@@ -630,7 +635,7 @@ fun ReelsScreen(
                                                 onEdit = { target ->
                                                     replyTarget = null
                                                     editingCommentId = target.id
-                                                    commentDraft = target.text
+                                                    commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(target.text)
                                                 },
                                                 onDelete = { target ->
                                                     deletedCommentIds = deletedCommentIds + target.id
@@ -651,7 +656,10 @@ fun ReelsScreen(
                     if (rMentionQuery != null) {
                         KruzMentionSuggestions(
                             query = rMentionQuery,
-                            onSelect = { handle -> commentDraft = insertMentionHandle(commentDraft, handle) },
+                            onSelect = { handle ->
+                                val next = insertMentionHandle(commentDraft, handle)
+                                commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(next)
+                            },
                         )
                     }
                     HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
@@ -663,7 +671,7 @@ fun ReelsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("Editing comment (15-min Premium window)", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Icon(KruzIcons.XBold, contentDescription = "Cancel edit", tint = p.inkMuted, modifier = Modifier.size(13.dp).clickable { editingCommentId = null; commentDraft = "" })
+                                Icon(KruzIcons.XBold, contentDescription = "Cancel edit", tint = p.inkMuted, modifier = Modifier.size(13.dp).clickable { editingCommentId = null; commentDraftField = androidx.compose.ui.text.input.TextFieldValue("") })
                             }
                         }
                         replyTarget?.let { (_, user) ->
@@ -678,7 +686,17 @@ fun ReelsScreen(
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             quickEmojis.forEach { em ->
-                                Text(em, fontSize = 20.sp, modifier = Modifier.clickable { commentDraft += em })
+                                Text(
+                                    em,
+                                    fontSize = 20.sp,
+                                    modifier = Modifier.clickable {
+                                        val cur = commentDraftField
+                                        val start = cur.selection.min.coerceIn(0, cur.text.length)
+                                        val end = cur.selection.max.coerceIn(0, cur.text.length)
+                                        val next = cur.text.substring(0, start) + em + cur.text.substring(end)
+                                        commentDraftField = androidx.compose.ui.text.input.TextFieldValue(next, androidx.compose.ui.text.TextRange(start + em.length))
+                                    },
+                                )
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -688,8 +706,8 @@ fun ReelsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 BasicTextField(
-                                    value = commentDraft,
-                                    onValueChange = { commentDraft = it },
+                                    value = commentDraftField,
+                                    onValueChange = { commentDraftField = it },
                                     textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
                                     cursorBrush = SolidColor(p.brand),
                                     modifier = Modifier.weight(1f),
@@ -706,12 +724,12 @@ fun ReelsScreen(
                                             if (editId != null) {
                                                 editedCommentBodies = editedCommentBodies + (editId to text)
                                                 editingCommentId = null
-                                                commentDraft = ""
+                                                commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                                 onEditComment(reel.id, editId, text)
                                             } else {
                                                 onAddComment(reel.id, text, replyTarget?.first)
                                                 replyTarget?.first?.let { pid -> expandedReplies = expandedReplies + pid }
-                                                commentDraft = ""
+                                                commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                                 replyTarget = null
                                             }
                                         },
@@ -729,6 +747,22 @@ fun ReelsScreen(
                     }
                 }
             }
+        }
+
+        repostSheetReelComment?.let { (targetReel, targetComment) ->
+            RepostActionSheet(
+                reposted = targetComment.reposted,
+                onRepost = {
+                    onToggleCommentRepost(targetReel.id, targetComment.id)
+                    repostSheetReelComment = null
+                },
+                onQuote = {
+                    repostSheetReelComment = null
+                    commentReelIdx = null
+                    onQuoteComment(targetReel, targetComment)
+                },
+                onDismiss = { repostSheetReelComment = null },
+            )
         }
     }
 }
@@ -882,18 +916,12 @@ private fun ReelCommentRow(
                 ) {
                     Icon(
                         if (c.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
-                        contentDescription = "Repost comment",
+                        contentDescription = "Repost or quote comment",
                         tint = if (c.reposted) p.emerald else p.inkMuted,
                         modifier = Modifier.size(13.5.dp),
                     )
                     if (c.reposts > 0) Text(fmtReel(c.reposts), color = if (c.reposted) p.emerald else p.inkMuted, fontSize = 11.sp)
                 }
-                Icon(
-                    KruzIcons.PencilSimpleLine,
-                    contentDescription = "Quote comment",
-                    tint = p.inkMuted,
-                    modifier = Modifier.size(13.dp).clickable { onQuote(c) },
-                )
                 Icon(
                     if (c.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
                     contentDescription = "Bookmark comment",

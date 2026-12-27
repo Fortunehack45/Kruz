@@ -1,0 +1,487 @@
+import { CheckCircle, EyeSlash, Flag, Globe, MapPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import type { PostMediaItem, PostReply, PulsePost, UserProfile } from '../types';
+import { Avatar } from './Avatar';
+import {
+  AffiliateBadge,
+  BookmarkGlyph,
+  HeartGlyph,
+  KzCoinMark,
+  ReplyGlyph,
+  RepostGlyph,
+  ShareUpGlyph,
+  VerifiedSeal,
+} from './Icons';
+import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
+import { MediaGrid } from './MediaGrid';
+import { RichText } from './RichText';
+
+function fmtCount(n: number) {
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(n);
+}
+
+export function totalPulseRepliesCount(replies: PostReply[]): number {
+  return replies.reduce((acc, r) => acc + 1 + (r.replies ? totalPulseRepliesCount(r.replies) : 0), 0);
+}
+
+export function EmbeddedQuoteCard({
+  quoted,
+  onClick,
+}: {
+  quoted: NonNullable<PulsePost['quotedPost']>;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick?.();
+      }}
+      style={{
+        width: '100%',
+        textAlign: 'left',
+        marginTop: 8,
+        padding: 12,
+        borderRadius: 14,
+        border: '1px solid var(--border-hairline)',
+        background: 'var(--bg-canvas)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+        <Avatar
+          initials={quoted.initials}
+          color={quoted.accentColor}
+          src={quoted.avatarUrl}
+          shape={quoted.avatarShape === 'square' ? 'square' : 'circle'}
+          size={18}
+        />
+        <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{quoted.authorName}</strong>
+        {quoted.verified && (
+          <VerifiedSeal
+            size={12}
+            variant={quoted.isGov ? 'gov' : quoted.avatarShape === 'square' ? 'org' : 'premium'}
+          />
+        )}
+        {quoted.affiliatedOrg && (
+          <AffiliateBadge orgName={quoted.affiliatedOrg} avatarUrl={quoted.affiliatedOrgAvatarUrl} size={12.5} />
+        )}
+        {quoted.isComment && (
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              color: 'var(--brand)',
+              background: 'rgba(255,90,54,0.14)',
+              borderRadius: 99,
+              padding: '1px 6px',
+            }}
+          >
+            Comment
+          </span>
+        )}
+        <span
+          style={{
+            fontSize: 12,
+            color: 'var(--ink-muted)',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          @{quoted.handle}
+          {quoted.timeAgo ? ` · ${quoted.timeAgo}` : ''}
+        </span>
+      </div>
+      <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)' }}>
+        {quoted.body}
+      </div>
+      {quoted.mediaItems?.length ? (
+        <MediaGrid media={quoted.mediaItems} maxHeight={170} />
+      ) : quoted.imageUrl ? (
+        <img
+          src={quoted.imageUrl}
+          alt=""
+          style={{ width: '100%', maxHeight: 170, objectFit: 'cover', borderRadius: 10 }}
+        />
+      ) : null}
+    </button>
+  );
+}
+
+export interface PulsePostCardProps {
+  post: PulsePost;
+  allPosts?: PulsePost[];
+  currentUserHandle?: string;
+  isPinned?: boolean;
+  repostBannerText?: string;
+  menuItems?: KruzMenuAction[];
+  onOpenPost?: (postId: string) => void;
+  onOpenProfile?: (user: UserProfile) => void;
+  onSearchHashtag?: (tag: string) => void;
+  onOpenCommunity?: (slug: string) => void;
+  onOpenUrl?: (url: string) => void;
+  onToggleLike?: (postId: string) => void;
+  onToggleRepost?: (postId: string) => void;
+  onOpenRepostMenu?: (post: PulsePost) => void;
+  onToggleBookmark?: (postId: string) => void;
+  onOpenPostMarket?: (post: PulsePost) => void;
+  onOpenShareSheet?: (post: PulsePost) => void;
+  onVotePoll?: (postId: string, optionId: string) => void;
+  onTogglePinPost?: (postId: string) => void;
+  onDeletePost?: (postId: string) => void;
+  onOpenMedia?: (
+    items: PostMediaItem[],
+    initialIndex: number,
+    meta: {
+      postId?: string;
+      authorName: string;
+      authorHandle: string;
+      caption: string;
+      likes?: number;
+      reposts?: number;
+      replies?: number;
+      liked?: boolean;
+      reposted?: boolean;
+      bookmarked?: boolean;
+    },
+  ) => void;
+  onToast?: (msg: string) => void;
+}
+
+export function PulsePostCard({
+  post,
+  allPosts = [],
+  currentUserHandle = '',
+  isPinned = false,
+  repostBannerText,
+  menuItems,
+  onOpenPost,
+  onOpenProfile,
+  onSearchHashtag,
+  onOpenCommunity,
+  onOpenUrl,
+  onToggleLike,
+  onToggleRepost,
+  onOpenRepostMenu,
+  onToggleBookmark,
+  onOpenPostMarket,
+  onOpenShareSheet,
+  onVotePoll,
+  onTogglePinPost,
+  onDeletePost,
+  onOpenMedia,
+  onToast,
+}: PulsePostCardProps) {
+  const replyCount = totalPulseRepliesCount(post.replies);
+  const maxVotes = post.poll ? Math.max(...post.poll.options.map((o) => o.votes), 0) : 0;
+  const selfParts = post.replies.filter((r) => r.author.handle === post.author.handle).length;
+  const isOwn =
+    Boolean(currentUserHandle) &&
+    post.author.handle.toLowerCase() === currentUserHandle.replace(/^@+/, '').toLowerCase();
+
+  const resolvedMenuItems: KruzMenuAction[] =
+    menuItems ??
+    (isOwn
+      ? [
+          ...(onTogglePinPost
+            ? [
+                {
+                  label: isPinned ? 'Unpin from profile' : 'Pin to profile',
+                  icon: <MapPin size={17} />,
+                  onClick: () => {
+                    onTogglePinPost(post.id);
+                    onToast?.(isPinned ? 'Unpinned' : 'Pinned to profile');
+                  },
+                },
+              ]
+            : []),
+          {
+            label: 'Change who can reply',
+            icon: <Globe size={17} />,
+            onClick: () => onToast?.('Reply permission updated'),
+          },
+          ...(onDeletePost
+            ? [
+                {
+                  label: 'Delete post',
+                  icon: <X size={17} weight="bold" />,
+                  destructive: true,
+                  onClick: () => {
+                    onDeletePost(post.id);
+                    onToast?.('Post deleted');
+                  },
+                },
+              ]
+            : []),
+        ]
+      : [
+          { label: 'Not interested', icon: <EyeSlash size={17} />, onClick: () => onToast?.('Showing less like this') },
+          {
+            label: `Mute @${post.author.handle}`,
+            icon: <SpeakerSimpleHigh size={17} />,
+            onClick: () => onToast?.(`Muted @${post.author.handle}`),
+          },
+          {
+            label: 'Report post',
+            icon: <Flag size={17} weight="fill" />,
+            destructive: true,
+            onClick: () => onToast?.('Report submitted'),
+          },
+        ]);
+
+  const combinedRepostCount = (post.reposts ?? 0) + (post.quotes ?? 0);
+
+  return (
+    <article
+      className="k-card"
+      style={{ cursor: onOpenPost ? 'pointer' : undefined }}
+      onClick={() => onOpenPost?.(post.id)}
+    >
+      {isPinned && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--ink-muted)',
+            marginBottom: 6,
+          }}
+        >
+          <MapPin size={13} weight="fill" />
+          Pinned
+        </div>
+      )}
+      {repostBannerText && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--emerald)',
+            marginBottom: 6,
+          }}
+        >
+          <Repeat size={13} weight="bold" />
+          {repostBannerText}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 8 }}>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenProfile?.(post.author);
+          }}
+          aria-label={`View ${post.author.name}'s profile`}
+        >
+          <Avatar
+            initials={post.author.initials}
+            color={post.author.accentColor}
+            src={post.author.avatarUrl}
+            shape={post.author.avatarShape}
+            size={38}
+          />
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenProfile?.(post.author);
+          }}
+          style={{ textAlign: 'left', minWidth: 0, flex: 1 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span className="t-author" style={{ fontSize: 14.5 }}>
+              {post.author.name}
+            </span>
+            {post.author.verified && (
+              <VerifiedSeal
+                size={13.5}
+                variant={post.author.isGov ? 'gov' : post.author.avatarShape === 'square' ? 'org' : 'premium'}
+              />
+            )}
+            {post.author.affiliatedOrg && (
+              <AffiliateBadge
+                orgName={post.author.affiliatedOrg}
+                avatarUrl={post.author.affiliatedOrgAvatarUrl}
+                size={14}
+              />
+            )}
+          </div>
+          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+            @{post.author.handle} · {post.timeAgo}
+          </div>
+        </button>
+        <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />
+      </div>
+
+      <p className="t-body">
+        <RichText
+          text={post.body}
+          onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
+          onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
+          onUrlClick={onOpenUrl}
+        />
+      </p>
+
+      {post.mediaItems?.length ? (
+        <div style={{ marginTop: 6 }}>
+          <MediaGrid
+            media={post.mediaItems}
+            maxHeight={236}
+            onOpenMedia={(items, idx) =>
+              onOpenMedia?.(items, idx, {
+                postId: post.id,
+                authorName: post.author.name,
+                authorHandle: post.author.handle,
+                caption: post.body,
+                likes: post.likes,
+                reposts: combinedRepostCount,
+                replies: replyCount,
+                liked: Boolean(post.liked),
+                reposted: Boolean(post.reposted),
+                bookmarked: Boolean(post.bookmarked),
+              })
+            }
+          />
+        </div>
+      ) : post.imageUrl ? (
+        <div
+          className="x-media-frame"
+          style={{ cursor: onOpenMedia ? 'pointer' : undefined }}
+          onClick={(e) => {
+            if (!onOpenMedia) return;
+            e.stopPropagation();
+            onOpenMedia([{ url: post.imageUrl!, type: 'image' }], 0, {
+              postId: post.id,
+              authorName: post.author.name,
+              authorHandle: post.author.handle,
+              caption: post.body,
+            });
+          }}
+        >
+          <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" />
+        </div>
+      ) : null}
+
+      {!post.imageUrl && !post.mediaItems?.length && post.poll && (
+        <div className="x-poll" onClick={(e) => e.stopPropagation()}>
+          {post.poll.options.map((opt) => {
+            const voted = Boolean(post.poll!.userVotedId);
+            const isChoice = post.poll!.userVotedId === opt.id;
+            const pct = post.poll!.totalVotes ? Math.round((opt.votes / post.poll!.totalVotes) * 100) : 0;
+            const isWinner = voted && opt.votes === maxVotes;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={`x-poll-row ${voted ? 'voted' : ''} ${isWinner ? 'winner' : ''}`}
+                onClick={() => onVotePoll?.(post.id, opt.id)}
+              >
+                {voted && <div className="x-poll-bar" style={{ width: `${pct}%` }} />}
+                <span>
+                  {opt.label}
+                  {isChoice && <CheckCircle size={15} weight="fill" color="var(--brand)" />}
+                </span>
+                {voted && (
+                  <span style={{ fontWeight: 700, color: isWinner ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                    {pct}%
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+            {post.poll.totalVotes.toLocaleString()} votes · {post.poll.endsIn}
+          </span>
+        </div>
+      )}
+
+      {post.quotedPost && (
+        <EmbeddedQuoteCard
+          quoted={post.quotedPost}
+          onClick={() => {
+            const targetId = post.quotedPost?.parentPostId || post.quotedPost?.id;
+            if (targetId && (allPosts.length === 0 || allPosts.some((x) => x.id === targetId))) {
+              onOpenPost?.(targetId);
+            }
+          }}
+        />
+      )}
+
+      {selfParts > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
+          <span style={{ width: 2, height: 14, borderRadius: 99, background: 'var(--brand)' }} />
+          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}>
+            Show this thread · {selfParts + 1} posts
+          </span>
+        </div>
+      )}
+
+      <div className="k-card-footer" onClick={(e) => e.stopPropagation()}>
+        <div className="k-footer-left">
+          <button type="button" className="x-action" onClick={() => onOpenPost?.(post.id)} aria-label="Reply">
+            <ReplyGlyph size={18} />
+            {replyCount > 0 && <span>{replyCount}</span>}
+          </button>
+          <button
+            type="button"
+            className={`x-action ${post.liked ? 'liked' : ''}`}
+            onClick={() => onToggleLike?.(post.id)}
+            aria-label="Like"
+          >
+            <HeartGlyph active={Boolean(post.liked)} size={18} color="var(--brand)" />
+            <span>{fmtCount(post.likes)}</span>
+          </button>
+          <button
+            type="button"
+            className={`x-action ${post.reposted ? 'reposted' : ''}`}
+            onClick={() => (onOpenRepostMenu ? onOpenRepostMenu(post) : onToggleRepost?.(post.id))}
+            aria-label="Repost or quote"
+          >
+            <RepostGlyph active={Boolean(post.reposted)} size={18} />
+            <span>{fmtCount(combinedRepostCount)}</span>
+          </button>
+        </div>
+        <div className="k-footer-right">
+          {onOpenPostMarket && (
+            <button
+              type="button"
+              className="k-kz-pill"
+              onClick={() => onOpenPostMarket(post)}
+              aria-label="Open KZ post market"
+            >
+              <KzCoinMark size={11} />
+              KZ
+            </button>
+          )}
+          <button
+            type="button"
+            className={`x-action ${post.bookmarked ? 'bookmarked' : ''}`}
+            onClick={() => onToggleBookmark?.(post.id)}
+            aria-label="Bookmark"
+          >
+            <BookmarkGlyph active={Boolean(post.bookmarked)} size={17} />
+          </button>
+          <button
+            type="button"
+            className="x-action"
+            onClick={() => onOpenShareSheet?.(post)}
+            aria-label="Share"
+          >
+            <ShareUpGlyph size={17} />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}

@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   MapPin,
   PencilSimpleLine,
+  Repeat,
   SpeakerSimpleHigh,
   User,
   X,
@@ -20,6 +21,7 @@ import type { AudioSpace, PostReply, PulsePost, StoryGroup, UserProfile } from '
 import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
+import { EmbeddedQuoteCard, PulsePostCard } from './PulsePostCard';
 import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 import { StoriesRail } from './StoriesRail';
@@ -158,6 +160,7 @@ export function PulseFeedView({
   const [hiddenReplyIds, setHiddenReplyIds] = useState<string[]>([]);
   const [replyPermMap, setReplyPermMap] = useState<Record<string, string>>({});
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
+  const [repostReplyTarget, setRepostReplyTarget] = useState<PostReply | null>(null);
   const [threadScrolled, setThreadScrolled] = useState(false);
 
   const buildPostMenuItems = (post: PulsePost) => {
@@ -254,60 +257,13 @@ export function PulseFeedView({
   ];
 
   const renderQuotedCard = (qp: NonNullable<PulsePost['quotedPost']>) => (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
+    <EmbeddedQuoteCard
+      quoted={qp}
+      onClick={() => {
         const targetId = qp.parentPostId || qp.id;
         if (targetId && posts.some((x) => x.id === targetId)) onOpenPost(targetId);
       }}
-      style={{
-        width: '100%',
-        textAlign: 'left',
-        marginTop: 8,
-        padding: 12,
-        borderRadius: 14,
-        border: '1px solid var(--border-hairline)',
-        background: 'var(--bg-canvas)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-        <Avatar
-          initials={qp.initials}
-          color={qp.accentColor}
-          src={qp.avatarUrl}
-          shape={qp.avatarShape === 'square' ? 'square' : 'circle'}
-          size={18}
-        />
-        <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{qp.authorName}</strong>
-        {qp.verified && (
-          <VerifiedSeal
-            size={12}
-            variant={qp.isGov ? 'gov' : qp.avatarShape === 'square' ? 'org' : 'premium'}
-          />
-        )}
-        {qp.affiliatedOrg && <AffiliateBadge orgName={qp.affiliatedOrg} avatarUrl={qp.affiliatedOrgAvatarUrl} size={12.5} />}
-        {qp.isComment && (
-          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 99, padding: '1px 6px' }}>
-            Comment
-          </span>
-        )}
-        <span style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          @{qp.handle}{qp.timeAgo ? ` · ${qp.timeAgo}` : ''}
-        </span>
-      </div>
-      <div style={{ fontSize: 13.5, lineHeight: 1.4, color: 'var(--ink-secondary)' }}>
-        {qp.body}
-      </div>
-      {qp.mediaItems?.length ? (
-        <MediaGrid media={qp.mediaItems} maxHeight={170} />
-      ) : qp.imageUrl ? (
-        <img src={qp.imageUrl} alt="" style={{ width: '100%', maxHeight: 170, objectFit: 'cover', borderRadius: 10 }} />
-      ) : null}
-    </button>
+    />
   );
 
   useEffect(() => {
@@ -538,22 +494,12 @@ export function PulseFeedView({
                 </button>
                 <button
                   className={`x-action ${reply.reposted ? 'reposted' : ''}`}
-                  onClick={() => onToggleReplyRepost(activePost.id, reply.id)}
-                  aria-label="Repost"
+                  onClick={() => (onQuoteReply ? setRepostReplyTarget(reply) : onToggleReplyRepost(activePost.id, reply.id))}
+                  aria-label="Repost or quote"
                 >
                   <RepostGlyph active={Boolean(reply.reposted)} size={16} />
-                  {(reply.reposts ?? 0) > 0 && <span>{reply.reposts}</span>}
+                  {(reply.reposts ?? 0) + (reply.quotes ?? 0) > 0 && <span>{(reply.reposts ?? 0) + (reply.quotes ?? 0)}</span>}
                 </button>
-                {onQuoteReply && (
-                  <button
-                    className="x-action"
-                    onClick={() => onQuoteReply(activePost, reply)}
-                    aria-label="Quote comment"
-                  >
-                    <PencilSimpleLine size={15} />
-                    {(reply.quotes ?? 0) > 0 && <span>{reply.quotes}</span>}
-                  </button>
-                )}
               </div>
               <button
                 className={`x-action ${reply.bookmarked ? 'bookmarked' : ''}`}
@@ -828,20 +774,19 @@ export function PulseFeedView({
                 </button>
                 <button
                   className={`x-action ${focalReposted ? 'reposted' : ''}`}
-                  onClick={() => (focalReply ? onToggleReplyRepost(activePost.id, focalReply.id) : onOpenRepostMenu ? onOpenRepostMenu(activePost) : onToggleRepost(activePost.id))}
-                  aria-label="Repost"
+                  onClick={() =>
+                    focalReply
+                      ? onQuoteReply
+                        ? setRepostReplyTarget(focalReply)
+                        : onToggleReplyRepost(activePost.id, focalReply.id)
+                      : onOpenRepostMenu
+                        ? onOpenRepostMenu(activePost)
+                        : onToggleRepost(activePost.id)
+                  }
+                  aria-label="Repost or quote"
                 >
                   <RepostGlyph active={focalReposted} size={20} />
                 </button>
-                {focalReply && onQuoteReply && (
-                  <button
-                    className="x-action"
-                    onClick={() => onQuoteReply(activePost, focalReply)}
-                    aria-label="Quote comment"
-                  >
-                    <PencilSimpleLine size={19} />
-                  </button>
-                )}
               </div>
               <div className="k-footer-right" style={{ gap: 14 }}>
                 {!focalReply && onOpenPostMarket && (
@@ -1049,6 +994,66 @@ export function PulseFeedView({
             onDismiss={() => setShowVerifiedSheet(false)}
           />
         )}
+        {repostReplyTarget && (
+          <div
+            className="sheet-backdrop"
+            style={{ zIndex: 130 }}
+            onClick={() => setRepostReplyTarget(null)}
+          >
+            <div
+              className="sheet-panel"
+              style={{ paddingBottom: 'calc(18px + var(--safe-bottom))' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="sheet-handle" />
+              <div style={{ padding: '10px 8px 0', display: 'flex', flexDirection: 'column' }}>
+                <button
+                  type="button"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 14,
+                    padding: '14px 16px',
+                    fontSize: 15.5,
+                    fontWeight: 600,
+                    color: repostReplyTarget.reposted ? 'var(--emerald)' : 'var(--ink-primary)',
+                    textAlign: 'left',
+                  }}
+                  onClick={() => {
+                    onToggleReplyRepost(activePost.id, repostReplyTarget.id);
+                    setRepostReplyTarget(null);
+                  }}
+                >
+                  <Repeat size={21} weight={repostReplyTarget.reposted ? 'bold' : 'regular'} />
+                  {repostReplyTarget.reposted ? 'Undo repost' : 'Repost'}
+                </button>
+                {onQuoteReply && (
+                  <button
+                    type="button"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 14,
+                      padding: '14px 16px',
+                      fontSize: 15.5,
+                      fontWeight: 600,
+                      color: 'var(--ink-primary)',
+                      textAlign: 'left',
+                    }}
+                    onClick={() => {
+                      const target = repostReplyTarget;
+                      setRepostReplyTarget(null);
+                      onQuoteReply(activePost, target);
+                    }}
+                  >
+                    <PencilSimpleLine size={21} />
+                    Quote
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1120,169 +1125,29 @@ export function PulseFeedView({
             Be the first to share something with your crowd on Kruz.
           </span>
         </div>
-      ) : filteredPosts.map((post) => {
-        const replyCount = totalRepliesCount(post.replies);
-        const maxVotes = post.poll ? Math.max(...post.poll.options.map((o) => o.votes), 0) : 0;
-
-        return (
-          <article key={post.id} className="k-card" onClick={() => onOpenPost(post.id)}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 8 }}>
-              <button
-                onClick={(e) => { e.stopPropagation(); onOpenProfile(post.author); }}
-                aria-label={`View ${post.author.name}'s profile`}
-              >
-                <Avatar
-                  initials={post.author.initials}
-                  color={post.author.accentColor}
-                  src={post.author.avatarUrl}
-                  shape={post.author.avatarShape}
-                  size={38}
-                />
-              </button>
-              <button
-                onClick={(e) => { e.stopPropagation(); onOpenProfile(post.author); }}
-                style={{ textAlign: 'left', minWidth: 0, flex: 1 }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span className="t-author" style={{ fontSize: 14.5 }}>{post.author.name}</span>
-                  {post.author.verified && <VerifiedSeal size={13.5} />}
-                  {post.author.affiliatedOrg && <AffiliateBadge orgName={post.author.affiliatedOrg} avatarUrl={post.author.affiliatedOrgAvatarUrl} size={14} />}
-                </div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                  @{post.author.handle} · {post.timeAgo}
-                </div>
-              </button>
-              <KruzMoreMenu items={buildPostMenuItems(post)} iconSize={19} ariaLabel="Post options" />
-            </div>
-
-            <p className="t-body">
-              <RichText text={post.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
-            </p>
-
-            {post.mediaItems?.length ? (
-              <div style={{ marginTop: 6 }}>
-                <MediaGrid
-                  media={post.mediaItems}
-                  maxHeight={236}
-                  onOpenMedia={(items, idx) =>
-                    onOpenMedia?.(items, idx, {
-                      postId: post.id,
-                      authorName: post.author.name,
-                      authorHandle: post.author.handle,
-                      caption: post.body,
-                      likes: post.likes,
-                      reposts: post.reposts,
-                      replies: totalRepliesCount(post.replies),
-                      liked: Boolean(post.liked),
-                      reposted: Boolean(post.reposted),
-                      bookmarked: Boolean(post.bookmarked),
-                    })
-                  }
-                />
-              </div>
-            ) : post.imageUrl ? (
-              <div className="x-media-frame">
-                <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" />
-              </div>
-            ) : null}
-
-            {!post.imageUrl && !post.mediaItems?.length && post.poll && (
-              <div className="x-poll" onClick={(e) => e.stopPropagation()}>
-                {post.poll.options.map((opt) => {
-                  const voted = Boolean(post.poll!.userVotedId);
-                  const isChoice = post.poll!.userVotedId === opt.id;
-                  const pct = post.poll!.totalVotes ? Math.round((opt.votes / post.poll!.totalVotes) * 100) : 0;
-                  const isWinner = voted && opt.votes === maxVotes;
-                  return (
-                    <button
-                      key={opt.id}
-                      className={`x-poll-row ${voted ? 'voted' : ''} ${isWinner ? 'winner' : ''}`}
-                      onClick={() => onVotePoll(post.id, opt.id)}
-                    >
-                      {voted && <div className="x-poll-bar" style={{ width: `${pct}%` }} />}
-                      <span>
-                        {opt.label}
-                        {isChoice && <CheckCircle size={15} weight="fill" color="var(--brand)" />}
-                      </span>
-                      {voted && (
-                        <span style={{ fontWeight: 700, color: isWinner ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
-                          {pct}%
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-                <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  {post.poll.totalVotes.toLocaleString()} votes · {post.poll.endsIn}
-                </span>
-              </div>
-            )}
-
-            {post.quotedPost && renderQuotedCard(post.quotedPost)}
-
-            {(() => {
-              const selfParts = post.replies.filter((r) => r.author.handle === post.author.handle).length;
-              return selfParts > 0 ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
-                  <span style={{ width: 2, height: 14, borderRadius: 99, background: 'var(--brand)' }} />
-                  <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}>
-                    Show this thread · {selfParts + 1} posts
-                  </span>
-                </div>
-              ) : null;
-            })()}
-
-            {/* Minimal 4-action spacious footer row */}
-            <div className="k-card-footer" onClick={(e) => e.stopPropagation()}>
-              <div className="k-footer-left">
-                <button className="x-action" onClick={() => onOpenPost(post.id)} aria-label="Reply">
-                  <ReplyGlyph size={18} />
-                  {replyCount > 0 && <span>{replyCount}</span>}
-                </button>
-                <button
-                  className={`x-action ${post.liked ? 'liked' : ''}`}
-                  onClick={() => onToggleLike(post.id)}
-                  aria-label="Like"
-                >
-                  <HeartGlyph active={post.liked} size={18} color="var(--brand)" />
-                  <span>{fmt(post.likes)}</span>
-                </button>
-                <button
-                  className={`x-action ${post.reposted ? 'reposted' : ''}`}
-                  onClick={() => (onOpenRepostMenu ? onOpenRepostMenu(post) : onToggleRepost(post.id))}
-                  aria-label="Repost"
-                >
-                  <RepostGlyph active={post.reposted} size={18} />
-                  <span>{fmt(post.reposts)}</span>
-                </button>
-              </div>
-              <div className="k-footer-right">
-                {onOpenPostMarket && (
-                  <button
-                    type="button"
-                    className="k-kz-pill"
-                    onClick={() => onOpenPostMarket(post)}
-                    aria-label="Open KZ post market"
-                  >
-                    <KzCoinMark size={11} />
-                    KZ
-                  </button>
-                )}
-                <button
-                  className={`x-action ${post.bookmarked ? 'bookmarked' : ''}`}
-                  onClick={() => onToggleBookmark(post.id)}
-                  aria-label="Bookmark"
-                >
-                  <BookmarkGlyph active={post.bookmarked} size={17} />
-                </button>
-                <button className="x-action" onClick={() => onOpenShareSheet?.(post)} aria-label="Share">
-                  <ShareUpGlyph size={17} />
-                </button>
-              </div>
-            </div>
-          </article>
-        );
-      })}
+      ) : filteredPosts.map((post) => (
+        <PulsePostCard
+          key={post.id}
+          post={post}
+          allPosts={posts}
+          currentUserHandle={currentUser.handle}
+          isPinned={post.id === pinnedPostId}
+          menuItems={buildPostMenuItems(post)}
+          onOpenPost={(id) => onOpenPost(id)}
+          onOpenProfile={onOpenProfile}
+          onSearchHashtag={(t) => onToast(t)}
+          onOpenUrl={onOpenUrl}
+          onToggleLike={onToggleLike}
+          onToggleRepost={onToggleRepost}
+          onOpenRepostMenu={onOpenRepostMenu}
+          onToggleBookmark={onToggleBookmark}
+          onOpenPostMarket={onOpenPostMarket}
+          onOpenShareSheet={onOpenShareSheet}
+          onVotePoll={onVotePoll}
+          onOpenMedia={onOpenMedia}
+          onToast={onToast}
+        />
+      ))}
     </div>
   );
 }

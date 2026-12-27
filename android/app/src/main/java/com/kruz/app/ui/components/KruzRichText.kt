@@ -18,9 +18,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,29 @@ fun insertMentionHandle(text: String, handle: String): String {
     val prefix = if (startIdx == 0 && !text.startsWith("@")) "" else text.substring(0, startIdx)
     val leadingSpace = if (match.value.startsWith(" ") || match.value.startsWith("\n")) match.value.first().toString() else ""
     return "$prefix$leadingSpace@$handle "
+}
+
+/** Builds a [TextFieldValue] with the cursor positioned at the end of [text]. */
+fun textFieldValueAtEnd(text: String): TextFieldValue =
+    TextFieldValue(text = text, selection = TextRange(text.length))
+
+/** Inserts [addition] at the current selection/cursor and advances the cursor right after it. */
+fun TextFieldValue.insertAtCursor(addition: String, autoLeadingSpace: Boolean = false): TextFieldValue {
+    val start = selection.min.coerceIn(0, text.length)
+    val end = selection.max.coerceIn(0, text.length)
+    val before = text.substring(0, start)
+    val after = text.substring(end)
+    val needsSpace = autoLeadingSpace && before.isNotEmpty() && !before.last().isWhitespace()
+    val ins = if (needsSpace) " $addition" else addition
+    val next = before + ins + after
+    val cursor = before.length + ins.length
+    return TextFieldValue(text = next, selection = TextRange(cursor))
+}
+
+/** Replaces the trailing `@query` with `@handle ` and places the cursor at the end of the text. */
+fun TextFieldValue.withInsertedMention(handle: String): TextFieldValue {
+    val next = insertMentionHandle(text, handle)
+    return TextFieldValue(text = next, selection = TextRange(next.length))
 }
 
 /** Highlights `#hashtags` and `@mentions` in Kruz orange (`p.brand`) with click callbacks. */

@@ -40,10 +40,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,8 +70,11 @@ import com.kruz.app.ui.components.KruzMentionSuggestions
 import com.kruz.app.ui.components.KruzSwitch
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.activeMentionQuery
+import com.kruz.app.ui.components.insertAtCursor
 import com.kruz.app.ui.components.insertMentionHandle
 import com.kruz.app.ui.components.kruzImeNavPadding
+import com.kruz.app.ui.components.textFieldValueAtEnd
+import com.kruz.app.ui.components.withInsertedMention
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.launch
 
@@ -113,9 +118,11 @@ data class ComposeThreadEntry(
 
 private data class ComposeThreadDraft(
     val id: String,
-    val text: String = "",
+    val field: TextFieldValue = TextFieldValue(""),
     val mediaItems: List<PostMediaItem> = emptyList(),
-)
+) {
+    val text: String get() = field.text
+}
 
 private val RICH_INPUT_REGEX = Regex("(^|[\\s(\\[\"'])(([@#])[A-Za-z0-9_]{1,32})")
 
@@ -175,15 +182,16 @@ fun ComposeScreen(
     var threadItems by remember(initialMediaRes, initialThreadDrafts) {
         mutableStateOf(
             if (!initialThreadDrafts.isNullOrEmpty()) {
-                initialThreadDrafts.mapIndexed { i, e -> ComposeThreadDraft("t-$i", e.text, e.resolvedMedia) }
+                initialThreadDrafts.mapIndexed { i, e -> ComposeThreadDraft("t-$i", textFieldValueAtEnd(e.text), e.resolvedMedia) }
             } else {
-                listOf(ComposeThreadDraft("t-0", "", initialMediaRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()))
+                listOf(ComposeThreadDraft("t-0", TextFieldValue(""), initialMediaRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()))
             },
         )
     }
     var activeThreadIdx by remember(initialThreadDrafts) { mutableIntStateOf(0) }
     var title by remember { mutableStateOf("") }
-    var squadBody by remember { mutableStateOf("") }
+    var squadBodyField by remember { mutableStateOf(TextFieldValue("")) }
+    val squadBody = squadBodyField.text
     var selectedCommunitySlug by remember(communities) {
         mutableStateOf(communities.firstOrNull()?.slug ?: "k/general")
     }
@@ -694,10 +702,10 @@ fun ComposeScreen(
 
                                     val hasBelow = item.mediaItems.isNotEmpty() || (idx == 0 && (quotedPost != null || addPoll))
                                     BasicTextField(
-                                        value = item.text,
+                                        value = item.field,
                                         onValueChange = { next ->
                                             activeThreadIdx = idx
-                                            threadItems = threadItems.mapIndexed { i, old -> if (i == idx) old.copy(text = next) else old }
+                                            threadItems = threadItems.mapIndexed { i, old -> if (i == idx) old.copy(field = next) else old }
                                         },
                                         textStyle = TextStyle(color = p.inkPrimary, fontSize = 16.sp, lineHeight = 22.sp),
                                         cursorBrush = SolidColor(p.brand),
@@ -1054,8 +1062,8 @@ fun ComposeScreen(
                                 KruzSwitch(checked = maskMode, onCheckedChange = { maskMode = it })
                             }
                             BasicTextField(
-                                value = squadBody,
-                                onValueChange = { squadBody = it },
+                                value = squadBodyField,
+                                onValueChange = { squadBodyField = it },
                                 textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.5.sp, lineHeight = 22.sp),
                                 cursorBrush = SolidColor(p.brand),
                                 visualTransformation = richTrans,
@@ -1083,10 +1091,10 @@ fun ComposeScreen(
                         onSelect = { handle ->
                             if (mode == "Post") {
                                 threadItems = threadItems.mapIndexed { i, old ->
-                                    if (i == safeActiveIdx) old.copy(text = insertMentionHandle(old.text, handle)) else old
+                                    if (i == safeActiveIdx) old.copy(field = old.field.withInsertedMention(handle)) else old
                                 }
                             } else {
-                                squadBody = insertMentionHandle(squadBody, handle)
+                                squadBodyField = squadBodyField.withInsertedMention(handle)
                             }
                         },
                     )
@@ -1412,8 +1420,7 @@ fun ComposeScreen(
                                 modifier = Modifier.size(20.dp).clickable {
                                     threadItems = threadItems.mapIndexed { i, old ->
                                         if (i == safeActiveIdx) {
-                                            val s = old.text
-                                            old.copy(text = "$s${if (s.isNotBlank() && !s.endsWith(" ")) " " else ""}@" )
+                                            old.copy(field = old.field.insertAtCursor("@", autoLeadingSpace = true))
                                         } else old
                                     }
                                 },
@@ -1425,8 +1432,7 @@ fun ComposeScreen(
                                 modifier = Modifier.size(20.dp).clickable {
                                     threadItems = threadItems.mapIndexed { i, old ->
                                         if (i == safeActiveIdx) {
-                                            val s = old.text
-                                            old.copy(text = "$s${if (s.isNotBlank() && !s.endsWith(" ")) " " else ""}#$campus")
+                                            old.copy(field = old.field.insertAtCursor("#$campus ", autoLeadingSpace = true))
                                         } else old
                                     }
                                 },
@@ -1652,7 +1658,7 @@ fun ComposeScreen(
                             drafts.forEach { d ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable {
-                                        threadItems = listOf(ComposeThreadDraft("t-draft", d))
+                                        threadItems = listOf(ComposeThreadDraft("t-draft", textFieldValueAtEnd(d)))
                                         activeThreadIdx = 0
                                         showDrafts = false
                                     }.padding(horizontal = 18.dp, vertical = 14.dp),

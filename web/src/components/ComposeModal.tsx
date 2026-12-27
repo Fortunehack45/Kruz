@@ -125,6 +125,15 @@ export function ComposeModal({
   const streamRef = useRef<MediaStream | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const postTextareaRefs = useRef<(HTMLTextAreaElement | null)[]>([]);
+  const focusPostCursor = (idx: number, pos: number) => {
+    window.requestAnimationFrame(() => {
+      const el = postTextareaRefs.current[idx];
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    });
+  };
 
   // Squad state
   const [selectedCommSlug, setSelectedCommSlug] = useState<string>(communities[0]?.slug ?? '');
@@ -621,6 +630,7 @@ export function ComposeModal({
                     </div>
 
                     <textarea
+                      ref={(el) => { postTextareaRefs.current[idx] = el; }}
                       className="composer-textarea"
                       rows={1}
                       style={{
@@ -1015,9 +1025,12 @@ export function ComposeModal({
           query={mentionQuery}
           onSelect={(handle) => {
             if (mode === 'post') {
-              setThreadItems((prev) =>
-                prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: insertMentionHandle(x.text, handle) } : x)),
-              );
+              setThreadItems((prev) => {
+                const cur = prev[safeActiveIdx]?.text ?? '';
+                const next = insertMentionHandle(cur, handle);
+                focusPostCursor(safeActiveIdx, next.length);
+                return prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: next } : x));
+              });
             } else {
               setSquadBody((prev) => insertMentionHandle(prev, handle));
             }
@@ -1118,11 +1131,12 @@ export function ComposeModal({
                   <button
                     className="icon-btn"
                     onClick={() =>
-                      setThreadItems((prev) =>
-                        prev.map((x, i) =>
-                          i === safeActiveIdx ? { ...x, text: `${x.text}${x.text && !x.text.endsWith(' ') ? ' ' : ''}@` } : x,
-                        ),
-                      )
+                      setThreadItems((prev) => {
+                        const cur = prev[safeActiveIdx]?.text ?? '';
+                        const next = `${cur}${cur && !cur.endsWith(' ') ? ' ' : ''}@`;
+                        focusPostCursor(safeActiveIdx, next.length);
+                        return prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: next } : x));
+                      })
                     }
                     aria-label="Mention someone"
                   >
@@ -1131,11 +1145,12 @@ export function ComposeModal({
                   <button
                     className="icon-btn"
                     onClick={() =>
-                      setThreadItems((prev) =>
-                        prev.map((x, i) =>
-                          i === safeActiveIdx ? { ...x, text: `${x.text}${x.text && !x.text.endsWith(' ') ? ' ' : ''}#${campus}` } : x,
-                        ),
-                      )
+                      setThreadItems((prev) => {
+                        const cur = prev[safeActiveIdx]?.text ?? '';
+                        const next = `${cur}${cur && !cur.endsWith(' ') ? ' ' : ''}#${campus} `;
+                        focusPostCursor(safeActiveIdx, next.length);
+                        return prev.map((x, i) => (i === safeActiveIdx ? { ...x, text: next } : x));
+                      })
                     }
                     aria-label="Insert campus tag"
                   >

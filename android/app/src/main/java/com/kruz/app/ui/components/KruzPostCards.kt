@@ -1,0 +1,609 @@
+package com.kruz.app.ui.components
+
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kruz.app.model.CommunityItem
+import com.kruz.app.model.PollData
+import com.kruz.app.model.PostMediaItem
+import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.PulseReplyItem
+import com.kruz.app.model.QuotedPostSnapshot
+import com.kruz.app.model.SquadCommentItem
+import com.kruz.app.model.SquadThreadItem
+import com.kruz.app.ui.theme.LocalKruzPalette
+import java.text.NumberFormat
+import java.util.Locale
+
+private fun fmtCardCount(n: Int): String = if (n >= 1000) {
+    val v = n / 1000.0
+    val s = String.format(Locale.US, "%.1f", v)
+    if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
+} else "$n"
+
+fun pulseReplyTreeCount(list: List<PulseReplyItem>): Int =
+    list.sumOf { 1 + pulseReplyTreeCount(it.replies) }
+
+fun squadCommentTreeCount(c: SquadCommentItem): Int =
+    1 + c.children.sumOf { squadCommentTreeCount(it) }
+
+fun squadTotalComments(item: SquadThreadItem): Int =
+    item.commentCount + item.comments.sumOf { squadCommentTreeCount(it) }
+
+@Composable
+fun KruzPollCard(
+    poll: PollData,
+    onVote: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val maxVotes = poll.options.maxOfOrNull { it.votes } ?: 0
+    val voted = poll.userVotedId != null
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        poll.options.forEach { opt ->
+            val pct = if (poll.totalVotes > 0) (opt.votes * 100) / poll.totalVotes else 0
+            val isChoice = poll.userVotedId == opt.id
+            val isWinner = voted && opt.votes == maxVotes
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.bgCard)
+                    .clickable { onVote(opt.id) },
+            ) {
+                if (voted) {
+                    val animFrac by animateFloatAsState(
+                        targetValue = (pct / 100f).coerceIn(0f, 1f),
+                        animationSpec = tween(240),
+                        label = "pollBar",
+                    )
+                    val barColor = when {
+                        isChoice -> p.brand.copy(alpha = if (p.isDark) 0.28f else 0.20f)
+                        isWinner -> p.inkPrimary.copy(alpha = 0.09f)
+                        else -> p.inkPrimary.copy(alpha = 0.05f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(animFrac)
+                            .background(barColor),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            opt.label,
+                            color = p.inkPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (!voted || isWinner) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                        if (isChoice) Icon(KruzIcons.CheckCircleFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(15.dp))
+                    }
+                    if (voted) {
+                        Text("$pct%", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        Text(
+            "${NumberFormat.getNumberInstance(Locale.US).format(poll.totalVotes)} votes · ${poll.endsIn}",
+            color = p.inkMuted,
+            fontSize = 12.sp,
+        )
+    }
+}
+
+@Composable
+fun EmbeddedQuoteCard(
+    quote: QuotedPostSnapshot,
+    onClick: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.bgCanvas)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+            .clickable { onClick(quote.parentPostId?.takeIf { it.isNotBlank() } ?: quote.id) }
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            KruzAvatar(
+                initials = quote.initials,
+                colorHex = quote.accentHex,
+                drawableRes = quote.avatarRes,
+                avatarUrl = quote.avatarUrl,
+                size = 18.dp,
+                isSquare = quote.isSquareAvatar,
+            )
+            Text(quote.authorName, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            if (quote.verified) VerifiedBadge(size = 12.dp, isOrg = quote.isSquareAvatar, isGov = quote.isGov)
+            if (!quote.affiliatedOrg.isNullOrBlank()) {
+                KruzAffiliateBadge(orgName = quote.affiliatedOrg, avatarUrl = quote.affiliatedOrgAvatarUrl, size = 12.5.dp)
+            }
+            if (quote.isComment) {
+                Text(
+                    "Comment",
+                    color = p.brand,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(p.brand.copy(alpha = 0.14f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                )
+            }
+            Text(
+                "@${quote.handle}${if (quote.timeAgo.isNotBlank()) " · ${quote.timeAgo}" else ""}",
+                color = p.inkMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (quote.body.isNotBlank()) {
+            Text(quote.body, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+        }
+        val qMedia = if (quote.mediaItems.isNotEmpty()) quote.mediaItems else quote.imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
+        if (qMedia.isNotEmpty()) {
+            KruzMediaGrid(media = qMedia, maxHeightDp = 152.dp)
+        }
+    }
+}
+
+/** Canonical Kruz Pulse post card used identically across Home, Profile, Bookmarks, and Search. */
+@Composable
+fun KruzPulsePostCard(
+    post: PulsePostItem,
+    currentUserHandle: String = "",
+    @DrawableRes selfAvatarRes: Int? = null,
+    isPinned: Boolean = false,
+    repostBannerText: String? = null,
+    menuActions: List<KruzMenuAction> = emptyList(),
+    onOpenPost: (String) -> Unit,
+    onOpenQuotedPost: (String) -> Unit = onOpenPost,
+    onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
+    onToggleLike: (String) -> Unit = {},
+    onOpenRepostMenu: (PulsePostItem) -> Unit = {},
+    onToggleBookmark: (String) -> Unit = {},
+    onOpenPostMarket: (PulsePostItem) -> Unit = {},
+    onOpenShareSheet: (PulsePostItem) -> Unit = {},
+    onVotePoll: (String, String) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    val isSelfPost = currentUserHandle.isNotBlank() && post.handle.equals(currentUserHandle, ignoreCase = true)
+    val repostTotal = post.reposts + post.quotes
+    val replyTotal = pulseReplyTreeCount(post.replies)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+            .clickable { onOpenPost(post.id) }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
+    ) {
+        if (isPinned) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(KruzIcons.MapPin, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
+                Text("Pinned", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
+        } else if (!repostBannerText.isNullOrBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(KruzIcons.RepeatBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
+                Text(repostBannerText, color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+        ) {
+            Box(modifier = Modifier.clickable { onOpenProfile(post.handle) }) {
+                KruzAvatar(
+                    initials = post.initials,
+                    colorHex = post.accentHex,
+                    drawableRes = if (isSelfPost && selfAvatarRes != null) selfAvatarRes else post.avatarRes,
+                    avatarUrl = post.avatarUrl,
+                    isSelfAvatar = isSelfPost,
+                    size = 38.dp,
+                    isSquare = post.isSquareAvatar,
+                )
+            }
+            Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(post.handle) }) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(post.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
+                    if (!post.affiliatedOrg.isNullOrBlank()) {
+                        KruzAffiliateBadge(
+                            orgName = post.affiliatedOrg,
+                            avatarUrl = post.affiliatedOrgAvatarUrl,
+                            size = 14.dp,
+                            onClick = { onOpenProfile(post.affiliatedOrg.removePrefix("@")) },
+                        )
+                    }
+                }
+                Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (menuActions.isNotEmpty()) {
+                KruzMoreMenu(items = menuActions, iconSize = 19.dp)
+            }
+        }
+
+        if (post.body.isNotBlank()) {
+            KruzRichText(
+                text = post.body,
+                color = p.inkPrimary,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                onMentionClick = { onOpenProfile(it) },
+                onHashtagClick = { onSearchHashtag("#$it") },
+                onCommunityClick = onOpenCommunity,
+                onTextClick = { onOpenPost(post.id) },
+            )
+        }
+
+        val media = post.effectiveMedia
+        if (media.isNotEmpty()) {
+            KruzMediaGrid(
+                media = media,
+                maxHeightDp = 236.dp,
+                authorName = post.authorName,
+                postId = post.id,
+                authorHandle = post.handle,
+                authorAvatarUrl = post.avatarUrl,
+                authorIsSquare = post.isSquareAvatar,
+                authorVerified = post.verified,
+                authorIsOrg = post.isSquareAvatar,
+                authorIsGov = post.isGov,
+                authorAffiliatedOrg = post.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = post.affiliatedOrgAvatarUrl,
+                caption = post.body,
+                likes = post.likes,
+                reposts = repostTotal,
+                replies = replyTotal,
+                liked = post.liked,
+                reposted = post.reposted,
+                bookmarked = post.bookmarked,
+            )
+        } else if (post.poll != null) {
+            KruzPollCard(post.poll) { optId -> onVotePoll(post.id, optId) }
+        }
+
+        if (post.quotedPost != null) {
+            EmbeddedQuoteCard(post.quotedPost) { qid -> onOpenQuotedPost(qid) }
+        }
+
+        val selfParts = post.replies.count { it.handle == post.handle }
+        if (selfParts > 0) {
+            Row(
+                modifier = Modifier.padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.width(2.dp).height(14.dp).clip(CircleShape).background(p.brand))
+                Text(
+                    "Show this thread · ${selfParts + 1} posts",
+                    color = p.brand,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.clickable { onOpenPost(post.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = p.inkSecondary, modifier = Modifier.size(18.dp))
+                    if (replyTotal > 0) Text("$replyTotal", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(modifier = Modifier.clickable { onToggleLike(post.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(if (post.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = "Like", tint = if (post.liked) p.brand else p.inkSecondary, modifier = Modifier.size(18.dp))
+                    Text(fmtCardCount(post.likes), color = if (post.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(modifier = Modifier.clickable { onOpenRepostMenu(post) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(if (post.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost or quote", tint = if (post.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
+                    Text(fmtCardCount(repostTotal), color = if (post.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                KruzMarketPill(onClick = { onOpenPostMarket(post) })
+                Icon(
+                    if (post.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                    contentDescription = "Bookmark",
+                    tint = if (post.bookmarked) p.brand else p.inkSecondary,
+                    modifier = Modifier.size(17.dp).clickable { onToggleBookmark(post.id) },
+                )
+                Icon(KruzIcons.Export, contentDescription = "Share", tint = p.inkSecondary, modifier = Modifier.size(17.dp).clickable { onOpenShareSheet(post) })
+            }
+        }
+    }
+}
+
+/** Canonical Kruz Squad post card used identically across Squads feed, Community page, Profile, Bookmarks, and Search. */
+@Composable
+fun KruzSquadPostCard(
+    item: SquadThreadItem,
+    communities: List<CommunityItem> = emptyList(),
+    showJoinButton: Boolean = true,
+    canOpenCrosspostSource: Boolean = false,
+    menuActions: List<KruzMenuAction> = emptyList(),
+    onOpenPost: (String) -> Unit,
+    onOpenCommunity: (String) -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
+    onToggleJoin: (String) -> Unit = {},
+    onVote: (String, Int) -> Unit = { _, _ -> },
+    onOpenRepostMenu: (SquadThreadItem) -> Unit = {},
+    onOpenPostMarket: (SquadThreadItem) -> Unit = {},
+    onOpenShareSheet: (SquadThreadItem) -> Unit = {},
+    onUncrosspost: (SquadThreadItem) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    val count = squadTotalComments(item)
+    val voteBg = when (item.userVote) { 1 -> p.brand; -1 -> p.downvote; else -> p.bgCard }
+    val voteInk = if (item.userVote != 0) Color.White else p.inkPrimary
+    val cardIsAnon = item.anonymousMask || item.flair.equals("Anonymous", ignoreCase = true)
+    val commAvatarUrl = item.communityAvatarUrl
+        ?: communities.find { it.slug.equals(item.community, ignoreCase = true) }?.avatarUrl
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+            .clickable { onOpenPost(item.id) }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).clickable { onOpenCommunity(item.community) },
+            ) {
+                KruzAvatar(item.communityMono, item.communityBg, item.communityAvatarRes, avatarUrl = commAvatarUrl, size = 26.dp)
+                Text("${item.community} · ${item.timeAgo}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (showJoinButton) {
+                    Text(
+                        if (item.joined) "Joined" else "Join",
+                        color = if (item.joined) p.inkMuted else p.inkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable { onToggleJoin(item.id) }
+                            .padding(horizontal = 13.dp, vertical = 5.dp),
+                    )
+                }
+                if (menuActions.isNotEmpty()) {
+                    KruzMoreMenu(items = menuActions, iconSize = 18.dp, tint = p.inkSecondary)
+                }
+            }
+        }
+        if (!cardIsAnon) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.clickable { onOpenProfile(item.author) },
+            ) {
+                KruzAvatar(
+                    initials = item.author.take(2),
+                    colorHex = 0xFF2C2C32,
+                    drawableRes = null,
+                    avatarUrl = item.authorAvatarUrl,
+                    size = 18.dp,
+                    isSquare = item.authorIsSquare,
+                )
+                Text(
+                    "u/${item.author}",
+                    color = p.inkSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.authorVerified) {
+                    VerifiedBadge(size = 11.5.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
+                }
+                if (!item.affiliatedOrg.isNullOrBlank()) {
+                    KruzAffiliateBadge(
+                        orgName = item.affiliatedOrg,
+                        avatarUrl = item.affiliatedOrgAvatarUrl,
+                        size = 11.5.dp,
+                        onClick = { onOpenProfile(item.affiliatedOrg.removePrefix("@")) },
+                    )
+                }
+            }
+        }
+        if (item.crosspostOriginCommunity != null) {
+            Row(
+                modifier = Modifier.clickable(enabled = canOpenCrosspostSource && item.crosspostSourceId != null) {
+                    item.crosspostSourceId?.let(onOpenPost)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+                Text(
+                    "Crossposted from ${item.crosspostOriginCommunity} · u/${item.crosspostOriginAuthor ?: item.author}",
+                    color = p.inkMuted,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+        if (item.crosspostedTo != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(13.dp))
+                Text("Crossposted to ${item.crosspostedTo}", color = p.inkMuted, fontSize = 12.5.sp)
+                Text(
+                    "Undo",
+                    color = p.brand,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { onUncrosspost(item) }.padding(horizontal = 2.dp),
+                )
+            }
+        }
+        Text(item.title, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, lineHeight = 22.sp)
+        val cleanFlair = item.flair.trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
+        if (cleanFlair != null) {
+            Text(
+                cleanFlair,
+                color = if (cardIsAnon) p.brand else p.inkSecondary,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (cardIsAnon) p.brand.copy(alpha = 0.14f) else p.bgCard)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
+        val sqMedia = item.effectiveMedia
+        if (sqMedia.isNotEmpty()) {
+            KruzMediaGrid(
+                media = sqMedia,
+                maxHeightDp = 224.dp,
+                postId = item.id,
+                authorName = if (cardIsAnon) "Anonymous" else item.author,
+                authorHandle = if (cardIsAnon) "" else item.author,
+                authorAvatarUrl = if (cardIsAnon) null else item.authorAvatarUrl,
+                authorIsSquare = !cardIsAnon && item.authorIsSquare,
+                authorVerified = !cardIsAnon && item.authorVerified,
+                authorIsOrg = !cardIsAnon && item.authorIsSquare,
+                authorIsGov = !cardIsAnon && item.authorIsGov,
+                authorAffiliatedOrg = if (cardIsAnon) null else item.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = if (cardIsAnon) null else item.affiliatedOrgAvatarUrl,
+                caption = item.title,
+                likes = item.score,
+                reposts = item.reposts,
+                replies = count,
+                liked = item.userVote == 1,
+                reposted = item.reposted,
+                bookmarked = item.bookmarked,
+            )
+        } else if (item.body.isNotBlank()) {
+            KruzRichText(
+                text = item.body,
+                color = p.inkSecondary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                onMentionClick = onOpenProfile,
+                onHashtagClick = { onSearchHashtag("#$it") },
+                onCommunityClick = onOpenCommunity,
+                onTextClick = { onOpenPost(item.id) },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.height(32.dp).clip(CircleShape).background(voteBg).padding(horizontal = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                KruzVoteArrow(
+                    up = true,
+                    filled = item.userVote == 1,
+                    tint = voteInk,
+                    size = 16.dp,
+                    modifier = Modifier.clickable { onVote(item.id, 1) },
+                )
+                Text("${item.score}", color = voteInk, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                KruzVoteArrow(
+                    up = false,
+                    filled = item.userVote == -1,
+                    tint = voteInk,
+                    size = 16.dp,
+                    modifier = Modifier.clickable { onVote(item.id, -1) },
+                )
+            }
+            Row(
+                modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenPost(item.id) }.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
+                Text("$count", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(CircleShape)
+                    .background(if (item.reposted) p.emerald.copy(alpha = 0.14f) else p.bgCard)
+                    .clickable { onOpenRepostMenu(item) }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    if (item.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
+                    contentDescription = "Repost or quote",
+                    tint = if (item.reposted) p.emerald else p.inkPrimary,
+                    modifier = Modifier.size(14.5.dp),
+                )
+                Text(
+                    "${item.reposts}",
+                    color = if (item.reposted) p.emerald else p.inkPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            KruzMarketPill(onClick = { onOpenPostMarket(item) }, compactSquad = true)
+            Spacer(Modifier.weight(1f))
+            Box(
+                modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenShareSheet(item) }.padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.ShareFat, contentDescription = "Share", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
+            }
+        }
+    }
+}
