@@ -40,6 +40,7 @@ import { supabase } from '../services/supabase';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
+import { groupShareUrl, nativeShareUrl } from '../services/shareLinks';
 
 const VOICE_BARS = [32, 60, 88, 52, 74, 96, 44, 68, 82, 38, 64, 48];
 const ROLE_COLORS: Record<string, string> = {};
@@ -313,7 +314,19 @@ export function ChatHubView({
               </button>
             )}
             {openThread?.type === 'group' && (
-              <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  style={{ height: 32, padding: '0 14px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  onClick={() => void nativeShareUrl({
+                    title: `${openThread.name} on Kruz`,
+                    text: openThread.description || `Join ${openThread.name} on Kruz`,
+                    url: groupShareUrl(openThread.inviteCode || openThread.id),
+                    onToast: (m) => onToast?.(m),
+                  })}
+                >
+                  <ShareFat size={13} weight="bold" /> Share
+                </button>
                 {openThread.isAdmin && (
                   <button type="button" className="composer-cta" onClick={() => { setShowRoomInfo(false); setEditingGroup(openThread); }}>
                     Edit group
@@ -1052,13 +1065,23 @@ export function ChatHubView({
     <div className="kchat-hub">
       <div className="kchat-hub-header">
         <span className="kchat-hub-title">Messages</span>
-        <button
-          type="button"
-          className="kchat-new-btn"
-          onClick={() => setShowNewSheet(true)}
-        >
-          <Plus size={14} weight="bold" /> New
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="kchat-new-btn"
+            style={{ background: 'rgba(255,79,4,0.14)', color: 'var(--brand)' }}
+            onClick={() => setShowCreateGroup(true)}
+          >
+            <Plus size={13} weight="bold" /> New group
+          </button>
+          <button
+            type="button"
+            className="kchat-new-btn"
+            onClick={() => setShowNewSheet(true)}
+          >
+            <Plus size={14} weight="bold" /> New
+          </button>
+        </div>
       </div>
 
       {/* Horizontal Kruz Hub Switcher Pills (subtle Discord access) */}
@@ -1217,9 +1240,27 @@ export function ChatHubView({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {filteredThreads.length === 0 ? (
-              <div style={{ padding: '44px 24px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <strong style={{ color: 'var(--ink-primary)', fontSize: 15 }}>No messages yet</strong>
-                <span>Start a new conversation with someone on Kruz.</span>
+              <div style={{ padding: '44px 24px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                <strong style={{ color: 'var(--ink-primary)', fontSize: 16 }}>
+                  {dmFilter === 'Groups' ? 'No group chats yet' : 'No messages yet'}
+                </strong>
+                <span>Start a direct message, create a group chat, or join with an invite code.</span>
+                <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateGroup(true)}
+                    style={{ height: 38, padding: '0 18px', borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 13, fontWeight: 700 }}
+                  >
+                    Create group chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowJoinSheet(true)}
+                    style={{ height: 38, padding: '0 18px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontSize: 13, fontWeight: 700 }}
+                  >
+                    Join group
+                  </button>
+                </div>
               </div>
             ) : filteredThreads.map((t) => (
               <button

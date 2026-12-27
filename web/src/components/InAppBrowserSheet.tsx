@@ -17,7 +17,7 @@ function normalizeUrl(raw: string): string {
     const parsed = new URL(candidate);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.toString();
   } catch {}
-  return 'https://kruz.ng';
+  return 'https://app.kruzsocial.xyz';
 }
 
 export function InAppBrowserSheet({

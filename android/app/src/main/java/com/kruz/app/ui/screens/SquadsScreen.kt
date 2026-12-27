@@ -85,6 +85,8 @@ fun SquadsScreen(
     onCreateCommunity: (EntityFormResult) -> Unit = {},
     onUpdateCommunity: (String, EntityFormResult) -> Unit = { _, _ -> },
     onToggleJoinCommunity: (String) -> Unit = {},
+    onRequestCreateCommunity: () -> Unit = {},
+    onRequestEditCommunity: (CommunityItem) -> Unit = {},
     onEditorOpenChange: (Boolean) -> Unit = {},
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
@@ -101,13 +103,6 @@ fun SquadsScreen(
     var selected by remember { mutableStateOf("Popular") }
     var sortBy by remember { mutableStateOf("Hot") }
     var showSortMenu by remember { mutableStateOf(false) }
-    var showCreateCommunity by remember(initialEditorMode) { mutableStateOf(initialEditorMode == "create") }
-    var editingCommunity by remember(initialEditorMode) { mutableStateOf<CommunityItem?>(if (initialEditorMode == "edit") communities.firstOrNull() else null) }
-    val editorOpen = showCreateCommunity || editingCommunity != null
-    LaunchedEffect(editorOpen) { onEditorOpenChange(editorOpen) }
-    DisposableEffect(Unit) { onDispose { onEditorOpenChange(false) } }
-    var communityCampus by remember { mutableStateOf("ALL") }
-    var showCommunityCampusPicker by remember { mutableStateOf(false) }
     var showRulesExpanded by remember(selected) { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var commentSort by remember { mutableStateOf("Best") }
@@ -118,53 +113,6 @@ fun SquadsScreen(
     var replyTarget by remember(openPostId) { mutableStateOf<Pair<String, String>?>(null) }
     var hiddenIds by remember { mutableStateOf(setOf<String>()) }
     var mutedCommunities by remember { mutableStateOf(setOf<String>()) }
-
-    if (showCreateCommunity || editingCommunity != null) {
-        val editing = editingCommunity
-        Box(modifier = Modifier.fillMaxSize()) {
-            KruzEntityEditorScreen(
-                modeTitle = if (editing != null) "Edit community" else "Create community",
-                ctaLabel = if (editing != null) "Save" else "Create",
-                isCommunity = true,
-                isEdit = editing != null,
-                initialName = editing?.name ?: "",
-                initialSlug = editing?.slug ?: "",
-                initialDescription = editing?.description ?: "",
-                initialRules = editing?.rules ?: emptyList(),
-                initialAvatarUrl = editing?.avatarUrl,
-                initialBannerUrl = editing?.bannerUrl,
-                initialToggleValue = editing?.isPrivate ?: false,
-                initialCampus = editing?.campus ?: communityCampus,
-                onPickCampusClick = { showCommunityCampusPicker = true },
-                onCancel = {
-                    showCreateCommunity = false
-                    editingCommunity = null
-                },
-                onSubmit = { res ->
-                    if (editing != null) {
-                        onUpdateCommunity(editing.slug, res)
-                        editingCommunity = null
-                    } else {
-                        onCreateCommunity(res)
-                        selected = res.slug
-                        showCreateCommunity = false
-                    }
-                },
-            )
-            if (showCommunityCampusPicker) {
-                CampusPickerSheet(
-                    campuses = com.kruz.app.model.KruzConfig.campusDirectory,
-                    activeCampus = if (communityCampus == "ALL") "" else communityCampus,
-                    onSelect = { c ->
-                        communityCampus = c
-                        showCommunityCampusPicker = false
-                    },
-                    onClose = { showCommunityCampusPicker = false },
-                )
-            }
-        }
-        return
-    }
 
     fun squadMenuActions(post: SquadThreadItem): List<KruzMenuAction> = buildList {
         if (post.crosspostedTo != null || post.crosspostSourceId != null) {
@@ -852,7 +800,7 @@ fun SquadsScreen(
                             .clip(CircleShape)
                             .background(p.bgSubtle)
                             .border(1.dp, p.borderHairline, CircleShape)
-                            .clickable { showCreateCommunity = true }
+                            .clickable { onRequestCreateCommunity() }
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -896,7 +844,25 @@ fun SquadsScreen(
                                     Text("${activeCommunity.slug} · ${activeCommunity.membersCount} members", color = p.inkMuted, fontSize = 12.sp)
                                 }
                             }
+                            val commShareCtx = androidx.compose.ui.platform.LocalContext.current
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .clickable {
+                                            com.kruz.app.util.KruzShareHelper.shareLink(
+                                                commShareCtx,
+                                                "${activeCommunity.name} (${activeCommunity.slug}) on Kruz",
+                                                activeCommunity.description,
+                                                com.kruz.app.util.KruzShareHelper.communityUrl(activeCommunity.slug),
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.ShareFat, contentDescription = "Share community", tint = p.inkPrimary, modifier = Modifier.size(14.dp))
+                                }
                                 if (activeCommunity.isAdmin) {
                                     Text(
                                         "Edit",
@@ -906,7 +872,7 @@ fun SquadsScreen(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(p.bgCard)
-                                            .clickable { editingCommunity = activeCommunity }
+                                            .clickable { onRequestEditCommunity(activeCommunity) }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                     )
                                 }
@@ -982,7 +948,7 @@ fun SquadsScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(p.btnSolidBg)
-                                .clickable { showCreateCommunity = true }
+                                .clickable { onRequestCreateCommunity() }
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                         )
                     }

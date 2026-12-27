@@ -392,11 +392,15 @@ export function OnboardingAuth({
         return;
       }
       const uid = data.user?.id;
-      let uploadedAvatar = '';
-      if (uid && avatarFileRef.current) {
-        uploadedAvatar = (await uploadKruzMedia(uid, avatarFileRef.current, 'avatars')) || '';
-      }
       if (uid && data.session) {
+        await supabase.auth.setSession({
+          access_token: data.session.access_token,
+          refresh_token: data.session.refresh_token,
+        });
+        let uploadedAvatar = '';
+        if (avatarFileRef.current) {
+          uploadedAvatar = (await uploadKruzMedia(uid, avatarFileRef.current, 'avatars')) || '';
+        }
         const month = String(dobMonthIdx + 1).padStart(2, '0');
         const day = String(safeDay).padStart(2, '0');
         await supabase.from('profiles').upsert({
@@ -407,6 +411,7 @@ export function OnboardingAuth({
           home_hub: hub,
           dob: `${dobYear}-${month}-${day}`,
           interests,
+          avatar_shape: 'circle',
           avatar_url: uploadedAvatar || null,
         });
         for (const sq of squads) {
@@ -765,9 +770,9 @@ export function OnboardingAuth({
           </div>
           <p style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 12px', lineHeight: '17px' }}>
             By continuing, you agree to Kruz&apos;s{' '}
-            <button type="button" onClick={() => onOpenUrl?.('https://kruz.ng/terms')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Terms</button>
+            <button type="button" onClick={() => onOpenUrl?.('https://app.kruzsocial.xyz/terms')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Terms</button>
             {' '}and{' '}
-            <button type="button" onClick={() => onOpenUrl?.('https://kruz.ng/privacy')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Privacy Policy</button>.
+            <button type="button" onClick={() => onOpenUrl?.('https://app.kruzsocial.xyz/privacy')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Privacy Policy</button>.
           </p>
           {primaryBtn('Next', () => {
             setSignupErr(null);

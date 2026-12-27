@@ -1,5 +1,6 @@
 package com.kruz.app
 
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -70,8 +71,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val deepLinkUriState = mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deepLinkUriState.value = intent?.data
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -82,7 +86,13 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT,
             ),
         )
-        setContent { KruzAppRoot() }
+        setContent { KruzAppRoot(initialDeepLinkUri = deepLinkUriState.value) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        deepLinkUriState.value = intent.data
     }
 }
 
@@ -191,6 +201,7 @@ fun KruzAppRoot(
     initialPreviewRoute: String? = null,
     initialThemeMode: KruzThemeMode = KruzThemeMode.DARK,
     previewData: KruzPreviewData? = null,
+    initialDeepLinkUri: Uri? = null,
 ) {
     val ctx = LocalContext.current
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
@@ -276,7 +287,11 @@ fun KruzAppRoot(
     var activeSpace by remember { mutableStateOf<SpaceItem?>(if (initialPreviewRoute == "space") spaces.firstOrNull() else null) }
     var spaceExpanded by remember { mutableStateOf(initialPreviewRoute == "space" && activeSpace != null) }
     var chatRoomOpen by remember { mutableStateOf(initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) }
-    var squadEditorOpen by remember { mutableStateOf(initialPreviewRoute == "create_community") }
+    var squadEditorOpen by remember { mutableStateOf(false) }
+    var rootCommunityEditorMode by remember { mutableStateOf<String?>(if (initialPreviewRoute == "create_community") "create" else null) }
+    var rootEditingCommunity by remember { mutableStateOf<CommunityItem?>(null) }
+    var rootCommunityCampus by remember { mutableStateOf("ALL") }
+    var showRootCommCampusPicker by remember { mutableStateOf(false) }
     var groupEditorOpen by remember { mutableStateOf(initialPreviewRoute == "create_group") }
 
     var openPulsePostId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "x_thread") posts.firstOrNull()?.id else null) }
@@ -352,10 +367,52 @@ fun KruzAppRoot(
         )
     }
     var browserUrl by remember {
-        mutableStateOf<String?>(if (initialPreviewRoute == "in_app_browser") "https://kruz.ng/terms" else null)
+        mutableStateOf<String?>(if (initialPreviewRoute == "in_app_browser") "https://app.kruzsocial.xyz/terms" else null)
     }
     val drawerState = rememberDrawerState(if (initialPreviewRoute == "drawer") DrawerValue.Open else DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    // Deep link handler for https://app.kruzsocial.xyz/(post|p|u|k|g)/... and kruz://...
+    LaunchedEffect(initialDeepLinkUri, posts.size, threads.size) {
+        val uri = initialDeepLinkUri ?: return@LaunchedEffect
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val (kind, target) = if (scheme == "kruz") {
+            val h = uri.host?.lowercase().orEmpty()
+            val seg = uri.pathSegments.firstOrNull().orEmpty()
+            h to seg
+        } else {
+            val segs = uri.pathSegments
+            if (segs.size >= 2) segs[0].lowercase() to segs[1] else "" to ""
+        }
+        if (target.isBlank()) return@LaunchedEffect
+        when (kind) {
+            "post", "p" -> {
+                authStage = null
+                when {
+                    posts.any { it.id == target } -> { activeTab = KruzTab.PULSE; openPulsePostId = target }
+                    threads.any { it.id == target } -> { activeTab = KruzTab.SQUADS; openSquadPostId = target }
+                    reels.any { it.id == target } -> { activeTab = KruzTab.REELS }
+                    else -> { activeTab = KruzTab.PULSE; openPulsePostId = target }
+                }
+            }
+            "u" -> {
+                authStage = null
+                profileHandle = target.removePrefix("@")
+                profileInitialTab = 0
+                showProfile = true
+            }
+            "k" -> {
+                authStage = null
+                activeTab = KruzTab.SQUADS
+                toastMsg = "Opened k/${target.removePrefix("k/")}"
+            }
+            "g" -> {
+                authStage = null
+                activeTab = KruzTab.CHAT
+                toastMsg = "Group invite: $target"
+            }
+        }
+    }
 
     // Live Supabase hydration on production launches (never runs inside Robolectric tests)
     LaunchedEffect(authStage) {
@@ -364,21 +421,24 @@ fun KruzAppRoot(
         if (!uid.isNullOrBlank()) {
             val profArr = KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1")
             profArr.optJSONObject(0)?.let { row ->
-                userName = row.optString("display_name").ifBlank { userName }.take(16)
-                selfHandle = row.optString("handle").ifBlank { selfHandle }
+                userName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
+                selfHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
                 profileHandle = selfHandle
-                campus = row.optString("campus").ifBlank { campus }
-                userBio = row.optString("bio")
-                userDept = row.optString("department")
-                userLevel = row.optString("academic_level")
-                userLocation = row.optString("location")
-                userWebsite = row.optString("website")
-                userAvatarUrl = row.optString("avatar_url").ifBlank { null }
-                userBannerUrl = row.optString("banner_url").ifBlank { null }
-                userAffiliatedOrg = row.optString("affiliated_org").ifBlank { null }
+                campus = KruzSupabaseClient.optClean(row, "campus") ?: campus
+                userBio = KruzSupabaseClient.optClean(row, "bio").orEmpty()
+                userDept = KruzSupabaseClient.optClean(row, "department").orEmpty()
+                userLevel = KruzSupabaseClient.optClean(row, "academic_level").orEmpty()
+                userLocation = KruzSupabaseClient.optClean(row, "location").orEmpty()
+                userWebsite = KruzSupabaseClient.optClean(row, "website").orEmpty()
+                userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
+                userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
+                userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
+                subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
                 followingCount = row.optInt("following_count", 0)
                 followersCount = row.optInt("followers_count", 0)
-                karmaCount = row.optInt("karma_count", 0)
+                karmaCount = if (row.has("karma_score") && !row.isNull("karma_score")) row.optInt("karma_score", 0) else row.optInt("karma_count", 0)
                 kzBalance = row.optDouble("kz_balance", 0.0)
                 lifetimeEarnedKz = row.optDouble("lifetime_earned_kz", 0.0)
                 streakCount = row.optInt("streak_count", 0)
@@ -391,15 +451,17 @@ fun KruzAppRoot(
         for (i in 0 until postArr.length()) {
             val r = postArr.optJSONObject(i) ?: continue
             val a = r.optJSONObject("author")
-            val aName = a?.optString("display_name")?.ifBlank { a.optString("handle") } ?: "Kruz User"
-            val aHandle = a?.optString("handle")?.ifBlank { "kruz_user" } ?: "kruz_user"
+            val aName = (a?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") }) ?: "Kruz User"
+            val aHandle = (a?.let { KruzSupabaseClient.optClean(it, "handle") }) ?: "kruz_user"
+            val aTierRaw = (a?.let { KruzSupabaseClient.optClean(it, "account_tier") }) ?: "free"
+            val aTier = SubscriptionTier.values().firstOrNull { it.name.equals(aTierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
             val aInit = aName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
             val mediaArr = r.optJSONArray("media_json")
             val mediaList = mutableListOf<PostMediaItem>()
             if (mediaArr != null) {
                 for (m in 0 until mediaArr.length()) {
                     val mo = mediaArr.optJSONObject(m) ?: continue
-                    val u = mo.optString("url").ifBlank { null }
+                    val u = KruzSupabaseClient.optClean(mo, "url")
                     if (u != null) mediaList.add(PostMediaItem(url = u, isVideo = mo.optString("type") == "video"))
                 }
             }
@@ -412,10 +474,11 @@ fun KruzAppRoot(
                         campus = r.optString("campus", campus),
                         initials = aInit,
                         accentHex = 0xFF2E323B,
-                        avatarUrl = a?.optString("avatar_url")?.ifBlank { null },
-                        isSquareAvatar = a?.optString("avatar_shape") == "square",
-                        verified = a?.optString("account_tier", "free") != "free",
-                        affiliatedOrg = a?.optString("affiliated_org")?.ifBlank { null },
+                        avatarUrl = a?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                        isSquareAvatar = aTier.isOrg && a?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                        verified = aTier != SubscriptionTier.FREE,
+                        isGov = aTier.isGov,
+                        affiliatedOrg = a?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
                         timeAgo = "now",
                         timestampFull = r.optString("created_at"),
                         body = r.optString("body"),
@@ -479,17 +542,17 @@ fun KruzAppRoot(
             val rList = buildList {
                 if (rArr != null) for (ri in 0 until rArr.length()) rArr.optString(ri).takeIf { it.isNotBlank() }?.let { add(it) }
             }
-            val creator = c.optString("creator_id").ifBlank { null }
+            val creator = KruzSupabaseClient.optClean(c, "creator_id")
             loadedComms.add(
                 CommunityItem(
                     slug = slug,
-                    name = c.optString("name").ifBlank { slug.removePrefix("k/") },
-                    description = c.optString("description"),
+                    name = KruzSupabaseClient.optClean(c, "name") ?: slug.removePrefix("k/"),
+                    description = KruzSupabaseClient.optClean(c, "description").orEmpty(),
                     rules = rList,
-                    campus = c.optString("campus", "ALL"),
-                    accentHex = runCatching { android.graphics.Color.parseColor(c.optString("accent_color", "#FF4F04")).toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04),
-                    avatarUrl = c.optString("icon_url").ifBlank { null },
-                    bannerUrl = c.optString("banner_url").ifBlank { null },
+                    campus = KruzSupabaseClient.optClean(c, "campus") ?: "ALL",
+                    accentHex = runCatching { android.graphics.Color.parseColor(KruzSupabaseClient.optClean(c, "accent_color") ?: "#FF4F04").toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04),
+                    avatarUrl = KruzSupabaseClient.optClean(c, "icon_url"),
+                    bannerUrl = KruzSupabaseClient.optClean(c, "banner_url"),
                     creatorId = creator,
                     membersCount = c.optInt("members_count", 0),
                     joined = joinedSlugs.contains(slug),
@@ -559,11 +622,11 @@ fun KruzAppRoot(
                     },
                     initials = title.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { if (isGroup) "GC" else "DM" },
                     accentHex = if (isGroup) runCatching { android.graphics.Color.parseColor(conv?.optString("accent_color", "#FF4F04") ?: "#FF4F04").toLong() and 0xFFFFFFFFL }.getOrDefault(0xFFFF4F04) else 0xFF2E323B,
-                    avatarUrl = conv?.optString("avatar_url")?.ifBlank { null },
-                    bannerUrl = conv?.optString("banner_url")?.ifBlank { null },
+                    avatarUrl = conv?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                    bannerUrl = conv?.let { KruzSupabaseClient.optClean(it, "banner_url") },
                     description = desc,
                     rules = rList,
-                    inviteCode = conv?.optString("invite_code")?.ifBlank { null },
+                    inviteCode = conv?.let { KruzSupabaseClient.optClean(it, "invite_code") },
                     isPublic = conv?.optBoolean("is_public", true) ?: true,
                     isAdmin = isGroup && (mem.optString("role") == "admin" || (creator != null && creator == myUid)),
                     creatorId = creator,
@@ -694,6 +757,50 @@ fun KruzAppRoot(
     }
 
     fun handleTradeMarket(assetId: String, side: String, shares: Double, kzDelta: Double, newSupply: Double) {
+        val rawPostId = assetId.removePrefix("pm-")
+        val asset = marketAssets.find { it.id == assetId }
+        if (!isRobolectric && KruzSupabaseClient.isSignedIn && rawPostId.length == 36) {
+            scope.launch {
+                val idemKey = "and-${KruzSupabaseClient.currentUserId}-$rawPostId-${System.currentTimeMillis()}"
+                KruzSupabaseClient.executeKzTradeV2(
+                    postId = rawPostId,
+                    side = side,
+                    amountKz = if (side == "buy") kotlin.math.abs(kzDelta) else null,
+                    sharesToSell = if (side == "sell") shares else null,
+                    idempotencyKey = idemKey,
+                ).onSuccess { res ->
+                    val newBal = res.optDouble("new_balance_kz", kzBalance)
+                    val ownedSh = res.optDouble("owned_shares", 0.0)
+                    val holders = res.optInt("holders_count", 0)
+                    val spotAfter = res.optDouble("spot_after_kz", 1.0)
+                    kzBalance = newBal
+                    marketAssets = marketAssets.map { a ->
+                        if (a.id != assetId) a
+                        else a.copy(
+                            sharesSupply = newSupply,
+                            volumeKz = a.volumeKz + kotlin.math.abs(kzDelta),
+                            ownedShares = ownedSh,
+                            holders = holders,
+                            sparkline = (a.sparkline + spotAfter.toFloat()).takeLast(30),
+                        )
+                    }
+                    walletTxs = listOf(
+                        WalletTransactionItem(
+                            id = "wt-${System.currentTimeMillis()}",
+                            title = "${if (side == "buy") "Bought" else "Sold"} ${asset?.ticker ?: "Post"} (${String.format("%.2f", res.optDouble("shares", shares))} sh)",
+                            subtitle = "Verified ledger #${res.optLong("seq_no", 1)}",
+                            amountKz = kzDelta,
+                            category = "market",
+                            timeAgo = "now",
+                        ),
+                    ) + walletTxs
+                    showToast("Trade committed · #${res.optLong("seq_no", 1)}")
+                }.onFailure { err ->
+                    showToast(err.message ?: "Trade rejected by server")
+                }
+            }
+            return
+        }
         marketAssets = marketAssets.map { a ->
             if (a.id != assetId) a
             else a.copy(
@@ -704,7 +811,6 @@ fun KruzAppRoot(
             )
         }
         kzBalance = (kzBalance + kzDelta).coerceAtLeast(0.0)
-        val asset = marketAssets.find { it.id == assetId }
         walletTxs = listOf(
             WalletTransactionItem(
                 id = "wt-${System.currentTimeMillis()}",
@@ -738,12 +844,19 @@ fun KruzAppRoot(
     }
 
     fun openMarketForPulsePost(post: PulsePostItem) {
-        val existing = marketAssets.find { it.id == "pm-${post.id}" || it.postSnippet == post.body }
+        val existing = marketAssets.find { it.id == "pm-${post.id}" || it.id == post.id }
         if (existing != null) {
             openMarketAssetId = existing.id
             return
         }
         val cleanHandle = post.handle.filter { it.isLetter() }.uppercase().take(4).ifEmpty { "KRUZ" }
+        val firstMedia = post.effectiveMedia.firstOrNull()
+        val aTier = when {
+            post.isGov -> SubscriptionTier.GOV_SCHOOL
+            post.isSquareAvatar -> SubscriptionTier.ORG_STARTER
+            post.verified -> SubscriptionTier.PREMIUM
+            else -> SubscriptionTier.FREE
+        }
         val newAsset = PostMarketAssetItem(
             id = "pm-${post.id}",
             ticker = cleanHandle,
@@ -752,25 +865,27 @@ fun KruzAppRoot(
             authorHandle = post.handle,
             authorInitials = post.initials,
             authorAvatarRes = post.avatarRes,
+            authorAvatarUrl = post.avatarUrl,
             authorColorHex = post.accentHex,
-            authorTier = if (post.verified) SubscriptionTier.PREMIUM else SubscriptionTier.FREE,
+            authorTier = aTier,
             campus = post.campus,
-            sharesSupply = (post.likes / 40.0 + 4.0).coerceIn(4.0, 28.0),
-            heatScore = (post.likes / 10 + post.reposts / 5).coerceIn(12, 98),
-            ageHours = 2.0,
+            sharesSupply = 0.0,
+            heatScore = 0,
+            ageHours = 0.0,
             priceFloorKz = 0.10,
-            change24hPct = 8.5 + (post.reposts % 24),
-            volumeKz = (post.likes * 1.4).coerceAtLeast(120.0),
-            holders = (post.likes / 12).coerceAtLeast(12),
+            change24hPct = 0.0,
+            volumeKz = 0.0,
+            holders = 0,
             ownedShares = 0.0,
             avgEntryKz = 0.0,
-            sparkline = listOf(1.35f, 1.48f, 1.41f, 1.66f, 1.59f, 1.88f, 1.79f, 2.05f, 1.98f, 2.24f),
+            sparkline = listOf(1.0f, 1.0f),
             views = post.views,
             category = "campus",
-            mediaRes = post.effectiveMedia.firstOrNull()?.resId,
+            mediaRes = firstMedia?.resId,
+            mediaUrl = firstMedia?.url,
             mediaCount = post.effectiveMedia.size,
-            isVideo = post.effectiveMedia.firstOrNull()?.isVideo == true,
-            videoDurationLabel = post.effectiveMedia.firstOrNull()?.durationLabel.orEmpty(),
+            isVideo = firstMedia?.isVideo == true,
+            videoDurationLabel = firstMedia?.durationLabel.orEmpty(),
             traderChat = emptyList(),
         )
         marketAssets = listOf(newAsset) + marketAssets
@@ -781,6 +896,7 @@ fun KruzAppRoot(
         val existing = marketAssets.find { it.id == "pm-${sq.id}" }
         if (existing != null) { openMarketAssetId = existing.id; return }
         val tag = sq.community.filter { it.isLetter() }.uppercase().take(4).ifEmpty { "SQD" }
+        val firstMedia = sq.effectiveMedia.firstOrNull()
         val newAsset = PostMarketAssetItem(
             id = "pm-${sq.id}",
             ticker = tag,
@@ -792,22 +908,23 @@ fun KruzAppRoot(
             authorColorHex = sq.communityBg,
             authorTier = SubscriptionTier.FREE,
             campus = sq.campus,
-            sharesSupply = (sq.score / 45.0 + 4.0).coerceIn(4.0, 24.0),
-            heatScore = (sq.score / 12).coerceIn(15, 95),
-            ageHours = 3.0,
+            sharesSupply = 0.0,
+            heatScore = 0,
+            ageHours = 0.0,
             priceFloorKz = 0.10,
-            change24hPct = 6.2 + (sq.score % 28),
-            volumeKz = (sq.score * 1.1).coerceAtLeast(180.0),
-            holders = (sq.score / 14).coerceAtLeast(14),
+            change24hPct = 0.0,
+            volumeKz = 0.0,
+            holders = 0,
             ownedShares = 0.0,
             avgEntryKz = 0.0,
-            sparkline = listOf(1.18f, 1.32f, 1.24f, 1.54f, 1.46f, 1.78f, 1.69f, 1.94f, 2.12f),
-            views = (sq.score * 18).coerceAtLeast(800),
+            sparkline = listOf(1.0f, 1.0f),
+            views = 0,
             category = "campus",
-            mediaRes = sq.effectiveMedia.firstOrNull()?.resId,
+            mediaRes = firstMedia?.resId,
+            mediaUrl = firstMedia?.url,
             mediaCount = sq.effectiveMedia.size,
-            isVideo = sq.effectiveMedia.firstOrNull()?.isVideo == true,
-            videoDurationLabel = sq.effectiveMedia.firstOrNull()?.durationLabel.orEmpty(),
+            isVideo = firstMedia?.isVideo == true,
+            videoDurationLabel = firstMedia?.durationLabel.orEmpty(),
             traderChat = emptyList(),
         )
         marketAssets = listOf(newAsset) + marketAssets
@@ -827,24 +944,25 @@ fun KruzAppRoot(
             authorInitials = reel.creatorInitials,
             authorAvatarRes = reel.creatorAvatarRes,
             authorColorHex = reel.creatorColor,
-            authorTier = SubscriptionTier.PREMIUM,
+            authorTier = SubscriptionTier.FREE,
             campus = reel.campus,
-            sharesSupply = (reel.likes / 650.0 + 5.0).coerceIn(6.0, 32.0),
-            heatScore = (reel.likes / 250).coerceIn(25, 99),
-            ageHours = 1.5,
+            sharesSupply = 0.0,
+            heatScore = 0,
+            ageHours = 0.0,
             priceFloorKz = 0.10,
-            change24hPct = 12.4 + (reel.shares % 32),
-            volumeKz = (reel.likes * 0.22).coerceAtLeast(320.0),
-            holders = (reel.likes / 180).coerceAtLeast(22),
+            change24hPct = 0.0,
+            volumeKz = 0.0,
+            holders = 0,
             ownedShares = 0.0,
             avgEntryKz = 0.0,
-            sparkline = listOf(1.45f, 1.62f, 1.55f, 1.92f, 1.84f, 2.28f, 2.15f, 2.64f, 2.52f, 2.89f),
-            views = (reel.likes * 12).coerceAtLeast(2400),
+            sparkline = listOf(1.0f, 1.0f),
+            views = 0,
             category = "trending",
             mediaRes = reel.posterRes,
-            mediaCount = 1,
+            mediaUrl = reel.posterUrl,
+            mediaCount = if (reel.posterRes != null || !reel.posterUrl.isNullOrBlank()) 1 else 0,
             isVideo = true,
-            videoDurationLabel = "0:24",
+            videoDurationLabel = "",
             traderChat = emptyList(),
         )
         marketAssets = listOf(newAsset) + marketAssets
@@ -1317,8 +1435,18 @@ fun KruzAppRoot(
                             communities = communities,
                             showSearch = showSquadSearch,
                             openPostId = openSquadPostId,
-                            initialEditorMode = if (initialPreviewRoute == "create_community") "create" else null,
+                            initialEditorMode = null,
                             onOpenPost = { openSquadPostId = it },
+                            onRequestCreateCommunity = {
+                                rootEditingCommunity = null
+                                rootCommunityCampus = "ALL"
+                                rootCommunityEditorMode = "create"
+                            },
+                            onRequestEditCommunity = { comm ->
+                                rootEditingCommunity = comm
+                                rootCommunityCampus = comm.campus
+                                rootCommunityEditorMode = "edit"
+                            },
                             onEditorOpenChange = { squadEditorOpen = it },
                             onCreateCommunity = { form ->
                                 scope.launch {
@@ -1770,10 +1898,10 @@ fun KruzAppRoot(
                                                                 subtitle = obj.optString("description").ifBlank { "Joined group" },
                                                                 initials = title.take(2).uppercase(),
                                                                 accentHex = 0xFFFF4F04,
-                                                                avatarUrl = obj.optString("avatar_url").ifBlank { null },
-                                                                bannerUrl = obj.optString("banner_url").ifBlank { null },
-                                                                description = obj.optString("description"),
-                                                                inviteCode = obj.optString("invite_code").ifBlank { null },
+                                                                avatarUrl = KruzSupabaseClient.optClean(obj, "avatar_url"),
+                                                                bannerUrl = KruzSupabaseClient.optClean(obj, "banner_url"),
+                                                                description = KruzSupabaseClient.optClean(obj, "description").orEmpty(),
+                                                                inviteCode = KruzSupabaseClient.optClean(obj, "invite_code"),
                                                                 isPublic = obj.optBoolean("is_public", true),
                                                                 isAdmin = obj.optBoolean("is_admin", false),
                                                                 memberCount = obj.optInt("members_count", 1),
@@ -2085,6 +2213,7 @@ fun KruzAppRoot(
                                 }
                             } else null,
                             onUpdateProfile = { name, bio, nextCampus, dept, level, location, website, bannerRes, avatarRes, sq ->
+                                val effectiveSq = sq && subscriptionTier.isOrg
                                 userName = name
                                 userBio = bio
                                 campus = nextCampus
@@ -2094,7 +2223,7 @@ fun KruzAppRoot(
                                 userWebsite = website
                                 userBannerRes = bannerRes
                                 userAvatarRes = avatarRes
-                                isSquareAvatar = sq
+                                isSquareAvatar = effectiveSq
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
                                         val patch = org.json.JSONObject()
@@ -2105,7 +2234,7 @@ fun KruzAppRoot(
                                             .put("academic_level", level)
                                             .put("location", location)
                                             .put("website", website)
-                                            .put("avatar_shape", if (sq) "square" else "circle")
+                                            .put("avatar_shape", if (effectiveSq) "square" else "circle")
                                         KruzSupabaseClient.updateProfile(patch)
                                     }
                                 }
@@ -2159,6 +2288,7 @@ fun KruzAppRoot(
                         ComposeScreen(
                             campus = campus,
                             initialMode = composeInitialMode,
+                            communities = communities,
                             initialMediaRes = previewData?.composeInitialMediaRes,
                             initialThreadDrafts = previewData?.composeInitialThreadDrafts,
                             quotedPost = quotedPostForCompose,
@@ -2257,12 +2387,14 @@ fun KruzAppRoot(
                                 activeTab = KruzTab.REELS
                                 showToast("Reel published")
                             },
-                            onCreateSquad = { title, body, mask, sqMedia ->
+                            onCreateSquad = { title, body, mask, sqMedia, slug ->
+                                val cleanSlug = slug.ifBlank { "k/general" }
+                                val cMono = cleanSlug.removePrefix("k/").take(2).uppercase().ifBlank { "KG" }
                                 threads = listOf(
                                     SquadThreadItem(
                                         id = "sq-${System.currentTimeMillis()}",
-                                        community = "k/general",
-                                        communityMono = "KG",
+                                        community = cleanSlug,
+                                        communityMono = cMono,
                                         communityBg = 0xFF2C2C32,
                                         author = if (mask) "Anonymous" else selfHandle.ifBlank { "you" },
                                         campus = campus,
@@ -2279,8 +2411,21 @@ fun KruzAppRoot(
                                         commentCount = 0,
                                     ),
                                 ) + threads
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        val row = JSONObject()
+                                            .put("author_id", KruzSupabaseClient.currentUserId)
+                                            .put("kind", "squad")
+                                            .put("community_slug", cleanSlug)
+                                            .put("campus", campus)
+                                            .put("title", title)
+                                            .put("body", body)
+                                            .put("anonymous_mask", mask)
+                                        KruzSupabaseClient.insertRow("posts", row)
+                                    }
+                                }
                                 activeTab = KruzTab.SQUADS
-                                showToast("Posted in k/general")
+                                showToast("Posted in $cleanSlug")
                             },
                             onToast = ::showToast,
                             onClose = { quotedPostForCompose = null; showCompose = false },
@@ -2292,6 +2437,7 @@ fun KruzAppRoot(
                             posts = posts,
                             reels = reels,
                             threads = threads,
+                            communities = communities,
                             initialQuery = if (initialPreviewRoute == "search_results") "campus" else "",
                             initialTab = searchInitialTab,
                             onOpenPost = { id ->
@@ -2514,12 +2660,13 @@ fun KruzAppRoot(
                             userAvatarRes = userAvatarRes,
                             themeMode = themeMode,
                             dataSaver = dataSaver,
-                            isSquareAvatar = isSquareAvatar,
+                            isSquareAvatar = isSquareAvatar && subscriptionTier.isOrg,
+                            isOrgAccount = subscriptionTier.isOrg,
                             bookmarkedCount = bookmarkedCount,
                             aiSwitches = aiSwitches,
                             onChangeTheme = { mode -> themeMode = mode; showToast("Theme: ${mode.label}") },
                             onToggleDataSaver = { dataSaver = it },
-                            onChangeAvatarShape = { isSquareAvatar = it },
+                            onChangeAvatarShape = { if (subscriptionTier.isOrg) isSquareAvatar = it },
                             onToggleAiSwitch = { key -> aiSwitches = aiSwitches.map { if (it.key == key) it.copy(enabled = !it.enabled) else it } },
                             onLogout = {
                                 KruzSupabaseClient.signOut(ctx)
@@ -2664,6 +2811,9 @@ fun KruzAppRoot(
                             KruzShareSheet(
                                 mode = "x",
                                 title = "Share post",
+                                shareUrl = com.kruz.app.util.KruzShareHelper.postUrl(spPulse.id),
+                                shareTitle = "${spPulse.authorName} (@${spPulse.handle}) on Kruz",
+                                shareText = spPulse.body.take(140),
                                 reposted = spPulse.reposted,
                                 bookmarked = spPulse.bookmarked,
                                 panelModifier = Modifier.animateEnterExit(
@@ -2701,6 +2851,9 @@ fun KruzAppRoot(
                             KruzShareSheet(
                                 mode = "reddit",
                                 title = "Share thread",
+                                shareUrl = com.kruz.app.util.KruzShareHelper.postUrl(spSquad.id),
+                                shareTitle = "${spSquad.title} (${spSquad.community}) on Kruz",
+                                shareText = spSquad.body.take(140),
                                 reposted = spSquad.reposted,
                                 bookmarked = spSquad.bookmarked,
                                 crossposted = isCrossposted,
@@ -2764,6 +2917,9 @@ fun KruzAppRoot(
                             KruzShareSheet(
                                 mode = "tiktok",
                                 title = "Send to",
+                                shareUrl = com.kruz.app.util.KruzShareHelper.postUrl(spReel.id),
+                                shareTitle = "@${spReel.creatorHandle} on Kruz Reels",
+                                shareText = spReel.caption.take(140),
                                 reposted = isRep,
                                 bookmarked = spReel.bookmarked,
                                 panelModifier = Modifier.animateEnterExit(
@@ -2868,6 +3024,114 @@ fun KruzAppRoot(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                    }
+
+                    if (rootCommunityEditorMode != null) {
+                        val editing = rootEditingCommunity
+                        Box(modifier = Modifier.fillMaxSize().background(palette.bgCanvas)) {
+                            KruzEntityEditorScreen(
+                                modeTitle = if (editing != null) "Edit community" else "Create community",
+                                ctaLabel = if (editing != null) "Save" else "Create",
+                                isCommunity = true,
+                                isEdit = editing != null,
+                                initialName = editing?.name ?: "",
+                                initialSlug = editing?.slug ?: "",
+                                initialDescription = editing?.description ?: "",
+                                initialRules = editing?.rules ?: emptyList(),
+                                initialAvatarUrl = editing?.avatarUrl,
+                                initialBannerUrl = editing?.bannerUrl,
+                                initialToggleValue = editing?.isPrivate ?: false,
+                                initialCampus = editing?.campus ?: rootCommunityCampus,
+                                onPickCampusClick = { showRootCommCampusPicker = true },
+                                onCancel = {
+                                    rootCommunityEditorMode = null
+                                    rootEditingCommunity = null
+                                },
+                                onSubmit = { form ->
+                                    val wasEdit = editing
+                                    rootCommunityEditorMode = null
+                                    rootEditingCommunity = null
+                                    scope.launch {
+                                        val iconUrl = form.avatarBytes?.let { KruzSupabaseClient.uploadMedia("communities", "icon.jpg", it) }
+                                        val bannerUrl = form.bannerBytes?.let { KruzSupabaseClient.uploadMedia("communities", "banner.jpg", it) }
+                                        if (!KruzSupabaseClient.isSignedIn) {
+                                            showToast("Sign in to manage communities")
+                                            return@launch
+                                        }
+                                        if (wasEdit != null) {
+                                            KruzSupabaseClient.updateCommunity(
+                                                slug = wasEdit.slug,
+                                                name = form.name,
+                                                description = form.description,
+                                                iconUrl = iconUrl,
+                                                bannerUrl = bannerUrl,
+                                                rules = form.rules,
+                                                isPrivate = form.isPrivateOrHidden,
+                                            ).onSuccess {
+                                                communities = communities.map { c ->
+                                                    if (c.slug != wasEdit.slug) c
+                                                    else c.copy(
+                                                        name = form.name,
+                                                        description = form.description,
+                                                        rules = form.rules,
+                                                        isPrivate = form.isPrivateOrHidden,
+                                                        avatarUrl = iconUrl ?: c.avatarUrl,
+                                                        bannerUrl = bannerUrl ?: c.bannerUrl,
+                                                    )
+                                                }
+                                                showToast("Updated ${wasEdit.slug}")
+                                            }.onFailure { err ->
+                                                showToast(err.message ?: "Could not update community")
+                                            }
+                                        } else {
+                                            KruzSupabaseClient.createCommunity(
+                                                slug = form.slug,
+                                                name = form.name,
+                                                description = form.description,
+                                                campus = form.campus,
+                                                accentColor = "#FF4F04",
+                                                iconUrl = iconUrl,
+                                                bannerUrl = bannerUrl,
+                                                rules = form.rules,
+                                                isPrivate = form.isPrivateOrHidden,
+                                            ).onSuccess {
+                                                communities = listOf(
+                                                    CommunityItem(
+                                                        slug = form.slug,
+                                                        name = form.name,
+                                                        description = form.description,
+                                                        rules = form.rules,
+                                                        campus = form.campus,
+                                                        accentHex = 0xFFFF4F04,
+                                                        avatarUrl = iconUrl,
+                                                        bannerUrl = bannerUrl,
+                                                        creatorId = KruzSupabaseClient.currentUserId,
+                                                        membersCount = 1,
+                                                        joined = true,
+                                                        isAdmin = true,
+                                                        isPrivate = form.isPrivateOrHidden,
+                                                    ),
+                                                ) + communities
+                                                showToast("Created ${form.slug}")
+                                            }.onFailure { err ->
+                                                showToast(err.message ?: "Could not create community")
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                            if (showRootCommCampusPicker) {
+                                CampusPickerSheet(
+                                    campuses = KruzConfig.campusDirectory,
+                                    activeCampus = if (rootCommunityCampus == "ALL") "" else rootCommunityCampus,
+                                    onSelect = { c ->
+                                        rootCommunityCampus = c
+                                        showRootCommCampusPicker = false
+                                    },
+                                    onClose = { showRootCommCampusPicker = false },
+                                )
+                            }
                         }
                     }
 

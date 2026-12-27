@@ -1,6 +1,7 @@
 # Dependencies & Web builds
 node_modules/
 web/dist/
+admin/dist/
 .vite/
 *.tsbuildinfo
 

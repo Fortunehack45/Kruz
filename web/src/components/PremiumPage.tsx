@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { ArrowLeft, Check, CheckCircle, Minus } from '@phosphor-icons/react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Check, CheckCircle, Minus, SealCheck, ShieldCheck } from '@phosphor-icons/react';
 import type { SubscriptionTier } from '../types';
+import { supabase } from '../services/supabase';
 import { VerifiedSeal } from './Icons';
 
 interface PremiumPageProps {
   currentTier: SubscriptionTier;
-  initialTab?: 'individual' | 'organizations';
+  initialTab?: 'individual' | 'organizations' | 'government';
   onSelectTier: (tier: SubscriptionTier) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -23,6 +24,15 @@ interface PlanSpec {
   isGov?: boolean;
 }
 
+interface VerificationReqRow {
+  id: string;
+  requested_tier: string;
+  org_name: string;
+  status: string;
+  review_note?: string | null;
+  created_at: string;
+}
+
 const INDIVIDUAL_PLANS: PlanSpec[] = [
   {
     id: 'free',
@@ -33,7 +43,7 @@ const INDIVIDUAL_PLANS: PlanSpec[] = [
     showSeal: false,
     perks: [
       { text: 'Pulse, Squads, VibeMatch & Reels', included: true },
-      { text: 'Full Discord-style Chat & Live Spaces', included: true },
+      { text: 'Full Chat, Groups & Live Spaces', included: true },
       { text: 'Trade non-cash KZ on Post Market', included: true },
       { text: 'No verification badge', included: false },
     ],
@@ -46,7 +56,7 @@ const INDIVIDUAL_PLANS: PlanSpec[] = [
     annualNgn: 3780,
     showSeal: true,
     perks: [
-      { text: 'Verified checkmark on profile & feeds', included: true },
+      { text: 'Verified Kruz orange checkmark across feeds', included: true },
       { text: 'Edit posts & 4,000-char threads', included: true },
       { text: 'Creator Studio & Account Analytics', included: true },
       { text: '50% fewer ads & reply priority', included: true },
@@ -62,27 +72,13 @@ const INDIVIDUAL_PLANS: PlanSpec[] = [
     perks: [
       { text: 'Everything in Premium', included: true },
       { text: 'Ad-free Pulse, Squads & Reels', included: true },
-      { text: '5% Post Market KZ royalty rate', included: true },
+      { text: 'Higher Post Market KZ royalty rate', included: true },
       { text: 'Priority creator support & early features', included: true },
     ],
   },
 ];
 
 const ORG_PLANS: PlanSpec[] = [
-  {
-    id: 'gov_school',
-    name: 'Campus & SUG Official',
-    subtitle: 'Universities, SUG & recognized faculties',
-    monthlyNgn: 0,
-    annualNgn: 0,
-    showSeal: true,
-    isGov: true,
-    perks: [
-      { text: 'Official graphite-silver campus seal (Free)', included: true },
-      { text: 'Verified student union & faculty authority', included: true },
-      { text: 'Campus announcements & affiliate badges', included: true },
-    ],
-  },
   {
     id: 'org_starter',
     name: 'Starter Org',
@@ -93,7 +89,7 @@ const ORG_PLANS: PlanSpec[] = [
     isOrg: true,
     perks: [
       { text: 'Everything in Premium Pro', included: true },
-      { text: 'Gold seal + square organization avatar', included: true },
+      { text: 'Shining Kruz orange seal + square avatar frame', included: true },
       { text: '3 affiliate badges & 2 team seats', included: true },
     ],
   },
@@ -107,28 +103,28 @@ const ORG_PLANS: PlanSpec[] = [
     isOrg: true,
     perks: [
       { text: 'Everything in Starter Org + boosted reach', included: true },
-      { text: '15 affiliate badges & 8 admin seats', included: true },
+      { text: 'Shining Kruz orange seal + 15 affiliate badges', included: true },
       { text: 'Impersonation shield & brand analytics', included: true },
     ],
   },
   {
     id: 'org_scale',
     name: 'Scale Enterprise',
-    subtitle: 'Universities, telcos & media',
+    subtitle: 'Telcos, fintechs & media networks',
     monthlyNgn: 195000,
     annualNgn: 163800,
     showSeal: true,
     isOrg: true,
     perks: [
-      { text: 'Everything in Growth Business', included: true },
-      { text: '50 affiliate badges & API webhooks', included: true },
-      { text: 'Dedicated account engineer', included: true },
+      { text: 'Shining Kruz orange seal + 50 affiliate badges', included: true },
+      { text: 'Dedicated review & webhook support', included: true },
+      { text: 'Priority search & impersonation protection', included: true },
     ],
   },
   {
     id: 'org_custom',
     name: 'Custom Enterprise',
-    subtitle: 'Tailored SLA & campus rollouts',
+    subtitle: 'Tailored SLA & multi-campus rollouts',
     monthlyNgn: null,
     annualNgn: null,
     showSeal: true,
@@ -141,6 +137,24 @@ const ORG_PLANS: PlanSpec[] = [
   },
 ];
 
+const GOV_PLANS: PlanSpec[] = [
+  {
+    id: 'gov_school',
+    name: 'Campus & SUG Official',
+    subtitle: 'Universities, SUG, faculties & student bodies',
+    monthlyNgn: 0,
+    annualNgn: 0,
+    showSeal: true,
+    isGov: true,
+    perks: [
+      { text: 'Orange-gray official campus & SUG badge (Free)', included: true },
+      { text: 'Verified authority for recognized unions & schools', included: true },
+      { text: 'Official campus notices & affiliate badges', included: true },
+      { text: 'Manual admin review for authenticity', included: true },
+    ],
+  },
+];
+
 export function PremiumPage({
   currentTier,
   initialTab = 'individual',
@@ -148,26 +162,54 @@ export function PremiumPage({
   onClose,
   onToast,
 }: PremiumPageProps) {
-  const [tab, setTab] = useState<'individual' | 'organizations'>(initialTab);
+  const [tab, setTab] = useState<'individual' | 'organizations' | 'government'>(initialTab);
   const [billing, setBilling] = useState<'monthly' | 'annual'>('monthly');
-  const [selectedTier, setSelectedTier] = useState<SubscriptionTier>(() =>
-    initialTab === 'organizations'
-      ? currentTier.startsWith('org_') || currentTier === 'gov_school' ? currentTier : 'org_starter'
-      : currentTier.startsWith('org_') || currentTier === 'gov_school' ? 'premium' : currentTier,
-  );
-  const [orgName, setOrgName] = useState('');
+  const [selectedTier, setSelectedTier] = useState<SubscriptionTier>(() => {
+    if (initialTab === 'government') return 'gov_school';
+    if (initialTab === 'organizations') return currentTier.startsWith('org_') ? currentTier : 'org_starter';
+    return currentTier.startsWith('org_') || currentTier === 'gov_school' ? 'premium' : currentTier;
+  });
 
-  const plans = tab === 'individual' ? INDIVIDUAL_PLANS : ORG_PLANS;
+  // Exes-style application form state for Orgs & Government
+  const [showApplyForm, setShowApplyForm] = useState(false);
+  const [orgName, setOrgName] = useState('');
+  const [category, setCategory] = useState('Student Startup');
+  const [officialEmail, setOfficialEmail] = useState('');
+  const [websiteUrl, setWebsiteUrl] = useState('');
+  const [campus, setCampus] = useState('ALL');
+  const [proofUrl, setProofUrl] = useState('');
+  const [notes, setNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [myRequests, setMyRequests] = useState<VerificationReqRow[]>([]);
+
+  const loadMyRequests = async () => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session) return;
+    const { data } = await supabase.rpc('my_verification_requests');
+    if (Array.isArray(data)) setMyRequests(data as VerificationReqRow[]);
+  };
+
+  useEffect(() => {
+    void loadMyRequests();
+  }, []);
+
+  const plans = tab === 'individual' ? INDIVIDUAL_PLANS : tab === 'government' ? GOV_PLANS : ORG_PLANS;
   const activePlan = plans.find((p) => p.id === selectedTier) || plans[0];
   const selectedPrice =
     activePlan.monthlyNgn === null ? null : billing === 'annual' ? activePlan.annualNgn! : activePlan.monthlyNgn;
   const isCurrent = currentTier === activePlan.id;
   const fmt = (n: number) => `₦${n.toLocaleString()}`;
+  const isApplicationTier = activePlan.id.startsWith('org_') || activePlan.id === 'gov_school';
 
-  const switchTab = (next: 'individual' | 'organizations') => {
+  const switchTab = (next: 'individual' | 'organizations' | 'government') => {
     setTab(next);
-    if (next === 'organizations') {
-      setSelectedTier(currentTier.startsWith('org_') || currentTier === 'gov_school' ? currentTier : 'org_starter');
+    setShowApplyForm(false);
+    if (next === 'government') {
+      setSelectedTier('gov_school');
+      setCategory('SUG / Student Union');
+    } else if (next === 'organizations') {
+      setSelectedTier(currentTier.startsWith('org_') ? currentTier : 'org_starter');
+      setCategory('Business / Brand');
     } else {
       setSelectedTier(currentTier.startsWith('org_') || currentTier === 'gov_school' ? 'premium' : currentTier);
     }
@@ -175,16 +217,55 @@ export function PremiumPage({
 
   const handleConfirm = () => {
     if (isCurrent) return;
-    onSelectTier(activePlan.id);
-    if (activePlan.id === 'org_custom') {
-      onToast(`Quote requested for ${orgName.trim() || 'your organization'}`);
-    } else if (activePlan.id === 'gov_school') {
-      onToast('Campus & SUG verification requested');
-    } else if (activePlan.id === 'free') {
-      onToast('Switched to Free plan');
-    } else {
-      onToast(`Activated ${activePlan.name}`);
+    if (isApplicationTier) {
+      setShowApplyForm(true);
+      return;
     }
+    onSelectTier(activePlan.id);
+    if (activePlan.id === 'free') onToast('Switched to Free plan');
+    else onToast(`Activated ${activePlan.name}`);
+  };
+
+  const submitApplication = async () => {
+    if (orgName.trim().length < 2) {
+      onToast('Enter your organization or body name');
+      return;
+    }
+    if (!officialEmail.includes('@')) {
+      onToast('Enter a valid official email address');
+      return;
+    }
+    setSubmitting(true);
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session) {
+      setSubmitting(false);
+      onToast('Sign in to submit a verification request');
+      return;
+    }
+    const { error } = await supabase.rpc('submit_verification_request', {
+      p_requested_tier: activePlan.id,
+      p_org_name: orgName.trim(),
+      p_category: category.trim() || (tab === 'government' ? 'SUG / School Body' : 'Organization'),
+      p_official_email: officialEmail.trim(),
+      p_website_url: websiteUrl.trim(),
+      p_campus: campus.trim() || 'ALL',
+      p_proof_url: proofUrl.trim(),
+      p_notes: notes.trim(),
+      p_billing_cycle: billing,
+    });
+    setSubmitting(false);
+    if (error) {
+      onToast(error.message || 'Could not submit request');
+      return;
+    }
+    setShowApplyForm(false);
+    setOrgName('');
+    setOfficialEmail('');
+    setWebsiteUrl('');
+    setProofUrl('');
+    setNotes('');
+    onToast('Verification request submitted for admin review');
+    void loadMyRequests();
   };
 
   return (
@@ -195,17 +276,18 @@ export function PremiumPage({
             <ArrowLeft size={18} weight="bold" />
           </button>
           <div>
-            <div className="full-page-title">Subscriptions</div>
-            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Choose a plan for your Kruz account</div>
+            <div className="full-page-title">Subscriptions & Verification</div>
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Individual, Organization & Campus Official</div>
           </div>
         </div>
       </header>
 
-      {/* Flat underline tabs */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)' }}>
+      {/* 3-tab Exes-style switcher: Individual | Orgs | Government */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', borderBottom: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)' }}>
         {([
           { id: 'individual', label: 'Individual' },
-          { id: 'organizations', label: 'Organizations' },
+          { id: 'organizations', label: 'Orgs' },
+          { id: 'government', label: 'Government' },
         ] as const).map((t) => {
           const active = tab === t.id;
           return (
@@ -214,7 +296,7 @@ export function PremiumPage({
               onClick={() => switchTab(t.id)}
               style={{
                 height: 44,
-                fontSize: 14,
+                fontSize: 13.5,
                 fontWeight: active ? 700 : 500,
                 color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
                 position: 'relative',
@@ -222,7 +304,7 @@ export function PremiumPage({
             >
               {t.label}
               {active && (
-                <span style={{ position: 'absolute', left: '22%', right: '22%', bottom: 0, height: 2.5, borderRadius: 99, background: 'var(--ink-primary)' }} />
+                <span style={{ position: 'absolute', left: '18%', right: '18%', bottom: 0, height: 2.5, borderRadius: 99, background: 'var(--brand)' }} />
               )}
             </button>
           );
@@ -230,43 +312,32 @@ export function PremiumPage({
       </div>
 
       <div className="full-page-scroll" style={{ padding: '14px 16px 24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {/* Clean inline billing toggle */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
-          <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Billing</span>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
-            <button
-              onClick={() => setBilling('monthly')}
-              style={{
-                fontSize: 13,
-                fontWeight: billing === 'monthly' ? 700 : 500,
-                color: billing === 'monthly' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-              }}
-            >
-              Monthly
-            </button>
-            <button
-              onClick={() => setBilling('annual')}
-              style={{
-                fontSize: 13,
-                fontWeight: billing === 'annual' ? 700 : 500,
-                color: billing === 'annual' ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-              }}
-            >
-              Annual
-              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--emerald)' }}>Save 16%</span>
-            </button>
+        {tab !== 'government' && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
+            <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Billing</span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
+              <button
+                onClick={() => setBilling('monthly')}
+                style={{ fontSize: 13, fontWeight: billing === 'monthly' ? 700 : 500, color: billing === 'monthly' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}
+              >
+                Monthly
+              </button>
+              <button
+                onClick={() => setBilling('annual')}
+                style={{ fontSize: 13, fontWeight: billing === 'annual' ? 700 : 500, color: billing === 'annual' ? 'var(--ink-primary)' : 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              >
+                Annual
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--emerald)' }}>Save 16%</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* Selectable tier cards */}
         {plans.map((plan) => {
           const selected = activePlan.id === plan.id;
           const isPlanCurrent = currentTier === plan.id;
           const price = plan.monthlyNgn === null ? null : billing === 'annual' ? plan.annualNgn! : plan.monthlyNgn;
-          const activeBorder = plan.isOrg ? '#F59E0B' : plan.isGov ? '#8C92A1' : 'var(--brand)';
+          const activeBorder = plan.isGov ? '#9E8278' : 'var(--brand)';
           return (
             <button
               key={plan.id}
@@ -317,21 +388,8 @@ export function PremiumPage({
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {plan.perks.map((perk) => (
-                  <div
-                    key={perk.text}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      fontSize: 13,
-                      color: perk.included ? 'var(--ink-secondary)' : 'var(--ink-muted)',
-                    }}
-                  >
-                    {perk.included ? (
-                      <Check size={14} weight="bold" color={plan.isOrg ? '#F59E0B' : plan.isGov ? '#8C92A1' : 'var(--brand)'} />
-                    ) : (
-                      <Minus size={14} weight="bold" color="var(--ink-muted)" />
-                    )}
+                  <div key={perk.text} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: perk.included ? 'var(--ink-secondary)' : 'var(--ink-muted)' }}>
+                    {perk.included ? <Check size={14} weight="bold" color={activeBorder} /> : <Minus size={14} weight="bold" color="var(--ink-muted)" />}
                     <span>{perk.text}</span>
                   </div>
                 ))}
@@ -340,46 +398,133 @@ export function PremiumPage({
           );
         })}
 
-        {activePlan.id === 'org_custom' && (
-          <input
-            className="input-field"
-            placeholder="Organization or brand name"
-            value={orgName}
-            onChange={(e) => setOrgName(e.target.value)}
-            style={{ marginTop: 4 }}
-          />
+        {showApplyForm && isApplicationTier && (
+          <div style={{ padding: 16, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <ShieldCheck size={18} weight="fill" color="var(--brand)" />
+              <strong style={{ fontSize: 15 }}>Apply for {activePlan.name}</strong>
+            </div>
+            <input
+              placeholder={tab === 'government' ? 'Official body name (e.g. UNILAG SUG)' : 'Organization or brand name'}
+              value={orgName}
+              onChange={(e) => setOrgName(e.target.value)}
+              style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
+            />
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <input
+                placeholder="Category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
+              />
+              <input
+                placeholder="Campus (e.g. UNILAG or ALL)"
+                value={campus}
+                onChange={(e) => setCampus(e.target.value.toUpperCase())}
+                style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
+              />
+            </div>
+            <input
+              placeholder="Official email (required)"
+              type="email"
+              value={officialEmail}
+              onChange={(e) => setOfficialEmail(e.target.value)}
+              style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
+            />
+            <input
+              placeholder="Website or official social link"
+              value={websiteUrl}
+              onChange={(e) => setWebsiteUrl(e.target.value)}
+              style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
+            />
+            <input
+              placeholder="Proof URL (CAC / ID / school letter)"
+              value={proofUrl}
+              onChange={(e) => setProofUrl(e.target.value)}
+              style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)' }}
+            />
+            <textarea
+              placeholder="Short notes for review team"
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              style={{ padding: 12, borderRadius: 12, background: 'var(--bg-input)', color: 'var(--ink-primary)', border: '1px solid var(--border-hairline)', resize: 'none' }}
+            />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setShowApplyForm(false)}
+                style={{ flex: 1, height: 40, borderRadius: 99, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontWeight: 700, fontSize: 13 }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={submitApplication}
+                style={{ flex: 2, height: 40, borderRadius: 99, background: 'var(--brand)', color: '#fff', fontWeight: 700, fontSize: 13, opacity: submitting ? 0.6 : 1 }}
+              >
+                {submitting ? 'Submitting...' : 'Submit request'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {myRequests.length > 0 && (
+          <div style={{ padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <SealCheck size={16} weight="fill" color="var(--brand)" />
+              <strong style={{ fontSize: 13.5 }}>My verification requests</strong>
+            </div>
+            {myRequests.map((req) => (
+              <div key={req.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: 12, background: 'var(--bg-card)' }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>{req.org_name}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{req.requested_tier.replace(/_/g, ' ')}{req.review_note ? ` · ${req.review_note}` : ''}</div>
+                </div>
+                <span style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  padding: '3px 9px',
+                  borderRadius: 99,
+                  background: req.status === 'approved' ? 'rgba(52,211,153,0.16)' : req.status === 'rejected' ? 'rgba(239,68,68,0.16)' : 'rgba(255,79,4,0.16)',
+                  color: req.status === 'approved' ? 'var(--emerald)' : req.status === 'rejected' ? 'var(--crimson)' : 'var(--brand)',
+                }}>
+                  {req.status}
+                </span>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
-      {/* Single sticky bottom CTA bar */}
-      <div
-        style={{
-          padding: '12px 16px calc(14px + var(--safe-bottom))',
-          borderTop: '1px solid var(--border-hairline)',
-          background: 'var(--bg-canvas)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
-          <span style={{ color: 'var(--ink-muted)' }}>Selected: <strong style={{ color: 'var(--ink-primary)' }}>{activePlan.name}</strong></span>
-          <span style={{ color: 'var(--ink-primary)', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+      <div style={{ borderTop: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+          <span style={{ color: 'var(--ink-muted)' }}>Selected: {activePlan.name}</span>
+          <strong style={{ color: 'var(--ink-primary)' }}>
             {selectedPrice === null ? 'Custom' : selectedPrice === 0 ? '₦0 / month' : `${fmt(selectedPrice)} / mo`}
-          </span>
+          </strong>
         </div>
         <button
-          className={isCurrent ? 'btn-outline' : 'btn-primary'}
+          type="button"
           disabled={isCurrent}
-          style={{ width: '100%', height: 46, borderRadius: 999, fontSize: 14.5, opacity: isCurrent ? 0.55 : 1 }}
           onClick={handleConfirm}
+          style={{
+            height: 46,
+            borderRadius: 99,
+            background: isCurrent ? 'var(--bg-card)' : 'var(--btn-solid-bg)',
+            color: isCurrent ? 'var(--ink-muted)' : 'var(--btn-solid-ink)',
+            fontSize: 14.5,
+            fontWeight: 700,
+          }}
         >
           {isCurrent
             ? 'Current plan'
-            : activePlan.id === 'org_custom'
-              ? 'Request custom quote'
-              : activePlan.id === 'gov_school'
-                ? 'Apply free · Campus & SUG'
+            : activePlan.id === 'gov_school'
+              ? 'Apply free · Campus & SUG'
+              : activePlan.id.startsWith('org_')
+                ? `Request ${activePlan.name}`
                 : activePlan.id === 'free'
                   ? 'Switch to Free'
                   : `Subscribe · ${fmt(selectedPrice!)}/mo`}

@@ -15,6 +15,7 @@ import {
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
 import type { CommunityItem } from '../types';
+import { copyShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
 import { useDraggableSheet } from './useDraggableSheet';
 
@@ -23,6 +24,9 @@ const SHARE_CONTACTS: { name: string; initials: string; color: string; avatar?: 
 interface ShareSheetProps {
   mode: 'tiktok' | 'x' | 'reddit';
   title?: string;
+  shareUrl?: string;
+  shareTitle?: string;
+  shareText?: string;
   reposted?: boolean;
   bookmarked?: boolean;
   crossposted?: boolean;
@@ -38,6 +42,9 @@ interface ShareSheetProps {
 export function ShareSheet({
   mode,
   title = 'Send to',
+  shareUrl = '',
+  shareTitle = 'Kruz',
+  shareText = '',
   reposted = false,
   bookmarked = false,
   crossposted = false,
@@ -68,7 +75,11 @@ export function ShareSheet({
             bg: 'var(--bg-input)',
             fg: 'var(--ink-primary)',
             icon: <LinkSimple size={20} weight="bold" />,
-            onClick: () => { onToast('Reel link copied'); onDismiss(); },
+            onClick: () => {
+              if (shareUrl) void copyShareUrl(shareUrl, 'Reel link copied', onToast);
+              else onToast('Reel link copied');
+              onDismiss();
+            },
           },
           {
             key: 'story',
@@ -124,7 +135,11 @@ export function ShareSheet({
               fg: 'var(--ink-primary)',
               border: '1px solid var(--border-hairline)',
               icon: <LinkSimple size={20} weight="bold" />,
-              onClick: () => { onToast('Thread link copied'); onDismiss(); },
+              onClick: () => {
+                if (shareUrl) void copyShareUrl(shareUrl, 'Thread link copied', onToast);
+                else onToast('Thread link copied');
+                onDismiss();
+              },
             },
             {
               key: 'save',
@@ -151,7 +166,11 @@ export function ShareSheet({
               fg: 'var(--ink-primary)',
               border: '1px solid var(--border-hairline)',
               icon: <Export size={20} weight="bold" />,
-              onClick: () => { onToast('Opened system share'); onDismiss(); },
+              onClick: () => {
+                if (shareUrl) void nativeShareUrl({ title: shareTitle, text: shareText, url: shareUrl, onToast });
+                else onToast('Opened system share');
+                onDismiss();
+              },
             },
           ]
         : [
@@ -180,7 +199,11 @@ export function ShareSheet({
               fg: 'var(--ink-primary)',
               border: '1px solid var(--border-hairline)',
               icon: <Copy size={20} weight="bold" />,
-              onClick: () => { onToast('Post link copied'); onDismiss(); },
+              onClick: () => {
+                if (shareUrl) void copyShareUrl(shareUrl, 'Post link copied', onToast);
+                else onToast('Post link copied');
+                onDismiss();
+              },
             },
             {
               key: 'save',
@@ -198,7 +221,11 @@ export function ShareSheet({
               fg: 'var(--ink-primary)',
               border: '1px solid var(--border-hairline)',
               icon: <Export size={20} weight="bold" />,
-              onClick: () => { onToast('Opened system share'); onDismiss(); },
+              onClick: () => {
+                if (shareUrl) void nativeShareUrl({ title: shareTitle, text: shareText, url: shareUrl, onToast });
+                else onToast('Opened system share');
+                onDismiss();
+              },
             },
           ];
 

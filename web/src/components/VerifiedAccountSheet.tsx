@@ -101,7 +101,7 @@ export function VerifiedAccountSheet({
               </div>
             </div>
 
-            {affiliatedOrg && (
+            {affiliatedOrg && affiliatedOrg.trim() !== '' && affiliatedOrg.trim().toLowerCase() !== 'null' && (
               <div className="verified-sheet-row">
                 <span style={{ flexShrink: 0, marginTop: 1, display: 'inline-flex' }}>
                   <AffiliateBadge orgName={affiliatedOrg} size={21} />

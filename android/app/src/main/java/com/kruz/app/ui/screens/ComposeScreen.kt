@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.data.DeviceMediaEntry
 import com.kruz.app.data.DeviceMediaThumb
 import com.kruz.app.data.KruzDeviceGallery
+import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PostMediaItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.QuotedPostSnapshot
@@ -141,6 +142,7 @@ private fun formatPollDuration(days: Int, hours: Int, minutes: Int): String = bu
 fun ComposeScreen(
     campus: String,
     initialMode: String = "Post",
+    communities: List<CommunityItem> = emptyList(),
     initialMediaRes: Int? = null,
     initialThreadDrafts: List<ComposeThreadEntry>? = null,
     quotedPost: PulsePostItem? = null,
@@ -155,7 +157,7 @@ fun ComposeScreen(
         mediaItems: List<PostMediaItem>,
     ) -> Unit = { _, _, _, _, _, _ -> },
     onCreateReel: (caption: String, sound: String, isLivePk: Boolean, videoUri: String?) -> Unit = { _, _, _, _ -> },
-    onCreateSquad: (String, String, Boolean, List<PostMediaItem>) -> Unit = { _, _, _, _ -> },
+    onCreateSquad: (String, String, Boolean, List<PostMediaItem>, String) -> Unit = { _, _, _, _, _ -> },
     onToast: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
@@ -179,6 +181,9 @@ fun ComposeScreen(
     var activeThreadIdx by remember(initialThreadDrafts) { mutableIntStateOf(0) }
     var title by remember { mutableStateOf("") }
     var squadBody by remember { mutableStateOf("") }
+    var selectedCommunitySlug by remember(communities) {
+        mutableStateOf(communities.firstOrNull()?.slug ?: "k/general")
+    }
     var squadMedia by remember { mutableStateOf(listOf<PostMediaItem>()) }
     var maskMode by remember { mutableStateOf(false) }
     var showGallery by remember { mutableStateOf(false) }
@@ -296,7 +301,7 @@ fun ComposeScreen(
     fun submitAll() {
         when (mode) {
             "Squad" -> {
-                onCreateSquad(title.trim(), squadBody.trim(), maskMode, squadMedia)
+                onCreateSquad(title.trim(), squadBody.trim(), maskMode, squadMedia, selectedCommunitySlug.ifBlank { "k/general" })
                 onClose()
             }
             "Reel" -> {
@@ -893,6 +898,27 @@ fun ComposeScreen(
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (communities.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    communities.forEach { comm ->
+                                        val active = selectedCommunitySlug == comm.slug
+                                        Text(
+                                            comm.slug,
+                                            color = if (active) p.btnSolidInk else p.inkSecondary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (active) p.btnSolidBg else p.bgCard)
+                                                .clickable { selectedCommunitySlug = comm.slug }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
                             BasicTextField(
                                 value = title,
                                 onValueChange = { title = it },

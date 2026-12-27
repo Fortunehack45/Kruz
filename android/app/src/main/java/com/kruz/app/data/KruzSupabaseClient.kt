@@ -17,6 +17,12 @@ object KruzSupabaseClient {
     const val SUPABASE_URL = "https://zdtajtdueppkadhjqvgb.supabase.co"
     const val PUBLISHABLE_KEY = "sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy"
 
+    fun optClean(obj: JSONObject?, key: String): String? {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return null
+        val v = obj.optString(key, "").trim()
+        return if (v.isEmpty() || v.equals("null", ignoreCase = true)) null else v
+    }
+
     private const val PREFS_NAME = "kruz_auth_session"
     private const val KEY_ACCESS = "access_token"
     private const val KEY_REFRESH = "refresh_token"
@@ -439,6 +445,57 @@ object KruzSupabaseClient {
         )
         Triple(memberships, convs, msgs)
     }
+
+    suspend fun submitVerificationRequest(
+        requestedTier: String,
+        orgName: String,
+        category: String,
+        officialEmail: String,
+        websiteUrl: String,
+        campus: String,
+        proofUrl: String,
+        notes: String,
+        billingCycle: String,
+    ): Result<JSONObject> = rpc(
+        "submit_verification_request",
+        JSONObject()
+            .put("p_requested_tier", requestedTier)
+            .put("p_org_name", orgName)
+            .put("p_category", category)
+            .put("p_official_email", officialEmail)
+            .put("p_website_url", websiteUrl)
+            .put("p_campus", campus)
+            .put("p_proof_url", proofUrl)
+            .put("p_notes", notes)
+            .put("p_billing_cycle", billingCycle),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun fetchMyVerificationRequests(): JSONArray = withContext(Dispatchers.IO) {
+        rpc("my_verification_requests", JSONObject())
+            .mapCatching { JSONArray(it) }
+            .getOrDefault(JSONArray())
+    }
+
+    suspend fun fetchPostMarket(postId: String): Result<JSONObject> = rpc(
+        "fetch_post_market",
+        JSONObject().put("p_post_id", postId),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun executeKzTradeV2(
+        postId: String,
+        side: String,
+        amountKz: Double?,
+        sharesToSell: Double?,
+        idempotencyKey: String,
+    ): Result<JSONObject> = rpc(
+        "execute_kz_trade_v2",
+        JSONObject()
+            .put("p_post_id", postId)
+            .put("p_side", side)
+            .put("p_amount_kz", amountKz ?: JSONObject.NULL)
+            .put("p_shares_to_sell", sharesToSell ?: JSONObject.NULL)
+            .put("p_idempotency_key", idempotencyKey),
+    ).mapCatching { JSONObject(it) }
 
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {

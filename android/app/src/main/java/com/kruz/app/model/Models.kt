@@ -383,6 +383,7 @@ data class PostMarketAssetItem(
     val authorHandle: String,
     val authorInitials: String,
     @DrawableRes val authorAvatarRes: Int? = null,
+    val authorAvatarUrl: String? = null,
     val authorColorHex: Long,
     val authorTier: SubscriptionTier,
     val affiliatedOrg: String? = null,
@@ -400,6 +401,7 @@ data class PostMarketAssetItem(
     val views: Int,
     val category: String, // "trending" | "early" | "campus"
     @DrawableRes val mediaRes: Int? = null,
+    val mediaUrl: String? = null,
     val mediaCount: Int = 0,
     val isVideo: Boolean = false,
     val videoDurationLabel: String = "",

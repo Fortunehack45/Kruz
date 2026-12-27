@@ -23,6 +23,7 @@ import {
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
+import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { KzCoinMark, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
@@ -887,7 +888,21 @@ export function SquadsView({
                     <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{activeComm.slug} · {activeComm.membersCount} members</div>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="r-join-btn"
+                    onClick={() => void nativeShareUrl({
+                      title: `${activeComm.name} (${activeComm.slug}) on Kruz`,
+                      text: activeComm.description || `Join ${activeComm.slug} on Kruz`,
+                      url: communityShareUrl(activeComm.slug),
+                      onToast: (m) => onToast?.(m),
+                    })}
+                    aria-label="Share community"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <ShareFat size={13} weight="bold" /> Share
+                  </button>
                   {activeComm.isAdmin && (
                     <button type="button" className="r-join-btn" onClick={() => setEditingCommunity(activeComm)}>Edit</button>
                   )}

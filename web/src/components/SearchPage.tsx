@@ -7,7 +7,7 @@ import {
   SlidersHorizontal,
   X,
 } from '@phosphor-icons/react';
-import type { PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
+import type { CommunityItem, PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
@@ -26,6 +26,7 @@ export function SearchPage({
   posts,
   reels,
   squads,
+  communities = [],
   initialQuery = '',
   initialTab = 'top',
   onOpenPost,
@@ -39,6 +40,7 @@ export function SearchPage({
   posts: PulsePost[];
   reels: ReelItem[];
   squads: SquadPost[];
+  communities?: CommunityItem[];
   initialQuery?: string;
   initialTab?: 'top' | 'posts' | 'reels' | 'squads' | 'people';
   onOpenPost: (id: string) => void;
@@ -77,10 +79,25 @@ export function SearchPage({
     });
   }, [q, reels, campusFilter]);
 
+  const liveCommunities = useMemo(
+    () =>
+      communities.map((c) => ({
+        id: c.slug,
+        name: c.slug,
+        title: c.name,
+        mono: (c.name || c.slug.replace(/^k\//, '')).split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'KZ',
+        bg: c.accentColor || '#FF4F04',
+        img: c.avatarUrl,
+        members: fmt(c.membersCount || 0),
+        desc: c.description || `${c.name} community`,
+      })),
+    [communities],
+  );
+
   const matchedComms = useMemo(() => {
     if (!q) return [];
-    return COMMUNITIES.filter((c) => c.name.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
-  }, [q]);
+    return liveCommunities.filter((c) => c.name.toLowerCase().includes(q) || c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
+  }, [q, liveCommunities]);
 
   const matchedSquads = useMemo(() => {
     if (!q) return [];
@@ -176,13 +193,16 @@ export function SearchPage({
             ))}
 
             <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Explore Squads</strong>
+            {liveCommunities.length === 0 ? (
+              <div style={{ padding: '4px 16px', fontSize: 13, color: 'var(--ink-muted)' }}>No communities yet. Create one in Squads.</div>
+            ) : (
             <div style={{ display: 'flex', gap: 10, overflowX: 'auto', padding: '0 16px' }}>
-              {COMMUNITIES.map((c) => (
+              {liveCommunities.map((c) => (
                 <div key={c.id} style={{ width: 172, flexShrink: 0, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Avatar initials={c.mono} color={c.bg} src={c.img} size={32} />
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, fontWeight: 700 }}>{c.name}</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.name}</div>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{c.members} members</div>
                     </div>
                   </div>
@@ -197,6 +217,7 @@ export function SearchPage({
                 </div>
               ))}
             </div>
+            )}
 
             <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Trending Reels</strong>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '0 14px' }}>

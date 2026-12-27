@@ -128,6 +128,13 @@ export function ComposeModal({
 
   // Squad state
   const [selectedCommSlug, setSelectedCommSlug] = useState<string>(communities[0]?.slug ?? '');
+  useEffect(() => {
+    if (!selectedCommSlug && communities.length > 0) {
+      setSelectedCommSlug(communities[0].slug);
+    } else if (selectedCommSlug && communities.length > 0 && !communities.some((c) => c.slug === selectedCommSlug)) {
+      setSelectedCommSlug(communities[0].slug);
+    }
+  }, [communities, selectedCommSlug]);
   const selectedComm = communities.find((c) => c.slug === selectedCommSlug) || communities[0] || null;
   const [showCommPicker, setShowCommPicker] = useState(false);
   const [squadTitle, setSquadTitle] = useState('');

@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.R
+import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.SquadThreadItem
@@ -65,6 +66,7 @@ fun SearchScreen(
     posts: List<PulsePostItem>,
     reels: List<ReelCardItem>,
     threads: List<SquadThreadItem>,
+    communities: List<CommunityItem> = emptyList(),
     initialQuery: String = "",
     initialTab: Int = 0, // 0=Top, 1=Posts, 2=Reels, 3=Squads, 4=People
     onOpenPost: (String) -> Unit,
@@ -119,8 +121,23 @@ fun SearchScreen(
         }
     }
 
-    val matchedCommunities = remember(q) {
-        if (q.isEmpty()) emptyList() else SEARCH_COMMUNITIES.filter {
+    val liveCommunities = remember(communities) {
+        communities.map { c ->
+            val mono = c.name.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { c.slug.removePrefix("k/").take(2).uppercase() }
+            SearchCommunity(
+                id = c.slug,
+                name = c.slug,
+                mono = mono,
+                bgHex = c.accentHex,
+                avatarRes = null,
+                members = fmtCompact(c.membersCount),
+                desc = c.description.ifBlank { c.name },
+            )
+        }
+    }
+
+    val matchedCommunities = remember(q, liveCommunities) {
+        if (q.isEmpty()) emptyList() else liveCommunities.filter {
             it.name.lowercase().contains(q) || it.desc.lowercase().contains(q)
         }
     }
@@ -371,7 +388,7 @@ fun SearchScreen(
                         }
                     }
 
-                    if (SEARCH_COMMUNITIES.isNotEmpty()) {
+                    if (liveCommunities.isNotEmpty()) {
                     // Explore Communities strip
                     item(key = "explore-comms") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -386,7 +403,7 @@ fun SearchScreen(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                items(SEARCH_COMMUNITIES, key = { it.id }) { comm ->
+                                items(liveCommunities, key = { it.id }) { comm ->
                                     val isJoined = joinedComms.contains(comm.id)
                                     Column(
                                         modifier = Modifier

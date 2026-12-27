@@ -22,8 +22,8 @@ struct VerifiedAccountSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var sealColor: Color {
-        if isOrg { return Color(hex: 0xF59E0B) }
-        if isGov { return Color(hex: 0x8C92A1) }
+        if isOrg { return Color(hex: 0xFF4F04) }
+        if isGov { return Color(hex: 0x9E8278) }
         return palette.brand
     }
 
@@ -724,7 +724,7 @@ struct ConnectionsView: View {
                                         if person.verified {
                                             Image(systemName: "checkmark.seal.fill")
                                                 .font(.system(size: 12.5))
-                                                .foregroundColor(person.isOrg ? Color(hex: 0xF5B82E) : palette.brand)
+                                                .foregroundColor(palette.brand)
                                         }
                                     }
                                     Text("@\(person.handle)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)

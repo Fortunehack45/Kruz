@@ -1,5 +1,6 @@
 package com.kruz.app.ui.components
 
+import com.kruz.app.model.SubscriptionTier
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -99,20 +100,9 @@ private fun formatViewsShort(n: Int): String = when {
 }
 
 private fun buildHolders(asset: PostMarketAssetItem): List<MarketHolderEntry> {
-    val total = asset.sharesSupply.coerceAtLeast(1.0)
-    val creatorSh = (total * 0.24).coerceAtLeast(1.0)
-    val list = mutableListOf(
-        MarketHolderEntry(
-            name = asset.authorName,
-            handle = asset.authorHandle,
-            initials = asset.authorInitials,
-            avatarRes = asset.authorAvatarRes,
-            colorHex = asset.authorColorHex,
-            shares = creatorSh,
-            pct = (creatorSh / total) * 100.0,
-            isCreator = true,
-        ),
-    )
+    if (asset.sharesSupply <= 0.0 && asset.ownedShares <= 0.0) return emptyList()
+    val total = asset.sharesSupply.coerceAtLeast(0.01)
+    val list = mutableListOf<MarketHolderEntry>()
     if (asset.ownedShares > 0.0) {
         list.add(
             MarketHolderEntry(
@@ -278,8 +268,10 @@ fun PostMarketSheet(
                         fontWeight = FontWeight.ExtraBold,
                         softWrap = false,
                     )
-                    VerifiedBadge(size = 13.5.dp, isOrg = asset.authorTier.isOrg)
-                    if (!asset.affiliatedOrg.isNullOrBlank()) {
+                    if (asset.authorTier != SubscriptionTier.FREE) {
+                        VerifiedBadge(size = 13.5.dp, isOrg = asset.authorTier.isOrg, isGov = asset.authorTier.isGov)
+                    }
+                    if (!asset.affiliatedOrg.isNullOrBlank() && !asset.affiliatedOrg.equals("null", ignoreCase = true)) {
                         KruzAffiliateBadge(orgName = asset.affiliatedOrg, size = 14.dp)
                     }
                     Text(
@@ -352,11 +344,18 @@ fun PostMarketSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                KruzAvatar(asset.authorInitials, asset.authorColorHex, asset.authorAvatarRes, size = 20.dp, isSquare = asset.authorTier.isOrg)
+                                KruzAvatar(
+                                    asset.authorInitials,
+                                    asset.authorColorHex,
+                                    asset.authorAvatarRes,
+                                    avatarUrl = asset.authorAvatarUrl,
+                                    size = 20.dp,
+                                    isSquare = asset.authorTier.isOrg,
+                                )
                                 Text(asset.authorName, color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("@${asset.authorHandle}", color = p.inkMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("${formatViewsShort(asset.views)} views", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, softWrap = false)
+                            Text("${formatViewsShort(asset.views)} ${if (asset.views == 1) "view" else "views"}", color = p.inkMuted, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, softWrap = false)
                         }
                         Text(
                             asset.postSnippet,
@@ -368,7 +367,7 @@ fun PostMarketSheet(
                         )
                     }
 
-                    if (asset.mediaRes != null && !expandPreviewMedia) {
+                    if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank()) && !expandPreviewMedia) {
                         Box(
                             modifier = Modifier
                                 .size(58.dp)
@@ -376,8 +375,9 @@ fun PostMarketSheet(
                                 .border(1.dp, p.borderHairline, RoundedCornerShape(10.dp))
                                 .clickable { expandPreviewMedia = true },
                         ) {
-                            Image(
-                                painter = painterResource(asset.mediaRes),
+                            KruzMediaImage(
+                                resId = asset.mediaRes,
+                                url = asset.mediaUrl,
                                 contentDescription = "Post media preview",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -407,7 +407,7 @@ fun PostMarketSheet(
                     }
                 }
 
-                if (asset.mediaRes != null && expandPreviewMedia) {
+                if ((asset.mediaRes != null || !asset.mediaUrl.isNullOrBlank()) && expandPreviewMedia) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -416,8 +416,9 @@ fun PostMarketSheet(
                             .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
                             .clickable { expandPreviewMedia = false },
                     ) {
-                        Image(
-                            painter = painterResource(asset.mediaRes),
+                        KruzMediaImage(
+                            resId = asset.mediaRes,
+                            url = asset.mediaUrl,
                             contentDescription = "Expanded post media",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

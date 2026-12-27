@@ -168,7 +168,7 @@ fun ProfileScreen(
     var editWebsite by remember(userWebsite) { mutableStateOf(userWebsite) }
     var editBanner by remember(userBannerRes) { mutableStateOf(userBannerRes) }
     var editAvatar by remember(userAvatarRes) { mutableStateOf(userAvatarRes) }
-    var editSquare by remember(isSquareAvatar) { mutableStateOf(isSquareAvatar) }
+    var editSquare by remember(isSquareAvatar, subscriptionTier) { mutableStateOf(isSquareAvatar && subscriptionTier.isOrg) }
 
     var pendingCropUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCropAspect by remember { mutableStateOf<KruzCropAspect?>(null) }
@@ -302,7 +302,7 @@ fun ProfileScreen(
                                         editWebsite.trim(),
                                         editBanner,
                                         editAvatar,
-                                        editSquare,
+                                        if (subscriptionTier.isOrg) editSquare else false,
                                     )
                                     editOpen = false
                                 }
@@ -419,20 +419,22 @@ fun ProfileScreen(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                            listOf(false to "Circle", true to "Square").forEach { (sq, label) ->
-                                val active = editSquare == sq
-                                Text(
-                                    label,
-                                    color = if (active) p.btnSolidInk else p.inkSecondary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (active) p.btnSolidBg else p.bgCard)
-                                        .clickable { editSquare = sq }
-                                        .padding(horizontal = 13.dp, vertical = 6.dp),
-                                )
+                        if (subscriptionTier.isOrg) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                                listOf(false to "Circle", true to "Square").forEach { (sq, label) ->
+                                    val active = editSquare == sq
+                                    Text(
+                                        label,
+                                        color = if (active) p.btnSolidInk else p.inkSecondary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (active) p.btnSolidBg else p.bgCard)
+                                            .clickable { editSquare = sq }
+                                            .padding(horizontal = 13.dp, vertical = 6.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -995,7 +997,8 @@ fun ProfileScreen(
                             .height(56.dp)
                             .padding(horizontal = 16.dp),
                     ) {
-                        val avatarShape = if (isSquareAvatar) RoundedCornerShape(20.dp) else CircleShape
+                        val effectiveSquare = isSquareAvatar && subscriptionTier.isOrg
+                        val avatarShape = if (effectiveSquare) RoundedCornerShape(20.dp) else CircleShape
                         val avatarScale = 1f - 0.42f * collapseProgress
                         val avatarAlpha = (1f - ((collapseProgress - 0.72f) / 0.28f).coerceIn(0f, 1f))
                         Box(
@@ -1022,7 +1025,7 @@ fun ProfileScreen(
                                 avatarUrl = userAvatarUrl,
                                 isSelfAvatar = isSelf,
                                 size = 80.dp,
-                                isSquare = isSquareAvatar,
+                                isSquare = effectiveSquare,
                             )
                         }
                         Box(
@@ -1089,9 +1092,10 @@ fun ProfileScreen(
                                         VerifiedBadge(size = 17.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
                                     }
                                 }
-                                if (!affiliatedOrg.isNullOrBlank()) {
+                                val cleanAffil = affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                                if (cleanAffil != null) {
                                     KruzAffiliateBadge(
-                                        orgName = affiliatedOrg,
+                                        orgName = cleanAffil,
                                         size = 16.dp,
                                         onClick = { showVerifiedSheet = true },
                                     )
@@ -1567,25 +1571,35 @@ fun ProfileScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(enabled = titleAlpha > 0.5f) { showVerifiedSheet = true }
-                                .padding(1.dp),
-                        ) {
-                            VerifiedBadge(size = 14.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
+                        if (subscriptionTier != SubscriptionTier.FREE) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(enabled = titleAlpha > 0.5f) { showVerifiedSheet = true }
+                                    .padding(1.dp),
+                            ) {
+                                VerifiedBadge(size = 14.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
+                            }
                         }
                     }
                     Text("${posts.size} posts", color = p.inkMuted, fontSize = 11.5.sp)
                 }
 
+                val shareCtx = androidx.compose.ui.platform.LocalContext.current
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(btnBg)
-                        .clickable { onToast("Profile link copied") },
+                        .clickable {
+                            com.kruz.app.util.KruzShareHelper.shareLink(
+                                shareCtx,
+                                "$userName (@$handle) on Kruz",
+                                userBio,
+                                com.kruz.app.util.KruzShareHelper.profileUrl(handle),
+                            )
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(KruzIcons.Export, contentDescription = "Share profile", tint = btnTint, modifier = Modifier.size(18.dp))

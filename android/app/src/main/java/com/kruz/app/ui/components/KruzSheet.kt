@@ -413,10 +413,11 @@ fun VerifiedAccountSheet(
                     subtitle = "Identity confirmed · Active campus verification",
                 )
 
-                if (!affiliatedOrg.isNullOrBlank()) {
+                val cleanAffil = affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                if (cleanAffil != null) {
                     VerifiedInfoRow(
-                        leading = { KruzAffiliateBadge(orgName = affiliatedOrg, size = 21.dp) },
-                        title = "Affiliated with $affiliatedOrg",
+                        leading = { KruzAffiliateBadge(orgName = cleanAffil, size = 21.dp) },
+                        title = "Affiliated with $cleanAffil",
                         subtitle = "Official campus community badge",
                     )
                 }
@@ -493,6 +494,9 @@ private val SHARE_CONTACTS = emptyList<ShareContact>()
 fun KruzShareSheet(
     mode: String,
     title: String = "Send to",
+    shareUrl: String = "",
+    shareTitle: String = "Kruz",
+    shareText: String = "",
     reposted: Boolean = false,
     bookmarked: Boolean = false,
     crossposted: Boolean = false,
@@ -506,6 +510,7 @@ fun KruzShareSheet(
     onDismiss: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val shareCtx = androidx.compose.ui.platform.LocalContext.current
     val actions = when (mode) {
         "tiktok" -> listOf(
             ShareActionItem(
@@ -523,7 +528,11 @@ fun KruzShareSheet(
                 bg = p.bgCard,
                 fg = p.inkPrimary,
                 borderColor = p.borderHairline,
-                onClick = { onToast("Reel link copied"); onDismiss() },
+                onClick = {
+                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
+                    onToast("Reel link copied")
+                    onDismiss()
+                },
             ),
             ShareActionItem(
                 key = "story",
@@ -578,7 +587,11 @@ fun KruzShareSheet(
                 bg = p.bgCard,
                 fg = p.inkPrimary,
                 borderColor = p.borderHairline,
-                onClick = { onToast("Thread link copied"); onDismiss() },
+                onClick = {
+                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
+                    onToast("Thread link copied")
+                    onDismiss()
+                },
             ),
             ShareActionItem(
                 key = "save",
@@ -605,7 +618,11 @@ fun KruzShareSheet(
                 bg = p.bgCard,
                 fg = p.inkPrimary,
                 borderColor = p.borderHairline,
-                onClick = { onToast("Opened system share"); onDismiss() },
+                onClick = {
+                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.shareLink(shareCtx, shareTitle, shareText, shareUrl)
+                    else onToast("Opened system share")
+                    onDismiss()
+                },
             ),
         )
         else -> listOf(
@@ -634,7 +651,11 @@ fun KruzShareSheet(
                 bg = p.bgCard,
                 fg = p.inkPrimary,
                 borderColor = p.borderHairline,
-                onClick = { onToast("Post link copied"); onDismiss() },
+                onClick = {
+                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.copyToClipboard(shareCtx, shareTitle, shareUrl)
+                    onToast("Post link copied")
+                    onDismiss()
+                },
             ),
             ShareActionItem(
                 key = "save",
@@ -652,7 +673,11 @@ fun KruzShareSheet(
                 bg = p.bgCard,
                 fg = p.inkPrimary,
                 borderColor = p.borderHairline,
-                onClick = { onToast("Opened system share"); onDismiss() },
+                onClick = {
+                    if (shareUrl.isNotBlank()) com.kruz.app.util.KruzShareHelper.shareLink(shareCtx, shareTitle, shareText, shareUrl)
+                    else onToast("Opened system share")
+                    onDismiss()
+                },
             ),
         )
     }

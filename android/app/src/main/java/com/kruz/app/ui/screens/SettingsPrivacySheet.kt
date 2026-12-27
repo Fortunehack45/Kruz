@@ -58,6 +58,7 @@ fun SettingsPrivacySheet(
     themeMode: KruzThemeMode,
     dataSaver: Boolean,
     isSquareAvatar: Boolean,
+    isOrgAccount: Boolean = false,
     bookmarkedCount: Int,
     aiSwitches: List<AiAgentSwitchItem>,
     onChangeTheme: (KruzThemeMode) -> Unit,
@@ -227,31 +228,33 @@ fun SettingsPrivacySheet(
                             )
                         }
                     }
-                    HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                    if (isOrgAccount) {
+                        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                            Text("Avatar shape", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                            Text("Choose how your avatar appears across Kruz", color = p.inkMuted, fontSize = 13.sp)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(false to "Circle", true to "Square").forEach { (sq, label) ->
-                                val active = isSquareAvatar == sq
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (active) p.btnSolidBg else p.bgCard)
-                                        .clickable { onChangeAvatarShape(sq) }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    if (active) Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.btnSolidInk, modifier = Modifier.size(12.dp))
-                                    Text(label, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Avatar shape", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text("Square frame is exclusive to verified organizations", color = p.inkMuted, fontSize = 13.sp)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(false to "Circle", true to "Square").forEach { (sq, label) ->
+                                    val active = isSquareAvatar == sq
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (active) p.btnSolidBg else p.bgCard)
+                                            .clickable { onChangeAvatarShape(sq) }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        if (active) Icon(KruzIcons.CheckBold, contentDescription = null, tint = p.btnSolidInk, modifier = Modifier.size(12.dp))
+                                        Text(label, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }

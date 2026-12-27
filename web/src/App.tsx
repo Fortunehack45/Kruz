@@ -8,7 +8,8 @@ import {
   EMPTY_PROFILE,
 } from './data/constants';
 import { supabase } from './services/supabase';
-import { fetchAllLiveData, fetchCommunities, uploadKruzMedia } from './services/kruzApi';
+import { fetchAllLiveData, fetchCommunities, mapProfileRow, uploadKruzMedia } from './services/kruzApi';
+import { postShareUrl } from './services/shareLinks';
 import { InAppBrowserSheet } from './components/InAppBrowserSheet';
 import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
 import type {
@@ -124,6 +125,9 @@ export function App() {
     if (initialView === 'signup-hub' || initialView === 'signup-campus') return 'signup_4';
     if (initialView === 'signup-interests') return 'signup_5';
     if (initialView === 'signup-starter' || initialView === 'signup-squads') return 'signup_6';
+    const path = window.location.pathname || '/';
+    const isDeepLink = /^\/(post|p|u|k|g)\/[^/]+/i.test(path);
+    if (isDeepLink) return null;
     return initialTabParam || initialView || initialThread || initialCompose || initialSheetParam ? null : 'welcome';
   });
   const [showSplash, setShowSplash] = useState<boolean>(false);
@@ -176,6 +180,20 @@ export function App() {
 
   useEffect(() => {
     void initRustCore();
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      document.documentElement.style.setProperty('--kruz-vh', `${Math.round(h)}px`);
+    };
+    syncViewport();
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
   }, []);
 
   const hydrateLiveData = async (uid?: string | null) => {
@@ -184,7 +202,12 @@ export function App() {
         fetchAllLiveData(uid || undefined),
         fetchCommunities(uid || undefined),
       ]);
-      if (data.profile) setUser(data.profile);
+      if (data.profile) {
+        setUser((prev) => ({
+          ...data.profile!,
+          avatarUrl: data.profile!.avatarUrl || (data.profile!.id === prev.id ? prev.avatarUrl : undefined),
+        }));
+      }
       setPosts(data.posts);
       setSquadPosts(data.squadPosts);
       setCommunities(commList);
@@ -227,6 +250,129 @@ export function App() {
       sub.subscription.unsubscribe();
     };
   }, []);
+
+  const deepLinkHandledRef = useRef(false);
+
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    const rawPath = window.location.pathname || '/';
+    const match = rawPath.match(/^\/(post|p|u|k|g)\/([^/?#]+)/i);
+    if (!match) return;
+    const kind = match[1].toLowerCase();
+    const target = decodeURIComponent(match[2]).trim();
+    if (!target) return;
+
+    if (kind === 'post' || kind === 'p') {
+      const hitPulse = posts.find((p) => p.id === target);
+      if (hitPulse) {
+        deepLinkHandledRef.current = true;
+        setActiveTab('pulse');
+        setOpenPulsePostId(hitPulse.id);
+        return;
+      }
+      const hitSquad = squadPosts.find((s) => s.id === target);
+      if (hitSquad) {
+        deepLinkHandledRef.current = true;
+        setActiveTab('squads');
+        setOpenSquadPostId(hitSquad.id);
+        return;
+      }
+      const hitReel = reels.find((r) => r.id === target);
+      if (hitReel) {
+        deepLinkHandledRef.current = true;
+        setActiveTab('reels');
+        return;
+      }
+      if (isUuid(target)) {
+        deepLinkHandledRef.current = true;
+        supabase
+          .from('posts')
+          .select('*,author:profiles!posts_author_id_fkey(*)')
+          .eq('id', target)
+          .maybeSingle()
+          .then(({ data: r }) => {
+            if (!r) return;
+            const a = (r as any).author || {};
+            const aName = String(a.display_name || a.handle || 'Kruz User');
+            const aHandle = String(a.handle || 'kruz_user');
+            const aInit = aName.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K';
+            if ((r as any).kind === 'squad') {
+              setSquadPosts((prev) => prev.some((x) => x.id === r.id) ? prev : [{
+                id: r.id,
+                community: String(r.community_slug || 'k/general'),
+                communityMono: String(r.community_slug || 'k/g').slice(2, 4).toUpperCase() || 'KG',
+                communityColor: '#2C2C32',
+                author: r.anonymous_mask ? 'Anonymous' : aHandle,
+                campus: String(r.campus || 'ALL'),
+                timeAgo: 'now',
+                flair: String(r.flair || 'Discussion'),
+                anonymousMask: Boolean(r.anonymous_mask),
+                title: String(r.title || ''),
+                body: String(r.body || ''),
+                score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
+                userVote: 0,
+                joined: false,
+                commentCount: Number(r.replies_count || 0),
+                comments: [],
+              }, ...prev]);
+              setActiveTab('squads');
+              setOpenSquadPostId(r.id);
+            } else if ((r as any).kind === 'reel') {
+              setActiveTab('reels');
+            } else {
+              const mappedAuthor = mapProfileRow({ ...a, id: a.id || r.author_id });
+              setPosts((prev) => prev.some((x) => x.id === r.id) ? prev : [{
+                id: r.id,
+                author: mappedAuthor,
+                timeAgo: 'now',
+                timestampFull: String(r.created_at || ''),
+                category: 'for-you',
+                body: String(r.body || ''),
+                tags: [],
+                mediaItems: Array.isArray(r.media_json) ? r.media_json.filter((m: any) => m?.url).map((m: any) => ({ url: m.url, type: m.type === 'video' ? 'video' : 'image' })) : [],
+                views: Number(r.views_count || 0),
+                likes: Number(r.likes_count || 0),
+                reposts: Number(r.reposts_count || 0),
+                replies: [],
+              }, ...prev]);
+              setActiveTab('pulse');
+              setOpenPulsePostId(r.id);
+            }
+          });
+      }
+      return;
+    }
+
+    if (kind === 'u') {
+      deepLinkHandledRef.current = true;
+      const cleanHandle = target.replace(/^@+/, '').toLowerCase();
+      supabase
+        .from('profiles')
+        .select('*')
+        .ilike('handle', cleanHandle)
+        .maybeSingle()
+        .then(({ data: prof }) => {
+          if (prof) {
+            setProfileViewUser(mapProfileRow(prof));
+            setProfileInitialTab('posts');
+          }
+        });
+      return;
+    }
+
+    if (kind === 'k') {
+      deepLinkHandledRef.current = true;
+      setActiveTab('squads');
+      showToast(`Opened k/${target.replace(/^k\//i, '')}`);
+      return;
+    }
+
+    if (kind === 'g') {
+      deepLinkHandledRef.current = true;
+      setActiveTab('chat');
+      showToast(`Group invite: ${target}`);
+    }
+  }, [posts, squadPosts, reels]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -351,14 +497,37 @@ export function App() {
       ),
     );
     setKzBalance((b) => Math.max(0, b + kzDelta));
-    const asset = marketAssets.find((a) => a.id === assetId);
-    if (authUserId && isUuid(assetId)) {
-      void supabase.rpc('execute_kz_trade', {
-        p_market_id: assetId,
+    const rawPostId = assetId.startsWith('pm-') ? assetId.slice(3) : assetId;
+    if (authUserId && isUuid(rawPostId)) {
+      const idemKey = `web-${authUserId}-${rawPostId}-${Date.now()}`;
+      void supabase.rpc('execute_kz_trade_v2', {
+        p_post_id: rawPostId,
         p_side: side,
-        p_kz_amount: Number(Math.abs(kzDelta).toFixed(2)),
-      }).then(({ error }) => {
-        if (error) showToast(error.message || 'Trade sync failed');
+        p_amount_kz: side === 'buy' ? Number(Math.abs(kzDelta).toFixed(2)) : null,
+        p_shares_to_sell: side === 'sell' ? Number(shares.toFixed(6)) : null,
+        p_idempotency_key: idemKey,
+      }).then(({ data, error }) => {
+        if (error) {
+          showToast(error.message || 'Trade rejected by server');
+          return;
+        }
+        if (data && typeof data === 'object') {
+          const r = data as Record<string, any>;
+          if (typeof r.new_balance_kz === 'number') setKzBalance(r.new_balance_kz);
+          if (typeof r.owned_shares === 'number') {
+            setMarketAssets((prev) =>
+              prev.map((a) =>
+                a.id !== assetId
+                  ? a
+                  : {
+                      ...a,
+                      ownedShares: Number(r.owned_shares),
+                      holders: Number(r.holders_count ?? a.holders),
+                    },
+              ),
+            );
+          }
+        }
       });
     }
   };
@@ -410,16 +579,16 @@ export function App() {
       authorColor: post.author.accentColor,
       authorTier: post.author.subscriptionTier || (post.author.verified ? 'premium' : 'free'),
       campus: post.author.campus,
-      sharesSupply: Number(Math.max(4.0, Math.min(28.0, post.likes / 40 + 4)).toFixed(1)),
-      heatScore: Math.max(12, Math.min(98, Math.round(post.likes / 10 + post.reposts / 5))),
-      ageHours: 2.0,
+      sharesSupply: 0,
+      heatScore: 0,
+      ageHours: 0,
       priceFloorKz: 0.1,
-      change24hPct: Number((8.5 + (post.reposts % 24)).toFixed(1)),
-      volumeKz: Number(Math.max(120, post.likes * 1.4).toFixed(1)),
-      holders: Math.max(12, Math.round(post.likes / 12)),
+      change24hPct: 0,
+      volumeKz: 0,
+      holders: 0,
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [1.35, 1.48, 1.41, 1.66, 1.59, 1.88, 1.79, 2.05, 1.98, 2.24],
+      sparkline: [1.0, 1.0],
       views: post.views,
       category: 'campus',
       mediaUrl: post.mediaItems?.[0]?.url || post.imageUrl,
@@ -446,17 +615,17 @@ export function App() {
       authorColor: sq.communityColor || '#2C2C32',
       authorTier: 'free',
       campus: sq.campus,
-      sharesSupply: Number(Math.max(4.0, Math.min(24.0, sq.score / 45 + 4)).toFixed(1)),
-      heatScore: Math.max(15, Math.min(95, Math.round(sq.score / 12))),
-      ageHours: 3.0,
+      sharesSupply: 0,
+      heatScore: 0,
+      ageHours: 0,
       priceFloorKz: 0.1,
-      change24hPct: Number((6.2 + (sq.score % 28)).toFixed(1)),
-      volumeKz: Number(Math.max(180, sq.score * 1.1).toFixed(1)),
-      holders: Math.max(14, Math.round(sq.score / 14)),
+      change24hPct: 0,
+      volumeKz: 0,
+      holders: 0,
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [1.18, 1.32, 1.24, 1.54, 1.46, 1.78, 1.69, 1.94, 2.12],
-      views: Math.max(800, sq.score * 18),
+      sparkline: [1.0, 1.0],
+      views: sq.score || 0,
       category: 'campus',
       mediaUrl: sq.mediaItems?.[0]?.url || sq.imageUrl,
       mediaCount: sq.mediaItems?.length || (sq.imageUrl ? 1 : 0),
@@ -483,17 +652,17 @@ export function App() {
       authorColor: reel.creator.accentColor,
       authorTier: reel.creator.subscriptionTier || (reel.creator.verified ? 'premium' : 'free'),
       campus: reel.creator.campus,
-      sharesSupply: Number(Math.max(6.0, Math.min(32.0, reel.likes / 650 + 5)).toFixed(1)),
-      heatScore: Math.max(25, Math.min(99, Math.round(reel.likes / 250))),
-      ageHours: 1.5,
+      sharesSupply: 0,
+      heatScore: 0,
+      ageHours: 0,
       priceFloorKz: 0.1,
-      change24hPct: Number((12.4 + (reel.shares % 32)).toFixed(1)),
-      volumeKz: Number(Math.max(320, reel.likes * 0.22).toFixed(1)),
-      holders: Math.max(22, Math.round(reel.likes / 180)),
+      change24hPct: 0,
+      volumeKz: 0,
+      holders: 0,
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [1.45, 1.62, 1.55, 1.92, 1.84, 2.28, 2.15, 2.64, 2.52, 2.89],
-      views: Math.max(2400, reel.likes * 12),
+      sparkline: [1.0, 1.0],
+      views: reel.likes || 0,
       category: 'trending',
       mediaUrl: reel.videoPosterUrl,
       mediaCount: 1,
@@ -1722,6 +1891,9 @@ export function App() {
             <ShareSheet
               mode="x"
               title="Share post"
+              shareUrl={postShareUrl(sp.id)}
+              shareTitle={`${sp.author.name} (@${sp.author.handle}) on Kruz`}
+              shareText={sp.body.slice(0, 140)}
               reposted={Boolean(sp.reposted)}
               bookmarked={Boolean(sp.bookmarked)}
               onToggleRepost={() => {
@@ -1752,6 +1924,9 @@ export function App() {
             <ShareSheet
               mode="reddit"
               title="Share thread"
+              shareUrl={postShareUrl(sp.id)}
+              shareTitle={`${sp.title} (${sp.community}) on Kruz`}
+              shareText={sp.body.slice(0, 140)}
               reposted={Boolean(sp.reposted)}
               bookmarked={Boolean(sp.bookmarked)}
               crossposted={isCrossposted}
@@ -1795,6 +1970,9 @@ export function App() {
             <ShareSheet
               mode="tiktok"
               title="Send to"
+              shareUrl={postShareUrl(sr.id)}
+              shareTitle={`@${sr.creator.handle} on Kruz Reels`}
+              shareText={sr.caption.slice(0, 140)}
               reposted={isRep}
               bookmarked={Boolean(sr.bookmarked)}
               onToggleRepost={() => {
@@ -2180,6 +2358,7 @@ export function App() {
             posts={posts}
             reels={reels}
             squads={squadPosts}
+            communities={communities}
             initialTab={searchInitialTab}
             onOpenPost={(id) => {
               setShowSearch(false);

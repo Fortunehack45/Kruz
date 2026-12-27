@@ -439,7 +439,26 @@ fun ChatHubScreen(
                             }
                         }
                         if (openThread?.type == "group") {
+                            val grpShareCtx = androidx.compose.ui.platform.LocalContext.current
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                Text(
+                                    "Share",
+                                    color = p.inkPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .clickable {
+                                            com.kruz.app.util.KruzShareHelper.shareLink(
+                                                grpShareCtx,
+                                                "${openThread.name} on Kruz",
+                                                openThread.description,
+                                                com.kruz.app.util.KruzShareHelper.groupUrl(openThread.inviteCode ?: openThread.id),
+                                            )
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                )
                                 if (openThread.isAdmin) {
                                     Text(
                                         "Edit group",
@@ -1942,18 +1961,33 @@ fun ChatHubScreen(
                     fontSize = 23.sp,
                     letterSpacing = (-0.8).sp,
                 )
-                Row(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(p.bgCard)
-                        .clickable { showNewActionSheet = true }
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(KruzIcons.PlusBold, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(14.dp))
-                    Text("New", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(p.brand.copy(alpha = 0.14f))
+                            .clickable { showCreateGroup = true }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(KruzIcons.Users, contentDescription = null, tint = p.brand, modifier = Modifier.size(14.dp))
+                        Text("New group", color = p.brand, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable { showNewActionSheet = true }
+                            .padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(KruzIcons.PlusBold, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(14.dp))
+                        Text("New", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
@@ -2141,6 +2175,65 @@ fun ChatHubScreen(
                                         .clickable { dmFilter = mode }
                                         .padding(horizontal = 14.dp, vertical = 6.dp),
                                 )
+                            }
+                        }
+                    }
+
+                    if (filteredThreads.isEmpty()) {
+                        item(key = "empty-dm") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(52.dp).clip(CircleShape).background(p.bgCard),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.Users, contentDescription = null, tint = p.brand, modifier = Modifier.size(24.dp))
+                                }
+                                Text(
+                                    if (dmFilter == "Groups") "No group chats yet" else "No conversations yet",
+                                    color = p.inkPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                )
+                                Text(
+                                    "Start a direct message, create a group chat, or join one with an invite code.",
+                                    color = p.inkMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(top = 6.dp),
+                                ) {
+                                    Text(
+                                        "Create group chat",
+                                        color = p.btnSolidInk,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.btnSolidBg)
+                                            .clickable { showCreateGroup = true }
+                                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                                    )
+                                    Text(
+                                        "Join group",
+                                        color = p.inkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .clickable { showJoinServer = true }
+                                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                                    )
+                                }
                             }
                         }
                     }

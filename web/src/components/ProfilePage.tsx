@@ -27,6 +27,7 @@ import type { AvatarShape, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, 
 import { Avatar } from './Avatar';
 import { CampusPickerSheet } from './CampusPickerSheet';
 import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, RepostGlyph, ShareUpGlyph, VerifiedSeal } from './Icons';
+import { nativeShareUrl, profileShareUrl } from '../services/shareLinks';
 import { ImageCropModal, type CropAspect } from './ImageCropModal';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
@@ -186,6 +187,9 @@ export function ProfilePage({
     e.target.value = '';
   };
 
+  const isOrgAccount = Boolean(profile.subscriptionTier?.startsWith('org_'));
+  const effectiveShape: AvatarShape = isOrgAccount ? 'square' : 'circle';
+
   const saveEdit = async () => {
     let nextAvatarUrl = editAvatar || undefined;
     let nextBannerUrl = editBanner || undefined;
@@ -209,7 +213,7 @@ export function ProfilePage({
       website: editWebsite.trim(),
       bannerUrl: nextBannerUrl,
       avatarUrl: nextAvatarUrl,
-      avatarShape: editShape,
+      avatarShape: isOrgAccount ? editShape : 'circle',
     });
     setEditOpen(false);
     onToast('Profile updated');
@@ -294,18 +298,24 @@ export function ProfilePage({
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 6, paddingBottom: 6 }}>
-              {(['circle', 'square'] as const).map((s) => (
-                <button
-                  key={s}
-                  className={`r-chip ${editShape === s ? 'active' : ''}`}
-                  style={{ height: 30, padding: '0 13px', textTransform: 'capitalize' }}
-                  onClick={() => setEditShape(s)}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
+            {isOrgAccount ? (
+              <div style={{ display: 'flex', gap: 6, paddingBottom: 6 }}>
+                {(['circle', 'square'] as const).map((s) => (
+                  <button
+                    key={s}
+                    className={`r-chip ${editShape === s ? 'active' : ''}`}
+                    style={{ height: 30, padding: '0 13px', textTransform: 'capitalize' }}
+                    onClick={() => setEditShape(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', paddingBottom: 10 }}>
+                Square frame is for verified organizations
+              </div>
+            )}
           </div>
 
           <div className="edit-fields-wrap">
@@ -690,7 +700,12 @@ export function ProfilePage({
             background: headerAlpha > 0.55 ? 'var(--bg-input)' : 'rgba(0,0,0,0.54)',
             color: headerAlpha > 0.55 ? 'var(--ink-primary)' : '#FFFFFF',
           }}
-          onClick={() => onToast('Profile link copied')}
+          onClick={() => void nativeShareUrl({
+            title: `${profile.name} (@${profile.handle}) on Kruz`,
+            text: profile.bio || `View @${profile.handle} on Kruz`,
+            url: profileShareUrl(profile.handle),
+            onToast,
+          })}
           aria-label="Share profile"
         >
           <Export size={18} weight="bold" />
@@ -724,7 +739,7 @@ export function ProfilePage({
             left: 16,
             top: -40,
             zIndex: 2,
-            borderRadius: profile.avatarShape === 'square' ? '24%' : '50%',
+            borderRadius: effectiveShape === 'square' ? '24%' : '50%',
             border: '4px solid var(--bg-canvas)',
             background: 'var(--bg-canvas)',
             transform: `scale(${avatarScale})`,
@@ -736,7 +751,7 @@ export function ProfilePage({
             initials={profile.initials}
             color={profile.accentColor}
             src={profile.avatarUrl}
-            shape={profile.avatarShape}
+            shape={effectiveShape}
             size={80}
           />
         </div>

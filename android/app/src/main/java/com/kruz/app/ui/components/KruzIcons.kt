@@ -1,6 +1,12 @@
 package com.kruz.app.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +33,8 @@ import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
@@ -749,46 +757,77 @@ private const val EXES_CHECK_PATH =
 
 private val CACHED_SEAL_PATH: Path by lazy { PathParser().parsePathString(EXES_SEAL_PATH).toPath() }
 private val CACHED_CHECK_PATH: Path by lazy { PathParser().parsePathString(EXES_CHECK_PATH).toPath() }
-private val CACHED_GOLD_SHEEN_PATH: Path by lazy {
+private val CACHED_ORG_SHEEN_PATH: Path by lazy {
     Path().apply {
-        moveTo(2f, 16f)
-        lineTo(13f, 1f)
-        lineTo(17.5f, 1f)
-        lineTo(6.5f, 16f)
+        moveTo(0f, 0f)
+        lineTo(13f, 0f)
+        lineTo(3f, 15f)
+        lineTo(0f, 15f)
         close()
     }
 }
-private val CACHED_GOLD_GLINT_PATH: Path by lazy {
+private val CACHED_ORG_STRIPE_PATH: Path by lazy {
     Path().apply {
-        moveTo(7.4f, 4.4f)
-        lineTo(8.1f, 6.0f)
-        lineTo(9.7f, 6.7f)
-        lineTo(8.1f, 7.4f)
-        lineTo(7.4f, 9.0f)
-        lineTo(6.7f, 7.4f)
-        lineTo(5.1f, 6.7f)
-        lineTo(6.7f, 6.0f)
+        moveTo(15f, 0f)
+        lineTo(20f, 0f)
+        lineTo(8f, 22f)
+        lineTo(3f, 22f)
         close()
     }
 }
-private val CACHED_GOLD_BRUSH: Brush by lazy {
+private val CACHED_ORG_BEAM_PATH: Path by lazy {
+    Path().apply {
+        moveTo(-8f, 0f)
+        lineTo(-1f, 0f)
+        lineTo(-10f, 22f)
+        lineTo(-17f, 22f)
+        close()
+    }
+}
+private val CACHED_ORG_GLINT_PATH: Path by lazy {
+    Path().apply {
+        moveTo(6.2f, 3.8f)
+        lineTo(6.8f, 5.4f)
+        lineTo(8.4f, 6.0f)
+        lineTo(6.8f, 6.6f)
+        lineTo(6.2f, 8.2f)
+        lineTo(5.6f, 6.6f)
+        lineTo(4.0f, 6.0f)
+        lineTo(5.6f, 5.4f)
+        close()
+    }
+}
+private val CACHED_ORG_ORANGE_BRUSH: Brush by lazy {
     Brush.linearGradient(
         colors = listOf(
-            Color(0xFFFDE68A),
-            Color(0xFFF59E0B),
-            Color(0xFFD97706),
-            Color(0xFFB45309),
+            Color(0xFFFFD1B3),
+            Color(0xFFFF7A45),
+            Color(0xFFFF4F04),
+            Color(0xFFC93300),
         ),
-        start = Offset(0f, 0f),
-        end = Offset(22f, 22f),
+        start = Offset(2.5f, 2f),
+        end = Offset(19.5f, 20f),
     )
 }
-private val CACHED_SILVER_BRUSH: Brush by lazy {
+private val CACHED_ORG_BEAM_BRUSH: Brush by lazy {
     Brush.linearGradient(
         colors = listOf(
-            Color(0xFFA1A7B5),
-            Color(0xFF7B8190),
-            Color(0xFF646A78),
+            Color.White.copy(alpha = 0f),
+            Color.White.copy(alpha = 0.28f),
+            Color.White.copy(alpha = 0.94f),
+            Color(0xFFFFE1CE).copy(alpha = 0.36f),
+            Color.White.copy(alpha = 0f),
+        ),
+        start = Offset(-17f, 0f),
+        end = Offset(-1f, 7f),
+    )
+}
+private val CACHED_GOV_ORANGE_GRAY_BRUSH: Brush by lazy {
+    Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFE89A72),
+            Color(0xFF9E8278),
+            Color(0xFF6B7280),
         ),
         start = Offset(0f, 0f),
         end = Offset(22f, 22f),
@@ -796,8 +835,10 @@ private val CACHED_SILVER_BRUSH: Brush by lazy {
 }
 
 /**
- * Smooth 8-lobe rosette verification seal (22x22 viewBox) in Kruz theme colors.
- * Zero per-frame Path/Matrix allocations (cached globally and drawn via Canvas scale).
+ * Smooth 8-lobe rosette verification seal (22x22 viewBox) in Kruz theme colors:
+ * - Individual: solid Kruz Orange (#FF4F04) + white checkmark
+ * - Organization: Shining Kruz Orange gradient (NO gold) + animated Exes diagonal flash sweep + twinkling glint
+ * - Government / Campus & SUG: Orange-Gray gradient + subtle highlight + white checkmark
  */
 @Composable
 fun KruzVerifiedSeal(
@@ -807,20 +848,46 @@ fun KruzVerifiedSeal(
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
+    val beamShift: Float
+    val glintAlpha: Float
+    if (isOrg) {
+        val infiniteTransition = rememberInfiniteTransition(label = "kruzOrgShine")
+        val t by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "kruzOrgBeam",
+        )
+        beamShift = t * 38f
+        glintAlpha = if (t < 0.5f) 0.18f + (t * 2f) * 0.82f else 1f - ((t - 0.5f) * 2f) * 0.82f
+    } else {
+        beamShift = 0f
+        glintAlpha = 0f
+    }
     Canvas(modifier = modifier.size(size)) {
         val sx = this.size.width / 22f
         val sy = this.size.height / 22f
         scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero) {
             when {
                 isOrg -> {
-                    drawPath(CACHED_SEAL_PATH, brush = CACHED_GOLD_BRUSH, style = Fill)
+                    drawPath(CACHED_SEAL_PATH, brush = CACHED_ORG_ORANGE_BRUSH, style = Fill)
                     clipPath(CACHED_SEAL_PATH) {
-                        drawPath(CACHED_GOLD_SHEEN_PATH, color = Color.White.copy(alpha = 0.28f), style = Fill)
-                        drawPath(CACHED_GOLD_GLINT_PATH, color = Color.White.copy(alpha = 0.65f), style = Fill)
+                        drawPath(CACHED_ORG_SHEEN_PATH, color = Color.White.copy(alpha = 0.28f), style = Fill)
+                        drawPath(CACHED_ORG_STRIPE_PATH, color = Color.White.copy(alpha = 0.22f), style = Fill)
+                        translate(left = beamShift, top = 0f) {
+                            drawPath(CACHED_ORG_BEAM_PATH, brush = CACHED_ORG_BEAM_BRUSH, style = Fill)
+                        }
+                        drawPath(CACHED_ORG_GLINT_PATH, color = Color.White.copy(alpha = glintAlpha), style = Fill)
                     }
                 }
                 isGov -> {
-                    drawPath(CACHED_SEAL_PATH, brush = CACHED_SILVER_BRUSH, style = Fill)
+                    drawPath(CACHED_SEAL_PATH, brush = CACHED_GOV_ORANGE_GRAY_BRUSH, style = Fill)
+                    clipPath(CACHED_SEAL_PATH) {
+                        drawPath(CACHED_ORG_SHEEN_PATH, color = Color.White.copy(alpha = 0.14f), style = Fill)
+                    }
                 }
                 else -> {
                     drawPath(CACHED_SEAL_PATH, color = p.brand, style = Fill)

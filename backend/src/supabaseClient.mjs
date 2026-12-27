@@ -5,12 +5,68 @@ const SUPABASE_ANON_KEY =
   'sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy';
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(val) {
+  return UUID_RE.test(String(val || '').trim());
+}
+
 export function isSupabaseConfigured() {
   return Boolean(SUPABASE_URL && (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY));
 }
 
 export function getSupabaseUrl() {
   return SUPABASE_URL;
+}
+
+export async function signInWithPassword(email, password) {
+  if (!isSupabaseConfigured()) {
+    return { ok: false, status: 503, error: 'Supabase not configured on server' };
+  }
+  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({ email: String(email || '').trim(), password: String(password || '') }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: data.msg || data.error_description || data.error || 'Invalid credentials',
+    };
+  }
+  return { ok: true, status: 200, data };
+}
+
+export async function refreshAccessToken(refreshToken) {
+  if (!isSupabaseConfigured()) {
+    return { ok: false, status: 503, error: 'Supabase not configured on server' };
+  }
+  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({ refresh_token: String(refreshToken || '').trim() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: data.msg || data.error_description || data.error || 'Session expired',
+    };
+  }
+  return { ok: true, status: 200, data };
 }
 
 export async function verifyBearerUser(authHeader) {
@@ -60,6 +116,54 @@ export async function fetchSupabaseTable(table, queryString = '', userBearerToke
   });
   if (!res.ok) return [];
   return res.json().catch(() => []);
+}
+
+export async function fetchPostForOg(postId) {
+  const cleanId = String(postId || '').trim();
+  if (!isUuid(cleanId)) return null;
+  const qs =
+    `id=eq.${encodeURIComponent(cleanId)}` +
+    `&select=id,kind,title,body,campus,community_slug,media_json,likes_count,replies_count,reposts_count,views_count,created_at,author:profiles!posts_author_id_fkey(handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org)` +
+    `&limit=1`;
+  const rows = await fetchSupabaseTable('posts', qs);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+export async function fetchProfileForOg(handle) {
+  const clean = String(handle || '').trim().replace(/^@+/, '').toLowerCase();
+  if (!clean || !/^[a-z0-9_]{1,32}$/.test(clean)) return null;
+  const qs =
+    `handle=ilike.${encodeURIComponent(clean)}` +
+    `&select=id,handle,display_name,bio,campus,avatar_url,banner_url,avatar_shape,account_tier,affiliated_org,followers_count,following_count,karma_score` +
+    `&limit=1`;
+  const rows = await fetchSupabaseTable('profiles', qs);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+export async function fetchCommunityForOg(rawSlug) {
+  const stripped = String(rawSlug || '').trim().replace(/^k\//i, '').toLowerCase();
+  if (!stripped || !/^[a-z0-9_-]{1,48}$/.test(stripped)) return null;
+  const slug = `k/${stripped}`;
+  const qs =
+    `slug=eq.${encodeURIComponent(slug)}` +
+    `&select=slug,name,description,campus,accent_color,icon_url,banner_url,members_count` +
+    `&limit=1`;
+  const rows = await fetchSupabaseTable('communities', qs);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+export async function fetchGroupForOg(codeOrId) {
+  const clean = String(codeOrId || '').trim();
+  if (!clean) return null;
+  const filter = isUuid(clean)
+    ? `id=eq.${encodeURIComponent(clean)}`
+    : `invite_code=ilike.${encodeURIComponent(clean)}`;
+  const qs =
+    `${filter}&kind=eq.group&is_public=eq.true` +
+    `&select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count` +
+    `&limit=1`;
+  const rows = await fetchSupabaseTable('conversations', qs);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
 }
 
 export async function upsertProfile({ id, handle, displayName, campus, homeHub, bio, dob, interests, avatarUrl, userBearerToken }) {

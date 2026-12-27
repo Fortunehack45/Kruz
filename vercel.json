@@ -29,7 +29,18 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|wasm/|media/|logo-studio\\.html).*)",
+      "source": "/(post|p|u|k|g)/:id*",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(bot|crawl|spider|facebookexternalhit|Facebot|Twitterbot|WhatsApp|TelegramBot|Slackbot|Discordbot|LinkedInBot|Applebot|iMessage|Pinterest|Bluesky|redditbot|Embedly|Quora|vkShare|SkypeUriPreview|Googlebot|bingbot|MetaInspector|curl).*"
+        }
+      ],
+      "destination": "https://kruz-production.up.railway.app/share/$1/:id*"
+    },
+    {
+      "source": "/((?!assets/|wasm/|media/|\\.well-known/|og-preview\\.png|icon-512\\.png|favicon-192\\.png|apple-touch-icon\\.png|logo-studio\\.html).*)",
       "destination": "/index.html"
     }
   ]

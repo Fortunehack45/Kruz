@@ -46,9 +46,9 @@ private fun normalizeHttpUrl(raw: String): String {
     } else {
         "https://$trimmed"
     }
-    val parsed = runCatching { Uri.parse(candidate) }.getOrNull() ?: return "https://kruz.ng"
+    val parsed = runCatching { Uri.parse(candidate) }.getOrNull() ?: return "https://app.kruzsocial.xyz"
     val scheme = parsed.scheme?.lowercase()
-    return if (scheme == "http" || scheme == "https") candidate else "https://kruz.ng"
+    return if (scheme == "http" || scheme == "https") candidate else "https://app.kruzsocial.xyz"
 }
 
 /**

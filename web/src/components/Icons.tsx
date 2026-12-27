@@ -147,9 +147,9 @@ const EXES_CHECK_PATH = 'M9.662 14.85l-3.429-3.428 1.293-1.302 2.072 2.072 4.4-4
 
 /**
  * Smooth 8-lobe rosette verification seal (22x22) in Kruz theme colors:
- * - 'premium': Kruz Coral (var(--brand)) + white checkmark
- * - 'org': Crystalline faceted Gold gradient + diagonal sheen + glint + white checkmark
- * - 'gov': Warm Graphite-Silver metallic gradient + white checkmark
+ * - 'premium': Kruz Orange (var(--brand)) + white checkmark
+ * - 'org': Shining Kruz Orange gradient (NO gold) + Exes animated diagonal flash sweep + twinkling glint + white checkmark
+ * - 'gov': Orange-Gray gradient (warm muted Kruz orange blended with official slate gray) + white checkmark
  */
 export function VerifiedSeal({
   size = 14,
@@ -161,8 +161,10 @@ export function VerifiedSeal({
   const uid = useId().replace(/:/g, '');
   const isOrg = variant === 'org';
   const isGov = variant === 'gov';
-  const goldGradId = `kz-gold-${uid}`;
-  const silverGradId = `kz-silver-${uid}`;
+  const orgGradId = `kz-org-${uid}`;
+  const sheenGradId = `kz-org-sheen-${uid}`;
+  const flashGradId = `kz-org-flash-${uid}`;
+  const govGradId = `kz-gov-${uid}`;
   const clipId = `kz-clip-${uid}`;
   const label = isOrg ? 'Verified Organization' : isGov ? 'Official Campus & SUG' : 'Verified';
 
@@ -173,17 +175,30 @@ export function VerifiedSeal({
       viewBox="0 0 22 22"
       fill="none"
       aria-label={label}
-      style={{ flexShrink: 0, display: 'inline-block' }}
+      style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle' }}
     >
       {(isOrg || isGov) && (
         <defs>
           {isOrg && (
             <>
-              <linearGradient id={goldGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stopColor="#FDE68A" />
-                <stop offset="35%" stopColor="#F59E0B" />
-                <stop offset="72%" stopColor="#D97706" />
-                <stop offset="100%" stopColor="#B45309" />
+              <linearGradient id={orgGradId} x1="2.5" y1="2" x2="19.5" y2="20" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#FFD1B3" />
+                <stop offset="30%" stopColor="#FF7A45" />
+                <stop offset="68%" stopColor="#FF4F04" />
+                <stop offset="100%" stopColor="#C93300" />
+              </linearGradient>
+              <linearGradient id={sheenGradId} x1="4" y1="1.5" x2="17" y2="16" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.62" />
+                <stop offset="40%" stopColor="#FFE1CE" stopOpacity="0.18" />
+                <stop offset="68%" stopColor="#FFFFFF" stopOpacity="0" />
+                <stop offset="100%" stopColor="#FFC7A6" stopOpacity="0.28" />
+              </linearGradient>
+              <linearGradient id={flashGradId} x1="0" y1="0" x2="1" y2="0.35">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0" />
+                <stop offset="38%" stopColor="#FFFFFF" stopOpacity="0.28" />
+                <stop offset="50%" stopColor="#FFFFFF" stopOpacity="0.96" />
+                <stop offset="62%" stopColor="#FFE1CE" stopOpacity="0.38" />
+                <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
               </linearGradient>
               <clipPath id={clipId}>
                 <path d={EXES_SEAL_PATH} />
@@ -191,26 +206,39 @@ export function VerifiedSeal({
             </>
           )}
           {isGov && (
-            <linearGradient id={silverGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#A1A7B5" />
-              <stop offset="55%" stopColor="#7B8190" />
-              <stop offset="100%" stopColor="#646A78" />
-            </linearGradient>
+            <>
+              <linearGradient id={govGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#E89A72" />
+                <stop offset="48%" stopColor="#9E8278" />
+                <stop offset="100%" stopColor="#6B7280" />
+              </linearGradient>
+              <clipPath id={clipId}>
+                <path d={EXES_SEAL_PATH} />
+              </clipPath>
+            </>
           )}
         </defs>
       )}
       <path
         d={EXES_SEAL_PATH}
-        fill={isOrg ? `url(#${goldGradId})` : isGov ? `url(#${silverGradId})` : 'var(--brand)'}
+        fill={isOrg ? `url(#${orgGradId})` : isGov ? `url(#${govGradId})` : 'var(--brand)'}
       />
       {isOrg && (
         <g clipPath={`url(#${clipId})`}>
-          <path d="M2 16L13 1H17.5L6.5 16H2Z" fill="#FFFFFF" fillOpacity="0.28" />
-          <path
-            d="M7.4 4.4L8.1 6.0L9.7 6.7L8.1 7.4L7.4 9.0L6.7 7.4L5.1 6.7L6.7 6.0Z"
-            fill="#FFFFFF"
-            fillOpacity="0.68"
-          />
+          <polygon points="0,0 13,0 3,15 0,15" fill={`url(#${sheenGradId})`} />
+          <polygon points="15,0 20,0 8,22 3,22" fill="#FFFFFF" fillOpacity="0.22" />
+          <g>
+            <polygon points="-8,0 -1,0 -10,22 -17,22" fill={`url(#${flashGradId})`} />
+            <animateTransform attributeName="transform" type="translate" from="0 0" to="38 0" dur="1.9s" repeatCount="indefinite" />
+          </g>
+          <path d="M6.2 3.8 L6.8 5.4 L8.4 6.0 L6.8 6.6 L6.2 8.2 L5.6 6.6 L4.0 6.0 L5.6 5.4 Z" fill="#FFFFFF">
+            <animate attributeName="opacity" values="0.18;1;0.18" dur="1.9s" repeatCount="indefinite" />
+          </path>
+        </g>
+      )}
+      {isGov && (
+        <g clipPath={`url(#${clipId})`}>
+          <polygon points="0,0 12,0 2,16 0,16" fill="#FFFFFF" fillOpacity="0.14" />
         </g>
       )}
       <path d={EXES_CHECK_PATH} fill="#FFFFFF" />

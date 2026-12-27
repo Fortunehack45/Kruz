@@ -1,6 +1,6 @@
 {
   "name": "kruz-backend",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,5 +8,8 @@
   },
   "scripts": {
     "start": "node src/server.mjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
   }
 }

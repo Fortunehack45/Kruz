@@ -21,10 +21,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.launch
 
 private data class PlanPerk(val text: String, val included: Boolean = true)
 
@@ -38,7 +40,16 @@ private data class PlanSpec(
     val perks: List<PlanPerk>,
 )
 
-/** Clean X-style Subscriptions page with Free tier card, flat underline tabs & single sticky bottom CTA. */
+private data class VerificationReqItem(
+    val id: String,
+    val requestedTier: String,
+    val orgName: String,
+    val status: String,
+    val reviewNote: String?,
+)
+
+/** Clean 3-tab Subscriptions & Verification screen (Individual | Orgs | Government).
+ *  Organization badge uses Shining Kruz Orange (zero gold). Gov/SUG uses Orange-Gray gradient. */
 @Composable
 fun PremiumScreen(
     currentTier: SubscriptionTier,
@@ -48,18 +59,53 @@ fun PremiumScreen(
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val scope = rememberCoroutineScope()
     var tab by remember { mutableStateOf(initialTab) }
     var annual by remember { mutableStateOf(false) }
     var selectedTier by remember {
         mutableStateOf(
-            if (initialTab == "organizations") {
-                if (currentTier.isOrg || currentTier.isGov) currentTier else SubscriptionTier.ORG_STARTER
-            } else {
-                if (currentTier.isOrg || currentTier.isGov) SubscriptionTier.PREMIUM else currentTier
+            when (initialTab) {
+                "government" -> SubscriptionTier.GOV_SCHOOL
+                "organizations" -> if (currentTier.isOrg) currentTier else SubscriptionTier.ORG_STARTER
+                else -> if (currentTier.isOrg || currentTier.isGov) SubscriptionTier.PREMIUM else currentTier
             },
         )
     }
+
+    var showApplyForm by remember { mutableStateOf(false) }
     var orgName by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(if (initialTab == "government") "SUG / Student Union" else "Business / Brand") }
+    var officialEmail by remember { mutableStateOf("") }
+    var websiteUrl by remember { mutableStateOf("") }
+    var campus by remember { mutableStateOf("ALL") }
+    var proofUrl by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    var myRequests by remember { mutableStateOf<List<VerificationReqItem>>(emptyList()) }
+
+    fun refreshMyRequests() {
+        if (!KruzSupabaseClient.isSignedIn) return
+        scope.launch {
+            val arr = KruzSupabaseClient.fetchMyVerificationRequests()
+            val out = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        VerificationReqItem(
+                            id = o.optString("id"),
+                            requestedTier = o.optString("requested_tier"),
+                            orgName = o.optString("org_name"),
+                            status = o.optString("status", "pending"),
+                            reviewNote = KruzSupabaseClient.optClean(o, "review_note"),
+                        ),
+                    )
+                }
+            }
+            myRequests = out
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshMyRequests() }
 
     val individualPlans = listOf(
         PlanSpec(
@@ -67,7 +113,7 @@ fun PremiumScreen(
             0, 0, showSeal = false,
             listOf(
                 PlanPerk("Pulse, Squads, VibeMatch & Reels"),
-                PlanPerk("Full Discord-style Chat & Live Spaces"),
+                PlanPerk("Full Chat, Groups & Live Spaces"),
                 PlanPerk("Trade non-cash KZ on Post Market"),
                 PlanPerk("No verification badge", included = false),
             ),
@@ -76,7 +122,7 @@ fun PremiumScreen(
             SubscriptionTier.PREMIUM, "Premium", "For everyday creators",
             4_500, 3_780, showSeal = true,
             listOf(
-                PlanPerk("Verified checkmark on profile & feeds"),
+                PlanPerk("Verified Kruz orange checkmark across feeds"),
                 PlanPerk("Edit posts & 4,000-char threads"),
                 PlanPerk("Creator Studio & Account Analytics"),
                 PlanPerk("50% fewer ads & reply priority"),
@@ -88,7 +134,7 @@ fun PremiumScreen(
             listOf(
                 PlanPerk("Everything in Premium"),
                 PlanPerk("Ad-free Pulse, Squads & Reels"),
-                PlanPerk("5% Post Market KZ royalty rate"),
+                PlanPerk("Higher Post Market KZ royalty rate"),
                 PlanPerk("Priority creator support & early features"),
             ),
         ),
@@ -96,20 +142,11 @@ fun PremiumScreen(
 
     val orgPlans = listOf(
         PlanSpec(
-            SubscriptionTier.GOV_SCHOOL, "Campus & SUG Official", "Universities, SUG & recognized faculties",
-            0, 0, showSeal = true,
-            listOf(
-                PlanPerk("Official graphite-silver campus seal (Free)"),
-                PlanPerk("Verified student union & faculty authority"),
-                PlanPerk("Campus announcements & affiliate badges"),
-            ),
-        ),
-        PlanSpec(
             SubscriptionTier.ORG_STARTER, "Starter Org", "Campus clubs & student startups",
             28_000, 23_500, showSeal = true,
             listOf(
                 PlanPerk("Everything in Premium Pro"),
-                PlanPerk("Gold seal + square organization avatar"),
+                PlanPerk("Shining Kruz orange seal + square avatar frame"),
                 PlanPerk("3 affiliate badges & 2 team seats"),
             ),
         ),
@@ -118,21 +155,21 @@ fun PremiumScreen(
             75_000, 63_000, showSeal = true,
             listOf(
                 PlanPerk("Everything in Starter Org + boosted reach"),
-                PlanPerk("15 affiliate badges & 8 admin seats"),
+                PlanPerk("Shining Kruz orange seal + 15 affiliate badges"),
                 PlanPerk("Impersonation shield & brand analytics"),
             ),
         ),
         PlanSpec(
-            SubscriptionTier.ORG_SCALE, "Scale Enterprise", "Universities, telcos & media",
+            SubscriptionTier.ORG_SCALE, "Scale Enterprise", "Telcos, fintechs & media networks",
             195_000, 163_800, showSeal = true,
             listOf(
-                PlanPerk("Everything in Growth Business"),
-                PlanPerk("50 affiliate badges & API webhooks"),
-                PlanPerk("Dedicated account engineer"),
+                PlanPerk("Shining Kruz orange seal + 50 affiliate badges"),
+                PlanPerk("Dedicated review & webhook support"),
+                PlanPerk("Priority search & impersonation protection"),
             ),
         ),
         PlanSpec(
-            SubscriptionTier.ORG_CUSTOM, "Custom Enterprise", "Tailored SLA & campus rollouts",
+            SubscriptionTier.ORG_CUSTOM, "Custom Enterprise", "Tailored SLA & multi-campus rollouts",
             null, null, showSeal = true,
             listOf(
                 PlanPerk("Custom affiliate caps, SSO & audit logs"),
@@ -142,13 +179,30 @@ fun PremiumScreen(
         ),
     )
 
-    val plans = if (tab == "individual") individualPlans else orgPlans
+    val govPlans = listOf(
+        PlanSpec(
+            SubscriptionTier.GOV_SCHOOL, "Campus & SUG Official", "Universities, SUG, faculties & student bodies",
+            0, 0, showSeal = true,
+            listOf(
+                PlanPerk("Orange-gray official campus & SUG badge (Free)"),
+                PlanPerk("Verified authority for recognized unions & schools"),
+                PlanPerk("Official campus notices & affiliate badges"),
+                PlanPerk("Manual admin review for authenticity"),
+            ),
+        ),
+    )
+
+    val plans = when (tab) {
+        "government" -> govPlans
+        "organizations" -> orgPlans
+        else -> individualPlans
+    }
     val activePlan = plans.find { it.tier == selectedTier } ?: plans.first()
     val selectedPrice = if (annual) activePlan.annualNgn else activePlan.monthlyNgn
     val isCurrent = currentTier == activePlan.tier
+    val isApplicationTier = activePlan.tier.isOrg || activePlan.tier.isGov
 
     Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).navigationBarsPadding()) {
-        // Clean header
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
@@ -159,13 +213,12 @@ fun PremiumScreen(
                     Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
                 }
                 Column {
-                    Text("Subscriptions", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Choose a plan for your Kruz account", color = p.inkMuted, fontSize = 12.sp)
+                    Text("Subscriptions & Verification", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Individual, Organization & Campus Official", color = p.inkMuted, fontSize = 12.sp)
                 }
             }
-            // Flat underline tabs
             Row(modifier = Modifier.fillMaxWidth()) {
-                listOf("individual" to "Individual", "organizations" to "Organizations").forEach { (id, label) ->
+                listOf("individual" to "Individual", "organizations" to "Orgs", "government" to "Government").forEach { (id, label) ->
                     val active = tab == id
                     Box(
                         modifier = Modifier
@@ -173,17 +226,24 @@ fun PremiumScreen(
                             .height(44.dp)
                             .clickable {
                                 tab = id
-                                selectedTier = if (id == "organizations") {
-                                    if (currentTier.isOrg || currentTier.isGov) currentTier else SubscriptionTier.ORG_STARTER
-                                } else {
-                                    if (currentTier.isOrg || currentTier.isGov) SubscriptionTier.PREMIUM else currentTier
+                                showApplyForm = false
+                                selectedTier = when (id) {
+                                    "government" -> {
+                                        category = "SUG / Student Union"
+                                        SubscriptionTier.GOV_SCHOOL
+                                    }
+                                    "organizations" -> {
+                                        category = "Business / Brand"
+                                        if (currentTier.isOrg) currentTier else SubscriptionTier.ORG_STARTER
+                                    }
+                                    else -> if (currentTier.isOrg || currentTier.isGov) SubscriptionTier.PREMIUM else currentTier
                                 }
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(label, color = if (active) p.inkPrimary else p.inkMuted, fontSize = 14.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                        Text(label, color = if (active) p.inkPrimary else p.inkMuted, fontSize = 13.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
                         if (active) {
-                            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.56f).height(2.5.dp).clip(CircleShape).background(p.inkPrimary))
+                            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.62f).height(2.5.dp).clip(CircleShape).background(p.brand))
                         }
                     }
                 }
@@ -196,24 +256,26 @@ fun PremiumScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Billing", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "Monthly",
-                            color = if (!annual) p.inkPrimary else p.inkMuted,
-                            fontSize = 13.sp,
-                            fontWeight = if (!annual) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.clickable { annual = false },
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { annual = true },
-                        ) {
-                            Text("Annual", color = if (annual) p.inkPrimary else p.inkMuted, fontSize = 13.sp, fontWeight = if (annual) FontWeight.Bold else FontWeight.Medium)
-                            Text("Save 16%", color = p.emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (tab != "government") {
+                item {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Billing", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Monthly",
+                                color = if (!annual) p.inkPrimary else p.inkMuted,
+                                fontSize = 13.sp,
+                                fontWeight = if (!annual) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.clickable { annual = false },
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { annual = true },
+                            ) {
+                                Text("Annual", color = if (annual) p.inkPrimary else p.inkMuted, fontSize = 13.sp, fontWeight = if (annual) FontWeight.Bold else FontWeight.Medium)
+                                Text("Save 16%", color = p.emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -224,11 +286,7 @@ fun PremiumScreen(
                 val selected = activePlan.tier == plan.tier
                 val isPlanCurrent = currentTier == plan.tier
                 val price = if (annual) plan.annualNgn else plan.monthlyNgn
-                val activeBorder = when {
-                    plan.tier.isOrg -> Color(0xFFF59E0B)
-                    plan.tier.isGov -> Color(0xFF8C92A1)
-                    else -> p.brand
-                }
+                val activeBorder = if (plan.tier.isGov) Color(0xFF9E8278) else p.brand
 
                 Column(
                     modifier = Modifier
@@ -250,16 +308,9 @@ fun PremiumScreen(
                             Text(plan.subtitle, color = p.inkMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
                         }
                         if (selected) {
-                            Icon(
-                                KruzIcons.CheckCircleFill,
-                                contentDescription = "Selected",
-                                tint = activeBorder,
-                                modifier = Modifier.size(22.dp),
-                            )
+                            Icon(KruzIcons.CheckCircleFill, contentDescription = "Selected", tint = activeBorder, modifier = Modifier.size(22.dp))
                         } else {
-                            Box(
-                                modifier = Modifier.size(20.dp).border(1.5.dp, p.borderStrong, CircleShape),
-                            )
+                            Box(modifier = Modifier.size(20.dp).border(1.5.dp, p.borderStrong, CircleShape))
                         }
                     }
 
@@ -287,12 +338,7 @@ fun PremiumScreen(
                                 Icon(
                                     if (perk.included) KruzIcons.CheckBold else KruzIcons.MinusBold,
                                     contentDescription = null,
-                                    tint = when {
-                                        !perk.included -> p.inkMuted
-                                        plan.tier.isOrg -> Color(0xFFF59E0B)
-                                        plan.tier.isGov -> Color(0xFF8C92A1)
-                                        else -> p.brand
-                                    },
+                                    tint = if (!perk.included) p.inkMuted else activeBorder,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(perk.text, color = if (perk.included) p.inkSecondary else p.inkMuted, fontSize = 13.sp)
@@ -302,26 +348,134 @@ fun PremiumScreen(
                 }
             }
 
-            if (activePlan.tier == SubscriptionTier.ORG_CUSTOM) {
+            if (showApplyForm && isApplicationTier) {
                 item {
-                    BasicTextField(
-                        value = orgName,
-                        onValueChange = { orgName = it },
-                        textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
-                        cursorBrush = SolidColor(p.brand),
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(p.bgSubtle)
-                            .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        decorationBox = { inner -> if (orgName.isEmpty()) Text("Organization or brand name", color = p.inkMuted, fontSize = 14.sp); inner() },
-                    )
+                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text("Apply for ${activePlan.name}", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        PremiumInputField(orgName, { orgName = it }, if (tab == "government") "Official body name (e.g. UNILAG SUG)" else "Organization or brand name")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(modifier = Modifier.weight(1f)) { PremiumInputField(category, { category = it }, "Category") }
+                            Box(modifier = Modifier.weight(1f)) { PremiumInputField(campus, { campus = it.uppercase() }, "Campus (ALL)") }
+                        }
+                        PremiumInputField(officialEmail, { officialEmail = it }, "Official email (required)")
+                        PremiumInputField(websiteUrl, { websiteUrl = it }, "Website or official social link")
+                        PremiumInputField(proofUrl, { proofUrl = it }, "Proof URL (CAC / ID / school letter)")
+                        PremiumInputField(notes, { notes = it }, "Short notes for review team")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(p.bgCard)
+                                    .clickable { showApplyForm = false },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("Cancel", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(2f)
+                                    .height(40.dp)
+                                    .clip(CircleShape)
+                                    .background(p.brand)
+                                    .clickable(enabled = !submitting) {
+                                        if (orgName.trim().length < 2) { onToast("Enter your organization or body name"); return@clickable }
+                                        if (!officialEmail.contains("@")) { onToast("Enter a valid official email"); return@clickable }
+                                        if (!KruzSupabaseClient.isSignedIn) { onToast("Sign in to submit a verification request"); return@clickable }
+                                        submitting = true
+                                        scope.launch {
+                                            val tierStr = activePlan.tier.name.lowercase()
+                                            KruzSupabaseClient.submitVerificationRequest(
+                                                requestedTier = tierStr,
+                                                orgName = orgName.trim(),
+                                                category = category.trim().ifBlank { if (tab == "government") "SUG / School Body" else "Organization" },
+                                                officialEmail = officialEmail.trim(),
+                                                websiteUrl = websiteUrl.trim(),
+                                                campus = campus.trim().ifBlank { "ALL" },
+                                                proofUrl = proofUrl.trim(),
+                                                notes = notes.trim(),
+                                                billingCycle = if (annual) "annual" else "monthly",
+                                            ).onSuccess {
+                                                showApplyForm = false
+                                                orgName = ""; officialEmail = ""; websiteUrl = ""; proofUrl = ""; notes = ""
+                                                onToast("Verification request submitted for admin review")
+                                                refreshMyRequests()
+                                            }.onFailure { err ->
+                                                onToast(err.message ?: "Could not submit request")
+                                            }
+                                            submitting = false
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(if (submitting) "Submitting..." else "Submit request", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (myRequests.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(p.bgSubtle)
+                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("My verification requests", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        myRequests.forEach { req ->
+                            val statusColor = when (req.status) {
+                                "approved" -> p.emerald
+                                "rejected" -> p.crimson
+                                else -> p.brand
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(p.bgCard)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(req.orgName, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        req.requestedTier.replace("_", " ") + (req.reviewNote?.let { " · $it" } ?: ""),
+                                        color = p.inkMuted,
+                                        fontSize = 11.5.sp,
+                                    )
+                                }
+                                Text(
+                                    req.status.uppercase(),
+                                    color = statusColor,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(statusColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Single sticky bottom CTA bar
         HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
         Column(
             modifier = Modifier.fillMaxWidth().background(p.bgCanvas).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -347,23 +501,25 @@ fun PremiumScreen(
                     .clip(CircleShape)
                     .background(if (isCurrent) p.bgCard else p.btnSolidBg)
                     .clickable(enabled = !isCurrent) {
-                        onSelectTier(activePlan.tier)
-                        onToast(
-                            when (activePlan.tier) {
-                                SubscriptionTier.ORG_CUSTOM -> "Quote requested for ${orgName.trim().ifBlank { "your organization" }}"
-                                SubscriptionTier.GOV_SCHOOL -> "Campus & SUG verification requested"
-                                SubscriptionTier.FREE -> "Switched to Free plan"
-                                else -> "Activated ${activePlan.name}"
-                            },
-                        )
+                        if (isApplicationTier) {
+                            showApplyForm = true
+                        } else {
+                            onSelectTier(activePlan.tier)
+                            onToast(
+                                when (activePlan.tier) {
+                                    SubscriptionTier.FREE -> "Switched to Free plan"
+                                    else -> "Activated ${activePlan.name}"
+                                },
+                            )
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     when {
                         isCurrent -> "Current plan"
-                        activePlan.tier == SubscriptionTier.ORG_CUSTOM -> "Request custom quote"
                         activePlan.tier == SubscriptionTier.GOV_SCHOOL -> "Apply free · Campus & SUG"
+                        activePlan.tier.isOrg -> "Request ${activePlan.name}"
                         activePlan.tier == SubscriptionTier.FREE -> "Switch to Free"
                         else -> "Subscribe · ₦${String.format("%,d", selectedPrice!!)}/mo"
                     },
@@ -374,4 +530,26 @@ fun PremiumScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PremiumInputField(value: String, onValueChange: (String) -> Unit, placeholder: String) {
+    val p = LocalKruzPalette.current
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+        cursorBrush = SolidColor(p.brand),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.bgCard)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        decorationBox = { inner ->
+            if (value.isEmpty()) Text(placeholder, color = p.inkMuted, fontSize = 13.5.sp)
+            inner()
+        },
+    )
 }

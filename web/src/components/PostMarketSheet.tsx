@@ -155,9 +155,9 @@ export function PostMarketSheet({
   const pnlKz = asset.ownedShares > 0 ? (spot - asset.avgEntryKz) * asset.ownedShares : 0;
 
   const holders = useMemo(() => {
-    const total = Math.max(1, asset.sharesSupply);
+    if (asset.sharesSupply <= 0 && asset.ownedShares <= 0) return [];
+    const total = Math.max(0.01, asset.sharesSupply);
     const list = [
-      { name: asset.authorName, handle: asset.authorHandle, initials: asset.authorInitials, color: asset.authorColor, avatarUrl: asset.authorAvatarUrl, shares: total * 0.24, pct: 24, isCreator: true, isYou: false },
       ...(asset.ownedShares > 0
         ? [{ name: 'You', handle: 'you', initials: 'Y', color: '#2E323B', avatarUrl: undefined, shares: asset.ownedShares, pct: Math.min(100, (asset.ownedShares / total) * 100), isCreator: false, isYou: true }]
         : []),
@@ -185,8 +185,10 @@ export function PostMarketSheet({
           <div style={{ padding: '8px 18px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
               <strong style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em', flexShrink: 0 }}>Post {asset.ticker.replace(/^\$/, '')}</strong>
-              <VerifiedSeal size={13.5} variant={asset.authorTier.startsWith('org_') ? 'org' : 'premium'} />
-              {asset.affiliatedOrg && <AffiliateBadge orgName={asset.affiliatedOrg} size={14} />}
+              {asset.authorTier !== 'free' && (
+                <VerifiedSeal size={13.5} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
+              )}
+              {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && <AffiliateBadge orgName={asset.affiliatedOrg} size={14} />}
               <span
                 style={{
                   fontSize: 10.5,

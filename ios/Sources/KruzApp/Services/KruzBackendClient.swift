@@ -8,6 +8,22 @@ public final class KruzBackendClient {
     public var supabaseURL: String = "https://zdtajtdueppkadhjqvgb.supabase.co"
     public var supabasePublishableKey: String = "sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy"
     public var railwayBaseURL: String = "https://kruz-production.up.railway.app"
+    public var publicAppURL: String = "https://app.kruzsocial.xyz"
+
+    public func postShareURL(_ id: String) -> String {
+        "\(publicAppURL)/post/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)"
+    }
+    public func profileShareURL(_ handle: String) -> String {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        return "\(publicAppURL)/u/\(clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean)"
+    }
+    public func communityShareURL(_ slug: String) -> String {
+        let clean = slug.hasPrefix("k/") ? String(slug.dropFirst(2)) : slug
+        return "\(publicAppURL)/k/\(clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean)"
+    }
+    public func groupShareURL(_ codeOrId: String) -> String {
+        "\(publicAppURL)/g/\(codeOrId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? codeOrId)"
+    }
 
     public var accessToken: String? = nil
     public var currentUserId: String? = nil
