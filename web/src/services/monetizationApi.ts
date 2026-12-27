@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import type { MonetizationStatus, NigerianBank } from '../types';
+import type { CreatorPublicMonetization, MonetizationStatus, NigerianBank, VirtualAccount } from '../types';
 
 const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
 export const KRUZ_API_URL = (env.VITE_KRUZ_API_URL || 'https://kruz-production.up.railway.app').replace(/\/+$/, '');
@@ -145,4 +145,136 @@ export async function submitWithdrawalRemote(payoutAccountId: string, amountKobo
     body: JSON.stringify({ payoutAccountId, amountKobo }),
   });
   return res.ok ? { ok: true } : { ok: false, error: res.error };
+}
+
+// ─── v42: Bank-Transfer Deposits, DVA, PIN, P2P Send, Tips & Creator Subscriptions ─
+export async function initializeWalletDeposit(amountKobo: number): Promise<
+  { ok: true; reference: string; authorizationUrl: string } | { ok: false; error: string }
+> {
+  const res = await apiJson<{ reference: string; authorization_url: string }>('/v1/wallet/deposit/initialize', {
+    method: 'POST',
+    body: JSON.stringify({ amountKobo, source: 'web', callbackUrl: `${window.location.origin}/` }),
+  });
+  if (!res.ok) return res;
+  if (!res.data.authorization_url) return { ok: false, error: 'Paystack did not return a deposit URL' };
+  return { ok: true, reference: res.data.reference, authorizationUrl: res.data.authorization_url };
+}
+
+export async function requestVirtualAccount(params: {
+  firstName: string;
+  lastName: string;
+  phone: string;
+}): Promise<{ ok: boolean; available?: boolean; virtualAccount?: VirtualAccount | null; message?: string; error?: string }> {
+  const res = await apiJson<{ available?: boolean; virtual_account?: VirtualAccount | null; message?: string }>(
+    '/v1/wallet/virtual-account/request',
+    { method: 'POST', body: JSON.stringify(params) },
+  );
+  if (!res.ok) return { ok: false, error: res.error };
+  return {
+    ok: true,
+    available: Boolean(res.data.available),
+    virtualAccount: res.data.virtual_account || null,
+    message: res.data.message,
+  };
+}
+
+export async function setWalletPinRemote(pin: string, currentPin?: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('set_wallet_pin', {
+    p_pin: pin,
+    p_current_pin: currentPin || null,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function sendWalletP2PRemote(params: {
+  recipientHandle: string;
+  amountKobo: number;
+  note?: string;
+  pin: string;
+  conversationId?: string;
+}): Promise<{ ok: boolean; reference?: string; conversationId?: string; error?: string }> {
+  const { data, error } = await supabase.rpc('send_wallet_p2p', {
+    p_recipient_handle: params.recipientHandle,
+    p_amount_kobo: Math.floor(params.amountKobo),
+    p_note: params.note || '',
+    p_pin: params.pin,
+    p_conversation_id: params.conversationId || null,
+  });
+  if (error) return { ok: false, error: error.message };
+  const obj = (data || {}) as Record<string, any>;
+  return { ok: true, reference: obj.reference, conversationId: obj.conversation_id };
+}
+
+export async function tipCreatorFromWalletRemote(params: {
+  creatorId: string;
+  amountKobo: number;
+  note?: string;
+  postId?: string;
+  pin: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('tip_creator_from_wallet', {
+    p_creator_id: params.creatorId,
+    p_amount_kobo: Math.floor(params.amountKobo),
+    p_note: params.note || '',
+    p_post_id: params.postId || null,
+    p_pin: params.pin,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function getCreatorMonetizationPublic(handle: string): Promise<CreatorPublicMonetization | null> {
+  const clean = handle.replace(/^@+/, '').trim();
+  if (!clean) return null;
+  const { data, error } = await supabase.rpc('get_creator_monetization_public', { p_handle: clean });
+  if (error || !data || typeof data !== 'object' || (data as any).ok === false) return null;
+  return data as CreatorPublicMonetization;
+}
+
+export async function upsertMyCreatorSubPlan(params: {
+  enabled: boolean;
+  title: string;
+  description: string;
+  monthlyPriceKobo: number;
+  perks: string[];
+}): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('upsert_my_creator_subscription_plan', {
+    p_enabled: params.enabled,
+    p_title: params.title,
+    p_description: params.description,
+    p_monthly_price_kobo: Math.floor(params.monthlyPriceKobo),
+    p_perks: params.perks,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function listMyCreatorSubscribers(): Promise<Array<{
+  id: string;
+  subscriber_id: string;
+  handle: string;
+  display_name: string;
+  avatar_url?: string;
+  plan_price_kobo: number;
+  provider: string;
+  expires_at: string;
+}>> {
+  const { data, error } = await supabase.rpc('list_my_creator_subscribers');
+  if (error || !Array.isArray(data)) return [];
+  return data as any;
+}
+
+export async function subscribeToCreatorWallet(creatorId: string, pin: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('subscribe_to_creator_from_wallet', {
+    p_creator_id: creatorId,
+    p_pin: pin,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function payKruzPremiumWallet(planId: string, billingCycle: 'monthly' | 'annual', pin: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('pay_kruz_premium_from_wallet', {
+    p_plan_id: planId,
+    p_billing_cycle: billingCycle,
+    p_pin: pin,
+  });
+  return error ? { ok: false, error: error.message } : { ok: true };
 }

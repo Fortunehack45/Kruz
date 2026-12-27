@@ -35,10 +35,13 @@ import com.kruz.app.model.MonetizationStatusModel
 import com.kruz.app.model.NigerianBankItem
 import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.WalletTransactionItem
+import com.kruz.app.ui.components.DepositCashSheet
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KzCoinMark
+import com.kruz.app.ui.components.SendMoneySheet
+import com.kruz.app.ui.components.SetWalletPinSheet
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -119,6 +122,9 @@ fun WalletScreen(
     var kzFilter by remember { mutableStateOf("all") }
     var cashFilter by remember { mutableStateOf("all") }
     var showHowEarnings by remember { mutableStateOf(false) }
+    var showDepositSheet by remember { mutableStateOf(false) }
+    var showSendSheet by remember { mutableStateOf(false) }
+    var showPinSheet by remember { mutableStateOf(false) }
 
     var showBankSheet by remember { mutableStateOf(false) }
     var banks by remember { mutableStateOf<List<NigerianBankItem>>(emptyList()) }
@@ -140,8 +146,10 @@ fun WalletScreen(
     val defaultAccount = ms.accounts.firstOrNull { it.isDefault } ?: ms.accounts.firstOrNull()
     val filteredLedger = ms.ledger.filter {
         when (cashFilter) {
+            "deposits" -> it.entryType == "wallet_deposit"
+            "transfers" -> it.entryType == "p2p_sent" || it.entryType == "p2p_received"
             "rewards" -> it.entryType == "content_reward"
-            "tips" -> it.entryType == "creator_tip"
+            "tips" -> it.entryType == "creator_tip" || it.entryType == "tip_sent"
             "withdrawals" -> it.entryType.startsWith("withdrawal")
             else -> true
         }
@@ -244,11 +252,23 @@ fun WalletScreen(
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(
+                                    modifier = Modifier.weight(1f).height(42.dp).clip(CircleShape).background(p.btnSolidBg).clickable { showDepositSheet = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("+ Deposit", color = p.btnSolidInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier.weight(1f).height(42.dp).clip(CircleShape).background(p.bgCard).clickable { showSendSheet = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Send ₦", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
                                     modifier = Modifier
-                                        .weight(1.4f)
+                                        .weight(1f)
                                         .height(42.dp)
                                         .clip(CircleShape)
-                                        .background(p.btnSolidBg)
+                                        .background(p.bgCard)
                                         .clickable {
                                             if (defaultAccount == null) {
                                                 showBankSheet = true
@@ -273,35 +293,42 @@ fun WalletScreen(
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(if (defaultAccount == null) "Link Bank Account" else "Withdraw to Bank", color = p.btnSolidInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Withdraw", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(0.9f)
-                                        .height(42.dp)
-                                        .clip(CircleShape)
-                                        .background(p.bgCard)
-                                        .clickable {
-                                            showBankSheet = true
-                                            selectedBank = null; accountNumber = ""; resolvedName = ""
-                                            if (banks.isEmpty()) {
-                                                banksLoading = true
-                                                scope.launch {
-                                                    KruzSupabaseClient.listNigerianBanks().onSuccess { arr ->
-                                                        banks = buildList {
-                                                            for (i in 0 until arr.length()) {
-                                                                val o = arr.optJSONObject(i) ?: continue
-                                                                add(NigerianBankItem(o.optString("code"), o.optString("name")))
-                                                            }
-                                                        }
-                                                    }.onFailure { onToast(it.message ?: "Could not load banks") }
-                                                    banksLoading = false
-                                                }
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center,
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.clip(CircleShape).background(p.bgCard).clickable { showPinSheet = true }.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Text(if (defaultAccount == null) "Banks" else "Change Bank", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = if (ms.hasPin) p.emerald else p.brand, modifier = Modifier.size(12.dp))
+                                    Text(if (ms.hasPin) "Change PIN" else "Set Wallet PIN", color = p.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Row(
+                                    modifier = Modifier.clip(CircleShape).background(p.bgCard).clickable {
+                                        showBankSheet = true
+                                        selectedBank = null; accountNumber = ""; resolvedName = ""
+                                        if (banks.isEmpty()) {
+                                            banksLoading = true
+                                            scope.launch {
+                                                KruzSupabaseClient.listNigerianBanks().onSuccess { arr ->
+                                                    banks = buildList {
+                                                        for (i in 0 until arr.length()) {
+                                                            val o = arr.optJSONObject(i) ?: continue
+                                                            add(NigerianBankItem(o.optString("code"), o.optString("name")))
+                                                        }
+                                                    }
+                                                }.onFailure { onToast(it.message ?: "Could not load banks") }
+                                                banksLoading = false
+                                            }
+                                        }
+                                    }.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Icon(KruzIcons.Bank, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(12.dp))
+                                    Text(if (defaultAccount == null) "Link Bank" else "Change Bank", color = p.inkPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
 
@@ -491,7 +518,7 @@ fun WalletScreen(
                         Text("CASH ACTIVITY", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("all" to "All", "rewards" to "Rewards", "tips" to "Tips", "withdrawals" to "Withdrawals").forEach { (id, lbl) ->
+                            listOf("all" to "All", "deposits" to "Deposits", "transfers" to "Transfers", "rewards" to "Rewards", "tips" to "Tips", "withdrawals" to "Withdrawals").forEach { (id, lbl) ->
                                 val active = cashFilter == id
                                 Text(
                                     lbl,
@@ -892,6 +919,32 @@ fun WalletScreen(
             }
         }
 
+        if (showDepositSheet) {
+            DepositCashSheet(
+                virtualAccount = ms.virtualAccount,
+                onVirtualAccountCreated = onRefreshMonetization,
+                onDismiss = { showDepositSheet = false },
+                onToast = onToast,
+            )
+        }
+        if (showSendSheet) {
+            SendMoneySheet(
+                availableKobo = ms.availableKobo,
+                hasPin = ms.hasPin,
+                onNeedPin = { showSendSheet = false; showPinSheet = true },
+                onSuccess = onRefreshMonetization,
+                onDismiss = { showSendSheet = false },
+                onToast = onToast,
+            )
+        }
+        if (showPinSheet) {
+            SetWalletPinSheet(
+                hasPin = ms.hasPin,
+                onSuccess = onRefreshMonetization,
+                onDismiss = { showPinSheet = false },
+                onToast = onToast,
+            )
+        }
         if (showHowEarnings) {
             KruzDraggableSheet(defaultHeightFraction = 0.62f, onDismiss = { showHowEarnings = false }) {
                 Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

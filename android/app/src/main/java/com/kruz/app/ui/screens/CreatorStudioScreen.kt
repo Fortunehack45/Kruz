@@ -49,6 +49,7 @@ import com.kruz.app.ui.components.KzCoinMark
 import com.kruz.app.ui.components.PostMarketSheet
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.launch
 
 private val ACADEMY_LESSONS = listOf(
     Triple(
@@ -450,7 +451,7 @@ fun CreatorStudioScreen(
                                 StudioCompactRow(
                                     icon = KruzIcons.Crown,
                                     title = "Subscriptions",
-                                    badge = if (verified) "Soon" else "Premium",
+                                    badge = if (monetizationStatus?.subscriptionPlan?.enabled == true) "${monetizationStatus.subscriptionPlan.subscribersCount} subs" else "Set up",
                                     onClick = { view = "subscriptions" },
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = p.borderHairline, modifier = Modifier.padding(horizontal = 14.dp))
@@ -1010,24 +1011,95 @@ fun CreatorStudioScreen(
 
                     else -> {
                         item {
+                            val plan = monetizationStatus?.subscriptionPlan
+                            var subEnabled by remember(plan) { mutableStateOf(plan?.enabled ?: false) }
+                            var subTitle by remember(plan) { mutableStateOf(plan?.title ?: "Supporter Tier") }
+                            var subDesc by remember(plan) { mutableStateOf(plan?.description ?: "Exclusive posts, early drops & subscriber badge.") }
+                            var subPriceNgn by remember(plan) { mutableStateOf(((plan?.monthlyPriceKobo ?: 150_000L) / 100L).toString()) }
+                            var subSaving by remember { mutableStateOf(false) }
+                            val subScope = rememberCoroutineScope()
+
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(p.bgSubtle)
                                     .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                                    .padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(11.dp),
                             ) {
-                                Text("Coming soon", color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 10.dp, vertical = 4.dp))
-                                Text("Creator Subscriptions", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                                Text(
-                                    "Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside direct creator payouts.",
-                                    color = p.inkSecondary,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 20.sp,
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Creator Subscriptions", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Keep 90% of monthly revenue (10% fee)", color = p.inkMuted, fontSize = 12.sp)
+                                    }
+                                    com.kruz.app.ui.components.KruzSwitch(checked = subEnabled, onCheckedChange = { subEnabled = it })
+                                }
+                                BasicTextField(
+                                    value = subTitle,
+                                    onValueChange = { subTitle = it.take(48) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                                    cursorBrush = SolidColor(p.brand),
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgCard).border(1.dp, p.borderHairline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
                                 )
-                                Text("View Premium Plans", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).border(1.dp, p.borderStrong, CircleShape).clickable(onClick = onOpenPremium).padding(horizontal = 14.dp, vertical = 8.dp))
+                                BasicTextField(
+                                    value = subDesc,
+                                    onValueChange = { subDesc = it.take(180) },
+                                    textStyle = TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                                    cursorBrush = SolidColor(p.brand),
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgCard).border(1.dp, p.borderHairline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                                BasicTextField(
+                                    value = subPriceNgn,
+                                    onValueChange = { subPriceNgn = it.filter(Char::isDigit) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                                    cursorBrush = SolidColor(p.brand),
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgCard).border(1.dp, p.borderHairline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 11.dp),
+                                    decorationBox = { inner -> if (subPriceNgn.isEmpty()) Text("Monthly price in ₦ (500 to 100,000)", color = p.inkMuted, fontSize = 13.5.sp); inner() },
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        if (subSaving) "Saving..." else "Save Tier",
+                                        color = p.btnSolidInk,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.btnSolidBg)
+                                            .clickable(enabled = !subSaving) {
+                                                val kobo = (subPriceNgn.toLongOrNull() ?: 0L) * 100L
+                                                if (kobo < 50_000L || kobo > 10_000_000L) {
+                                                    onToast("Price must be between ₦500 and ₦100,000/month")
+                                                    return@clickable
+                                                }
+                                                subSaving = true
+                                                subScope.launch {
+                                                    com.kruz.app.data.KruzSupabaseClient.upsertMyCreatorSubPlan(
+                                                        enabled = subEnabled,
+                                                        title = subTitle.trim().ifBlank { "Supporter Tier" },
+                                                        description = subDesc.trim(),
+                                                        monthlyPriceKobo = kobo,
+                                                        perks = listOf("Subscriber-only posts", "Supporter badge on replies", "Priority DM attention"),
+                                                    ).onSuccess {
+                                                        onToast(if (subEnabled) "Creator Subscriptions is LIVE!" else "Subscription tier saved")
+                                                    }.onFailure { err ->
+                                                        onToast(err.message ?: "Could not save tier")
+                                                    }
+                                                    subSaving = false
+                                                }
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                                    )
+                                    Text(
+                                        "Open Wallet",
+                                        color = p.inkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clip(CircleShape).border(1.dp, p.borderStrong, CircleShape).clickable(onClick = onOpenWallet).padding(horizontal = 14.dp, vertical = 9.dp),
+                                    )
+                                }
                             }
                         }
                     }

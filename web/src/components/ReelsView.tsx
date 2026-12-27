@@ -5,6 +5,7 @@ import {
   BookmarkSimple,
   CaretDown,
   Check,
+  Coins,
   Heart,
   MusicNotes,
   PencilSimpleLine,
@@ -39,6 +40,7 @@ interface ReelsViewProps {
   onToggleCommentBookmark?: (reelId: string, commentId: string) => void;
   onQuoteComment?: (reel: ReelItem, comment: import('../types').ReelComment) => void;
   onOpenPostMarket?: (reel: ReelItem) => void;
+  onTipCreator?: (reel: ReelItem) => void;
   onOpenShareSheet?: (reel: ReelItem) => void;
   onOpenRepostNote?: (reel: ReelItem) => void;
   onDeleteReel?: (id: string) => void;
@@ -67,6 +69,7 @@ export function ReelsView({
   onToggleCommentBookmark,
   onQuoteComment,
   onOpenPostMarket,
+  onTipCreator,
   onOpenShareSheet,
   onOpenRepostNote,
   onDeleteReel,
@@ -265,6 +268,17 @@ export function ReelsView({
                   <BookmarkSimple size={27} weight="fill" color={reel.bookmarked ? '#FF5A36' : '#FFFFFF'} />
                   {reel.bookmarked ? 'Saved' : 'Save'}
                 </button>
+
+                {onTipCreator && !isSelfReel && (
+                  <button
+                    className="tk-rail-btn"
+                    onClick={() => onTipCreator(reel)}
+                    aria-label="Tip creator"
+                  >
+                    <Coins size={26} weight="fill" color="#34D399" />
+                    Tip
+                  </button>
+                )}
 
                 {onOpenPostMarket && (
                   <button

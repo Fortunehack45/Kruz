@@ -102,6 +102,8 @@ export function AdminApp() {
   // Monetization & Paystack state
   const [payList, setPayList] = useState<any[]>([]);
   const [payoutList, setPayoutList] = useState<any[]>([]);
+  const [p2pList, setP2pList] = useState<any[]>([]);
+  const [subList, setSubList] = useState<any[]>([]);
   const [payoutFilter, setPayoutFilter] = useState<'pending_review' | 'processing' | 'success' | 'rejected' | 'failed' | 'all'>('pending_review');
   const [mConfig, setMConfig] = useState<any | null>(null);
   const [cyclePreview, setCyclePreview] = useState<any | null>(null);
@@ -199,14 +201,18 @@ export function AdminApp() {
       if (res.ok) setAuditLogs(Array.isArray(res.data?.data) ? res.data.data : []);
       else showToast(res.error);
     } else if (target === 'monetization') {
-      const [paysRes, outsRes, cfgRes] = await Promise.all([
+      const [paysRes, outsRes, cfgRes, p2pRes, subRes] = await Promise.all([
         adminFetch('/v1/admin/payments?limit=80'),
         adminFetch(`/v1/admin/payouts?status=${encodeURIComponent(payoutFilter)}&limit=80`),
         adminFetch('/v1/admin/monetization/config'),
+        adminFetch('/v1/admin/p2p-transfers?limit=60'),
+        adminFetch('/v1/admin/creator-subscriptions?limit=60'),
       ]);
       if (paysRes.ok) setPayList(Array.isArray(paysRes.data?.data) ? paysRes.data.data : []);
       if (outsRes.ok) setPayoutList(Array.isArray(outsRes.data?.data) ? outsRes.data.data : []);
       if (cfgRes.ok && cfgRes.data?.config) setMConfig(cfgRes.data.config);
+      if (p2pRes.ok) setP2pList(Array.isArray(p2pRes.data?.data) ? p2pRes.data.data : []);
+      if (subRes.ok) setSubList(Array.isArray(subRes.data?.data) ? subRes.data.data : []);
     }
     setLoading(false);
   };
@@ -876,6 +882,19 @@ export function AdminApp() {
                     <div className="field"><label>Rewards min followers</label><input className="input" type="number" value={mConfig.rewards_min_followers ?? 500} onChange={(e) => setMConfig({ ...mConfig, rewards_min_followers: Number(e.target.value) })} /></div>
                     <div className="field"><label>Rewards min views (90d)</label><input className="input" type="number" value={mConfig.rewards_min_views_90d ?? 50000} onChange={(e) => setMConfig({ ...mConfig, rewards_min_views_90d: Number(e.target.value) })} /></div>
                     <div className="field"><label>Hold days</label><input className="input" type="number" value={mConfig.hold_days ?? 7} onChange={(e) => setMConfig({ ...mConfig, hold_days: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Sub fee (bps, 1000=10%)</label><input className="input" type="number" value={mConfig.subscription_platform_fee_bps ?? 1000} onChange={(e) => setMConfig({ ...mConfig, subscription_platform_fee_bps: Number(e.target.value) })} /></div>
+                    <div className="field"><label>P2P daily limit (kobo)</label><input className="input" type="number" value={mConfig.p2p_daily_limit_kobo ?? 25000000} onChange={(e) => setMConfig({ ...mConfig, p2p_daily_limit_kobo: Number(e.target.value) })} /></div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12.5 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={mConfig.wallet_deposits_enabled !== false} onChange={(e) => setMConfig({ ...mConfig, wallet_deposits_enabled: e.target.checked })} /> Deposits
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={mConfig.p2p_transfers_enabled !== false} onChange={(e) => setMConfig({ ...mConfig, p2p_transfers_enabled: e.target.checked })} /> P2P Send ₦
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <input type="checkbox" checked={mConfig.creator_subscriptions_enabled !== false} onChange={(e) => setMConfig({ ...mConfig, creator_subscriptions_enabled: e.target.checked })} /> Creator Subs
+                    </label>
                   </div>
                   <button className="btn btn-solid" onClick={() => void saveMonetizationConfig()}>Save Config</button>
                 </div>
@@ -913,6 +932,52 @@ export function AdminApp() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
+              <div className="card">
+                <strong style={{ fontSize: 15 }}>P2P Wallet Transfers ({p2pList.length})</strong>
+                <div className="table-wrap" style={{ marginTop: 10 }}>
+                  <table>
+                    <thead><tr><th>Time</th><th>From</th><th>To</th><th>Amount</th><th>Note</th></tr></thead>
+                    <tbody>
+                      {p2pList.length === 0 ? (
+                        <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 20 }}>No P2P transfers yet.</td></tr>
+                      ) : p2pList.map((t) => (
+                        <tr key={t.id}>
+                          <td style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>{String(t.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+                          <td>@{t.sender_handle || 'user'}</td>
+                          <td>@{t.recipient_handle || 'user'}</td>
+                          <td style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNgnAdmin(t.amount_kobo)}</td>
+                          <td style={{ fontSize: 12 }}>{t.note || '-'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="card">
+                <strong style={{ fontSize: 15 }}>Creator Subscriptions ({subList.length})</strong>
+                <div className="table-wrap" style={{ marginTop: 10 }}>
+                  <table>
+                    <thead><tr><th>Creator</th><th>Subscriber</th><th>Price</th><th>Via</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {subList.length === 0 ? (
+                        <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 20 }}>No creator subscriptions yet.</td></tr>
+                      ) : subList.map((cs) => (
+                        <tr key={cs.id}>
+                          <td>@{cs.creator_handle || 'creator'}</td>
+                          <td>@{cs.subscriber_handle || 'fan'}</td>
+                          <td style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{formatNgnAdmin(cs.plan_price_kobo)}</td>
+                          <td>{cs.provider}</td>
+                          <td><span className={cs.status === 'active' ? 'pill pill-green' : 'pill pill-muted'}>{cs.status}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>

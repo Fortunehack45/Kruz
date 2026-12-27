@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, CheckCircle, Minus, SealCheck, ShieldCheck } from '@phosphor-icons/react';
 import type { SubscriptionTier } from '../types';
 import { supabase } from '../services/supabase';
-import { initializePaystackCheckout } from '../services/monetizationApi';
+import { initializePaystackCheckout, formatNgnCompact, payKruzPremiumWallet } from '../services/monetizationApi';
 import { VerifiedSeal } from './Icons';
 
 interface PremiumPageProps {
   currentTier: SubscriptionTier;
   initialTab?: 'individual' | 'organizations' | 'government';
+  availableWalletKobo?: number;
+  hasWalletPin?: boolean;
+  onNeedPin?: () => void;
   onSelectTier: (tier: SubscriptionTier) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -161,6 +164,9 @@ const GOV_PLANS: PlanSpec[] = [
 export function PremiumPage({
   currentTier,
   initialTab = 'individual',
+  availableWalletKobo = 0,
+  hasWalletPin = false,
+  onNeedPin,
   onSelectTier,
   onClose,
   onToast,
@@ -184,6 +190,8 @@ export function PremiumPage({
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [payingKey, setPayingKey] = useState<string | null>(null);
+  const [payMethod, setPayMethod] = useState<'paystack' | 'wallet'>('paystack');
+  const [walletPin, setWalletPin] = useState('');
   const [myRequests, setMyRequests] = useState<VerificationReqRow[]>([]);
 
   const loadMyRequests = async () => {
@@ -228,6 +236,20 @@ export function PremiumPage({
     if (activePlan.id === 'free') {
       onSelectTier('free');
       onToast('Switched to Free plan');
+      return;
+    }
+    if (payMethod === 'wallet') {
+      if (!hasWalletPin) { onNeedPin?.(); onToast('Set your 4-digit Wallet PIN first'); return; }
+      const neededKobo = (selectedPrice || 0) * (billing === 'annual' ? 12 : 1) * 100;
+      if (availableWalletKobo < neededKobo) { onToast('Insufficient Cash Wallet balance'); return; }
+      if (walletPin.length !== 4) { onToast('Enter your 4-digit Wallet PIN'); return; }
+      setPayingKey(activePlan.id);
+      const res = await payKruzPremiumWallet(activePlan.id, billing, walletPin);
+      setPayingKey(null);
+      if (!res.ok) { onToast(res.error || 'Wallet payment failed'); return; }
+      onSelectTier(activePlan.id);
+      onToast(`Activated ${activePlan.name} from Cash Wallet!`);
+      onClose();
       return;
     }
     setPayingKey(activePlan.id);
@@ -552,6 +574,19 @@ export function PremiumPage({
       </div>
 
       <div style={{ borderTop: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {!isCurrent && !isApplicationTier && activePlan.id !== 'free' && (
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button onClick={() => setPayMethod('paystack')} style={{ flex: 1, height: 32, borderRadius: 99, fontSize: 12, fontWeight: 700, background: payMethod === 'paystack' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)', color: payMethod === 'paystack' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+              Paystack
+            </button>
+            <button onClick={() => setPayMethod('wallet')} style={{ flex: 1, height: 32, borderRadius: 99, fontSize: 12, fontWeight: 700, background: payMethod === 'wallet' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)', color: payMethod === 'wallet' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+              Wallet ({formatNgnCompact(availableWalletKobo)})
+            </button>
+            {payMethod === 'wallet' && (
+              <input type="password" inputMode="numeric" maxLength={4} placeholder="PIN" value={walletPin} onChange={(e) => setWalletPin(e.target.value.replace(/\D/g, '').slice(0, 4))} style={{ width: 72, height: 32, borderRadius: 99, textAlign: 'center', background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontSize: 12, letterSpacing: 3 }} />
+            )}
+          </div>
+        )}
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
           <span style={{ color: 'var(--ink-muted)' }}>Selected: {activePlan.name}</span>
           <strong style={{ color: 'var(--ink-primary)' }}>
@@ -582,7 +617,9 @@ export function PremiumPage({
                   ? `Request ${activePlan.name}`
                   : activePlan.id === 'free'
                     ? 'Switch to Free'
-                    : `Pay with Paystack · ${fmt(selectedPrice!)}/mo`}
+                    : payMethod === 'wallet'
+                      ? `Pay with Wallet · ${fmt(selectedPrice!)}/mo`
+                      : `Pay with Paystack · ${fmt(selectedPrice!)}/mo`}
         </button>
       </div>
     </div>

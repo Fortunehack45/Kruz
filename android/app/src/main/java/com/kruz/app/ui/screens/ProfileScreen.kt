@@ -59,6 +59,8 @@ import com.kruz.app.R
 import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CommunityItem
+import com.kruz.app.model.CreatorPublicMonetization
+import com.kruz.app.model.CreatorSubPlanModel
 import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.ReelCardItem
@@ -166,6 +168,9 @@ fun ProfileScreen(
     onOpenSquadShareSheet: (SquadThreadItem) -> Unit = {},
     onUncrosspostSquad: (SquadThreadItem) -> Unit = {},
     onMessageUser: () -> Unit = {},
+    onOpenMonetization: () -> Unit = {},
+    onOpenTip: (creatorId: String, handle: String) -> Unit = { _, _ -> },
+    onOpenSubscribe: (creatorId: String, handle: String, plan: CreatorSubPlanModel) -> Unit = { _, _, _ -> },
     onToast: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -182,6 +187,38 @@ fun ProfileScreen(
     var followsMe by remember(handle) { mutableStateOf(false) }
     var followBusy by remember(handle) { mutableStateOf(false) }
     var notifMode by remember(handle) { mutableStateOf("off") } // all_posts | all_posts_and_replies | live_only | off
+    var creatorMon by remember(handle) { mutableStateOf<CreatorPublicMonetization?>(null) }
+
+    LaunchedEffect(handle, isSelf) {
+        if (!isSelf && KruzSupabaseClient.isSignedIn && handle.isNotBlank()) {
+            KruzSupabaseClient.getCreatorMonetizationPublic(handle).onSuccess { obj ->
+                val planObj = obj.optJSONObject("subscription_plan")
+                val parsedPlan = if (planObj != null) {
+                    val perksArr = planObj.optJSONArray("perks")
+                    val perks = buildList {
+                        if (perksArr != null) {
+                            for (i in 0 until perksArr.length()) add(perksArr.optString(i))
+                        }
+                    }
+                    CreatorSubPlanModel(
+                        enabled = planObj.optBoolean("enabled", false),
+                        title = planObj.optString("title", "Supporter Tier"),
+                        description = planObj.optString("description"),
+                        monthlyPriceKobo = planObj.optLong("monthly_price_kobo", 150_000L),
+                        perks = perks,
+                        subscribersCount = planObj.optInt("subscribers_count", 0),
+                    )
+                } else null
+                creatorMon = CreatorPublicMonetization(
+                    creatorId = obj.optString("creator_id"),
+                    handle = obj.optString("handle", handle),
+                    tipsEnabled = obj.optBoolean("tips_enabled", true),
+                    subscriptionPlan = parsedPlan,
+                    isSubscribed = obj.optBoolean("is_subscribed", false),
+                )
+            }
+        }
+    }
 
     // Live-hydrated fields for viewing other users (never leak self data)
     var remoteProf by remember(handle, isSelf) { mutableStateOf<org.json.JSONObject?>(null) }
@@ -1248,19 +1285,59 @@ fun ProfileScreen(
                                 .padding(top = 12.dp),
                         ) {
                             if (isSelf) {
-                                Text(
-                                    "Edit profile",
-                                    color = p.inkPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(p.bgCard)
-                                        .clickable { editOpen = true }
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                )
-                            } else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Earn",
+                                        color = p.brand,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.brand.copy(alpha = 0.14f))
+                                            .clickable(onClick = onOpenMonetization)
+                                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                                    )
+                                    Text(
+                                        "Edit profile",
+                                        color = p.inkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .clickable { editOpen = true }
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    )
+                                }
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    val cMon = creatorMon
+                                    if (cMon != null && cMon.creatorId.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(p.bgCard)
+                                                .clickable { onOpenTip(cMon.creatorId, cMon.handle) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(KruzIcons.Coins, contentDescription = "Tip creator", tint = p.emerald, modifier = Modifier.size(16.dp))
+                                        }
+                                        val subPlan = cMon.subscriptionPlan
+                                        if (subPlan != null && subPlan.enabled) {
+                                            Text(
+                                                if (cMon.isSubscribed) "Subbed" else "₦${String.format("%,d", subPlan.monthlyPriceKobo / 100L)}/mo",
+                                                color = if (cMon.isSubscribed) p.emerald else p.brand,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background((if (cMon.isSubscribed) p.emerald else p.brand).copy(alpha = 0.14f))
+                                                    .clickable { onOpenSubscribe(cMon.creatorId, cMon.handle, subPlan) }
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                            )
+                                        }
+                                    }
                                     val notifOn = notifMode != "off"
                                     Box(
                                         modifier = Modifier

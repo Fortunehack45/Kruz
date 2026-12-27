@@ -280,6 +280,48 @@ public final class KruzBackendClient {
         return obj
     }
 
+    public func initializeWalletDeposit(amountKobo: Int) async -> Result<[String: Any], Error> {
+        guard let token = accessToken, !token.isEmpty,
+              let url = URL(string: "\(railwayBaseURL)/v1/wallet/deposit/initialize") else {
+            return .failure(NSError(domain: "KruzPay", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign in required"]))
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "amountKobo": amountKobo,
+            "source": "ios",
+            "callbackUrl": "kruz://payment/callback",
+        ])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(code) || (obj["ok"] as? Bool) == false {
+                return .failure(NSError(domain: "KruzPay", code: code, userInfo: [NSLocalizedDescriptionKey: (obj["error"] as? String) ?? "Deposit failed"]))
+            }
+            return .success(obj)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func sendWalletP2P(recipientHandle: String, amountKobo: Int, note: String, pin: String) async -> [String: Any]? {
+        await callRPC("send_wallet_p2p", body: [
+            "p_recipient_handle": recipientHandle,
+            "p_amount_kobo": amountKobo,
+            "p_note": note,
+            "p_pin": pin,
+        ])
+    }
+
+    public func setWalletPin(pin: String, currentPin: String? = nil) async -> [String: Any]? {
+        var payload: [String: Any] = ["p_pin": pin]
+        if let currentPin, !currentPin.isEmpty { payload["p_current_pin"] = currentPin }
+        return await callRPC("set_wallet_pin", body: payload)
+    }
+
     public func suggestAvailableHandles(base: String, exclude: String? = nil, limit: Int = 5) async -> [String]? {
         guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/suggest_available_handles") else { return nil }
         var req = URLRequest(url: url)

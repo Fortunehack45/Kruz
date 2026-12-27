@@ -8,11 +8,15 @@ import {
   Clock,
   Gift,
   Info,
+  Lock,
   MagnifyingGlass,
+  PaperPlaneTilt,
+  Plus,
   ShieldCheck,
   X,
 } from '@phosphor-icons/react';
 import { formatKz, kzSpotPrice } from '../engine/rustCore';
+import { DepositModal, SendMoneyModal, SetWalletPinModal } from './MonetizationModals';
 import {
   calcWithdrawalFeesKobo,
   enrollCreatorProgram,
@@ -99,8 +103,11 @@ export function WalletPage({
 }: WalletPageProps) {
   const [section, setSection] = useState<'cash' | 'kz'>(initialSection);
   const [kzFilter, setKzFilter] = useState<'all' | 'claims' | 'market' | 'royalties'>('all');
-  const [cashFilter, setCashFilter] = useState<'all' | 'rewards' | 'tips' | 'withdrawals'>('all');
+  const [cashFilter, setCashFilter] = useState<'all' | 'deposits' | 'transfers' | 'rewards' | 'tips' | 'withdrawals'>('all');
   const [showHowEarnings, setShowHowEarnings] = useState(false);
+  const [showDepositModal, setShowDepositModal] = useState(false);
+  const [showSendModal, setShowSendModal] = useState(false);
+  const [showPinModal, setShowPinModal] = useState(false);
 
   // Link bank modal state
   const [showBankModal, setShowBankModal] = useState(false);
@@ -169,7 +176,9 @@ export function WalletPage({
   const accounts = monetizationStatus?.accounts || [];
   const defaultAccount = accounts.find((a) => a.is_default) || accounts[0] || null;
   const ledger = monetizationStatus?.ledger || [];
-  const minWithdrawalKobo = cfg?.min_withdrawal_kobo ?? 500_000;
+  const minWithdrawalKobo = cfg?.min_withdrawal_kobo ?? 200_000;
+  const hasPin = Boolean(monetizationStatus?.has_pin);
+  const virtualAccount = monetizationStatus?.virtual_account || null;
   const availableKobo = balances?.available_kobo ?? 0;
   const pendingKobo = balances?.pending_kobo ?? 0;
   const lifetimeKobo = balances?.lifetime_earned_kobo ?? 0;
@@ -212,8 +221,10 @@ export function WalletPage({
 
   const filteredLedger = ledger.filter((entry) => {
     if (cashFilter === 'all') return true;
+    if (cashFilter === 'deposits') return entry.entry_type === 'wallet_deposit';
+    if (cashFilter === 'transfers') return entry.entry_type === 'p2p_sent' || entry.entry_type === 'p2p_received';
     if (cashFilter === 'rewards') return entry.entry_type === 'content_reward';
-    if (cashFilter === 'tips') return entry.entry_type === 'creator_tip';
+    if (cashFilter === 'tips') return entry.entry_type === 'creator_tip' || entry.entry_type === 'tip_sent';
     return entry.entry_type.startsWith('withdrawal');
   });
 
@@ -308,26 +319,49 @@ export function WalletPage({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
                 <button
                   className="btn-primary"
-                  style={{ flex: 1, justifyContent: 'center', padding: '10px 14px', fontSize: 13 }}
-                  onClick={() => {
-                    if (!defaultAccount) {
-                      void openBankModal();
-                    } else {
-                      setShowWithdrawModal(true);
-                    }
-                  }}
+                  style={{ justifyContent: 'center', padding: '10px 8px', fontSize: 12.5, gap: 5 }}
+                  onClick={() => setShowDepositModal(true)}
                 >
-                  {defaultAccount ? 'Withdraw to Bank' : 'Link Bank Account'}
+                  <Plus size={14} weight="bold" /> Deposit
                 </button>
                 <button
                   className="btn-secondary"
-                  style={{ padding: '10px 14px', fontSize: 13 }}
+                  style={{ justifyContent: 'center', padding: '10px 8px', fontSize: 12.5, gap: 5 }}
+                  onClick={() => setShowSendModal(true)}
+                >
+                  <PaperPlaneTilt size={14} weight="fill" /> Send ₦
+                </button>
+                <button
+                  className="btn-secondary"
+                  style={{ justifyContent: 'center', padding: '10px 8px', fontSize: 12.5, gap: 5 }}
+                  onClick={() => {
+                    if (!defaultAccount) void openBankModal();
+                    else setShowWithdrawModal(true);
+                  }}
+                >
+                  Withdraw
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  className="r-chip"
+                  style={{ height: 30, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0 11px' }}
+                  onClick={() => setShowPinModal(true)}
+                >
+                  <Lock size={12} weight="fill" color={hasPin ? 'var(--emerald)' : 'var(--brand)'} />
+                  {hasPin ? 'Change Wallet PIN' : 'Set Wallet PIN'}
+                </button>
+                <button
+                  className="r-chip"
+                  style={{ height: 30, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0 11px' }}
                   onClick={() => void openBankModal()}
                 >
-                  {defaultAccount ? 'Change Bank' : 'Banks'}
+                  <Bank size={12} />
+                  {defaultAccount ? 'Change Bank' : 'Link Bank'}
                 </button>
               </div>
 
@@ -436,7 +470,7 @@ export function WalletPage({
                 CASH ACTIVITY
               </div>
               <div className="h-scroll" style={{ gap: 8 }}>
-                {(['all', 'rewards', 'tips', 'withdrawals'] as const).map((f) => (
+                {(['all', 'deposits', 'transfers', 'rewards', 'tips', 'withdrawals'] as const).map((f) => (
                   <button
                     key={f}
                     onClick={() => setCashFilter(f)}
@@ -803,6 +837,32 @@ export function WalletPage({
       )}
 
       {/* How Earnings Work Modal */}
+      {showDepositModal && (
+        <DepositModal
+          virtualAccount={virtualAccount}
+          onVirtualAccountCreated={() => void onRefreshMonetization()}
+          onClose={() => setShowDepositModal(false)}
+          onToast={onToast}
+        />
+      )}
+      {showSendModal && (
+        <SendMoneyModal
+          availableKobo={availableKobo}
+          hasPin={hasPin}
+          onNeedPin={() => { setShowSendModal(false); setShowPinModal(true); }}
+          onSuccess={() => void onRefreshMonetization()}
+          onClose={() => setShowSendModal(false)}
+          onToast={onToast}
+        />
+      )}
+      {showPinModal && (
+        <SetWalletPinModal
+          hasPin={hasPin}
+          onSuccess={() => void onRefreshMonetization()}
+          onClose={() => setShowPinModal(false)}
+          onToast={onToast}
+        />
+      )}
       {showHowEarnings && (
         <div className="sheet-backdrop" onClick={() => setShowHowEarnings(false)}>
           <div className="sheet-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460, width: '92%', maxHeight: '82vh', overflowY: 'auto', padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>

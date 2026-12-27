@@ -28,9 +28,13 @@ import {
   verifyBearerUser,
 } from './supabaseClient.mjs';
 import {
+  MAX_DEPOSIT_KOBO,
   MAX_TIP_KOBO,
+  MIN_DEPOSIT_KOBO,
   MIN_TIP_KOBO,
   calcWithdrawalFeesKobo,
+  createDedicatedVirtualAccount,
+  createOrUpdateCustomer,
   createTransferRecipient,
   getPaystackPublicKey,
   initializeTransaction,
@@ -831,6 +835,22 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
+    if (req.method === 'POST' && url.pathname === '/v1/engagements/toggle') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('toggle_post_engagement', { p_post_id: body.postId, p_kind: body.kind }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/squads/vote') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('set_squad_vote', { p_post_id: body.postId, p_direction: Number(body.direction) }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/vibe/join') {
       const auth = await requireUser(req, res);
       if (!auth) return;
@@ -1244,8 +1264,16 @@ const server = http.createServer(async (req, res) => {
       let targetCreatorId = null;
       let verificationRequestId = null;
 
-      if (kind === 'creator_tip') {
+      if (kind === 'wallet_deposit') {
+        purpose = 'wallet_deposit';
+        billingCycle = 'one_time';
+        amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+        if (amountKobo < MIN_DEPOSIT_KOBO || amountKobo > MAX_DEPOSIT_KOBO) {
+          return sendJson(req, res, 400, { ok: false, error: 'Deposit must be between ₦200 and ₦1,000,000.' });
+        }
+      } else if (kind === 'creator_tip') {
         purpose = 'creator_tip';
+        billingCycle = 'one_time';
         targetCreatorId = String(body.recipientId || body.targetCreatorId || '').trim();
         if (!isUuid(targetCreatorId) || targetCreatorId === auth.user.id) {
           return sendJson(req, res, 400, { ok: false, error: 'Choose a valid creator to tip (cannot tip yourself).' });
@@ -1254,6 +1282,23 @@ const server = http.createServer(async (req, res) => {
         if (amountKobo < MIN_TIP_KOBO || amountKobo > MAX_TIP_KOBO) {
           return sendJson(req, res, 400, { ok: false, error: 'Tip must be between ₦200 and ₦500,000.' });
         }
+      } else if (kind === 'creator_subscription') {
+        purpose = 'creator_subscription';
+        billingCycle = 'monthly';
+        targetCreatorId = String(body.creatorId || body.recipientId || '').trim();
+        if (!isUuid(targetCreatorId) || targetCreatorId === auth.user.id) {
+          return sendJson(req, res, 400, { ok: false, error: 'Choose a valid creator to subscribe to.' });
+        }
+        const planRows = await fetchSupabaseTable(
+          'creator_subscription_plans',
+          `creator_id=eq.${encodeURIComponent(targetCreatorId)}&enabled=eq.true&limit=1`,
+          auth.token,
+        );
+        const planRow = Array.isArray(planRows) && planRows.length > 0 ? planRows[0] : null;
+        if (!planRow) {
+          return sendJson(req, res, 404, { ok: false, error: 'Creator does not have an active subscription tier.' });
+        }
+        amountKobo = Math.floor(Number(planRow.monthly_price_kobo || 0));
       } else {
         const resolved = resolvePlanAmountKobo(kind, billingCycle);
         if (!resolved) {
@@ -1299,6 +1344,7 @@ const server = http.createServer(async (req, res) => {
         email,
         amountKobo,
         reference,
+        channels: purpose === 'wallet_deposit' ? ['bank_transfer', 'card', 'ussd'] : undefined,
         callbackUrl: callbackUrl.includes('paystack_ref=') ? callbackUrl : `${callbackUrl}${sep}paystack_ref=${encodeURIComponent(reference)}`,
         metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId },
       });
@@ -1370,14 +1416,28 @@ const server = http.createServer(async (req, res) => {
       const event = String(payload.event || '').trim();
       const d = payload.data || {};
       if (event === 'charge.success' && d.reference) {
-        await callSupabaseRpcService('service_fulfill_paystack_charge', {
-          p_reference: String(d.reference),
-          p_paystack_tx_id: Number(d.id || 0),
-          p_amount_kobo: Math.floor(Number(d.amount || 0)),
-          p_currency: String(d.currency || 'NGN'),
-          p_channel: String(d.channel || 'card'),
-          p_fee_kobo: Math.floor(Number(d.fees || 0)),
-        });
+        const ch = String(d.channel || d.authorization?.channel || 'card');
+        const acctNum = String(d.authorization?.receiver_bank_account_number || '').trim();
+        if (ch === 'dedicated_nuban' && /^[0-9]{10}$/.test(acctNum)) {
+          await callSupabaseRpcService('service_credit_dva_deposit', {
+            p_account_number: acctNum,
+            p_reference: String(d.reference),
+            p_paystack_tx_id: Number(d.id || 0),
+            p_amount_kobo: Math.floor(Number(d.amount || 0)),
+            p_fee_kobo: Math.floor(Number(d.fees || 0)),
+            p_sender_name: String(d.authorization?.sender_name || ''),
+            p_sender_bank: String(d.authorization?.sender_bank || ''),
+          });
+        } else {
+          await callSupabaseRpcService('service_fulfill_paystack_charge', {
+            p_reference: String(d.reference),
+            p_paystack_tx_id: Number(d.id || 0),
+            p_amount_kobo: Math.floor(Number(d.amount || 0)),
+            p_currency: String(d.currency || 'NGN'),
+            p_channel: ch,
+            p_fee_kobo: Math.floor(Number(d.fees || 0)),
+          });
+        }
       } else if ((event === 'transfer.success' || event === 'transfer.failed' || event === 'transfer.reversed') && d.reference) {
         const st = event === 'transfer.success' ? 'success' : event === 'transfer.reversed' ? 'reversed' : 'failed';
         await callSupabaseRpcService('service_finalize_paystack_transfer', {
@@ -1402,6 +1462,209 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('enroll_creator_monetization', { p_program: String(body.program || '') }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    // ─── v42 Wallet Deposits (Bank Transfer / DVA), PIN, P2P Send & Creator Subs ─
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/deposit/initialize') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+        return sendJson(req, res, 503, { ok: false, error: 'Paystack deposits are not configured on this server.' });
+      }
+      const body = await readJsonBody(req);
+      const amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+      if (amountKobo < MIN_DEPOSIT_KOBO || amountKobo > MAX_DEPOSIT_KOBO) {
+        return sendJson(req, res, 400, { ok: false, error: 'Deposit must be between ₦200 and ₦1,000,000.' });
+      }
+      const email = String(auth.user.email || '').trim();
+      if (!email.includes('@')) {
+        return sendJson(req, res, 400, { ok: false, error: 'Account email is required to fund wallet.' });
+      }
+      const callbackUrl = typeof body.callbackUrl === 'string' && /^(https:\/\/|kruz:\/\/)/i.test(body.callbackUrl.trim())
+        ? body.callbackUrl.trim()
+        : `${PUBLIC_APP_URL}/`;
+      const reference = `kdep_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const created = await callSupabaseRpcService('service_create_pending_payment', {
+        p_user_id: auth.user.id,
+        p_reference: reference,
+        p_purpose: 'wallet_deposit',
+        p_plan_id: null,
+        p_billing_cycle: 'one_time',
+        p_amount_kobo: amountKobo,
+        p_target_creator_id: null,
+        p_verification_request_id: null,
+        p_metadata: { source: String(body.source || 'app').slice(0, 32) },
+      });
+      if (!created.ok) return sendJson(req, res, created.status || 500, { ok: false, error: 'Could not initialize deposit.' });
+      const sep = callbackUrl.includes('?') ? '&' : '?';
+      const initRes = await initializeTransaction({
+        email,
+        amountKobo,
+        reference,
+        channels: ['bank_transfer', 'card', 'ussd'],
+        callbackUrl: `${callbackUrl}${sep}paystack_ref=${encodeURIComponent(reference)}`,
+        metadata: { user_id: auth.user.id, purpose: 'wallet_deposit' },
+      });
+      if (!initRes.ok) return sendJson(req, res, initRes.status || 502, { ok: false, error: initRes.error || 'Paystack error.' });
+      return sendJson(req, res, 200, {
+        ok: true,
+        reference,
+        amount_kobo: amountKobo,
+        authorization_url: initRes.data?.authorization_url,
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/wallet/virtual-account') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rows = await fetchSupabaseTable('user_virtual_accounts', `user_id=eq.${encodeURIComponent(auth.user.id)}&limit=1`, auth.token);
+      const va = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+      return sendJson(req, res, 200, { ok: true, virtual_account: va });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/virtual-account/request') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+        return sendJson(req, res, 200, { ok: true, available: false, fallback: 'bank_transfer_checkout', message: 'Use Instant Bank Transfer Checkout while server Paystack keys are being configured.' });
+      }
+      const existing = await fetchSupabaseTable('user_virtual_accounts', `user_id=eq.${encodeURIComponent(auth.user.id)}&limit=1`, auth.token);
+      if (Array.isArray(existing) && existing.length > 0) {
+        return sendJson(req, res, 200, { ok: true, available: true, virtual_account: existing[0] });
+      }
+      const body = await readJsonBody(req);
+      const email = String(auth.user.email || '').trim();
+      const firstName = String(body.firstName || 'Kruz').trim();
+      const lastName = String(body.lastName || 'User').trim();
+      const phone = String(body.phone || '').trim();
+      if (!email.includes('@') || !phone) {
+        return sendJson(req, res, 400, { ok: false, error: 'Phone number and account email are required to activate a permanent bank account.' });
+      }
+      const custRes = await createOrUpdateCustomer({ email, firstName, lastName, phone });
+      if (!custRes.ok || !custRes.data?.customer_code) {
+        return sendJson(req, res, 200, { ok: true, available: false, fallback: 'bank_transfer_checkout', message: custRes.error || 'Could not create Paystack customer profile.' });
+      }
+      const dvaRes = await createDedicatedVirtualAccount({ customerCode: custRes.data.customer_code });
+      if (!dvaRes.ok || !dvaRes.data?.account_number) {
+        return sendJson(req, res, 200, {
+          ok: true,
+          available: false,
+          fallback: 'bank_transfer_checkout',
+          message: dvaRes.error || 'Permanent virtual accounts require a live Paystack Registered Business. Use Instant Bank Transfer Deposit right now!',
+        });
+      }
+      const saved = await callSupabaseRpcService('service_save_virtual_account', {
+        p_user_id: auth.user.id,
+        p_customer_code: String(custRes.data.customer_code),
+        p_dva_id: Number(dvaRes.data.id || 0) || null,
+        p_bank_name: String(dvaRes.data.bank?.name || 'Paystack-Titan'),
+        p_bank_slug: String(dvaRes.data.bank?.slug || 'titan-paystack'),
+        p_account_number: String(dvaRes.data.account_number),
+        p_account_name: String(dvaRes.data.account_name || `${firstName} ${lastName}`),
+      });
+      return sendJson(req, res, saved.ok ? 200 : 500, { ok: saved.ok, available: saved.ok, virtual_account: saved.data?.virtual_account || null });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/pin') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('set_wallet_pin', {
+        p_pin: String(body.pin || ''),
+        p_current_pin: body.currentPin ? String(body.currentPin) : null,
+      }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/send') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+      const rpc = await callSupabaseRpc('send_wallet_p2p', {
+        p_recipient_handle: String(body.recipientHandle || ''),
+        p_amount_kobo: amountKobo,
+        p_note: String(body.note || ''),
+        p_pin: String(body.pin || ''),
+        p_conversation_id: isUuid(body.conversationId) ? body.conversationId : null,
+      }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/tip') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+      const rpc = await callSupabaseRpc('tip_creator_from_wallet', {
+        p_creator_id: String(body.creatorId || body.recipientId || ''),
+        p_amount_kobo: amountKobo,
+        p_note: String(body.note || ''),
+        p_post_id: isUuid(body.postId) ? body.postId : null,
+        p_pin: String(body.pin || ''),
+      }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/wallet/pay-premium') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('pay_kruz_premium_from_wallet', {
+        p_plan_id: String(body.planId || ''),
+        p_billing_cycle: body.billingCycle === 'annual' ? 'annual' : 'monthly',
+        p_pin: String(body.pin || ''),
+      }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/creator/monetization') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const handle = String(url.searchParams.get('handle') || '').trim();
+      const rpc = await callSupabaseRpc('get_creator_monetization_public', { p_handle: handle }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/subscriptions/creator/plan') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('upsert_my_creator_subscription_plan', {
+        p_enabled: Boolean(body.enabled),
+        p_title: String(body.title || 'Supporter Tier'),
+        p_description: String(body.description || ''),
+        p_monthly_price_kobo: Math.floor(Number(body.monthlyPriceKobo || 150000)),
+        p_perks: Array.isArray(body.perks) ? body.perks : null,
+      }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/subscriptions/creator/subscribe') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('subscribe_to_creator_from_wallet', {
+        p_creator_id: String(body.creatorId || ''),
+        p_pin: String(body.pin || ''),
+      }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/p2p-transfers') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 80)));
+      const rpc = await callSupabaseRpc('admin_list_p2p_transfers', { p_limit: limit }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/creator-subscriptions') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 80)));
+      const rpc = await callSupabaseRpc('admin_list_creator_subscriptions', { p_limit: limit }, auth.token);
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 

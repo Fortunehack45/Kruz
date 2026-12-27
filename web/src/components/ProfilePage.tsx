@@ -10,6 +10,8 @@ import {
   ChatCircle,
   Check,
   Clock,
+  Coins,
+  Crown,
   DeviceMobile,
   Export,
   EyeSlash,
@@ -93,6 +95,9 @@ interface ProfilePageProps {
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onMessageUser: () => void;
   onOpenPremium?: () => void;
+  onOpenMonetization?: () => void;
+  onOpenTip?: (target: UserProfile) => void;
+  onOpenSubscribe?: (target: UserProfile, plan: import('../types').CreatorSubscriptionPlan) => void;
   onOpenMarketAsset?: (assetId: string) => void;
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: { authorName: string; authorHandle: string; caption: string }) => void;
   onOpenUrl?: (url: string) => void;
@@ -142,6 +147,9 @@ export function ProfilePage({
   onUpdateProfile,
   onMessageUser,
   onOpenPremium,
+  onOpenMonetization,
+  onOpenTip,
+  onOpenSubscribe,
   onOpenMarketAsset,
   onOpenMedia,
   onOpenUrl,
@@ -157,6 +165,7 @@ export function ProfilePage({
   const [followersLive, setFollowersLive] = useState<number | null>(null);
   const [followingLive, setFollowingLive] = useState<number | null>(null);
   const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>('off');
+  const [creatorMon, setCreatorMon] = useState<import('../types').CreatorPublicMonetization | null>(null);
   const [showNotifSheet, setShowNotifSheet] = useState(false);
   const [editOpen, setEditOpen] = useState(initialEditOpen);
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(initialVerifiedSheetOpen);
@@ -187,11 +196,13 @@ export function ProfilePage({
     setRemoteLoading(true);
     (async () => {
       try {
-        const [pRow, rel] = await Promise.all([
+        const [pRow, rel, mon] = await Promise.all([
           fetchProfileByHandle(initialProfile.handle),
           getProfileRelationship(initialProfile.handle),
+          import('../services/monetizationApi').then((m) => m.getCreatorMonetizationPublic(initialProfile.handle)),
         ]);
         if (!active) return;
+        setCreatorMon(mon);
         if (pRow) {
           setLiveProfile(pRow);
           setFollowersLive(pRow.followers);
@@ -950,18 +961,45 @@ export function ProfilePage({
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 12 }}>
           {isSelf ? (
-            <button
-              className="r-chip"
-              style={{ height: 34, padding: '0 16px', fontSize: 13, fontWeight: 700 }}
-              onClick={() => setEditOpen(true)}
-            >
-              Edit profile
-            </button>
+            <>
+              {onOpenMonetization && (
+                <button
+                  className="r-chip"
+                  style={{ height: 34, padding: '0 12px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  onClick={onOpenMonetization}
+                >
+                  <Coins size={14} weight="fill" color="var(--brand)" /> Earn
+                </button>
+              )}
+              <button
+                className="r-chip"
+                style={{ height: 34, padding: '0 16px', fontSize: 13, fontWeight: 700 }}
+                onClick={() => setEditOpen(true)}
+              >
+                Edit profile
+              </button>
+            </>
           ) : (
             <>
+              {onOpenTip && (
+                <button className="top-circle-btn" onClick={() => onOpenTip(profile)} aria-label="Tip creator" title="Tip / Send ₦">
+                  <Coins size={17} color="var(--emerald)" />
+                </button>
+              )}
               <button className="top-circle-btn" onClick={onMessageUser} aria-label="Message">
                 <ChatCircle size={18} />
               </button>
+              {creatorMon?.subscription_plan && onOpenSubscribe && (
+                <button
+                  type="button"
+                  className={creatorMon.is_subscribed ? 'r-chip' : 'btn-secondary'}
+                  style={{ height: 34, padding: '0 12px', fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, borderColor: 'var(--brand)', color: creatorMon.is_subscribed ? 'var(--emerald)' : 'var(--brand)' }}
+                  onClick={() => onOpenSubscribe(profile, creatorMon.subscription_plan!)}
+                >
+                  <Crown size={13} weight="fill" />
+                  {creatorMon.is_subscribed ? 'Subscribed' : `₦${(creatorMon.subscription_plan.monthly_price_kobo / 100).toLocaleString()}/mo`}
+                </button>
+              )}
               <button
                 type="button"
                 className="top-circle-btn"

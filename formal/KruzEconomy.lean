@@ -317,4 +317,25 @@ theorem pool_solvency (pool cap : Nat) (weights : List Nat) :
       Nat.le_of_mul_le_mul_right hle_mul hpos
     exact Nat.le_trans hmin hle
 
+/-- INVARIANT: Peer-to-peer wallet transfers conserve total Naira across sender and recipient. -/
+theorem p2p_transfer_conservation (senderBal recipientBal amt : Nat) (h : amt ≤ senderBal) :
+    (senderBal - amt) + (recipientBal + amt) = senderBal + recipientBal := by
+  omega
+
+/-- INVARIANT: Platform fee split (Tips / Creator Subscriptions) conserves gross kobo exactly. -/
+theorem fee_split_conservation (gross feeBps : Nat) (h : feeBps ≤ 10000) :
+    let fee := (gross * feeBps) / 10000
+    (gross - fee) + fee = gross := by
+  have hfee_le : (gross * feeBps) / 10000 ≤ gross := by
+    apply Nat.div_le_of_le_mul
+    calc
+      gross * feeBps ≤ gross * 10000 := Nat.mul_le_mul_left gross h
+      _ = 10000 * gross := Nat.mul_comm gross 10000
+  omega
+
+/-- INVARIANT: Crediting any wallet deposit preserves non-negativity and monotonicity. -/
+theorem deposit_preserves_nonneg (bal deposit : Nat) :
+    bal ≤ bal + deposit := by
+  omega
+
 end KruzMonetization

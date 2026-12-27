@@ -20,7 +20,7 @@ import {
   rustEngagementRatePct,
 } from '../engine/rustCore';
 import { supabase } from '../services/supabase';
-import { formatNgn } from '../services/monetizationApi';
+import { formatNgn, listMyCreatorSubscribers, upsertMyCreatorSubPlan } from '../services/monetizationApi';
 import type { InspirationItem, MonetizationStatus, PostMarketAsset, PulsePost, SubscriptionTier } from '../types';
 import { Avatar } from './Avatar';
 import { KzCoinMark, VerifiedSeal } from './Icons';
@@ -149,6 +149,20 @@ export function CreatorStudioPage({
   const [marketQuery, setMarketQuery] = useState('');
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [completedLessons, setCompletedLessons] = useState<string[]>([]);
+  const existingPlan = monetizationStatus?.subscription_plan;
+  const [subEnabled, setSubEnabled] = useState<boolean>(Boolean(existingPlan?.enabled));
+  const [subTitle, setSubTitle] = useState<string>(existingPlan?.title || 'Supporter Tier');
+  const [subDesc, setSubDesc] = useState<string>(existingPlan?.description || 'Exclusive posts, early drops & supporter badge.');
+  const [subPriceNgn, setSubPriceNgn] = useState<string>(String((existingPlan?.monthly_price_kobo ?? 150000) / 100));
+  const [subPerksText, setSubPerksText] = useState<string>((existingPlan?.perks || ['Subscriber-only posts', 'Supporter badge on replies', 'Priority DM attention']).join('\n'));
+  const [subSaving, setSubSaving] = useState(false);
+  const [subscribers, setSubscribers] = useState<Array<{ id: string; handle: string; display_name: string; plan_price_kobo: number; expires_at: string }>>([]);
+
+  useEffect(() => {
+    if (view === 'subscriptions') {
+      void listMyCreatorSubscribers().then(setSubscribers);
+    }
+  }, [view]);
 
   const verified = currentTier !== 'free';
   const selectedAsset = marketAssets.find((a) => a.id === selectedAssetId) || null;
@@ -450,7 +464,7 @@ export function CreatorStudioPage({
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
                 <CompactRow icon={<Coins size={19} />} title="Content Rewards" badge={monetizationStatus?.enrollment.rewards_enabled ? 'Live' : 'Enroll'} onClick={() => setView('payouts')} />
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
-                <CompactRow icon={<Crown size={19} />} title="Subscriptions" badge={verified ? 'Soon' : 'Premium'} onClick={() => setView('subscriptions')} />
+                <CompactRow icon={<Crown size={19} />} title="Subscriptions" badge={existingPlan?.enabled ? `${existingPlan.subscribers_count ?? 0} subs` : 'Set up'} onClick={() => setView('subscriptions')} />
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
                 <CompactRow icon={<Headset size={19} />} title="Creator Support" onClick={() => onToast('Creator Support opens in next release')} />
               </div>
@@ -844,15 +858,79 @@ export function CreatorStudioPage({
         )}
 
         {view === 'subscriptions' && (
-          <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <span className="v11-tier-badge" style={{ alignSelf: 'flex-start' }}>Coming soon</span>
-            <strong style={{ fontSize: 18 }}>Creator Subscriptions</strong>
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-              Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside direct creator payouts.
-            </p>
-            <button className="btn-outline" style={{ alignSelf: 'flex-start', marginTop: 4 }} onClick={onOpenPremium}>
-              View Premium Plans
-            </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong style={{ fontSize: 17 }}>Creator Subscriptions</strong>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Keep 90% of monthly recurring revenue (10% fee)</div>
+                </div>
+                <button
+                  className={`toggle-btn ${subEnabled ? 'on' : ''}`}
+                  onClick={() => setSubEnabled((v) => !v)}
+                  aria-label="Enable Creator Subscriptions"
+                  aria-pressed={subEnabled}
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div style={{ padding: 10, borderRadius: 12, background: 'var(--bg-card)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Active subscribers</div>
+                  <strong style={{ fontSize: 16 }}>{subscribers.length}</strong>
+                </div>
+                <div style={{ padding: 10, borderRadius: 12, background: 'var(--bg-card)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Monthly net est.</div>
+                  <strong style={{ fontSize: 16, color: 'var(--emerald)' }}>
+                    {formatNgn(Math.round(subscribers.reduce((s, r) => s + Number(r.plan_price_kobo || 0), 0) * 0.9))}
+                  </strong>
+                </div>
+              </div>
+              <input placeholder="Tier title" value={subTitle} onChange={(e) => setSubTitle(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)' }} />
+              <textarea rows={2} placeholder="Tier description" value={subDesc} onChange={(e) => setSubDesc(e.target.value)} style={{ padding: 12, borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', resize: 'none' }} />
+              <input type="number" min={500} max={100000} placeholder="Monthly price in ₦ (500 to 100,000)" value={subPriceNgn} onChange={(e) => setSubPriceNgn(e.target.value)} style={{ height: 42, padding: '0 12px', borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', fontWeight: 700 }} />
+              <textarea rows={3} placeholder="One perk per line" value={subPerksText} onChange={(e) => setSubPerksText(e.target.value)} style={{ padding: 12, borderRadius: 12, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)', color: 'var(--ink-primary)', resize: 'none', fontSize: 13 }} />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  className="btn-primary"
+                  disabled={subSaving}
+                  onClick={async () => {
+                    const priceKobo = Math.floor((Number(subPriceNgn) || 0) * 100);
+                    if (priceKobo < 50_000 || priceKobo > 10_000_000) {
+                      onToast('Price must be between ₦500 and ₦100,000/month');
+                      return;
+                    }
+                    setSubSaving(true);
+                    const perks = subPerksText.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 6);
+                    const res = await upsertMyCreatorSubPlan({
+                      enabled: subEnabled,
+                      title: subTitle.trim() || 'Supporter Tier',
+                      description: subDesc.trim(),
+                      monthlyPriceKobo: priceKobo,
+                      perks: perks.length ? perks : ['Subscriber-only posts'],
+                    });
+                    setSubSaving(false);
+                    if (!res.ok) onToast(res.error || 'Could not save subscription tier');
+                    else onToast(subEnabled ? 'Creator Subscriptions is LIVE!' : 'Subscription tier saved (paused)');
+                  }}
+                >
+                  {subSaving ? 'Saving...' : 'Save Subscription Tier'}
+                </button>
+                <button className="btn-outline" onClick={onOpenWallet}>Open Wallet</button>
+              </div>
+            </div>
+
+            <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <strong style={{ fontSize: 14 }}>Subscribers ({subscribers.length})</strong>
+              {subscribers.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No active subscribers yet. Share your profile link or post subscriber-only content.</div>
+              ) : subscribers.map((sub) => (
+                <div key={sub.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
+                  <div><strong>{sub.display_name}</strong> <span style={{ color: 'var(--ink-muted)' }}>@{sub.handle}</span></div>
+                  <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>{formatNgn(sub.plan_price_kobo)}/mo</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

@@ -57,6 +57,9 @@ private data class VerificationReqItem(
 fun PremiumScreen(
     currentTier: SubscriptionTier,
     initialTab: String = "individual",
+    availableWalletKobo: Long = 0L,
+    hasWalletPin: Boolean = false,
+    onNeedPin: () -> Unit = {},
     onSelectTier: (SubscriptionTier) -> Unit,
     onClose: () -> Unit,
     onToast: (String) -> Unit,
@@ -65,6 +68,8 @@ fun PremiumScreen(
     val scope = rememberCoroutineScope()
     val openInAppBrowser = LocalOpenInAppBrowser.current
     var payingKey by remember { mutableStateOf<String?>(null) }
+    var payMethod by remember { mutableStateOf("paystack") }
+    var walletPin by remember { mutableStateOf("") }
     var tab by remember { mutableStateOf(initialTab) }
     var annual by remember { mutableStateOf(false) }
     var selectedTier by remember {
@@ -519,6 +524,30 @@ fun PremiumScreen(
             modifier = Modifier.fillMaxWidth().background(p.bgCanvas).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (!isCurrent && !isApplicationTier && activePlan.tier != SubscriptionTier.FREE) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf("paystack" to "Paystack", "wallet" to "Wallet (₦${String.format("%,d", availableWalletKobo / 100L)})").forEach { (id, lbl) ->
+                        val active = payMethod == id
+                        Box(
+                            modifier = Modifier.weight(1f).height(32.dp).clip(CircleShape).background(if (active) p.btnSolidBg else p.bgSubtle).clickable { payMethod = id },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (payMethod == "wallet") {
+                        BasicTextField(
+                            value = walletPin,
+                            onValueChange = { walletPin = it.filter(Char::isDigit).take(4) },
+                            singleLine = true,
+                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                            cursorBrush = SolidColor(p.brand),
+                            modifier = Modifier.width(68.dp).height(32.dp).clip(CircleShape).background(p.bgCard).border(1.dp, p.borderHairline, CircleShape).padding(horizontal = 10.dp, vertical = 7.dp),
+                            decorationBox = { inner -> if (walletPin.isEmpty()) Text("PIN", color = p.inkMuted, fontSize = 11.sp); inner() },
+                        )
+                    }
+                }
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Selected: ${activePlan.name}", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 Text(
@@ -544,6 +573,24 @@ fun PremiumScreen(
                         } else if (activePlan.tier == SubscriptionTier.FREE) {
                             onSelectTier(SubscriptionTier.FREE)
                             onToast("Switched to Free plan")
+                        } else if (payMethod == "wallet") {
+                            if (!hasWalletPin) { onNeedPin(); onToast("Set your 4-digit Wallet PIN first"); return@clickable }
+                            if (walletPin.length != 4) { onToast("Enter your 4-digit Wallet PIN"); return@clickable }
+                            payingKey = activePlan.tier.name
+                            scope.launch {
+                                KruzSupabaseClient.payKruzPremiumFromWallet(
+                                    planId = activePlan.tier.name.lowercase(),
+                                    billingCycle = if (annual) "annual" else "monthly",
+                                    pin = walletPin,
+                                ).onSuccess {
+                                    onSelectTier(activePlan.tier)
+                                    onToast("Activated ${activePlan.name} from Cash Wallet!")
+                                    onClose()
+                                }.onFailure { err ->
+                                    onToast(err.message ?: "Wallet payment failed")
+                                }
+                                payingKey = null
+                            }
                         } else {
                             payingKey = activePlan.tier.name
                             scope.launch {

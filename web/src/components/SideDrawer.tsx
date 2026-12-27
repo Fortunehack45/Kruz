@@ -3,6 +3,7 @@ import {
   Broadcast,
   CaretRight,
   ChartLineUp,
+  Coins,
   Crown,
   GearSix,
   MapPin,
@@ -21,6 +22,8 @@ interface SideDrawerProps {
   user: UserProfile;
   campus: string;
   bookmarkedCount: number;
+  availableNgnKobo?: number;
+  rewardsActive?: boolean;
   theme: ThemeMode;
   dataSaver: boolean;
   onClose: () => void;
@@ -30,6 +33,7 @@ interface SideDrawerProps {
   onOpenSpaces: () => void;
   onOpenPremium: () => void;
   onOpenCreatorStudio: () => void;
+  onOpenMonetization?: () => void;
   onOpenPostMarket: () => void;
   onOpenWallet: () => void;
   onOpenSettings: () => void;
@@ -43,6 +47,8 @@ export function SideDrawer({
   user,
   campus,
   bookmarkedCount,
+  availableNgnKobo = 0,
+  rewardsActive = false,
   theme,
   dataSaver,
   onClose,
@@ -52,6 +58,7 @@ export function SideDrawer({
   onOpenSpaces,
   onOpenPremium,
   onOpenCreatorStudio,
+  onOpenMonetization,
   onOpenPostMarket,
   onOpenWallet,
   onOpenSettings,
@@ -109,6 +116,11 @@ export function SideDrawer({
             </span>
           </button>
 
+          <button className="drawer-item" onClick={() => { onClose(); (onOpenMonetization || onOpenCreatorStudio)(); }}>
+            <span className="drawer-item-left"><Coins size={22} weight="regular" /> Monetization</span>
+            <span className="v11-tier-badge">{rewardsActive ? 'Active' : 'Earn'}</span>
+          </button>
+
           <button className="drawer-item" onClick={() => { onClose(); onOpenCreatorStudio(); }}>
             <span className="drawer-item-left"><ChartLineUp size={22} weight="regular" /> Creator Studio</span>
           </button>
@@ -119,6 +131,9 @@ export function SideDrawer({
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenWallet(); }}>
             <span className="drawer-item-left"><Wallet size={22} weight="regular" /> Wallet</span>
+            <span className="drawer-item-meta" style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--emerald)', fontWeight: 700 }}>
+              ₦{(availableNgnKobo / 100).toLocaleString('en-NG', { maximumFractionDigits: 0 })}
+            </span>
           </button>
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenBookmarks(); }}>

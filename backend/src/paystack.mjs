@@ -29,6 +29,8 @@ export const PLAN_PRICING_KOBO = {
 
 export const MIN_TIP_KOBO = 200 * 100;       // ₦200
 export const MAX_TIP_KOBO = 500000 * 100;    // ₦500,000
+export const MIN_DEPOSIT_KOBO = 200 * 100;   // ₦200
+export const MAX_DEPOSIT_KOBO = 1000000 * 100; // ₦1,000,000
 
 function getSecretKey() {
   return String(process.env.PAYSTACK_SECRET_KEY || '').trim();
@@ -100,15 +102,36 @@ async function paystackRequest(method, path, body) {
   return { ok: true, status: res.status, data: json.data };
 }
 
-export async function initializeTransaction({ email, amountKobo, reference, callbackUrl, metadata }) {
+export async function initializeTransaction({ email, amountKobo, reference, callbackUrl, channels, metadata }) {
   return paystackRequest('POST', '/transaction/initialize', {
     email: String(email || '').trim(),
     amount: Math.floor(amountKobo),
     currency: 'NGN',
     reference,
+    ...(Array.isArray(channels) && channels.length > 0 ? { channels } : {}),
     ...(callbackUrl ? { callback_url: callbackUrl } : {}),
     metadata: metadata || {},
   });
+}
+
+export async function createOrUpdateCustomer({ email, firstName, lastName, phone }) {
+  return paystackRequest('POST', '/customer', {
+    email: String(email || '').trim(),
+    first_name: String(firstName || 'Kruz').trim().slice(0, 60),
+    last_name: String(lastName || 'User').trim().slice(0, 60),
+    ...(phone ? { phone: String(phone).trim() } : {}),
+  });
+}
+
+export async function createDedicatedVirtualAccount({ customerCode, preferredBank = 'titan-paystack' }) {
+  return paystackRequest('POST', '/dedicated_account', {
+    customer: String(customerCode || '').trim(),
+    preferred_bank: String(preferredBank || 'titan-paystack').trim(),
+  });
+}
+
+export async function fetchDedicatedVirtualAccount(dvaId) {
+  return paystackRequest('GET', `/dedicated_account/${encodeURIComponent(String(dvaId || ''))}`);
 }
 
 export async function verifyTransaction(reference) {

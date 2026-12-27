@@ -89,6 +89,7 @@ fun ReelsScreen(
     onToggleLike: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
     onOpenPostMarket: (ReelCardItem) -> Unit = {},
+    onTipCreator: (ReelCardItem) -> Unit = {},
     onOpenShareSheet: (ReelCardItem) -> Unit = {},
     onOpenRepostNote: (ReelCardItem) -> Unit = {},
     onOpenProfile: (String) -> Unit = {},
@@ -470,6 +471,12 @@ fun ReelsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleBookmark(reel.id) }) {
                         Icon(KruzIcons.BookmarkSimpleFill, contentDescription = "Save", tint = if (rSaved) p.brand else Color.White, modifier = Modifier.size(27.dp))
                         Text(if (rSaved) "Saved" else "Save", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (!isSelfReel) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.clickable { onTipCreator(reel) }) {
+                            Icon(KruzIcons.Coins, contentDescription = "Tip creator", tint = Color(0xFF34D399), modifier = Modifier.size(25.dp))
+                            Text("Tip", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.clickable { onOpenPostMarket(reel) }) {
                         KzCoinMark(size = 26.dp)
