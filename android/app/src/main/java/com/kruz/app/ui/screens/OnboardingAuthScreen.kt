@@ -78,12 +78,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.kruz.app.model.NIGERIAN_UNIVERSITIES
 import com.kruz.app.ui.components.CACHED_KRUZ_TRIANGLE_PATH
+import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzBrandOrange
+import com.kruz.app.ui.components.KruzCampusLogoBadge
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzLogoMark
 import com.kruz.app.ui.components.VerifiedBadge
+import com.kruz.app.ui.components.campusMonoColorHex
+import com.kruz.app.ui.components.campusMonogram
 import com.kruz.app.ui.components.rememberDecodedAvatarBitmap
 import com.kruz.app.ui.theme.KruzFontFamily
 import com.kruz.app.ui.theme.LocalKruzPalette
@@ -94,27 +99,39 @@ private data class HomeHubItem(
     val id: String,
     val name: String,
     val subtitle: String,
-    val kind: String, // "city" | "community" | "campus"
+    val kind: String, // "city" | "community" | "University" | "Polytechnic" | "College"
     val mono: String,
     val colorHex: Long,
+    val logoUrl: String = "",
+    val code: String = id,
 )
 
-private val HOME_HUBS = listOf(
+private val CITY_HUBS = listOf(
     HomeHubItem("Lagos", "Lagos", "City", "city", "LG", 0xFFFF4F04),
     HomeHubItem("Abuja", "Abuja", "City", "city", "AB", 0xFF0F766E),
     HomeHubItem("Port Harcourt", "Port Harcourt", "City", "city", "PH", 0xFF0369A1),
     HomeHubItem("Ibadan", "Ibadan", "City", "city", "IB", 0xFFB45309),
-    HomeHubItem("Diaspora", "Diaspora", "Community", "community", "NG", 0xFF4338CA),
     HomeHubItem("Enugu", "Enugu", "Enugu State", "city", "EN", 0xFF1D4ED8),
-    HomeHubItem("UNILAG", "UNILAG", "Campus · Akoka", "campus", "UL", 0xFFB45309),
-    HomeHubItem("OAU", "OAU", "Campus · Ife", "campus", "OA", 0xFF7C3AED),
-    HomeHubItem("UI", "UI", "Campus · Ibadan", "campus", "UI", 0xFF0F766E),
-    HomeHubItem("ABU", "ABU", "Campus · Zaria", "campus", "AZ", 0xFF0369A1),
-    HomeHubItem("UNN", "UNN", "Campus · Nsukka", "campus", "UN", 0xFF15803D),
-    HomeHubItem("FUTA", "FUTA", "Campus · Akure", "campus", "FT", 0xFFC2410C),
-    HomeHubItem("LASU", "LASU", "Campus · Ojo", "campus", "LS", 0xFFBE123C),
-    HomeHubItem("Covenant", "Covenant", "Campus · Ota", "campus", "CU", 0xFF334155),
+    HomeHubItem("Diaspora", "Diaspora", "Community", "community", "NG", 0xFF4338CA),
 )
+
+private val HOME_HUBS: List<HomeHubItem> by lazy {
+    val schools = NIGERIAN_UNIVERSITIES
+        .filter { !it.code.equals("ALL", ignoreCase = true) }
+        .map { c ->
+            HomeHubItem(
+                id = c.code,
+                name = c.code,
+                subtitle = "${c.fullName} · ${c.city}",
+                kind = c.institutionType.ifBlank { "University" },
+                mono = campusMonogram(c.code, c.fullName),
+                colorHex = campusMonoColorHex(c.code),
+                logoUrl = c.logoUrl,
+                code = c.code,
+            )
+        }
+    CITY_HUBS + schools
+}
 
 private data class InterestTile(
     val id: String,
@@ -164,23 +181,39 @@ private val INTEREST_CATEGORIES = listOf(
     ),
 )
 
-private data class OnboardSquad(val id: String, val desc: String, val members: String, val mono: String, val colorHex: Long)
-
-private val ONBOARD_SQUADS: List<OnboardSquad> = emptyList()
+private data class OnboardSquad(
+    val id: String,
+    val name: String,
+    val desc: String,
+    val members: String,
+    val mono: String,
+    val colorHex: Long,
+    val iconUrl: String? = null,
+)
 
 private val AUTH_EMAIL_REGEX = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$")
 
 private data class OnboardCreator(
+    val id: String,
     val name: String,
     val handle: String,
     val hub: String,
-    @DrawableRes val avatarRes: Int?,
+    val avatarUrl: String?,
     val initials: String,
     val colorHex: Long,
     val verified: Boolean,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val isFeatured: Boolean = false,
 )
 
-private val ONBOARD_CREATORS: List<OnboardCreator> = emptyList()
+private fun parseHexColorLong(raw: String?, fallback: Long = 0xFFFF4F04L): Long {
+    val clean = raw?.trim()?.removePrefix("#").orEmpty()
+    if (clean.length != 6) return fallback
+    return runCatching { ("FF$clean").toLong(16) }.getOrDefault(fallback)
+}
 
 private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 private val YEARS = (2012 downTo 1970).toList()
@@ -306,6 +339,80 @@ fun OnboardingAuthScreen(
     var selectedInterests by remember { mutableStateOf(emptySet<String>()) }
     var joinedSquads by remember { mutableStateOf(emptySet<String>()) }
     var followedCreators by remember { mutableStateOf(emptySet<String>()) }
+    var starterSquads by remember { mutableStateOf<List<OnboardSquad>>(emptyList()) }
+    var starterCreators by remember { mutableStateOf<List<OnboardCreator>>(emptyList()) }
+    var starterLoading by remember { mutableStateOf(false) }
+    var starterError by remember { mutableStateOf<String?>(null) }
+    var starterRetryNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(stage, starterRetryNonce) {
+        if (stage != "signup_6") return@LaunchedEffect
+        if (starterLoading) return@LaunchedEffect
+        starterLoading = true
+        starterError = null
+        val res = KruzSupabaseClient.fetchOnboardingSuggestions(limitSquads = 12, limitCreators = 12)
+        res.onSuccess { obj ->
+            val sqArr = obj.optJSONArray("squads") ?: org.json.JSONArray()
+            val crArr = obj.optJSONArray("creators") ?: org.json.JSONArray()
+            starterSquads = buildList {
+                for (i in 0 until sqArr.length()) {
+                    val o = sqArr.optJSONObject(i) ?: continue
+                    val slug = KruzSupabaseClient.optClean(o, "slug") ?: continue
+                    val name = KruzSupabaseClient.optClean(o, "name") ?: slug.removePrefix("k/")
+                    val desc = KruzSupabaseClient.optClean(o, "description") ?: "Community on Kruz"
+                    val count = o.optInt("members_count", 0)
+                    val mono = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "KZ" }
+                    add(
+                        OnboardSquad(
+                            id = slug,
+                            name = name,
+                            desc = desc,
+                            members = if (count > 0) "$count members" else "",
+                            mono = mono,
+                            colorHex = parseHexColorLong(KruzSupabaseClient.optClean(o, "accent_color")),
+                            iconUrl = KruzSupabaseClient.optClean(o, "icon_url"),
+                        ),
+                    )
+                }
+            }
+            starterCreators = buildList {
+                for (i in 0 until crArr.length()) {
+                    val o = crArr.optJSONObject(i) ?: continue
+                    val id = KruzSupabaseClient.optClean(o, "id") ?: continue
+                    val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
+                    val dName = KruzSupabaseClient.optClean(o, "display_name") ?: h
+                    val hub = KruzSupabaseClient.optClean(o, "campus")?.takeIf { it != "ALL" }
+                        ?: KruzSupabaseClient.optClean(o, "home_hub")
+                        ?: "Nigeria"
+                    val tier = KruzSupabaseClient.optClean(o, "account_tier") ?: "free"
+                    val isOrg = tier.startsWith("org_")
+                    val isGov = tier == "gov_school"
+                    val verified = o.optBoolean("verified", tier != "free")
+                    val initials = dName.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "K" }
+                    add(
+                        OnboardCreator(
+                            id = id,
+                            name = dName,
+                            handle = h,
+                            hub = hub,
+                            avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
+                            initials = initials,
+                            colorHex = campusMonoColorHex(h),
+                            verified = verified,
+                            isOrg = isOrg,
+                            isGov = isGov,
+                            affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
+                            affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                            isFeatured = o.optBoolean("is_featured", false),
+                        ),
+                    )
+                }
+            }
+        }.onFailure { err ->
+            starterError = KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not load favorites right now.")
+        }
+        starterLoading = false
+    }
 
     LaunchedEffect(stage, handle, handleRetryNonce) {
         if (stage != "signup_3") return@LaunchedEffect
@@ -382,12 +489,12 @@ fun OnboardingAuthScreen(
             stage = "signup_3"
             return
         }
-        signupBusy = true
         if (selectedGender.isBlank()) {
             signupError = "Please select your gender to continue."
             stage = "signup_1"
             return
         }
+        signupBusy = true
         signupError = null
         scope.launch {
             val recheck = KruzSupabaseClient.checkHandleStatus(finalHandle)
@@ -457,6 +564,9 @@ fun OnboardingAuthScreen(
             if (!uid.isNullOrBlank()) {
                 joinedSquads.forEach { slug ->
                     KruzSupabaseClient.insertRow("community_members", JSONObject().put("community_slug", slug).put("user_id", uid))
+                }
+                followedCreators.forEach { targetHandle ->
+                    KruzSupabaseClient.rpc("toggle_follow", JSONObject().put("p_target_handle", targetHandle))
                 }
             }
             signupBusy = false
@@ -690,6 +800,11 @@ fun OnboardingAuthScreen(
                             onNext = { stage = "signup_6" },
                         )
                         else -> SignupStarterPackStep(
+                            squads = starterSquads,
+                            creators = starterCreators,
+                            loading = starterLoading,
+                            loadError = starterError,
+                            onRetryLoad = { starterRetryNonce += 1 },
                             joinedSquads = joinedSquads,
                             onToggleSquad = { id ->
                                 joinedSquads = if (joinedSquads.contains(id)) joinedSquads - id else joinedSquads + id
@@ -1969,12 +2084,14 @@ private fun ColumnScope.SignupHomeHubStep(
     onNext: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    var filter by remember { mutableStateOf("All") } // "All" | "Cities" | "Campuses"
+    var filter by remember { mutableStateOf("All") } // "All" | "Cities" | "Universities" | "Polytechnics" | "Colleges"
     val filtered = remember(query, filter) {
         HOME_HUBS.filter { hub ->
             val kindOk = when (filter) {
                 "Cities" -> hub.kind == "city" || hub.kind == "community"
-                "Campuses" -> hub.kind == "campus"
+                "Universities" -> hub.kind == "University"
+                "Polytechnics" -> hub.kind == "Polytechnic"
+                "Colleges" -> hub.kind == "College"
                 else -> true
             }
             val qOk = query.isBlank() ||
@@ -2028,9 +2145,12 @@ private fun ColumnScope.SignupHomeHubStep(
 
     Spacer(Modifier.height(10.dp))
 
-    // 3 crisp filter pills
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("All", "Cities", "Campuses").forEach { tab ->
+    // Crisp scrollable filter pills covering Cities, Universities, Polytechnics, Colleges
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf("All", "Cities", "Universities", "Polytechnics", "Colleges").forEach { tab ->
             val sel = filter == tab
             Box(
                 modifier = Modifier
@@ -2039,7 +2159,7 @@ private fun ColumnScope.SignupHomeHubStep(
                     .clickable { filter = tab }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
-                Text(tab, color = if (sel) p.btnSolidInk else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                Text(tab, color = if (sel) p.btnSolidInk else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -2062,15 +2182,13 @@ private fun ColumnScope.SignupHomeHubStep(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Color(hub.colorHex)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(hub.mono, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.ExtraBold)
-                    }
+                    KruzCampusLogoBadge(
+                        code = hub.code,
+                        name = hub.name,
+                        logoUrl = hub.logoUrl,
+                        colorHex = hub.colorHex,
+                        size = 38.dp,
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(hub.name, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(hub.subtitle, color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2269,6 +2387,11 @@ private fun ColumnScope.SignupInterestsStep(
 /** Step 6: Starter Pack Squads & Creators (clean hairline list rows, zero clipping). */
 @Composable
 private fun ColumnScope.SignupStarterPackStep(
+    squads: List<OnboardSquad>,
+    creators: List<OnboardCreator>,
+    loading: Boolean,
+    loadError: String?,
+    onRetryLoad: () -> Unit,
     joinedSquads: Set<String>,
     onToggleSquad: (String) -> Unit,
     followedCreators: Set<String>,
@@ -2297,99 +2420,198 @@ private fun ColumnScope.SignupStarterPackStep(
         modifier = Modifier.weight(1f),
         contentPadding = PaddingValues(bottom = 10.dp),
     ) {
-        item {
-            Text(
-                "Popular Squads",
-                color = p.inkSecondary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
-        }
-        items(ONBOARD_SQUADS, key = { it.id }) { sq ->
-            val joined = joinedSquads.contains(sq.id)
-            Column {
-                Row(
+        if (loadError != null && squads.isEmpty() && creators.isEmpty() && !loading) {
+            item(key = "load_err") {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(p.bgSubtle)
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(sq.colorHex)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(sq.mono, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(sq.id, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(sq.desc, color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Text(
+                        loadError,
+                        color = p.inkSecondary,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (joined) p.bgCard else p.btnSolidBg)
-                            .clickable { onToggleSquad(sq.id) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                            .background(p.btnSolidBg)
+                            .clickable(onClick = onRetryLoad)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Text(
-                            if (joined) "Joined" else "Join",
-                            color = if (joined) p.inkPrimary else p.btnSolidInk,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Text("Retry", color = p.btnSolidInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                HorizontalDivider(color = p.borderHairline.copy(alpha = 0.65f))
             }
-        }
-        item {
-            Text(
-                "Creators to follow",
-                color = p.inkSecondary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
-            )
-        }
-        items(ONBOARD_CREATORS, key = { it.handle }) { cr ->
-            val fol = followedCreators.contains(cr.handle)
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    KruzAvatar(cr.initials, cr.colorHex, cr.avatarRes, size = 40.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(cr.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (cr.verified) VerifiedBadge(size = 13.dp)
-                        }
-                        Text("@${cr.handle} · ${cr.hub}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (fol) p.bgCard else p.btnSolidBg)
-                            .clickable { onToggleCreator(cr.handle) }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
+        } else {
+            item(key = "hdr_sq") {
+                Text(
+                    "Popular Squads",
+                    color = p.inkSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+            }
+            if (loading && squads.isEmpty()) {
+                items(2, key = { "sq_sk_$it" }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            if (fol) "Following" else "Follow",
-                            color = if (fol) p.inkPrimary else p.btnSolidInk,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(p.bgSubtle))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.fillMaxWidth(0.45f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(p.bgSubtle))
+                            Box(Modifier.fillMaxWidth(0.75f).height(10.dp).clip(RoundedCornerShape(6.dp)).background(p.bgSubtle))
+                        }
+                        Box(Modifier.width(64.dp).height(30.dp).clip(CircleShape).background(p.bgSubtle))
                     }
                 }
-                HorizontalDivider(color = p.borderHairline.copy(alpha = 0.65f))
+            } else if (squads.isEmpty()) {
+                item(key = "sq_empty") {
+                    Text(
+                        "No public Squads yet — you can create one inside Kruz.",
+                        color = p.inkMuted,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+            } else {
+                items(squads, key = { it.id }) { sq ->
+                    val joined = joinedSquads.contains(sq.id)
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            KruzAvatar(
+                                initials = sq.mono,
+                                colorHex = sq.colorHex,
+                                avatarUrl = sq.iconUrl,
+                                size = 40.dp,
+                                isSquare = true,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(sq.name, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (sq.members.isNotBlank()) "${sq.desc} · ${sq.members}" else sq.desc,
+                                    color = p.inkMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (joined) p.bgCard else p.btnSolidBg)
+                                    .clickable { onToggleSquad(sq.id) }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    if (joined) "Joined" else "Join",
+                                    color = if (joined) p.inkPrimary else p.btnSolidInk,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = p.borderHairline.copy(alpha = 0.65f))
+                    }
+                }
+            }
+            item(key = "hdr_cr") {
+                Text(
+                    "Creators to follow",
+                    color = p.inkSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 18.dp, bottom = 6.dp),
+                )
+            }
+            if (loading && creators.isEmpty()) {
+                items(3, key = { "cr_sk_$it" }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(p.bgSubtle))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.fillMaxWidth(0.42f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(p.bgSubtle))
+                            Box(Modifier.fillMaxWidth(0.65f).height(10.dp).clip(RoundedCornerShape(6.dp)).background(p.bgSubtle))
+                        }
+                        Box(Modifier.width(68.dp).height(30.dp).clip(CircleShape).background(p.bgSubtle))
+                    }
+                }
+            } else if (creators.isEmpty()) {
+                item(key = "cr_empty") {
+                    Text(
+                        "Suggested creators will appear once connected.",
+                        color = p.inkMuted,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
+            } else {
+                items(creators, key = { it.handle }) { cr ->
+                    val fol = followedCreators.contains(cr.handle)
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            KruzAvatar(
+                                initials = cr.initials,
+                                colorHex = cr.colorHex,
+                                avatarUrl = cr.avatarUrl,
+                                size = 40.dp,
+                                isSquare = cr.isOrg,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(cr.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (cr.verified) VerifiedBadge(size = 13.dp, isOrg = cr.isOrg, isGov = cr.isGov)
+                                    if (!cr.affiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(
+                                            orgName = cr.affiliatedOrg,
+                                            avatarUrl = cr.affiliatedOrgAvatarUrl,
+                                            size = 13.dp,
+                                        )
+                                    }
+                                }
+                                Text("@${cr.handle} · ${cr.hub}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (fol) p.bgCard else p.btnSolidBg)
+                                    .clickable { onToggleCreator(cr.handle) }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    if (fol) "Following" else "Follow",
+                                    color = if (fol) p.inkPrimary else p.btnSolidInk,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = p.borderHairline.copy(alpha = 0.65f))
+                    }
+                }
             }
         }
     }

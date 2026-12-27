@@ -24,6 +24,7 @@ import {
   isUuid,
   refreshAccessToken,
   signInWithPassword,
+  signUpWithPassword,
   updateProfile,
   upsertProfile,
   verifyBearerUser,
@@ -1120,6 +1121,69 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, updated.ok ? 200 : updated.status || 400, updated);
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/onboarding/suggestions') {
+      const limitSquads = Math.min(30, Math.max(1, Number(url.searchParams.get('limitSquads') || 12)));
+      const limitCreators = Math.min(50, Math.max(1, Number(url.searchParams.get('limitCreators') || 12)));
+      const bearer = String(req.headers.authorization || '').startsWith('Bearer ')
+        ? String(req.headers.authorization).slice(7).trim()
+        : '';
+      const rpc = await callSupabaseRpc(
+        'get_onboarding_suggestions',
+        { p_limit_squads: limitSquads, p_limit_creators: limitCreators },
+        bearer || undefined,
+      );
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load suggestions', squads: [], creators: [] });
+      }
+      return sendJson(req, res, 200, {
+        ok: true,
+        squads: Array.isArray(rpc.data.squads) ? rpc.data.squads : [],
+        creators: Array.isArray(rpc.data.creators) ? rpc.data.creators : [],
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/creators/suggested') {
+      const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 12)));
+      const bearer = String(req.headers.authorization || '').startsWith('Bearer ')
+        ? String(req.headers.authorization).slice(7).trim()
+        : '';
+      const rpc = await callSupabaseRpc('get_suggested_creators', { p_limit: limit }, bearer || undefined);
+      if (!rpc.ok || !Array.isArray(rpc.data)) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load creators', creators: [] });
+      }
+      return sendJson(req, res, 200, { ok: true, creators: rpc.data });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/auth/signup') {
+      const body = await readJsonBody(req);
+      const email = String(body.email || '').trim();
+      const password = String(body.password || '');
+      const metadata = body.data && typeof body.data === 'object' ? body.data : {};
+      const redirectTo = String(body.redirectTo || PUBLIC_APP_URL).trim();
+      if (!email || !email.includes('@') || password.length < 8) {
+        return sendJson(req, res, 400, { ok: false, error: 'Enter a valid email and 8+ character password.' });
+      }
+      const signup = await signUpWithPassword(email, password, metadata, redirectTo);
+      if (!signup.ok) {
+        return sendJson(req, res, signup.status || 400, { ok: false, error: signup.error });
+      }
+      return sendJson(req, res, 200, { ok: true, ...signup.data });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/auth/login') {
+      const body = await readJsonBody(req);
+      const email = String(body.email || '').trim();
+      const password = String(body.password || '');
+      if (!email || !password) {
+        return sendJson(req, res, 400, { ok: false, error: 'Email and password are required.' });
+      }
+      const login = await signInWithPassword(email, password);
+      if (!login.ok) {
+        return sendJson(req, res, login.status || 401, { ok: false, error: login.error });
+      }
+      return sendJson(req, res, 200, { ok: true, ...login.data });
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/auth/check-handle') {
       const rawHandle = url.searchParams.get('handle') || '';
       const rpc = await callSupabaseRpc('check_handle_availability', { p_handle: rawHandle });
@@ -1380,6 +1444,128 @@ const server = http.createServer(async (req, res) => {
         amount_kobo: amountKobo,
         authorization_url: initRes.data?.authorization_url,
         access_code: initRes.data?.access_code,
+      });
+    }
+
+    // Kruz-native Direct Charge (Bank Transfer / USSD) for ALL payment kinds — zero Paystack hosted UI!
+    if (req.method === 'POST' && url.pathname === '/v1/payments/direct-charge') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+        return sendJson(req, res, 503, { ok: false, error: 'Payments are being configured on the server. Try again shortly.' });
+      }
+      const body = await readJsonBody(req);
+      const kind = String(body.kind || body.planId || '').trim();
+      const channel = body.channel === 'ussd' ? 'ussd' : 'bank_transfer';
+      const ussdType = String(body.ussdType || '737').trim();
+      const email = String(auth.user.email || body.email || '').trim();
+      if (!email || !email.includes('@')) {
+        return sendJson(req, res, 400, { ok: false, error: 'A valid account email is required to continue.' });
+      }
+
+      let purpose = 'subscription';
+      let planId = null;
+      let billingCycle = body.billingCycle === 'annual' ? 'annual' : 'monthly';
+      let amountKobo = 0;
+      let targetCreatorId = null;
+      let verificationRequestId = null;
+
+      if (kind === 'wallet_deposit') {
+        purpose = 'wallet_deposit';
+        billingCycle = 'one_time';
+        amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+        if (amountKobo < MIN_DEPOSIT_KOBO || amountKobo > MAX_DEPOSIT_KOBO) {
+          return sendJson(req, res, 400, { ok: false, error: 'Deposit must be between ₦200 and ₦1,000,000.' });
+        }
+      } else if (kind === 'creator_tip') {
+        purpose = 'creator_tip';
+        billingCycle = 'one_time';
+        targetCreatorId = String(body.recipientId || body.targetCreatorId || '').trim();
+        if (!isUuid(targetCreatorId) || targetCreatorId === auth.user.id) {
+          return sendJson(req, res, 400, { ok: false, error: 'Choose a valid creator to tip.' });
+        }
+        amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+        if (amountKobo < MIN_TIP_KOBO || amountKobo > MAX_TIP_KOBO) {
+          return sendJson(req, res, 400, { ok: false, error: 'Tip must be between ₦200 and ₦500,000.' });
+        }
+        const profRows = await fetchSupabaseTable('profiles', `id=eq.${encodeURIComponent(targetCreatorId)}&select=handle,is_banned&limit=1`, auth.token);
+        const creatorProf = Array.isArray(profRows) && profRows.length > 0 ? profRows[0] : null;
+        if (!creatorProf || creatorProf.is_banned) return sendJson(req, res, 404, { ok: false, error: 'Creator is not available for tips.' });
+        const monRpc = await callSupabaseRpc('get_creator_monetization_public', { p_handle: creatorProf.handle }, auth.token);
+        if (!monRpc.ok || !monRpc.data?.tips_enabled) return sendJson(req, res, 403, { ok: false, error: 'Tips are not enabled for this creator yet.' });
+      } else if (kind === 'creator_subscription') {
+        purpose = 'creator_subscription';
+        billingCycle = 'monthly';
+        targetCreatorId = String(body.creatorId || body.recipientId || '').trim();
+        if (!isUuid(targetCreatorId) || targetCreatorId === auth.user.id) {
+          return sendJson(req, res, 400, { ok: false, error: 'Choose a valid creator to subscribe to.' });
+        }
+        const profRows = await fetchSupabaseTable('profiles', `id=eq.${encodeURIComponent(targetCreatorId)}&select=handle,is_banned&limit=1`, auth.token);
+        const creatorProf = Array.isArray(profRows) && profRows.length > 0 ? profRows[0] : null;
+        if (!creatorProf || creatorProf.is_banned) return sendJson(req, res, 404, { ok: false, error: 'Creator is not available for subscriptions.' });
+        const monRpc = await callSupabaseRpc('get_creator_monetization_public', { p_handle: creatorProf.handle }, auth.token);
+        const planRow = monRpc.ok && monRpc.data?.subscriptions_eligible ? monRpc.data?.subscription_plan : null;
+        if (!planRow) return sendJson(req, res, 403, { ok: false, error: 'Subscriptions are not available for this creator yet.' });
+        amountKobo = Math.floor(Number(planRow.monthly_price_kobo || 0));
+      } else {
+        const resolved = resolvePlanAmountKobo(kind, billingCycle);
+        if (!resolved) return sendJson(req, res, 400, { ok: false, error: 'Invalid plan selected.' });
+        planId = kind;
+        billingCycle = resolved.billingCycle;
+        amountKobo = resolved.amountKobo;
+        if (kind.startsWith('org_')) {
+          purpose = 'org_verification';
+          const reqIdParam = String(body.verificationRequestId || '').trim();
+          const reqFilter = isUuid(reqIdParam)
+            ? `id=eq.${encodeURIComponent(reqIdParam)}&user_id=eq.${encodeURIComponent(auth.user.id)}`
+            : `user_id=eq.${encodeURIComponent(auth.user.id)}&requested_tier=eq.${encodeURIComponent(kind)}&status=eq.approved`;
+          const rows = await fetchSupabaseTable('verification_requests', `${reqFilter}&order=created_at.desc&limit=1`, auth.token);
+          const approvedRow = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+          if (!approvedRow || approvedRow.status !== 'approved') {
+            return sendJson(req, res, 403, { ok: false, error: 'Organization verification request must be approved before payment.' });
+          }
+          verificationRequestId = approvedRow.id;
+        }
+      }
+
+      const prefix = purpose === 'wallet_deposit' ? 'kdep' : 'krz';
+      const reference = `${prefix}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const created = await callSupabaseRpcService('service_create_pending_payment', {
+        p_user_id: auth.user.id,
+        p_reference: reference,
+        p_purpose: purpose,
+        p_plan_id: planId,
+        p_billing_cycle: billingCycle,
+        p_amount_kobo: amountKobo,
+        p_target_creator_id: targetCreatorId,
+        p_verification_request_id: verificationRequestId,
+        p_metadata: { source: String(body.source || 'app').slice(0, 32), channel, ussd_type: channel === 'ussd' ? ussdType : null },
+      });
+      if (!created.ok) {
+        return sendJson(req, res, created.status || 500, { ok: false, error: created.error || 'Could not start payment.' });
+      }
+      const chargeRes = channel === 'ussd'
+        ? await chargeUssd({ email, amountKobo, reference, ussdType, metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId } })
+        : await chargeBankTransfer({ email, amountKobo, reference, metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId } });
+      if (!chargeRes.ok) {
+        return sendJson(req, res, chargeRes.status || 502, { ok: false, error: chargeRes.error || 'Could not generate payment details.' });
+      }
+      const d = chargeRes.data || {};
+      return sendJson(req, res, 200, {
+        ok: true,
+        reference: d.reference || reference,
+        purpose,
+        plan_id: planId,
+        billing_cycle: billingCycle,
+        channel,
+        status: String(d.status || 'pending'),
+        amount_kobo: amountKobo,
+        bank_name: String(d.bank?.name || d.bank_name || ''),
+        account_number: String(d.account_number || ''),
+        account_name: String(d.account_name || ''),
+        expires_at: String(d.account_expires_at || ''),
+        ussd_code: String(d.ussd_code || ''),
+        display_text: String(d.display_text || ''),
       });
     }
 

@@ -23,6 +23,36 @@ export function getSupabaseUrl() {
   return SUPABASE_URL;
 }
 
+export async function signUpWithPassword(email, password, metadata = {}, redirectTo = 'https://app.kruzsocial.xyz') {
+  if (!isSupabaseConfigured()) {
+    return { ok: false, status: 503, error: 'Supabase not configured on server' };
+  }
+  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
+  const qs = redirectTo ? `?redirect_to=${encodeURIComponent(redirectTo)}` : '';
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/signup${qs}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({
+      email: String(email || '').trim(),
+      password: String(password || ''),
+      data: metadata && typeof metadata === 'object' ? metadata : {},
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: data.msg || data.error_description || data.error || 'Could not create account',
+    };
+  }
+  return { ok: true, status: 200, data };
+}
+
 export async function signInWithPassword(email, password) {
   if (!isSupabaseConfigured()) {
     return { ok: false, status: 503, error: 'Supabase not configured on server' };

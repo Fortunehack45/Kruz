@@ -374,7 +374,7 @@ const CANONICAL = [
 async function fetchWikiEntries() {
   try {
     const res = await fetch('https://en.wikipedia.org/w/api.php?action=parse&page=List_of_universities_in_Nigeria&prop=wikitext&format=json', {
-      headers: { 'User-Agent': 'KruzApp/1.0' },
+      headers: { 'User-Agent': 'KruzCampusDirectory/1.0 (https://app.kruzsocial.xyz; support@kruzsocial.xyz)' },
       signal: AbortSignal.timeout(10000),
     });
     const data = await res.json();
@@ -408,7 +408,199 @@ async function fetchWikiEntries() {
   }
 }
 
+async function fetchPolyAndCollegeEntries() {
+  const results = [];
+  const fetchPage = async (page) => {
+    try {
+      const res = await fetch(`https://en.wikipedia.org/w/api.php?action=parse&page=${page}&prop=wikitext&format=json`, {
+        headers: { 'User-Agent': 'KruzCampusDirectory/1.0 (https://app.kruzsocial.xyz; support@kruzsocial.xyz)' },
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json();
+      return data?.parse?.wikitext?.['*'] || '';
+    } catch (err) {
+      console.warn(`${page} fetch warning:`, err.message);
+      return '';
+    }
+  };
+
+  const makeCode = (name, type) => {
+    const clean = name.replace(/\(.*?\)/g, ' ').replace(/[^A-Za-z0-9\s-]/g, ' ').trim();
+    const lower = clean.toLowerCase();
+    // Well-known Nigerian short codes
+    if (lower.includes('yaba college of technology')) return 'YABATECH';
+    if (lower.includes('kaduna polytechnic')) return 'KADPOLY';
+    if (lower.includes('auchi polytechnic')) return 'AUCHIPOLY';
+    if (lower.includes('the polytechnic, ibadan') || lower === 'polytechnic ibadan') return 'POLYIBADAN';
+    if (lower.includes('institute of management and technology')) return 'IMTENUGU';
+    if (lower.includes('kwara state polytechnic')) return 'KWARAPOLY';
+    if (lower.includes('rufus giwa')) return 'RUGIPO';
+    if (lower.includes('ogbonnaya onu') || lower.includes('abia state polytechnic')) return 'ABIAPOLY';
+    if (lower.includes('federal polytechnic, nekede') || lower.includes('federal polytechnic nekede')) return 'FPNO';
+    if (lower.includes('federal polytechnic, ilaro') || lower.includes('federal polytechnic ilaro')) return 'FPI';
+    if (lower.includes('federal polytechnic, oko') || lower.includes('federal polytechnic oko')) return 'FPO';
+    if (lower.includes('federal polytechnic, bida') || lower.includes('federal polytechnic bida')) return 'FPB';
+    if (lower.includes('federal polytechnic, ede') || lower.includes('federal polytechnic ede')) return 'FPE';
+    if (lower.includes('federal polytechnic, ado-ekiti') || lower.includes('federal polytechnic ado-ekiti')) return 'FPA';
+    if (lower.includes('federal polytechnic, bauchi') || lower.includes('federal polytechnic bauchi')) return 'FPTB';
+    if (lower.includes('federal polytechnic, offa') || lower.includes('federal polytechnic offa')) return 'FEDPOFFA';
+    if (lower.includes('federal polytechnic, idah') || lower.includes('federal polytechnic idah')) return 'FEPODA';
+    if (lower.includes('federal polytechnic, mubi') || lower.includes('federal polytechnic mubi')) return 'FPM';
+    if (lower.includes('federal polytechnic, nasarawa') || lower.includes('federal polytechnic nasarawa')) return 'FPN';
+    if (lower.includes('federal polytechnic, damaturu') || lower.includes('federal polytechnic damaturu')) return 'FEDPODAM';
+    if (lower.includes('federal polytechnic, daura') || lower.includes('federal polytechnic daura')) return 'FEDPOLYDAURA';
+    if (lower.includes('federal polytechnic, ile-oluji') || lower.includes('federal polytechnic ile-oluji')) return 'FEDPOLEL';
+    if (lower.includes('akanu ibiam')) return 'AIFPU';
+    if (lower.includes('hussaini adamu')) return 'HAFEDPOLY';
+    if (lower.includes('waziri umaru')) return 'WUFPBK';
+    if (lower.includes('moshood abiola polytechnic')) return 'MAPOLY';
+    if (lower.includes('ogun state institute of technology')) return 'OGITECH';
+    if (lower.includes('osun state college of technology')) return 'OSCOTECH';
+    if (lower.includes('osun state polytechnic')) return 'OSPOLY';
+    if (lower.includes('ken saro-wiwa')) return 'KENPOLY';
+    if (lower.includes('capt. elechi amadi') || lower.includes('elechi amadi')) return 'CEAPOLY';
+    if (lower.includes('delta state polytechnic, otefe') || lower.includes('otefe-oghara')) return 'DESPO';
+    if (lower.includes('delta state polytechnic, ogwashi')) return 'DSPG';
+    if (lower.includes('benue state polytechnic')) return 'BENPOLY';
+    if (lower.includes('kano state polytechnic')) return 'KANOPOLY';
+    if (lower.includes('nuhu bamalli')) return 'NUBAPOLY';
+    if (lower.includes('abdu gusau')) return 'AGP';
+    if (lower.includes('edo state polytechnic')) return 'EDOPOLY';
+    if (lower.includes('abraham adesanya')) return 'AAPOLY';
+    if (lower.includes('gateway') && lower.includes('polytechnic')) return 'GAPOSA';
+    if (lower.includes('ramat polytechnic')) return 'RAMATPOLY';
+    if (lower.includes('plateau state polytechnic')) return 'PLAPOLY';
+    if (lower.includes('katsina state') && lower.includes('hassan usman')) return 'HUKPOLY';
+    if (lower.includes('kogi state polytechnic')) return 'KSP';
+    if (lower.includes('federal college of education (special), oyo')) return 'FCESOYO';
+    if (lower.includes('federal college of education (technical), akoka')) return 'FCETAKOKA';
+    if (lower.includes('federal college of education (technical), asaba')) return 'FCETASABA';
+    if (lower.includes('federal college of education (technical), bichi')) return 'FCETBICHI';
+    if (lower.includes('federal college of education (technical), gombe')) return 'FCETGOMBE';
+    if (lower.includes('federal college of education (technical), gusau')) return 'FCETGUSAU';
+    if (lower.includes('federal college of education (technical), omoku')) return 'FCETOMOKU';
+    if (lower.includes('federal college of education (technical), potiskum')) return 'FCETPOT';
+    if (lower.includes('federal college of education (technical), umunze')) return 'FCETUMUNZE';
+    if (lower.includes('federal college of education, abeokuta')) return 'FCEABK';
+    if (lower.includes('federal college of education, kano')) return 'FCEKANO';
+    if (lower.includes('federal college of education, zaria')) return 'FCEZARIA';
+    if (lower.includes('federal college of education, okene')) return 'FCEOKENE';
+    if (lower.includes('federal college of education, yola')) return 'FCEYOLA';
+    if (lower.includes('federal college of education, katsina')) return 'FCEKT';
+    if (lower.includes('federal college of education, kontagora')) return 'FCEKG';
+    if (lower.includes('federal college of education, obudu')) return 'FCEOBUDU';
+    if (lower.includes('federal college of education, eha-amufu')) return 'FCEEHA';
+    if (lower.includes('federal college of education, iwo')) return 'FCEIWO';
+    if (lower.includes('federal college of education, ididep')) return 'FCEIDIDEP';
+    if (lower.includes('fct college of education')) return 'FCTCOE';
+    if (lower.includes('shehu shagari college')) return 'SSCOE';
+    if (lower.includes('nwafor orizu')) return 'NOCEN';
+    if (lower.includes('college of education, warri')) return 'COEWARRI';
+    if (lower.includes('college of education, ilorin')) return 'COEDILORIN';
+    if (lower.includes('kwara state college of education, ilorin')) return 'KWCOEI';
+    if (lower.includes('michael otedola')) return 'MOCPED';
+    if (lower.includes('st. augustine college of education')) return 'SACOED';
+    if (lower.includes('sa\'adatu rimi')) return 'SRCOE';
+    const prefix = type === 'Polytechnic' ? 'PL' : 'CE';
+    const words = clean.split(/\s+/).filter((w) => w && !['of', 'and', 'for', 'the', 'in', 'at'].includes(w.toLowerCase()));
+    const raw = words.map((w) => w[0]).join('').toUpperCase();
+    const base = (raw.length >= 3 ? raw : `${prefix}${clean.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6)}`).slice(0, 10);
+    return base;
+  };
+
+  const cleanLoc = (s) => cleanWiki(s).replace(/^\[+/, '').replace(/\|.*$/, '').trim();
+
+  // 1. Parse Polytechnics
+  const pwt = await fetchPage('List_of_polytechnics_in_Nigeria');
+  let pSec = '';
+  let cur = [];
+  const flushPoly = () => {
+    if (cur.length >= 2) {
+      const cols = cur.map(cleanWiki);
+      const name = (cols[0] || '').trim();
+      const state = cleanLoc(cols[1] || '').replace(/\s*State$/i, '').trim();
+      const loc = cleanLoc(cols[2] || '');
+      if (name && name.length >= 4 && !/^name$/i.test(name) && !name.startsWith('!')) {
+        const lowerName = name.toLowerCase();
+        // Skip duplicate Air Force Institute (already in universities)
+        if (!lowerName.includes('air force institute of technology')) {
+          const cat = pSec.toLowerCase().includes('private') ? 'Private' : pSec.toLowerCase().includes('state') ? 'State' : 'Federal';
+          const city = loc && state && !loc.toLowerCase().includes(state.toLowerCase()) ? `${loc}, ${state}` : (loc || state || 'Nigeria');
+          results.push({ code: makeCode(name, 'Polytechnic'), fullName: name, city, category: cat, institutionType: 'Polytechnic' });
+        }
+      }
+    }
+    cur = [];
+  };
+  for (const raw of pwt.split(/\r?\n/)) {
+    const line = raw.trim();
+    const sm = line.match(/^==\s*([^=]+?)\s*==$/);
+    if (sm) { flushPoly(); pSec = sm[1].trim(); continue; }
+    if (['nursing', 'see also', 'external', 'references'].some((k) => pSec.toLowerCase().includes(k))) continue;
+    if (line.startsWith('|-') || line.startsWith('|}')) { flushPoly(); continue; }
+    if (line.startsWith('|') && !line.startsWith('|+') && !line.startsWith('{|')) {
+      const body = line.slice(1);
+      if (body.includes('||')) cur.push(...body.split('||'));
+      else cur.push(body);
+    }
+  }
+  flushPoly();
+
+  // 2. Parse Colleges of Education (both tables and bulleted state list)
+  const cwt = await fetchPage('List_of_colleges_of_education_in_Nigeria');
+  let cSec = '';
+  cur = [];
+  const flushCol = () => {
+    if (cur.length >= 2) {
+      const cols = cur.map(cleanWiki);
+      const name = (cols[0] || '').trim();
+      if (name && name.length >= 5 && !/^institution$/i.test(name) && !name.startsWith('!')) {
+        const lower = name.toLowerCase();
+        // Skip upgraded Federal Universities of Education already in universities list
+        if (!lower.includes('adeyemi college') && !lower.includes('alvan ikoku')) {
+          const loc = cleanLoc(cols[1] || '');
+          const typeCol = (cols[2] || '').toLowerCase();
+          const state = cleanLoc(cols[3] || '').replace(/\s*State$/i, '').trim();
+          const cat = typeCol.includes('private') || cSec.toLowerCase().includes('private')
+            ? 'Private'
+            : typeCol.includes('state') || cSec.toLowerCase().includes('state')
+              ? 'State'
+              : 'Federal';
+          const city = loc && state && !loc.toLowerCase().includes(state.toLowerCase()) ? `${loc}, ${state}` : (loc || state || 'Nigeria');
+          results.push({ code: makeCode(name, 'College'), fullName: name, city, category: cat, institutionType: 'College' });
+        }
+      }
+    }
+    cur = [];
+  };
+  for (const raw of cwt.split(/\r?\n/)) {
+    const line = raw.trim();
+    const sm = line.match(/^==\s*([^=]+?)\s*==$/);
+    if (sm) { flushCol(); cSec = sm[1].trim(); continue; }
+    if (['see also', 'references'].some((k) => cSec.toLowerCase().includes(k))) continue;
+    if (cSec.toLowerCase().includes('state') && line.startsWith('*')) {
+      const name = cleanWiki(line.replace(/^\*+\s*/, ''));
+      if (name && name.length >= 6) {
+        const lower = name.toLowerCase();
+        if (!lower.includes('adeniran ogunsanya')) {
+          results.push({ code: makeCode(name, 'College'), fullName: name, city: 'Nigeria', category: 'State', institutionType: 'College' });
+        }
+      }
+      continue;
+    }
+    if (line.startsWith('|-') || line.startsWith('|}')) { flushCol(); continue; }
+    if (line.startsWith('|') && !line.startsWith('|+') && !line.startsWith('{|')) {
+      const body = line.slice(1);
+      if (body.includes('||')) cur.push(...body.split('||'));
+      else cur.push(body);
+    }
+  }
+  flushCol();
+  return results;
+}
+
 const wikiRows = await fetchWikiEntries();
+const polyColRows = await fetchPolyAndCollegeEntries();
 const seenNames = new Set();
 const usedCodes = new Set();
 const finalList = [];
@@ -417,13 +609,23 @@ const collisions = [];
 function addEntry(entry, allowAutoSuffix = false) {
   const norm = normalizeName(entry.fullName);
   if (!norm || seenNames.has(norm)) return false;
-  let code = entry.code.replace(/[^A-Za-z0-9-]/g, '').toUpperCase().slice(0, 12) || 'UNI';
+  const instType = entry.code === 'ALL' ? 'All' : (entry.institutionType || 'University');
+  let baseCode = entry.code.replace(/[^A-Za-z0-9-]/g, '').toUpperCase().slice(0, 12) || (instType === 'Polytechnic' ? 'POLY' : instType === 'College' ? 'COE' : 'UNI');
+  let code = baseCode;
   if (usedCodes.has(code)) {
     if (!allowAutoSuffix) {
       collisions.push({ code, fullName: entry.fullName });
       return false;
     }
-    return false;
+    // Disambiguate cleanly with deterministic short suffix (e.g. from city/state or ordinal)
+    const cityTag = String(entry.city || '').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 3);
+    if (cityTag && !usedCodes.has(`${baseCode.slice(0, 8)}-${cityTag}`)) {
+      code = `${baseCode.slice(0, 8)}-${cityTag}`;
+    } else {
+      let n = 2;
+      while (usedCodes.has(`${baseCode.slice(0, 9)}${n}`)) n += 1;
+      code = `${baseCode.slice(0, 9)}${n}`;
+    }
   }
   seenNames.add(norm);
   usedCodes.add(code);
@@ -433,6 +635,7 @@ function addEntry(entry, allowAutoSuffix = false) {
     city: (entry.city || 'Nigeria').replace(/\s+/g, ' ').replace(/,\s*([^,]+),\s*\1\.?$/i, ', $1').trim(),
     studentsCount: '',
     category: entry.category,
+    institutionType: instType,
   });
   return true;
 }
@@ -442,24 +645,44 @@ PINNED_FLAGSHIPS.forEach((f) => addEntry(f, false));
 
 // 2. Canonical NUC curated list next (official short forms always win!)
 CANONICAL
-  .map(([code, fullName, city, category]) => ({ code, fullName, city, category }))
+  .map(([code, fullName, city, category]) => ({ code, fullName, city, category, institutionType: 'University' }))
   .sort((a, b) => a.fullName.localeCompare(b.fullName))
   .forEach((item) => addEntry(item, false));
 
-// 3. Only truly new non-duplicate Wikipedia rows (skip any colliding short code rather than emitting *2)
+// 3. Only truly new non-duplicate Wikipedia university rows
 const wikiAdded = [];
 wikiRows
   .sort((a, b) => a.fullName.localeCompare(b.fullName))
   .forEach((item) => {
-    if (addEntry(item, false)) wikiAdded.push(`${item.code}: ${item.fullName}`);
+    if (addEntry({ ...item, institutionType: 'University' }, false)) wikiAdded.push(`${item.code}: ${item.fullName}`);
+  });
+
+// 4. All Nigerian Polytechnics & Colleges of Education (NBTE / NCCE)
+const polyAdded = [];
+const colAdded = [];
+polyColRows
+  .sort((a, b) => a.fullName.localeCompare(b.fullName))
+  .forEach((item) => {
+    if (addEntry(item, true)) {
+      if (item.institutionType === 'Polytechnic') polyAdded.push(item.fullName);
+      else colAdded.push(item.fullName);
+    }
   });
 
 const counts = {
   total: finalList.length - 1,
+  University: finalList.filter((x) => x.institutionType === 'University').length,
+  Polytechnic: finalList.filter((x) => x.institutionType === 'Polytechnic').length,
+  College: finalList.filter((x) => x.institutionType === 'College').length,
   Federal: finalList.filter((x) => x.category === 'Federal').length,
   State: finalList.filter((x) => x.category === 'State').length,
   Private: finalList.filter((x) => x.category === 'Private').length,
 };
+
+const logoMapPath = path.join(__dirname, 'nigerian-campus-logos.json');
+const verifiedLogoMap = fs.existsSync(logoMapPath)
+  ? JSON.parse(fs.readFileSync(logoMapPath, 'utf8'))
+  : {};
 
 function escKt(s) { return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }
 function escTs(s) { return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'"); }
@@ -468,12 +691,12 @@ const ktLines = [
   'package com.kruz.app.model',
   '',
   '/**',
-  ` * Complete NUC Nigerian universities directory (${counts.total} institutions: ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private).`,
+  ` * Complete Nigerian tertiary institutions directory (${counts.total} institutions: ${counts.University} Universities, ${counts.Polytechnic} Polytechnics, ${counts.College} Colleges of Education — ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private).`,
   ' * Generated by scripts/build-nigerian-universities.mjs.',
   ' */',
   'val NIGERIAN_UNIVERSITIES: List<CampusInfo> = listOf(',
   ...finalList.map(
-    (u) => `    CampusInfo("${escKt(u.code)}", "${escKt(u.fullName)}", "${escKt(u.city)}", "", "${escKt(u.category)}"),`,
+    (u) => `    CampusInfo("${escKt(u.code)}", "${escKt(u.fullName)}", "${escKt(u.city)}", "", "${escKt(u.category)}", "${escKt(u.institutionType)}", "${escKt(verifiedLogoMap[u.code] || '')}"),`,
   ),
   ')',
   '',
@@ -483,10 +706,10 @@ fs.writeFileSync(path.join(root, 'android/app/src/main/java/com/kruz/app/model/N
 const tsLines = [
   "import type { CampusInfo } from '../types';",
   '',
-  `/** Complete NUC Nigerian universities directory (${counts.total} institutions: ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private). */`,
+  `/** Complete Nigerian tertiary institutions directory (${counts.total} institutions: ${counts.University} Universities, ${counts.Polytechnic} Polytechnics, ${counts.College} Colleges of Education — ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private). */`,
   'export const NIGERIAN_UNIVERSITIES: CampusInfo[] = [',
   ...finalList.map(
-    (u) => `  { code: '${escTs(u.code)}', fullName: '${escTs(u.fullName)}', city: '${escTs(u.city)}', studentsCount: '', category: '${escTs(u.category)}' },`,
+    (u) => `  { code: '${escTs(u.code)}', fullName: '${escTs(u.fullName)}', city: '${escTs(u.city)}', studentsCount: '', category: '${escTs(u.category)}', institutionType: '${escTs(u.institutionType)}', logoUrl: '${escTs(verifiedLogoMap[u.code] || '')}' },`,
   ),
   '];',
   '',
@@ -503,16 +726,18 @@ const swLines = [
   '    public let city: String',
   '    public let studentsCount: String',
   '    public let category: String',
+  '    public let institutionType: String',
+  '    public let logoUrl: String',
   '}',
   '',
-  `/// Complete NUC Nigerian universities directory (${counts.total} institutions: ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private).`,
+  `/// Complete Nigerian tertiary institutions directory (${counts.total} institutions: ${counts.University} Universities, ${counts.Polytechnic} Polytechnics, ${counts.College} Colleges of Education — ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private).`,
   'public let NIGERIAN_UNIVERSITIES: [NigerianCampusInfo] = [',
   ...finalList.map(
-    (u) => `    NigerianCampusInfo(code: "${escKt(u.code)}", fullName: "${escKt(u.fullName)}", city: "${escKt(u.city)}", studentsCount: "", category: "${escKt(u.category)}"),`,
+    (u) => `    NigerianCampusInfo(code: "${escKt(u.code)}", fullName: "${escKt(u.fullName)}", city: "${escKt(u.city)}", studentsCount: "", category: "${escKt(u.category)}", institutionType: "${escKt(u.institutionType)}", logoUrl: "${escKt(verifiedLogoMap[u.code] || '')}"),`,
   ),
   ']',
   '',
 ];
 fs.writeFileSync(path.join(root, 'ios/Sources/KruzApp/NigerianUniversities.swift'), swLines.join('\n'), 'utf8');
 
-console.log(JSON.stringify({ wikiParsed: wikiRows.length, wikiAdded, collisionsCount: collisions.length, collisions: collisions.slice(0, 15), ...counts }, null, 2));
+console.log(JSON.stringify({ wikiParsed: wikiRows.length, wikiAdded: wikiAdded.length, polyAdded: polyAdded.length, colAdded: colAdded.length, collisionsCount: collisions.length, ...counts }, null, 2));

@@ -408,18 +408,22 @@ struct KruzOnboardingAuthView: View {
     @State private var authError: String? = nil
     @State private var authBusy = false
     private let brandOrange = Color(red: 1.0, green: 0.310, blue: 0.016)
-    private let hubs: [(String, String, String, String)] = [
-        ("Lagos", "City", "city", "LG"),
-        ("Abuja", "City", "city", "AB"),
-        ("Port Harcourt", "City", "city", "PH"),
-        ("Ibadan", "City", "city", "IB"),
-        ("Diaspora", "Community", "community", "NG"),
-        ("Enugu", "Enugu State", "city", "EN"),
-        ("UNILAG", "Campus · Akoka", "campus", "UL"),
-        ("OAU", "Campus · Ife", "campus", "OA"),
-        ("UI", "Campus · Ibadan", "campus", "UI"),
-        ("ABU", "Campus · Zaria", "campus", "AZ"),
-    ]
+    private let hubs: [(String, String, String, String, String)] = {
+        var base: [(String, String, String, String, String)] = [
+            ("Lagos", "City", "city", "LG", ""),
+            ("Abuja", "City", "city", "AB", ""),
+            ("Port Harcourt", "City", "city", "PH", ""),
+            ("Ibadan", "City", "city", "IB", ""),
+            ("Enugu", "Enugu State", "city", "EN", ""),
+            ("Diaspora", "Community", "community", "NG", ""),
+        ]
+        for c in NIGERIAN_UNIVERSITIES where c.code.uppercased() != "ALL" {
+            let clean = c.code.uppercased().filter { $0.isLetter || $0.isNumber }
+            let mono = String(clean.prefix(2)).isEmpty ? "NG" : String(clean.prefix(2))
+            base.append((c.code, "\(c.fullName) · \(c.city)", c.institutionType, mono, c.logoUrl))
+        }
+        return base
+    }()
 
     private let interestGroups: [(String, [(String, String, String)])] = [
         ("Trending & Local", [("Trending NG", "Top talk right now", "chart.line.uptrend.xyaxis"), ("Campus Life", "Schools & gists", "graduationcap")]),
@@ -807,28 +811,55 @@ struct KruzOnboardingAuthView: View {
             case 4:
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Pick your home hub").font(.system(size: 27, weight: .heavy)).foregroundColor(palette.inkPrimary)
-                    HStack(spacing: 8) {
-                        ForEach(["All", "Cities", "Campuses"], id: \.self) { t in
-                            Button(t) { hubFilter = t }
-                                .font(.system(size: 12.5, weight: .bold))
-                                .foregroundColor(hubFilter == t ? palette.bgCanvas : palette.inkSecondary)
-                                .padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(Capsule().fill(hubFilter == t ? palette.inkPrimary : palette.bgSubtle))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(["All", "Cities", "Universities", "Polytechnics", "Colleges"], id: \.self) { t in
+                                Button(t) { hubFilter = t }
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(hubFilter == t ? palette.bgCanvas : palette.inkSecondary)
+                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    .background(Capsule().fill(hubFilter == t ? palette.inkPrimary : palette.bgSubtle))
+                            }
                         }
                     }
                     ScrollView(showsIndicators: false) {
-                        VStack(spacing: 0) {
-                            ForEach(hubs.filter {
-                                (hubFilter == "All" || (hubFilter == "Cities" ? $0.2 != "campus" : $0.2 == "campus")) &&
-                                (hubQuery.isEmpty || $0.0.localizedCaseInsensitiveContains(hubQuery))
+                        LazyVStack(spacing: 0) {
+                            ForEach(hubs.filter { item in
+                                let kindOk: Bool
+                                switch hubFilter {
+                                case "Cities": kindOk = (item.2 == "city" || item.2 == "community")
+                                case "Universities": kindOk = (item.2 == "University")
+                                case "Polytechnics": kindOk = (item.2 == "Polytechnic")
+                                case "Colleges": kindOk = (item.2 == "College")
+                                default: kindOk = true
+                                }
+                                let qOk = hubQuery.isEmpty
+                                    || item.0.localizedCaseInsensitiveContains(hubQuery)
+                                    || item.1.localizedCaseInsensitiveContains(hubQuery)
+                                return kindOk && qOk
                             }, id: \.0) { h in
                                 Button { selectedHub = h.0 } label: {
                                     HStack(spacing: 12) {
-                                        RoundedRectangle(cornerRadius: 11).fill(brandOrange).frame(width: 38, height: 38)
-                                            .overlay(Text(h.3).font(.system(size: 12.5, weight: .heavy)).foregroundColor(.white))
+                                        if let logoURL = URL(string: h.4), !h.4.isEmpty {
+                                            AsyncImage(url: logoURL) { phase in
+                                                switch phase {
+                                                case .success(let image):
+                                                    image.resizable().scaledToFit().padding(3)
+                                                default:
+                                                    Text(h.3).font(.system(size: 12.5, weight: .heavy)).foregroundColor(Color(white: 0.35))
+                                                }
+                                            }
+                                            .frame(width: 38, height: 38)
+                                            .background(RoundedRectangle(cornerRadius: 11).fill(Color.white))
+                                            .overlay(RoundedRectangle(cornerRadius: 11).stroke(palette.borderHairline, lineWidth: 1))
+                                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 11).fill(brandOrange).frame(width: 38, height: 38)
+                                                .overlay(Text(h.3).font(.system(size: 12.5, weight: .heavy)).foregroundColor(.white))
+                                        }
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(h.0).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                            Text(h.1).font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                                            Text(h.1).font(.system(size: 12.5)).foregroundColor(palette.inkMuted).lineLimit(1)
                                         }
                                         Spacer()
                                         if selectedHub == h.0 {

@@ -10,20 +10,88 @@ interface CampusPickerSheetProps {
   onClose: () => void;
 }
 
+const INST_TYPES = ['All', 'University', 'Polytechnic', 'College'] as const;
 const CATEGORIES = ['All', 'Federal', 'State', 'Private'] as const;
 
-/** Complete searchable Nigerian universities directory (Federal, State, and Private) with zero bottom dead space. */
+const MONO_COLORS = ['#FF4F04', '#0F766E', '#0369A1', '#B45309', '#4338CA', '#1D4ED8', '#7C3AED', '#15803D', '#C2410C', '#BE123C', '#334155'];
+
+export function campusMonoColor(code: string): string {
+  let h = 0;
+  for (let i = 0; i < code.length; i += 1) h = (h * 31 + code.charCodeAt(i)) | 0;
+  return MONO_COLORS[Math.abs(h) % MONO_COLORS.length];
+}
+
+export function campusMonogram(code: string, name: string): string {
+  const clean = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length >= 2) return clean.slice(0, 2);
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return words.length >= 2 ? (words[0][0] + words[1][0]).toUpperCase() : (clean || 'NG').slice(0, 2);
+}
+
+/** Rounded-square badge showing a verified school crest/logo with seamless alphabet monogram fallback. */
+export function CampusLogoBadge({
+  code,
+  name,
+  logoUrl,
+  size = 38,
+}: {
+  code: string;
+  name: string;
+  logoUrl?: string;
+  size?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const hasLogo = Boolean(logoUrl && logoUrl.trim().length > 0 && !failed);
+  const mono = campusMonogram(code, name);
+  const radius = Math.round(size * 0.28);
+
+  return (
+    <span
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        background: hasLogo ? '#FFFFFF' : campusMonoColor(code),
+        border: hasLogo ? '1px solid var(--border-hairline)' : 'none',
+        color: '#FFFFFF',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontSize: Math.round(size * 0.32),
+        fontWeight: 800,
+        overflow: 'hidden',
+        flexShrink: 0,
+      }}
+    >
+      {hasLogo ? (
+        <img
+          src={logoUrl}
+          alt={name}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 3 }}
+        />
+      ) : (
+        mono
+      )}
+    </span>
+  );
+}
+
+/** Complete searchable Nigerian tertiary institutions directory (Universities, Polytechnics & Colleges of Education). */
 export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }: CampusPickerSheetProps) {
   const [query, setQuery] = useState('');
+  const [instType, setInstType] = useState<(typeof INST_TYPES)[number]>('All');
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');
-  const sheet = useDraggableSheet({ allowExpand: true, defaultHeight: '80%', expandedHeight: '94%', onDismiss: onClose });
+  const sheet = useDraggableSheet({ allowExpand: true, defaultHeight: '84%', expandedHeight: '94%', onDismiss: onClose });
 
-  const counts = useMemo(
+  const typeCounts = useMemo(
     () => ({
       All: campuses.filter((c) => c.code.toUpperCase() !== 'ALL').length,
-      Federal: campuses.filter((c) => c.category === 'Federal').length,
-      State: campuses.filter((c) => c.category === 'State').length,
-      Private: campuses.filter((c) => c.category === 'Private').length,
+      University: campuses.filter((c) => (c.institutionType || 'University') === 'University' && c.code.toUpperCase() !== 'ALL').length,
+      Polytechnic: campuses.filter((c) => c.institutionType === 'Polytechnic').length,
+      College: campuses.filter((c) => c.institutionType === 'College').length,
     }),
     [campuses],
   );
@@ -32,16 +100,21 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
   const filtered = useMemo(
     () =>
       campuses.filter((c) => {
+        if (c.code.toUpperCase() === 'ALL') {
+          return instType === 'All' && category === 'All' && !q;
+        }
+        const tOk = instType === 'All' || (c.institutionType || 'University') === instType;
         const catOk = category === 'All' || c.category === category;
         const qOk =
           !q ||
           c.code.toLowerCase().includes(q) ||
           c.fullName.toLowerCase().includes(q) ||
           c.city.toLowerCase().includes(q) ||
-          (c.category || '').toLowerCase().includes(q);
-        return catOk && qOk;
+          (c.category || '').toLowerCase().includes(q) ||
+          (c.institutionType || '').toLowerCase().includes(q);
+        return tOk && catOk && qOk;
       }),
-    [campuses, category, q],
+    [campuses, instType, category, q],
   );
 
   return (
@@ -54,7 +127,7 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
               <MapPin size={17} weight="regular" />
               <span className="sheet-title">Switch campus</span>
               <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-muted)', background: 'var(--bg-subtle)', borderRadius: 99, padding: '2px 8px' }}>
-                {counts.All}
+                {typeCounts.All}
               </span>
             </div>
             <button onClick={onClose} aria-label="Close">
@@ -63,11 +136,11 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
           </div>
         </div>
 
-        <div style={{ padding: '0 16px 8px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ padding: '0 16px 8px', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="search-pill">
             <MagnifyingGlass size={15} weight="bold" />
             <input
-              placeholder="Search university, acronym, or state..."
+              placeholder="Search university, polytechnic, college, or state..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -76,6 +149,35 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
                 <X size={13} weight="bold" />
               </button>
             )}
+          </div>
+          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none' }}>
+            {INST_TYPES.map((t) => {
+              const active = instType === t;
+              const label =
+                t === 'All' ? `All (${typeCounts.All})`
+                  : t === 'University' ? `Universities (${typeCounts.University})`
+                    : t === 'Polytechnic' ? `Polytechnics (${typeCounts.Polytechnic})`
+                      : `Colleges (${typeCounts.College})`;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setInstType(t)}
+                  style={{
+                    flexShrink: 0,
+                    whiteSpace: 'nowrap',
+                    borderRadius: 99,
+                    padding: '6px 10px',
+                    fontSize: 11,
+                    fontWeight: active ? 700 : 600,
+                    background: active ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)',
+                    color: active ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
           <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'none' }}>
             {CATEGORIES.map((cat) => {
@@ -89,14 +191,14 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
                     flexShrink: 0,
                     whiteSpace: 'nowrap',
                     borderRadius: 99,
-                    padding: '6px 10px',
+                    padding: '5px 10px',
                     fontSize: 11,
-                    fontWeight: active ? 700 : 600,
-                    background: active ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)',
-                    color: active ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
+                    fontWeight: active ? 700 : 500,
+                    background: active ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)',
+                    color: active ? '#FF4F04' : 'var(--ink-muted)',
                   }}
                 >
-                  {cat} ({counts[cat]})
+                  {cat === 'All' ? 'Any type' : cat}
                 </button>
               );
             })}
@@ -117,17 +219,16 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
                   width: '100%',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
                   gap: 12,
-                  padding: '12px 18px',
+                  padding: '10px 16px',
                   textAlign: 'left',
                   borderBottom: '1px solid var(--border-hairline)',
                 }}
               >
-                <div style={{ minWidth: 0 }}>
+                <CampusLogoBadge code={c.code} name={c.fullName} logoUrl={c.logoUrl} size={38} />
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{c.code}</strong>
-                    {c.studentsCount && <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{c.studentsCount}</span>}
                     {c.category && c.category !== 'All' && (
                       <span
                         style={{
@@ -142,6 +243,11 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
                         {c.category}
                       </span>
                     )}
+                    {c.institutionType && c.institutionType !== 'All' && c.institutionType !== 'University' && (
+                      <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--ink-muted)' }}>
+                        {c.institutionType}
+                      </span>
+                    )}
                   </div>
                   <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {c.fullName} · {c.city}
@@ -153,7 +259,7 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
           })}
           {filtered.length === 0 && (
             <div style={{ padding: 28, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5 }}>
-              No universities match "{query}".
+              No institutions match "{query}".
             </div>
           )}
         </div>

@@ -41,6 +41,16 @@ private data class PlanSpec(
     val perks: List<PlanPerk>,
 )
 
+private data class DirectCheckoutPayload(
+    val title: String,
+    val subtitle: String,
+    val amountNgn: Int,
+    val kind: String,
+    val billingCycle: String,
+    val verificationRequestId: String? = null,
+    val targetTier: SubscriptionTier? = null,
+)
+
 private data class VerificationReqItem(
     val id: String,
     val requestedTier: String,
@@ -68,8 +78,9 @@ fun PremiumScreen(
     val scope = rememberCoroutineScope()
     val openInAppBrowser = LocalOpenInAppBrowser.current
     var payingKey by remember { mutableStateOf<String?>(null) }
-    var payMethod by remember { mutableStateOf("paystack") }
+    var payMethod by remember { mutableStateOf("direct") }
     var walletPin by remember { mutableStateOf("") }
+    var checkoutTarget by remember { mutableStateOf<DirectCheckoutPayload?>(null) }
     var tab by remember { mutableStateOf(initialTab) }
     var annual by remember { mutableStateOf(false) }
     var selectedTier by remember {
@@ -343,6 +354,14 @@ fun PremiumScreen(
                             )
                         }
                     }
+                    if (annual && price != null && price > 0) {
+                        Text(
+                            "₦${String.format("%,d", price * 12)} billed yearly · Save 16%",
+                            color = p.emerald,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         plan.perks.forEach { perk ->
@@ -482,20 +501,25 @@ fun PremiumScreen(
                                                 .clip(CircleShape)
                                                 .background(p.brand)
                                                 .clickable(enabled = payingKey == null) {
-                                                    payingKey = req.id
-                                                    scope.launch {
-                                                        KruzSupabaseClient.initializePaystackCheckout(
+                                                    val reqTier = SubscriptionTier.entries.find { it.name.equals(req.requestedTier, ignoreCase = true) }
+                                                    val isAnn = req.billingCycle == "annual"
+                                                    val unitNgn = when (req.requestedTier) {
+                                                        "org_starter" -> if (isAnn) 23500 else 28000
+                                                        "org_growth" -> if (isAnn) 63000 else 75000
+                                                        "org_scale" -> if (isAnn) 163800 else 195000
+                                                        else -> 0
+                                                    }
+                                                    val totalNgn = if (isAnn) unitNgn * 12 else unitNgn
+                                                    if (totalNgn > 0) {
+                                                        checkoutTarget = DirectCheckoutPayload(
+                                                            title = req.orgName,
+                                                            subtitle = if (isAnn) "Annual · ₦${String.format("%,d", unitNgn)}/mo billed yearly" else "Monthly billing",
+                                                            amountNgn = totalNgn,
                                                             kind = req.requestedTier,
-                                                            billingCycle = if (req.billingCycle == "annual") "annual" else "monthly",
+                                                            billingCycle = if (isAnn) "annual" else "monthly",
                                                             verificationRequestId = req.id,
-                                                        ).onSuccess { res ->
-                                                            val authUrl = res.optString("authorization_url")
-                                                            if (authUrl.isNotBlank()) openInAppBrowser(authUrl)
-                                                            else onToast("Paystack did not return a checkout URL")
-                                                        }.onFailure { err ->
-                                                            onToast(err.message ?: "Could not start Paystack checkout")
-                                                        }
-                                                        payingKey = null
+                                                            targetTier = reqTier,
+                                                        )
                                                     }
                                                 }
                                                 .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -519,6 +543,10 @@ fun PremiumScreen(
             }
         }
 
+        val selectedChargeTotal = if (selectedPrice != null && selectedPrice > 0) {
+            if (annual) selectedPrice * 12 else selectedPrice
+        } else selectedPrice
+
         HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
         Column(
             modifier = Modifier.fillMaxWidth().background(p.bgCanvas).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -526,13 +554,13 @@ fun PremiumScreen(
         ) {
             if (!isCurrent && !isApplicationTier && activePlan.tier != SubscriptionTier.FREE) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("paystack" to "Paystack", "wallet" to "Wallet (₦${String.format("%,d", availableWalletKobo / 100L)})").forEach { (id, lbl) ->
+                    listOf("direct" to "Transfer / USSD", "wallet" to "Wallet (₦${String.format("%,d", availableWalletKobo / 100L)})").forEach { (id, lbl) ->
                         val active = payMethod == id
                         Box(
                             modifier = Modifier.weight(1f).height(32.dp).clip(CircleShape).background(if (active) p.btnSolidBg else p.bgSubtle).clickable { payMethod = id },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text(lbl, color = if (active) p.btnSolidInk else p.inkSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                     if (payMethod == "wallet") {
@@ -549,16 +577,22 @@ fun PremiumScreen(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Selected: ${activePlan.name}", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Column {
+                    Text("Selected: ${activePlan.name}", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    if (annual && selectedPrice != null && selectedPrice > 0) {
+                        Text("₦${String.format("%,d", selectedPrice)}/mo billed yearly", color = p.emerald, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 Text(
                     when {
-                        selectedPrice == null -> "Custom"
-                        selectedPrice == 0 -> "₦0 / month"
-                        else -> "₦${String.format("%,d", selectedPrice)} / mo"
+                        selectedChargeTotal == null -> "Custom"
+                        selectedChargeTotal == 0 -> "₦0 / month"
+                        annual -> "₦${String.format("%,d", selectedChargeTotal)} / yr"
+                        else -> "₦${String.format("%,d", selectedChargeTotal)} / mo"
                     },
                     color = p.inkPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
                 )
             }
             Box(
@@ -576,6 +610,11 @@ fun PremiumScreen(
                         } else if (payMethod == "wallet") {
                             if (!hasWalletPin) { onNeedPin(); onToast("Set your 4-digit Wallet PIN first"); return@clickable }
                             if (walletPin.length != 4) { onToast("Enter your 4-digit Wallet PIN"); return@clickable }
+                            val neededKobo = (selectedChargeTotal ?: 0).toLong() * 100L
+                            if (availableWalletKobo < neededKobo) {
+                                onToast("Insufficient Cash Wallet balance (need ₦${String.format("%,d", selectedChargeTotal ?: 0)})")
+                                return@clickable
+                            }
                             payingKey = activePlan.tier.name
                             scope.launch {
                                 KruzSupabaseClient.payKruzPremiumFromWallet(
@@ -591,36 +630,30 @@ fun PremiumScreen(
                                 }
                                 payingKey = null
                             }
-                        } else {
-                            payingKey = activePlan.tier.name
-                            scope.launch {
-                                KruzSupabaseClient.initializePaystackCheckout(
-                                    kind = activePlan.tier.name.lowercase(),
-                                    billingCycle = if (annual) "annual" else "monthly",
-                                ).onSuccess { res ->
-                                    val authUrl = res.optString("authorization_url")
-                                    if (authUrl.isNotBlank()) {
-                                        openInAppBrowser(authUrl)
-                                    } else {
-                                        onToast("Paystack did not return a checkout URL")
-                                    }
-                                }.onFailure { err ->
-                                    onToast(err.message ?: "Could not start Paystack checkout")
-                                }
-                                payingKey = null
-                            }
+                        } else if (selectedChargeTotal != null && selectedChargeTotal > 0) {
+                            checkoutTarget = DirectCheckoutPayload(
+                                title = activePlan.name,
+                                subtitle = if (annual) "Annual · ₦${String.format("%,d", selectedPrice ?: 0)}/mo billed yearly" else "Monthly subscription",
+                                amountNgn = selectedChargeTotal,
+                                kind = activePlan.tier.name.lowercase(),
+                                billingCycle = if (annual) "annual" else "monthly",
+                                targetTier = activePlan.tier,
+                            )
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     when {
-                        payingKey != null -> "Opening Paystack..."
+                        payingKey != null -> "Activating..."
                         isCurrent -> "Current plan"
                         activePlan.tier == SubscriptionTier.GOV_SCHOOL -> "Apply free · Campus & SUG"
                         activePlan.tier.isOrg -> "Request ${activePlan.name}"
                         activePlan.tier == SubscriptionTier.FREE -> "Switch to Free"
-                        else -> "Pay with Paystack · ₦${String.format("%,d", selectedPrice!!)}/mo"
+                        payMethod == "wallet" && annual -> "Pay with Wallet · ₦${String.format("%,d", selectedChargeTotal!!)}/yr"
+                        payMethod == "wallet" -> "Pay with Wallet · ₦${String.format("%,d", selectedChargeTotal!!)}/mo"
+                        annual -> "Continue · ₦${String.format("%,d", selectedChargeTotal!!)}/yr"
+                        else -> "Continue · ₦${String.format("%,d", selectedChargeTotal!!)}/mo"
                     },
                     color = if (isCurrent) p.inkMuted else p.btnSolidInk,
                     fontSize = 14.5.sp,
@@ -628,6 +661,25 @@ fun PremiumScreen(
                 )
             }
         }
+    }
+
+    val activeCheckout = checkoutTarget
+    if (activeCheckout != null) {
+        com.kruz.app.ui.components.KruzDirectCheckoutSheet(
+            title = activeCheckout.title,
+            subtitle = activeCheckout.subtitle,
+            amountNgn = activeCheckout.amountNgn,
+            kind = activeCheckout.kind,
+            billingCycle = activeCheckout.billingCycle,
+            verificationRequestId = activeCheckout.verificationRequestId,
+            onSuccess = {
+                activeCheckout.targetTier?.let { onSelectTier(it) }
+                checkoutTarget = null
+                onClose()
+            },
+            onDismiss = { checkoutTarget = null },
+            onToast = onToast,
+        )
     }
 }
 

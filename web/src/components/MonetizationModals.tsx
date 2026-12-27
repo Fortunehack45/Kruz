@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bank, CaretRight, Check, CheckCircle, Copy, Crown, DownloadSimple, FilePdf, Image as ImageIcon, Lock, PaperPlaneTilt, ShieldCheck, X } from '@phosphor-icons/react';
+import { Bank, CaretRight, Check, CheckCircle, Copy, Crown, DownloadSimple, FilePdf, Image as ImageIcon, Lock, PaperPlaneTilt, Phone, ShieldCheck, X } from '@phosphor-icons/react';
 import {
   chargeWalletDeposit,
   type DirectDepositCharge,
@@ -10,6 +10,7 @@ import {
   requestVirtualAccount,
   sendWalletP2PRemote,
   setWalletPinRemote,
+  startDirectCharge,
   subscribeToCreatorWallet,
   tipCreatorFromWalletRemote,
   verifyPaystackPayment,
@@ -948,8 +949,240 @@ export function CreatorSubscribeModal({
           <button className="btn-secondary" onClick={onNeedPin} style={{ justifyContent: 'center' }}>Set Wallet PIN First</button>
         ))}
         <button className="btn-primary" disabled={busy} onClick={() => void handleSubscribe()} style={{ justifyContent: 'center' }}>
-          {busy ? 'Processing...' : method === 'wallet' ? `Subscribe · ${formatNgnCompact(plan.monthly_price_kobo)}/mo` : `Pay via Paystack · ${formatNgnCompact(plan.monthly_price_kobo)}`}
+          {busy ? 'Processing...' : method === 'wallet' ? `Subscribe · ${formatNgnCompact(plan.monthly_price_kobo)}/mo` : `Continue · ${formatNgnCompact(plan.monthly_price_kobo)}`}
         </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 100% Kruz-native Direct Checkout Modal (Bank Transfer / USSD) — ZERO external Paystack hosted UI!
+ */
+export function KruzDirectCheckoutModal({
+  title,
+  subtitle,
+  amountNgn,
+  kind,
+  billingCycle = 'monthly',
+  recipientId,
+  verificationRequestId,
+  onSuccess,
+  onClose,
+  onToast,
+}: {
+  title: string;
+  subtitle: string;
+  amountNgn: number;
+  kind: string;
+  billingCycle?: 'monthly' | 'annual';
+  recipientId?: string;
+  verificationRequestId?: string;
+  onSuccess: (reference: string) => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const [channel, setChannel] = useState<'bank_transfer' | 'ussd'>('bank_transfer');
+  const [ussdBank, setUssdBank] = useState('737');
+  const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [reference, setReference] = useState<string | null>(null);
+  const [bankName, setBankName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [accountName, setAccountName] = useState('');
+  const [ussdCode, setUssdCode] = useState('');
+  const [displayText, setDisplayText] = useState('');
+  const [expiresAtMs, setExpiresAtMs] = useState(0);
+  const [remainingSec, setRemainingSec] = useState(0);
+
+  useEffect(() => {
+    if (!expiresAtMs || confirmed) return;
+    const t = window.setInterval(() => {
+      const left = Math.max(0, Math.floor((expiresAtMs - Date.now()) / 1000));
+      setRemainingSec(left);
+      if (left === 0) window.clearInterval(t);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [expiresAtMs, confirmed]);
+
+  useEffect(() => {
+    if (!reference || confirmed) return;
+    const t = window.setInterval(async () => {
+      const res = await verifyPaystackPayment(reference);
+      if (res.ok && (res.status === 'success' || res.status === 'paid')) {
+        setConfirmed(true);
+        onToast('Payment confirmed!');
+        onSuccess(reference);
+      }
+    }, 5000);
+    return () => window.clearInterval(t);
+  }, [reference, confirmed, onSuccess, onToast]);
+
+  const startCharge = async () => {
+    if (busy) return;
+    setBusy(true);
+    const res = await startDirectCharge({
+      kind,
+      channel,
+      billingCycle,
+      amountKobo: kind === 'creator_tip' ? Math.round(amountNgn * 100) : undefined,
+      recipientId,
+      verificationRequestId,
+      ussdType: channel === 'ussd' ? ussdBank : undefined,
+    });
+    setBusy(false);
+    if (!res.ok) {
+      onToast(res.error || 'Could not start checkout');
+      return;
+    }
+    setReference(res.reference);
+    setBankName(res.bankName);
+    setAccountNumber(res.accountNumber);
+    setAccountName(res.accountName);
+    setUssdCode(res.ussdCode);
+    setDisplayText(res.displayText);
+    const parsed = res.expiresAt ? Date.parse(res.expiresAt) : 0;
+    setExpiresAtMs(parsed > Date.now() ? parsed : Date.now() + 30 * 60_000);
+  };
+
+  const mins = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+  const secs = String(remainingSec % 60).padStart(2, '0');
+
+  return (
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420, width: '92%', padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ fontSize: 16.5, color: 'var(--ink-primary)' }}>{title}</strong>
+          <button className="top-circle-btn" onClick={onClose}><X size={16} weight="bold" /></button>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 14, background: 'var(--bg-subtle)' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>{title}</div>
+            <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{subtitle}</div>
+          </div>
+          <strong style={{ fontSize: 19, fontWeight: 800, color: '#FF4F04', fontVariantNumeric: 'tabular-nums' }}>
+            ₦{amountNgn.toLocaleString()}
+          </strong>
+        </div>
+
+        {confirmed ? (
+          <div style={{ padding: 20, borderRadius: 16, background: 'rgba(16,185,129,0.12)', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+            <CheckCircle size={36} weight="fill" color="var(--emerald)" />
+            <strong style={{ fontSize: 16, color: 'var(--ink-primary)' }}>Payment confirmed!</strong>
+            <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>₦{amountNgn.toLocaleString()} received and activated.</div>
+            <button onClick={onClose} style={{ marginTop: 6, height: 38, padding: '0 24px', borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontWeight: 700, fontSize: 13 }}>Done</button>
+          </div>
+        ) : !reference ? (
+          <>
+            <div style={{ display: 'flex', gap: 8 }}>
+              {([['bank_transfer', 'Bank Transfer'], ['ussd', 'USSD Code']] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setChannel(id)}
+                  style={{ flex: 1, height: 38, borderRadius: 99, fontSize: 12.5, fontWeight: 700, background: channel === id ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)', color: channel === id ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {channel === 'ussd' && (
+              <div style={{ display: 'flex', gap: 6 }}>
+                {([['737', 'GTB *737#'], ['919', 'UBA *919#'], ['822', 'Sterling'], ['966', 'Zenith']] as const).map(([code, lbl]) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setUssdBank(code)}
+                    style={{ flex: 1, padding: '8px 4px', borderRadius: 10, fontSize: 11, fontWeight: 700, background: ussdBank === code ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)', color: ussdBank === code ? '#FF4F04' : 'var(--ink-secondary)', border: ussdBank === code ? '1px solid #FF4F04' : '1px solid transparent' }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void startCharge()}
+              style={{ height: 48, borderRadius: 99, background: '#FF4F04', color: '#FFFFFF', fontSize: 14, fontWeight: 800, opacity: busy ? 0.7 : 1 }}
+            >
+              {busy ? 'Generating details...' : channel === 'ussd' ? `Get USSD Code · ₦${amountNgn.toLocaleString()}` : `Get Transfer Account · ₦${amountNgn.toLocaleString()}`}
+            </button>
+          </>
+        ) : channel === 'bank_transfer' ? (
+          <>
+            <div style={{ padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, fontWeight: 700 }}>
+                <span style={{ color: 'var(--ink-muted)' }}>TRANSFER EXACTLY</span>
+                {remainingSec > 0 && <span style={{ color: '#FF4F04' }}>Expires {mins}:{secs}</span>}
+              </div>
+              <strong style={{ fontSize: 22, color: 'var(--ink-primary)' }}>₦{amountNgn.toLocaleString()}.00</strong>
+              <div style={{ height: 1, background: 'var(--border-hairline)' }} />
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>{bankName || 'Bank Transfer'}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 22, letterSpacing: 1, color: 'var(--ink-primary)' }}>{accountNumber}</strong>
+                <button
+                  type="button"
+                  onClick={() => { navigator.clipboard?.writeText(accountNumber); onToast('Account number copied'); }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 99, background: '#FF4F04', color: '#fff', fontSize: 12, fontWeight: 700 }}
+                >
+                  <Copy size={13} weight="bold" /> Copy
+                </button>
+              </div>
+              {accountName && <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{accountName}</div>}
+            </div>
+            <button
+              type="button"
+              disabled={checking}
+              onClick={async () => {
+                if (!reference) return;
+                setChecking(true);
+                const res = await verifyPaystackPayment(reference);
+                setChecking(false);
+                if (res.ok && (res.status === 'success' || res.status === 'paid')) {
+                  setConfirmed(true);
+                  onToast('Payment confirmed!');
+                  onSuccess(reference);
+                } else {
+                  onToast('Waiting for bank confirmation — checking automatically.');
+                }
+              }}
+              style={{ height: 46, borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 14, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            >
+              <Check size={15} weight="bold" /> {checking ? 'Checking...' : "I've Sent the Money"}
+            </button>
+          </>
+        ) : (
+          <div style={{ padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+            <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-muted)' }}>DIAL THIS CODE</span>
+            <strong style={{ fontSize: 20, color: 'var(--ink-primary)' }}>{ussdCode || displayText}</strong>
+            {displayText && <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{displayText}</div>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => { navigator.clipboard?.writeText(ussdCode); onToast('USSD code copied'); }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 16px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontSize: 12.5, fontWeight: 700 }}
+              >
+                <Copy size={13} weight="bold" /> Copy
+              </button>
+              {ussdCode && (
+                <a
+                  href={`tel:${encodeURIComponent(ussdCode)}`}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '8px 16px', borderRadius: 99, background: '#FF4F04', color: '#fff', fontSize: 12.5, fontWeight: 700, textDecoration: 'none' }}
+                >
+                  <Phone size={13} weight="bold" /> Dial now
+                </a>
+              )}
+            </div>
+          </div>
+        )}
+        {!confirmed && (
+          <div style={{ fontSize: 11, color: 'var(--ink-muted)', textAlign: 'center' }}>
+            Secured directly inside Kruz · zero redirects
+          </div>
+        )}
       </div>
     </div>
   );

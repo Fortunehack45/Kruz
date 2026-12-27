@@ -263,14 +263,27 @@ object KruzSupabaseClient {
                     body.put("data", metadata)
                 }
                 val redirect = URLEncoder.encode("https://app.kruzsocial.xyz", "UTF-8")
-                val res = request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
+                val res = try {
+                    request("POST", "$SUPABASE_URL/auth/v1/signup?redirect_to=$redirect", body.toString(), null)
+                } catch (netErr: Exception) {
+                    if (isNetworkError(netErr)) {
+                        val fbBody = JSONObject()
+                            .put("email", email.trim())
+                            .put("password", password)
+                            .put("redirectTo", "https://app.kruzsocial.xyz")
+                        if (metadata != null && metadata.length() > 0) fbBody.put("data", metadata)
+                        requestRailwayRaw("POST", "/v1/auth/signup", fbBody.toString(), null)
+                    } else {
+                        throw netErr
+                    }
+                }
                 if (res.first !in 200..299) {
-                    throw IllegalStateException(parseErrorMessage(res.second, "Sign up failed (${res.first})"))
+                    throw IllegalStateException(parseErrorMessage(res.second, "Could not create account (${res.first})"))
                 }
                 val json = JSONObject(res.second)
                 saveSession(context, json)
                 json
-            }
+            }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not create account. Check your connection.")) }
         }
 
     suspend fun isGoogleOAuthEnabled(): Boolean = withContext(Dispatchers.IO) {
@@ -346,14 +359,22 @@ object KruzSupabaseClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = JSONObject().put("email", email.trim()).put("password", password)
-                val res = request("POST", "$SUPABASE_URL/auth/v1/token?grant_type=password", body.toString(), null)
+                val res = try {
+                    request("POST", "$SUPABASE_URL/auth/v1/token?grant_type=password", body.toString(), null)
+                } catch (netErr: Exception) {
+                    if (isNetworkError(netErr)) {
+                        requestRailwayRaw("POST", "/v1/auth/login", body.toString(), null)
+                    } else {
+                        throw netErr
+                    }
+                }
                 if (res.first !in 200..299) {
                     throw IllegalStateException(parseErrorMessage(res.second, "Invalid email or password"))
                 }
                 val json = JSONObject(res.second)
                 saveSession(context, json)
                 json
-            }
+            }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not sign in. Check your connection.")) }
         }
 
     suspend fun refreshSession(context: Context): Boolean = withContext(Dispatchers.IO) {
@@ -424,7 +445,15 @@ object KruzSupabaseClient {
         runCatching {
             val clean = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
             val body = JSONObject().put("p_handle", clean).toString()
-            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/check_handle_availability", body, accessToken)
+            val res = try {
+                request("POST", "$SUPABASE_URL/rest/v1/rpc/check_handle_availability", body, accessToken)
+            } catch (netErr: Exception) {
+                if (isNetworkError(netErr)) {
+                    requestRailwayRaw("GET", "/v1/auth/check-handle?handle=${URLEncoder.encode(clean, "UTF-8")}", null, accessToken)
+                } else {
+                    throw netErr
+                }
+            }
             if (res.first !in 200..299) {
                 throw IllegalStateException(parseErrorMessage(res.second, "Username check failed (${res.first})"))
             }
@@ -435,7 +464,7 @@ object KruzSupabaseClient {
                 available = obj.optBoolean("available", false),
                 reason = obj.optString("reason", "error"),
             )
-        }
+        }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not check username.")) }
     }
 
     suspend fun checkHandleAvailable(handle: String): Result<Boolean> =
@@ -452,16 +481,88 @@ object KruzSupabaseClient {
                 .put("p_exclude", exclude?.trim()?.removePrefix("@")?.lowercase() ?: JSONObject.NULL)
                 .put("p_limit", limit.coerceIn(1, 8))
                 .toString()
-            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/suggest_available_handles", body, accessToken)
+            val res = try {
+                request("POST", "$SUPABASE_URL/rest/v1/rpc/suggest_available_handles", body, accessToken)
+            } catch (netErr: Exception) {
+                if (isNetworkError(netErr)) {
+                    val qs = buildString {
+                        append("base=${URLEncoder.encode(base, "UTF-8")}")
+                        if (!exclude.isNullOrBlank()) append("&exclude=${URLEncoder.encode(exclude, "UTF-8")}")
+                        append("&limit=${limit.coerceIn(1, 8)}")
+                    }
+                    requestRailwayRaw("GET", "/v1/auth/suggest-handles?$qs", null, accessToken)
+                } else {
+                    throw netErr
+                }
+            }
             if (res.first !in 200..299) {
                 throw IllegalStateException(parseErrorMessage(res.second, "Could not fetch suggestions (${res.first})"))
             }
-            val arr = JSONArray(res.second)
+            val trimmed = res.second.trim()
+            val arr = if (trimmed.startsWith("{")) {
+                JSONObject(trimmed).optJSONArray("suggestions") ?: JSONArray()
+            } else {
+                JSONArray(trimmed)
+            }
             buildList {
                 for (i in 0 until arr.length()) {
                     val h = arr.optString(i)
                     if (h.isNotBlank()) add(h)
                 }
+            }
+        }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not load username suggestions.")) }
+    }
+
+    suspend fun fetchOnboardingSuggestions(
+        limitSquads: Int = 12,
+        limitCreators: Int = 12,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("p_limit_squads", limitSquads)
+                .put("p_limit_creators", limitCreators)
+                .toString()
+            val res = try {
+                request("POST", "$SUPABASE_URL/rest/v1/rpc/get_onboarding_suggestions", body, accessToken)
+            } catch (netErr: Exception) {
+                if (isNetworkError(netErr)) {
+                    requestRailwayRaw(
+                        "GET",
+                        "/v1/onboarding/suggestions?limitSquads=$limitSquads&limitCreators=$limitCreators",
+                        null,
+                        accessToken,
+                    )
+                } else {
+                    throw netErr
+                }
+            }
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not load favorites"))
+            }
+            JSONObject(res.second)
+        }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not load favorites. Tap Retry.")) }
+    }
+
+    suspend fun fetchSuggestedCreators(limit: Int = 12): Result<JSONArray> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("p_limit", limit).toString()
+            val res = try {
+                request("POST", "$SUPABASE_URL/rest/v1/rpc/get_suggested_creators", body, accessToken)
+            } catch (netErr: Exception) {
+                if (isNetworkError(netErr)) {
+                    requestRailwayRaw("GET", "/v1/creators/suggested?limit=$limit", null, accessToken)
+                } else {
+                    throw netErr
+                }
+            }
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not load suggested creators"))
+            }
+            val trimmed = res.second.trim()
+            if (trimmed.startsWith("{")) {
+                JSONObject(trimmed).optJSONArray("creators") ?: JSONArray()
+            } else {
+                JSONArray(trimmed)
             }
         }
     }
@@ -1633,6 +1734,27 @@ object KruzSupabaseClient {
         return railwayRequest("POST", "/v1/wallet/deposit/charge", body)
     }
 
+    suspend fun startDirectCharge(
+        kind: String,
+        channel: String,
+        billingCycle: String = "monthly",
+        amountKobo: Long? = null,
+        recipientId: String? = null,
+        verificationRequestId: String? = null,
+        ussdType: String? = null,
+    ): Result<JSONObject> {
+        val body = JSONObject()
+            .put("kind", kind)
+            .put("channel", channel)
+            .put("billingCycle", billingCycle)
+            .put("source", "android")
+        if (amountKobo != null && amountKobo > 0L) body.put("amountKobo", amountKobo)
+        if (!recipientId.isNullOrBlank()) body.put("recipientId", recipientId)
+        if (!verificationRequestId.isNullOrBlank()) body.put("verificationRequestId", verificationRequestId)
+        if (!ussdType.isNullOrBlank()) body.put("ussdType", ussdType)
+        return railwayRequest("POST", "/v1/payments/direct-charge", body)
+    }
+
     suspend fun requestVirtualAccount(firstName: String, lastName: String, phone: String): Result<JSONObject> =
         railwayRequest(
             "POST",
@@ -1691,27 +1813,53 @@ object KruzSupabaseClient {
             JSONObject().put("p_plan_id", planId).put("p_billing_cycle", billingCycle).put("p_pin", pin),
         ).mapCatching { JSONObject(it) }
 
+    private fun isNetworkError(e: Throwable): Boolean =
+        e is java.net.UnknownHostException ||
+            e is java.net.SocketTimeoutException ||
+            e is java.net.ConnectException ||
+            e is javax.net.ssl.SSLException ||
+            e is java.io.IOException ||
+            (e.message?.contains("Unable to resolve host", ignoreCase = true) == true)
+
+    fun toFriendlyErrorMessage(e: Throwable, fallback: String = "Something went wrong. Please try again."): String {
+        val raw = e.message.orEmpty()
+        return when {
+            e is java.net.UnknownHostException || raw.contains("Unable to resolve host", ignoreCase = true) || raw.contains("No address associated", ignoreCase = true) ->
+                "Can't reach Kruz right now. Check your internet connection and try again."
+            e is java.net.SocketTimeoutException || raw.contains("timed out", ignoreCase = true) ->
+                "Connection timed out. Please try again."
+            e is java.net.ConnectException || raw.contains("Failed to connect", ignoreCase = true) ->
+                "Could not connect to Kruz servers. Please try again."
+            raw.isBlank() -> fallback
+            raw.length > 180 -> fallback
+            else -> raw
+        }
+    }
+
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {
             val obj = JSONObject(raw)
-            obj.optString("msg").ifBlank { obj.optString("error_description").ifBlank { obj.optString("message").ifBlank { fallback } } }
+            obj.optString("msg")
+                .ifBlank { obj.optString("error_description") }
+                .ifBlank { obj.optString("error") }
+                .ifBlank { obj.optString("message") }
+                .ifBlank { fallback }
         }.getOrDefault(fallback)
 
-    private fun request(
+    private fun requestRailwayRaw(
         method: String,
-        urlString: String,
+        path: String,
         jsonBody: String?,
         bearerToken: String?,
-        extraHeaders: Map<String, String> = emptyMap(),
     ): Pair<Int, String> {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+        val conn = (URL("$RAILWAY_API_URL$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
-            connectTimeout = 8_000
-            readTimeout = 12_000
-            setRequestProperty("apikey", PUBLISHABLE_KEY)
-            setRequestProperty("Authorization", "Bearer ${bearerToken ?: PUBLISHABLE_KEY}")
+            connectTimeout = 10_000
+            readTimeout = 15_000
             setRequestProperty("Content-Type", "application/json")
-            extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+            if (!bearerToken.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer $bearerToken")
+            }
             if (jsonBody != null) doOutput = true
         }
         return try {
@@ -1720,18 +1868,60 @@ object KruzSupabaseClient {
             }
             val code = conn.responseCode
             val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val rawBytes = runCatching { rawStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
-            val isGzip = rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()
-            val text = if (isGzip) {
-                runCatching {
-                    java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(rawBytes)).use { it.readBytes().toString(Charsets.UTF_8) }
-                }.getOrElse { String(rawBytes, Charsets.UTF_8) }
-            } else {
-                String(rawBytes, Charsets.UTF_8)
-            }
+            val text = runCatching { rawStream?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty()
             code to text
         } finally {
             runCatching { conn.disconnect() }
         }
+    }
+
+    private fun request(
+        method: String,
+        urlString: String,
+        jsonBody: String?,
+        bearerToken: String?,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Pair<Int, String> {
+        var lastError: Exception? = null
+        val maxAttempts = 2
+        for (attempt in 1..maxAttempts) {
+            val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 10_000
+                readTimeout = 14_000
+                setRequestProperty("apikey", PUBLISHABLE_KEY)
+                setRequestProperty("Authorization", "Bearer ${bearerToken ?: PUBLISHABLE_KEY}")
+                setRequestProperty("Content-Type", "application/json")
+                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+                if (jsonBody != null) doOutput = true
+            }
+            try {
+                if (jsonBody != null) {
+                    conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = conn.responseCode
+                val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val rawBytes = runCatching { rawStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
+                val isGzip = rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()
+                val text = if (isGzip) {
+                    runCatching {
+                        java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(rawBytes)).use { it.readBytes().toString(Charsets.UTF_8) }
+                    }.getOrElse { String(rawBytes, Charsets.UTF_8) }
+                } else {
+                    String(rawBytes, Charsets.UTF_8)
+                }
+                return code to text
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt < maxAttempts && isNetworkError(e)) {
+                    runCatching { Thread.sleep(350L) }
+                    continue
+                }
+                throw e
+            } finally {
+                runCatching { conn.disconnect() }
+            }
+        }
+        throw lastError ?: java.io.IOException("Network request failed")
     }
 }

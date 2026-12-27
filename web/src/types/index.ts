@@ -597,6 +597,8 @@ export interface CampusInfo {
   city: string;
   studentsCount: string;
   category?: 'All' | 'Federal' | 'State' | 'Private';
+  institutionType?: 'All' | 'University' | 'Polytechnic' | 'College';
+  logoUrl?: string;
 }
 
 export interface InspirationItem {

@@ -22,8 +22,10 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
-import { VerifiedSeal } from './Icons';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { KruzLogoMark } from './KruzBrandMotion';
+import { CampusLogoBadge, campusMonoColor, campusMonogram } from './CampusPickerSheet';
+import { NIGERIAN_UNIVERSITIES } from '../data/nigerianUniversities';
 import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
 import { checkHandleAvailabilityWeb, suggestAvailableHandlesWeb } from '../services/kruzApi';
 
@@ -31,26 +33,34 @@ interface HubItem {
   id: string;
   name: string;
   subtitle: string;
-  kind: 'city' | 'community' | 'campus';
+  kind: 'city' | 'community' | 'University' | 'Polytechnic' | 'College';
   mono: string;
   bg: string;
+  logoUrl?: string;
 }
 
-const HOME_HUBS: HubItem[] = [
+const CITY_HUBS: HubItem[] = [
   { id: 'Lagos', name: 'Lagos', subtitle: 'City', kind: 'city', mono: 'LG', bg: '#FF4F04' },
   { id: 'Abuja', name: 'Abuja', subtitle: 'City', kind: 'city', mono: 'AB', bg: '#0F766E' },
   { id: 'Port Harcourt', name: 'Port Harcourt', subtitle: 'City', kind: 'city', mono: 'PH', bg: '#0369A1' },
   { id: 'Ibadan', name: 'Ibadan', subtitle: 'City', kind: 'city', mono: 'IB', bg: '#B45309' },
-  { id: 'Diaspora', name: 'Diaspora', subtitle: 'Community', kind: 'community', mono: 'NG', bg: '#4338CA' },
   { id: 'Enugu', name: 'Enugu', subtitle: 'Enugu State', kind: 'city', mono: 'EN', bg: '#1D4ED8' },
-  { id: 'UNILAG', name: 'UNILAG', subtitle: 'Campus · Akoka', kind: 'campus', mono: 'UL', bg: '#B45309' },
-  { id: 'OAU', name: 'OAU', subtitle: 'Campus · Ife', kind: 'campus', mono: 'OA', bg: '#7C3AED' },
-  { id: 'UI', name: 'UI', subtitle: 'Campus · Ibadan', kind: 'campus', mono: 'UI', bg: '#0F766E' },
-  { id: 'ABU', name: 'ABU', subtitle: 'Campus · Zaria', kind: 'campus', mono: 'AZ', bg: '#0369A1' },
-  { id: 'UNN', name: 'UNN', subtitle: 'Campus · Nsukka', kind: 'campus', mono: 'UN', bg: '#15803D' },
-  { id: 'FUTA', name: 'FUTA', subtitle: 'Campus · Akure', kind: 'campus', mono: 'FT', bg: '#C2410C' },
-  { id: 'LASU', name: 'LASU', subtitle: 'Campus · Ojo', kind: 'campus', mono: 'LS', bg: '#BE123C' },
-  { id: 'Covenant', name: 'Covenant', subtitle: 'Campus · Ota', kind: 'campus', mono: 'CU', bg: '#334155' },
+  { id: 'Diaspora', name: 'Diaspora', subtitle: 'Community', kind: 'community', mono: 'NG', bg: '#4338CA' },
+];
+
+const HOME_HUBS: HubItem[] = [
+  ...CITY_HUBS,
+  ...NIGERIAN_UNIVERSITIES
+    .filter((c) => c.code.toUpperCase() !== 'ALL')
+    .map((c) => ({
+      id: c.code,
+      name: c.code,
+      subtitle: `${c.fullName} · ${c.city}`,
+      kind: (c.institutionType && c.institutionType !== 'All' ? c.institutionType : 'University') as HubItem['kind'],
+      mono: campusMonogram(c.code, c.fullName),
+      bg: campusMonoColor(c.code),
+      logoUrl: c.logoUrl || '',
+    })),
 ];
 
 const INTEREST_CATEGORIES = [
@@ -90,11 +100,33 @@ const INTEREST_CATEGORIES = [
   },
 ];
 
-const SQUADS: { id: string; desc: string; mono: string; bg: string }[] = [];
+interface OnboardSquadItem {
+  id: string;
+  name: string;
+  desc: string;
+  mono: string;
+  bg: string;
+  iconUrl?: string;
+  membersCount?: number;
+}
+
+interface OnboardCreatorItem {
+  id: string;
+  name: string;
+  handle: string;
+  hub: string;
+  avatar?: string;
+  initials: string;
+  color: string;
+  verified: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  isFeatured?: boolean;
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-const CREATORS: { name: string; handle: string; hub: string; avatar: string; initials: string; color: string; verified: boolean }[] = [];
 
 const AVATAR_PLACEHOLDER_COLORS = ['#2E323B'];
 void AVATAR_PLACEHOLDER_COLORS;
@@ -256,7 +288,7 @@ export function OnboardingAuth({
   };
   const [hub, setHub] = useState('');
   const [hubQ, setHubQ] = useState('');
-  const [hubFilter, setHubFilter] = useState<'All' | 'Cities' | 'Campuses'>('All');
+  const [hubFilter, setHubFilter] = useState<'All' | 'Cities' | 'Universities' | 'Polytechnics' | 'Colleges'>('All');
   const [interests, setInterests] = useState<string[]>([]);
   const [squads, setSquads] = useState<string[]>([]);
   const [creators, setCreators] = useState<string[]>([]);
@@ -308,13 +340,80 @@ export function OnboardingAuth({
     };
   }, [stage, fullName, handleStatus, handleRetryNonce]);
 
+  const [starterSquads, setStarterSquads] = useState<OnboardSquadItem[]>([]);
+  const [starterCreators, setStarterCreators] = useState<OnboardCreatorItem[]>([]);
+  const [starterLoading, setStarterLoading] = useState(false);
+  const [starterError, setStarterError] = useState<string | null>(null);
+  const [starterRetry, setStarterRetry] = useState(0);
+
+  useEffect(() => {
+    if (stage !== 'signup_6') return;
+    let cancelled = false;
+    setStarterLoading(true);
+    setStarterError(null);
+    supabase
+      .rpc('get_onboarding_suggestions', { p_limit_squads: 12, p_limit_creators: 12 })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (error || !data) {
+          setStarterError("Can't load favorites right now. Check your connection and retry.");
+          setStarterLoading(false);
+          return;
+        }
+        const sqRows: any[] = Array.isArray((data as any).squads) ? (data as any).squads : [];
+        const crRows: any[] = Array.isArray((data as any).creators) ? (data as any).creators : [];
+        setStarterSquads(
+          sqRows.map((s) => {
+            const name = String(s.name || s.slug || 'Squad');
+            return {
+              id: String(s.slug),
+              name,
+              desc: String(s.description || 'Community on Kruz'),
+              mono: name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'KZ',
+              bg: String(s.accent_color || '#FF4F04'),
+              iconUrl: s.icon_url || undefined,
+              membersCount: Number(s.members_count || 0),
+            };
+          }),
+        );
+        setStarterCreators(
+          crRows.map((c) => {
+            const name = String(c.display_name || c.handle || 'Kruz User');
+            const handle = String(c.handle || 'kruz_user');
+            const tier = String(c.account_tier || 'free');
+            return {
+              id: String(c.id),
+              name,
+              handle,
+              hub: (c.campus && c.campus !== 'ALL' ? String(c.campus) : String(c.home_hub || 'Nigeria')),
+              avatar: c.avatar_url || undefined,
+              initials: name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
+              color: campusMonoColor(handle),
+              verified: Boolean(c.verified || tier !== 'free'),
+              isOrg: tier.startsWith('org_'),
+              isGov: tier === 'gov_school',
+              affiliatedOrg: c.affiliated_org || undefined,
+              affiliatedOrgAvatarUrl: c.affiliated_org_avatar_url || undefined,
+              isFeatured: Boolean(c.is_featured),
+            };
+          }),
+        );
+        setStarterLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stage, starterRetry]);
+
   const filteredHubs = useMemo(
     () =>
       HOME_HUBS.filter((h) => {
         const kindOk =
           hubFilter === 'Cities' ? h.kind === 'city' || h.kind === 'community'
-            : hubFilter === 'Campuses' ? h.kind === 'campus'
-              : true;
+            : hubFilter === 'Universities' ? h.kind === 'University'
+              : hubFilter === 'Polytechnics' ? h.kind === 'Polytechnic'
+                : hubFilter === 'Colleges' ? h.kind === 'College'
+                  : true;
         const qOk =
           !hubQ.trim() ||
           h.name.toLowerCase().includes(hubQ.toLowerCase()) ||
@@ -443,6 +542,9 @@ export function OnboardingAuth({
         });
         for (const sq of squads) {
           await supabase.from('community_members').upsert({ community_slug: sq, user_id: uid }).then(() => {}, () => {});
+        }
+        for (const h of creators) {
+          await supabase.rpc('toggle_follow', { p_target_handle: h }).then(() => {}, () => {});
         }
         onComplete(cleanName, cleanHandle, hub, uploadedAvatar || avatarUrl, true);
       } else {
@@ -1085,12 +1187,12 @@ export function OnboardingAuth({
             <input value={hubQ} onChange={(e) => setHubQ(e.target.value)} placeholder="Search cities, campuses, or hubs..." />
           </div>
 
-          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            {(['All', 'Cities', 'Campuses'] as const).map((tab) => (
+          <div style={{ display: 'flex', gap: 8, marginBottom: 8, overflowX: 'auto', scrollbarWidth: 'none' }}>
+            {(['All', 'Cities', 'Universities', 'Polytechnics', 'Colleges'] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setHubFilter(tab)}
-                style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, border: 'none', cursor: 'pointer', background: hubFilter === tab ? 'var(--ink-primary)' : 'var(--bg-subtle)', color: hubFilter === tab ? 'var(--bg-canvas)' : 'var(--ink-secondary)' }}
+                style={{ flexShrink: 0, whiteSpace: 'nowrap', padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, border: 'none', cursor: 'pointer', background: hubFilter === tab ? 'var(--ink-primary)' : 'var(--bg-subtle)', color: hubFilter === tab ? 'var(--bg-canvas)' : 'var(--ink-secondary)' }}
               >
                 {tab}
               </button>
@@ -1106,7 +1208,7 @@ export function OnboardingAuth({
                   onClick={() => setHub(h.id)}
                   style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)', textAlign: 'left', background: 'none', borderLeft: 'none', borderRight: 'none', borderTop: 'none', cursor: 'pointer' }}
                 >
-                  <span style={{ width: 38, height: 38, borderRadius: 11, background: h.bg, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12.5, fontWeight: 800, flexShrink: 0 }}>{h.mono}</span>
+                  <CampusLogoBadge code={h.id} name={h.name} logoUrl={h.logoUrl} size={38} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>{h.name}</div>
                     <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{h.subtitle}</div>
@@ -1244,45 +1346,92 @@ export function OnboardingAuth({
           <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Join active Squads and follow creators so your feed feels alive.</p>
 
           <div style={{ flex: 1, overflowY: 'auto', marginBottom: 12 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 6 }}>Popular Squads</div>
-            {SQUADS.map((sq) => {
-              const joined = squads.includes(sq.id);
-              return (
-                <div key={sq.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)' }}>
-                  <span style={{ width: 40, height: 40, borderRadius: 12, background: sq.bg, color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 }}>{sq.mono}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>{sq.id}</div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sq.desc}</div>
-                  </div>
-                  <button
-                    onClick={() => setSquads((prev) => (joined ? prev.filter((x) => x !== sq.id) : [...prev, sq.id]))}
-                    style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: joined ? 'var(--bg-card)' : 'var(--ink-primary)', color: joined ? 'var(--ink-primary)' : 'var(--bg-canvas)', border: 'none', cursor: 'pointer', flexShrink: 0 }}
-                  >
-                    {joined ? 'Joined' : 'Join'}
-                  </button>
-                </div>
-              );
-            })}
+            {starterError && !starterLoading && starterSquads.length === 0 && starterCreators.length === 0 ? (
+              <div style={{ background: 'var(--bg-subtle)', borderRadius: 16, padding: 16, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>{starterError}</div>
+                <button
+                  type="button"
+                  onClick={() => setStarterRetry((n) => n + 1)}
+                  style={{ padding: '7px 16px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: 'var(--ink-primary)', color: 'var(--bg-canvas)', border: 'none', cursor: 'pointer' }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 6 }}>Popular Squads</div>
+                {starterLoading && starterSquads.length === 0 ? (
+                  [0, 1].map((i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0' }}>
+                      <div className="kruz-skeleton" style={{ width: 40, height: 40, borderRadius: 12 }} />
+                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div className="kruz-skeleton" style={{ width: '42%', height: 12, borderRadius: 6 }} />
+                        <div className="kruz-skeleton" style={{ width: '70%', height: 10, borderRadius: 6 }} />
+                      </div>
+                    </div>
+                  ))
+                ) : starterSquads.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', padding: '8px 0' }}>No public Squads yet.</div>
+                ) : (
+                  starterSquads.map((sq) => {
+                    const joined = squads.includes(sq.id);
+                    return (
+                      <div key={sq.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)' }}>
+                        <Avatar initials={sq.mono} color={sq.bg} src={sq.iconUrl} size={40} shape="square" />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>{sq.name}</div>
+                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {sq.desc}{sq.membersCount ? ` · ${sq.membersCount} members` : ''}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setSquads((prev) => (joined ? prev.filter((x) => x !== sq.id) : [...prev, sq.id]))}
+                          style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: joined ? 'var(--bg-card)' : 'var(--ink-primary)', color: joined ? 'var(--ink-primary)' : 'var(--bg-canvas)', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+                        >
+                          {joined ? 'Joined' : 'Join'}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
 
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', margin: '18px 0 6px' }}>Creators to follow</div>
-            {CREATORS.map((cr) => {
-              const fol = creators.includes(cr.handle);
-              return (
-                <div key={cr.handle} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)' }}>
-                  <Avatar initials={cr.initials} color={cr.color} src={cr.avatar} size={40} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)' }}>{cr.name}{cr.verified && <VerifiedSeal size={13} />}</div>
-                    <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>@{cr.handle} · {cr.hub}</div>
-                  </div>
-                  <button
-                    onClick={() => setCreators((prev) => (fol ? prev.filter((x) => x !== cr.handle) : [...prev, cr.handle]))}
-                    style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: fol ? 'var(--bg-card)' : 'var(--ink-primary)', color: fol ? 'var(--ink-primary)' : 'var(--bg-canvas)', border: 'none', cursor: 'pointer', flexShrink: 0 }}
-                  >
-                    {fol ? 'Following' : 'Follow'}
-                  </button>
-                </div>
-              );
-            })}
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)', margin: '18px 0 6px' }}>Creators to follow</div>
+                {starterLoading && starterCreators.length === 0 ? (
+                  [0, 1, 2].map((i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0' }}>
+                      <div className="kruz-skeleton" style={{ width: 40, height: 40, borderRadius: '50%' }} />
+                      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div className="kruz-skeleton" style={{ width: '40%', height: 12, borderRadius: 6 }} />
+                        <div className="kruz-skeleton" style={{ width: '62%', height: 10, borderRadius: 6 }} />
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  starterCreators.map((cr) => {
+                    const fol = creators.includes(cr.handle);
+                    return (
+                      <div key={cr.handle} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--border-hairline)' }}>
+                        <Avatar initials={cr.initials} color={cr.color} src={cr.avatar} size={40} shape={cr.isOrg ? 'square' : 'circle'} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)' }}>
+                            {cr.name}
+                            {cr.verified && <VerifiedSeal size={13} variant={cr.isGov ? 'gov' : cr.isOrg ? 'org' : 'premium'} />}
+                            {cr.affiliatedOrg && <AffiliateBadge orgName={cr.affiliatedOrg} avatarUrl={cr.affiliatedOrgAvatarUrl} size={13} />}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>@{cr.handle} · {cr.hub}</div>
+                        </div>
+                        <button
+                          onClick={() => setCreators((prev) => (fol ? prev.filter((x) => x !== cr.handle) : [...prev, cr.handle]))}
+                          style={{ padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: fol ? 'var(--bg-card)' : 'var(--ink-primary)', color: fol ? 'var(--ink-primary)' : 'var(--bg-canvas)', border: 'none', cursor: 'pointer', flexShrink: 0 }}
+                        >
+                          {fol ? 'Following' : 'Follow'}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </>
+            )}
           </div>
           {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginBottom: 8 }}>{signupErr}</div>}
           {primaryBtn(signupBusy ? 'Creating account...' : 'Enter Kruz', () => { void finishSignup(); }, !signupBusy)}

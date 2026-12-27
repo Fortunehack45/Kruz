@@ -86,17 +86,38 @@ export function SearchPage({
   const [remoteCommunities, setRemoteCommunities] = useState<CommunityItem[]>([]);
   const [publicGroups, setPublicGroups] = useState<{ id: string; title: string; mono: string; bg: string; img?: string; membersCount: number; members: string; desc: string; inviteCode: string }[]>([]);
   const [livePeople, setLivePeople] = useState<{ name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
+  const [suggestedPeople, setSuggestedPeople] = useState<{ name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
   const [isSearchingPeople, setIsSearchingPeople] = useState(false);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [{ data: commRows }, { data: grpRows }] = await Promise.all([
+        const [{ data: commRows }, { data: grpRows }, { data: sugRows }] = await Promise.all([
           supabase.from('communities').select('slug,name,description,campus,accent_color,icon_url,banner_url,members_count,is_private').eq('is_private', false).order('members_count', { ascending: false }).limit(60),
           supabase.from('conversations').select('id,title,description,avatar_url,accent_color,invite_code,members_count').eq('kind', 'group').eq('is_public', true).order('members_count', { ascending: false }).limit(40),
+          supabase.rpc('get_suggested_creators', { p_limit: 8 }),
         ]);
         if (!active) return;
+        if (Array.isArray(sugRows) && sugRows.length > 0) {
+          setSuggestedPeople(sugRows.map((u: any) => {
+            const name = String(u.display_name || u.handle || 'Kruz User');
+            const handle = String(u.handle || 'kruz_user');
+            const tier = String(u.account_tier || 'free');
+            return {
+              name,
+              handle,
+              initials: name.split(/\s+/).map((w: string) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
+              color: '#FF4F04',
+              img: u.avatar_url || undefined,
+              verified: Boolean(u.verified || tier !== 'free'),
+              isOrg: tier.startsWith('org_'),
+              isGov: tier === 'gov_school',
+              org: u.affiliated_org || undefined,
+              orgAvatarUrl: u.affiliated_org_avatar_url || undefined,
+            };
+          }));
+        }
         if (commRows?.length) {
           setRemoteCommunities(commRows.map((c: any) => ({
             slug: c.slug,
@@ -303,6 +324,44 @@ export function SearchPage({
                 <ArrowUpRight size={16} color="var(--ink-muted)" />
               </button>
             ))}
+
+            {suggestedPeople.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 15, padding: '0 16px' }}>Who to follow</strong>
+                {suggestedPeople.slice(0, 5).map((u) => (
+                  <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
+                    <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
+                      <Avatar initials={u.initials} color={u.color} src={u.img} shape={u.isOrg ? 'square' : 'circle'} size={40} />
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 14 }}>{u.name}</strong>
+                          {u.verified && <VerifiedSeal size={13} variant={u.isGov ? 'gov' : u.isOrg ? 'org' : 'premium'} />}
+                          {u.org && <AffiliateBadge orgName={u.org} avatarUrl={u.orgAvatarUrl} size={13} />}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{u.handle}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const prev = Boolean(followed[u.handle]);
+                        setFollowed((p) => ({ ...p, [u.handle]: !prev }));
+                        const res = await toggleFollow(u.handle);
+                        if (!res) {
+                          setFollowed((p) => ({ ...p, [u.handle]: prev }));
+                          onToast('Could not update follow');
+                        } else {
+                          setFollowed((p) => ({ ...p, [u.handle]: res.following }));
+                        }
+                      }}
+                      style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: followed[u.handle] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: followed[u.handle] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
+                    >
+                      {followed[u.handle] ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <strong style={{ fontSize: 15, padding: '4px 16px 0' }}>Explore Squads</strong>
             {liveCommunities.length === 0 && isLoading ? (

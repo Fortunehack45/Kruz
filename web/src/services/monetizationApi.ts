@@ -72,6 +72,58 @@ export async function enrollCreatorProgram(program: 'tips' | 'rewards'): Promise
   return res.ok ? { ok: true } : { ok: false, error: res.error };
 }
 
+export async function startDirectCharge(params: {
+  kind: string;
+  channel: 'bank_transfer' | 'ussd';
+  billingCycle?: 'monthly' | 'annual';
+  amountKobo?: number;
+  recipientId?: string;
+  verificationRequestId?: string;
+  ussdType?: string;
+}): Promise<{
+  ok: true;
+  reference: string;
+  channel: 'bank_transfer' | 'ussd';
+  status: string;
+  amountKobo: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  expiresAt: string;
+  ussdCode: string;
+  displayText: string;
+} | { ok: false; error: string }> {
+  const res = await apiJson<{
+    reference: string;
+    channel: 'bank_transfer' | 'ussd';
+    status: string;
+    amount_kobo: number;
+    bank_name: string;
+    account_number: string;
+    account_name: string;
+    expires_at: string;
+    ussd_code: string;
+    display_text: string;
+  }>('/v1/payments/direct-charge', {
+    method: 'POST',
+    body: JSON.stringify({ ...params, source: 'web' }),
+  });
+  if (!res.ok) return res;
+  return {
+    ok: true,
+    reference: res.data.reference,
+    channel: res.data.channel,
+    status: res.data.status,
+    amountKobo: Number(res.data.amount_kobo || 0),
+    bankName: String(res.data.bank_name || ''),
+    accountNumber: String(res.data.account_number || ''),
+    accountName: String(res.data.account_name || ''),
+    expiresAt: String(res.data.expires_at || ''),
+    ussdCode: String(res.data.ussd_code || ''),
+    displayText: String(res.data.display_text || ''),
+  };
+}
+
 export async function initializePaystackCheckout(params: {
   kind: string;
   billingCycle?: 'monthly' | 'annual';

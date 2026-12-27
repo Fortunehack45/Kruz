@@ -593,6 +593,8 @@ data class CampusInfo(
     val city: String,
     val studentsCount: String,
     val category: String = "Federal",
+    val institutionType: String = "University",
+    val logoUrl: String = "",
 )
 
 data class InspirationTrendItem(

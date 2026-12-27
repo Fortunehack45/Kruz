@@ -177,6 +177,7 @@ fun KruzMediaImage(
                                 connectTimeout = 8_000
                                 readTimeout = 10_000
                                 instanceFollowRedirects = true
+                                setRequestProperty("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
                             }
                             try {
                                 val cType = conn.contentType.orEmpty()

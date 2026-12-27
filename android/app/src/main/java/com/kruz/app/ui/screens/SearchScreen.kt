@@ -137,6 +137,7 @@ fun SearchScreen(
     var recents by remember { mutableStateOf(emptyList<String>()) }
     var followedHandles by remember { mutableStateOf(setOf<String>()) }
     var livePeople by remember { mutableStateOf<List<SearchPersonItem>>(emptyList()) }
+    var suggestedPeople by remember { mutableStateOf<List<SearchPersonItem>>(emptyList()) }
     var showFilterSheet by remember { mutableStateOf(false) }
     var filterCampus by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Relevant") }
@@ -149,6 +150,33 @@ fun SearchScreen(
     // Live-fetch public communities (even with 0 posts) & public group chats from Supabase
     LaunchedEffect(Unit) {
         isLoadingDiscovery = true
+        runCatching {
+            val sugArr = KruzSupabaseClient.fetchSuggestedCreators(8).getOrNull()
+            if (sugArr != null && sugArr.length() > 0) {
+                suggestedPeople = buildList {
+                    for (i in 0 until sugArr.length()) {
+                        val u = sugArr.optJSONObject(i) ?: continue
+                        val h = KruzSupabaseClient.optClean(u, "handle") ?: continue
+                        val name = KruzSupabaseClient.optClean(u, "display_name") ?: h
+                        val tier = KruzSupabaseClient.optClean(u, "account_tier") ?: "free"
+                        val isOrg = tier.startsWith("org_")
+                        val isGov = tier == "gov_school"
+                        add(
+                            SearchPersonItem(
+                                handle = h,
+                                name = name,
+                                avatarUrl = KruzSupabaseClient.optClean(u, "avatar_url"),
+                                verified = u.optBoolean("verified", tier != "free"),
+                                isOrg = isOrg,
+                                isGov = isGov,
+                                affiliatedOrg = KruzSupabaseClient.optClean(u, "affiliated_org"),
+                                affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(u, "affiliated_org_avatar_url"),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         runCatching {
             val commArr = KruzSupabaseClient.fetchCommunities(60)
             val list = buildList {
@@ -569,6 +597,37 @@ fun SearchScreen(
                                 }
                                 Icon(KruzIcons.ArrowUpRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
                             }
+                        }
+                    }
+
+                    if (suggestedPeople.isNotEmpty()) {
+                        item(key = "who-to-follow-hdr") {
+                            SearchSectionTitle("Who to follow", null) {}
+                        }
+                        items(suggestedPeople.take(5), key = { "sug-${it.handle}" }) { user ->
+                            val isFollowing = followedHandles.contains(user.handle)
+                            SearchPersonRow(
+                                user = user,
+                                isFollowing = isFollowing,
+                                onFollow = {
+                                    val wasFollowing = isFollowing
+                                    followedHandles = if (wasFollowing) followedHandles - user.handle else followedHandles + user.handle
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch {
+                                            val res = KruzSupabaseClient.toggleFollow(user.handle)
+                                            val body = res.getOrNull()
+                                            if (res.isFailure || body == null) {
+                                                followedHandles = if (wasFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                onToast("Could not update follow")
+                                            } else {
+                                                val nowFollowing = body.optBoolean("following", !wasFollowing)
+                                                followedHandles = if (nowFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                            }
+                                        }
+                                    }
+                                },
+                                onClick = { onOpenProfile(user.handle) },
+                            )
                         }
                     }
 

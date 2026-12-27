@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, CheckCircle, Minus, SealCheck, ShieldCheck } from '@phosphor-icons/react';
 import type { SubscriptionTier } from '../types';
 import { supabase } from '../services/supabase';
-import { initializePaystackCheckout, formatNgnCompact, payKruzPremiumWallet } from '../services/monetizationApi';
+import { formatNgnCompact, payKruzPremiumWallet } from '../services/monetizationApi';
+import { KruzDirectCheckoutModal } from './MonetizationModals';
 import { VerifiedSeal } from './Icons';
 
 interface PremiumPageProps {
@@ -190,8 +191,17 @@ export function PremiumPage({
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [payingKey, setPayingKey] = useState<string | null>(null);
-  const [payMethod, setPayMethod] = useState<'paystack' | 'wallet'>('paystack');
+  const [payMethod, setPayMethod] = useState<'direct' | 'wallet'>('direct');
   const [walletPin, setWalletPin] = useState('');
+  const [checkoutTarget, setCheckoutTarget] = useState<{
+    title: string;
+    subtitle: string;
+    amountNgn: number;
+    kind: string;
+    billingCycle: 'monthly' | 'annual';
+    verificationRequestId?: string;
+    targetTier?: SubscriptionTier;
+  } | null>(null);
   const [myRequests, setMyRequests] = useState<VerificationReqRow[]>([]);
 
   const loadMyRequests = async () => {
@@ -209,6 +219,8 @@ export function PremiumPage({
   const activePlan = plans.find((p) => p.id === selectedTier) || plans[0];
   const selectedPrice =
     activePlan.monthlyNgn === null ? null : billing === 'annual' ? activePlan.annualNgn! : activePlan.monthlyNgn;
+  const selectedChargeTotal =
+    selectedPrice === null ? null : billing === 'annual' && selectedPrice > 0 ? selectedPrice * 12 : selectedPrice;
   const isCurrent = currentTier === activePlan.id;
   const fmt = (n: number) => `₦${n.toLocaleString()}`;
   const isApplicationTier = activePlan.id.startsWith('org_') || activePlan.id === 'gov_school';
@@ -252,33 +264,37 @@ export function PremiumPage({
       onClose();
       return;
     }
-    setPayingKey(activePlan.id);
-    const res = await initializePaystackCheckout({
-      kind: activePlan.id,
-      billingCycle: billing,
-    });
-    setPayingKey(null);
-    if (!res.ok) {
-      onToast(res.error || 'Could not start Paystack checkout');
-      return;
+    if (selectedChargeTotal !== null && selectedChargeTotal > 0) {
+      setCheckoutTarget({
+        title: activePlan.name,
+        subtitle: billing === 'annual' ? `Annual · ${fmt(selectedPrice || 0)}/mo billed yearly` : 'Monthly subscription',
+        amountNgn: selectedChargeTotal,
+        kind: activePlan.id,
+        billingCycle: billing,
+        targetTier: activePlan.id,
+      });
     }
-    window.location.assign(res.authorizationUrl);
   };
 
-  const handlePayOrgRequest = async (req: VerificationReqRow) => {
+  const handlePayOrgRequest = (req: VerificationReqRow) => {
     if (!req.requested_tier.startsWith('org_') || req.requested_tier === 'org_custom') return;
-    setPayingKey(req.id);
-    const res = await initializePaystackCheckout({
+    const isAnn = req.billing_cycle === 'annual';
+    const unitNgn =
+      req.requested_tier === 'org_starter' ? (isAnn ? 23500 : 28000)
+        : req.requested_tier === 'org_growth' ? (isAnn ? 63000 : 75000)
+          : req.requested_tier === 'org_scale' ? (isAnn ? 163800 : 195000)
+            : 0;
+    const totalNgn = isAnn ? unitNgn * 12 : unitNgn;
+    if (totalNgn <= 0) return;
+    setCheckoutTarget({
+      title: req.org_name,
+      subtitle: isAnn ? `Annual · ${fmt(unitNgn)}/mo billed yearly` : 'Monthly billing',
+      amountNgn: totalNgn,
       kind: req.requested_tier,
-      billingCycle: req.billing_cycle === 'annual' ? 'annual' : 'monthly',
+      billingCycle: isAnn ? 'annual' : 'monthly',
       verificationRequestId: req.id,
+      targetTier: req.requested_tier as SubscriptionTier,
     });
-    setPayingKey(null);
-    if (!res.ok) {
-      onToast(res.error || 'Could not start Paystack checkout');
-      return;
-    }
-    window.location.assign(res.authorizationUrl);
   };
 
   const submitApplication = async () => {
@@ -440,6 +456,11 @@ export function PremiumPage({
                   </>
                 )}
               </div>
+              {billing === 'annual' && price !== null && price > 0 && (
+                <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--emerald)', marginTop: -6 }}>
+                  {fmt(price * 12)} billed yearly · Save 16%
+                </div>
+              )}
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {plan.perks.map((perk) => (
@@ -552,7 +573,7 @@ export function PremiumPage({
                         color: '#fff',
                       }}
                     >
-                      {payingKey === req.id ? 'Opening...' : 'Pay with Paystack'}
+                      {payingKey === req.id ? 'Opening...' : 'Pay'}
                     </button>
                   )}
                   <span style={{
@@ -576,8 +597,8 @@ export function PremiumPage({
       <div style={{ borderTop: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
         {!isCurrent && !isApplicationTier && activePlan.id !== 'free' && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <button onClick={() => setPayMethod('paystack')} style={{ flex: 1, height: 32, borderRadius: 99, fontSize: 12, fontWeight: 700, background: payMethod === 'paystack' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)', color: payMethod === 'paystack' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
-              Paystack
+            <button onClick={() => setPayMethod('direct')} style={{ flex: 1, height: 32, borderRadius: 99, fontSize: 12, fontWeight: 700, background: payMethod === 'direct' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)', color: payMethod === 'direct' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
+              Transfer / USSD
             </button>
             <button onClick={() => setPayMethod('wallet')} style={{ flex: 1, height: 32, borderRadius: 99, fontSize: 12, fontWeight: 700, background: payMethod === 'wallet' ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)', color: payMethod === 'wallet' ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)' }}>
               Wallet ({formatNgnCompact(availableWalletKobo)})
@@ -587,10 +608,15 @@ export function PremiumPage({
             )}
           </div>
         )}
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
-          <span style={{ color: 'var(--ink-muted)' }}>Selected: {activePlan.name}</span>
-          <strong style={{ color: 'var(--ink-primary)' }}>
-            {selectedPrice === null ? 'Custom' : selectedPrice === 0 ? '₦0 / month' : `${fmt(selectedPrice)} / mo`}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
+          <div>
+            <span style={{ color: 'var(--ink-muted)' }}>Selected: {activePlan.name}</span>
+            {billing === 'annual' && selectedPrice !== null && selectedPrice > 0 && (
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--emerald)' }}>{fmt(selectedPrice)}/mo billed yearly</div>
+            )}
+          </div>
+          <strong style={{ color: 'var(--ink-primary)', fontSize: 13.5 }}>
+            {selectedChargeTotal === null ? 'Custom' : selectedChargeTotal === 0 ? '₦0 / month' : billing === 'annual' ? `${fmt(selectedChargeTotal)} / yr` : `${fmt(selectedChargeTotal)} / mo`}
           </strong>
         </div>
         <button
@@ -608,7 +634,7 @@ export function PremiumPage({
           }}
         >
           {payingKey
-            ? 'Redirecting to Paystack...'
+            ? 'Activating...'
             : isCurrent
               ? 'Current plan'
               : activePlan.id === 'gov_school'
@@ -618,10 +644,28 @@ export function PremiumPage({
                   : activePlan.id === 'free'
                     ? 'Switch to Free'
                     : payMethod === 'wallet'
-                      ? `Pay with Wallet · ${fmt(selectedPrice!)}/mo`
-                      : `Pay with Paystack · ${fmt(selectedPrice!)}/mo`}
+                      ? `Pay with Wallet · ${fmt(selectedChargeTotal!)}/${billing === 'annual' ? 'yr' : 'mo'}`
+                      : `Continue · ${fmt(selectedChargeTotal!)}/${billing === 'annual' ? 'yr' : 'mo'}`}
         </button>
       </div>
+
+      {checkoutTarget && (
+        <KruzDirectCheckoutModal
+          title={checkoutTarget.title}
+          subtitle={checkoutTarget.subtitle}
+          amountNgn={checkoutTarget.amountNgn}
+          kind={checkoutTarget.kind}
+          billingCycle={checkoutTarget.billingCycle}
+          verificationRequestId={checkoutTarget.verificationRequestId}
+          onSuccess={() => {
+            if (checkoutTarget.targetTier) onSelectTier(checkoutTarget.targetTier);
+            setCheckoutTarget(null);
+            onClose();
+          }}
+          onClose={() => setCheckoutTarget(null)}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 }
