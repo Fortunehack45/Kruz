@@ -40,6 +40,10 @@ object KruzSupabaseClient {
         val avatarUrl: String?,
         val accessToken: String,
         val refreshToken: String,
+        val accountTier: String = "free",
+        val avatarShape: String = "circle",
+        val affiliatedOrg: String? = null,
+        val affiliatedOrgAvatarUrl: String? = null,
     )
 
     @Volatile var accessToken: String? = null
@@ -68,10 +72,38 @@ object KruzSupabaseClient {
                         avatarUrl = optClean(o, "avatar_url"),
                         accessToken = at,
                         refreshToken = o.optString("refresh_token"),
+                        accountTier = optClean(o, "account_tier") ?: "free",
+                        avatarShape = optClean(o, "avatar_shape") ?: "circle",
+                        affiliatedOrg = optClean(o, "affiliated_org"),
+                        affiliatedOrgAvatarUrl = optClean(o, "affiliated_org_avatar_url"),
                     ),
                 )
             }
         }
+    }
+
+    private fun writeSavedAccounts(context: Context, list: List<SavedAccountSession>) {
+        val arr = JSONArray()
+        list.take(MAX_SAVED_ACCOUNTS).forEach { acc ->
+            arr.put(
+                JSONObject()
+                    .put("user_id", acc.userId)
+                    .put("email", acc.email)
+                    .put("display_name", acc.displayName)
+                    .put("handle", acc.handle)
+                    .put("avatar_url", acc.avatarUrl ?: JSONObject.NULL)
+                    .put("access_token", acc.accessToken)
+                    .put("refresh_token", acc.refreshToken)
+                    .put("account_tier", acc.accountTier)
+                    .put("avatar_shape", acc.avatarShape)
+                    .put("affiliated_org", acc.affiliatedOrg ?: JSONObject.NULL)
+                    .put("affiliated_org_avatar_url", acc.affiliatedOrgAvatarUrl ?: JSONObject.NULL),
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_ACCOUNTS, arr.toString())
+            .apply()
     }
 
     fun upsertSavedAccount(
@@ -79,6 +111,10 @@ object KruzSupabaseClient {
         displayName: String? = null,
         handle: String? = null,
         avatarUrl: String? = null,
+        accountTier: String? = null,
+        avatarShape: String? = null,
+        affiliatedOrg: String? = null,
+        affiliatedOrgAvatarUrl: String? = null,
     ) {
         val uid = currentUserId ?: return
         val at = accessToken ?: return
@@ -96,25 +132,36 @@ object KruzSupabaseClient {
                 avatarUrl = avatarUrl ?: prev?.avatarUrl,
                 accessToken = at,
                 refreshToken = refreshToken ?: prev?.refreshToken ?: "",
+                accountTier = accountTier?.takeIf { it.isNotBlank() } ?: prev?.accountTier ?: "free",
+                avatarShape = avatarShape?.takeIf { it.isNotBlank() } ?: prev?.avatarShape ?: "circle",
+                affiliatedOrg = if (affiliatedOrg != null) affiliatedOrg.takeIf { it.isNotBlank() } else prev?.affiliatedOrg,
+                affiliatedOrgAvatarUrl = if (affiliatedOrgAvatarUrl != null) affiliatedOrgAvatarUrl.takeIf { it.isNotBlank() } else prev?.affiliatedOrgAvatarUrl,
             ),
         )
-        val arr = JSONArray()
-        existing.take(MAX_SAVED_ACCOUNTS).forEach { acc ->
-            arr.put(
-                JSONObject()
-                    .put("user_id", acc.userId)
-                    .put("email", acc.email)
-                    .put("display_name", acc.displayName)
-                    .put("handle", acc.handle)
-                    .put("avatar_url", acc.avatarUrl ?: JSONObject.NULL)
-                    .put("access_token", acc.accessToken)
-                    .put("refresh_token", acc.refreshToken),
+        writeSavedAccounts(context, existing)
+    }
+
+    fun refreshSavedAccountProfiles(context: Context, rows: JSONArray) {
+        if (rows.length() == 0) return
+        val byId = mutableMapOf<String, JSONObject>()
+        for (i in 0 until rows.length()) {
+            val r = rows.optJSONObject(i) ?: continue
+            val id = optClean(r, "id") ?: continue
+            byId[id] = r
+        }
+        val updated = listSavedAccounts(context).map { acc ->
+            val r = byId[acc.userId] ?: return@map acc
+            acc.copy(
+                displayName = optClean(r, "display_name") ?: acc.displayName,
+                handle = optClean(r, "handle") ?: acc.handle,
+                avatarUrl = optClean(r, "avatar_url"),
+                accountTier = optClean(r, "account_tier") ?: acc.accountTier,
+                avatarShape = optClean(r, "avatar_shape") ?: acc.avatarShape,
+                affiliatedOrg = optClean(r, "affiliated_org"),
+                affiliatedOrgAvatarUrl = optClean(r, "affiliated_org_avatar_url"),
             )
         }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_SAVED_ACCOUNTS, arr.toString())
-            .apply()
+        writeSavedAccounts(context, updated)
     }
 
     fun switchAccount(context: Context, userId: String): Boolean {
@@ -135,23 +182,7 @@ object KruzSupabaseClient {
 
     fun removeSavedAccount(context: Context, userId: String) {
         val remaining = listSavedAccounts(context).filterNot { it.userId == userId }
-        val arr = JSONArray()
-        remaining.forEach { acc ->
-            arr.put(
-                JSONObject()
-                    .put("user_id", acc.userId)
-                    .put("email", acc.email)
-                    .put("display_name", acc.displayName)
-                    .put("handle", acc.handle)
-                    .put("avatar_url", acc.avatarUrl ?: JSONObject.NULL)
-                    .put("access_token", acc.accessToken)
-                    .put("refresh_token", acc.refreshToken),
-            )
-        }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_SAVED_ACCOUNTS, arr.toString())
-            .apply()
+        writeSavedAccounts(context, remaining)
     }
 
     fun saveCachedProfile(context: Context, profile: JSONObject) {
@@ -731,14 +762,46 @@ object KruzSupabaseClient {
                 .put("p_mode", mode),
         ).mapCatching { JSONObject(it) }
 
-    suspend fun listProfileConnections(handle: String, kind: String = "followers", limit: Int = 60): JSONArray =
-        rpc(
+    suspend fun fetchProfilesByIds(userIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
+        val clean = userIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(40)
+        if (clean.isEmpty()) return@withContext JSONArray()
+        val inList = clean.joinToString(",")
+        fetchTable(
+            "profiles",
+            "select=id,handle,display_name,bio,campus,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url&id=in.($inList)",
+        )
+    }
+
+    suspend fun listProfileConnections(handle: String, kind: String = "followers", limit: Int = 60): JSONArray {
+        val cleanHandle = handle.trim().removePrefix("@")
+        val normKind = kind.lowercase()
+        val rpcRes = rpc(
             "list_profile_connections",
             JSONObject()
-                .put("p_handle", handle.trim().removePrefix("@"))
-                .put("p_kind", kind.lowercase())
+                .put("p_handle", cleanHandle)
+                .put("p_kind", normKind)
                 .put("p_limit", limit),
-        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+        ).mapCatching { JSONArray(it) }
+        if (rpcRes.isSuccess) return rpcRes.getOrDefault(JSONArray())
+        // Direct REST fallback in case RPC fails transiently
+        return withContext(Dispatchers.IO) {
+            val prof = fetchProfileByHandle(cleanHandle) ?: return@withContext JSONArray()
+            val targetId = optClean(prof, "id") ?: return@withContext JSONArray()
+            val followsArr = if (normKind == "following") {
+                fetchTable("follows", "select=followee_id&follower_id=eq.$targetId&order=created_at.desc&limit=$limit")
+            } else {
+                fetchTable("follows", "select=follower_id&followee_id=eq.$targetId&order=created_at.desc&limit=$limit")
+            }
+            val ids = buildList {
+                for (i in 0 until followsArr.length()) {
+                    val o = followsArr.optJSONObject(i) ?: continue
+                    val id = optClean(o, if (normKind == "following") "followee_id" else "follower_id")
+                    if (id != null) add(id)
+                }
+            }
+            if (ids.isEmpty()) JSONArray() else fetchProfilesByIds(ids)
+        }
+    }
 
     suspend fun listCommunityMembers(slug: String, limit: Int = 50): JSONArray =
         rpc(
@@ -1228,7 +1291,13 @@ object KruzSupabaseClient {
                 isVideo -> "mp4"
                 else -> "jpg"
             }
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            val bytes = if (uri.scheme.equals("file", ignoreCase = true) || uriString.startsWith("/")) {
+                val fPath = if (uri.scheme.equals("file", ignoreCase = true)) uri.path else uriString
+                fPath?.let { java.io.File(it) }?.takeIf { it.exists() }?.readBytes()
+                    ?: context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
             if (bytes == null || bytes.isEmpty()) return@runCatching null
             uploadMedia(folder, "media.$ext", bytes, mime)
         }.getOrNull()
@@ -1254,6 +1323,7 @@ object KruzSupabaseClient {
             setRequestProperty("apikey", PUBLISHABLE_KEY)
             setRequestProperty("Authorization", "Bearer ${bearerToken ?: PUBLISHABLE_KEY}")
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Accept-Encoding", "gzip")
             extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
             if (jsonBody != null) doOutput = true
         }
@@ -1261,7 +1331,12 @@ object KruzSupabaseClient {
             conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
         }
         val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val stream = if (rawStream != null && conn.contentEncoding.equals("gzip", ignoreCase = true)) {
+            java.util.zip.GZIPInputStream(rawStream)
+        } else {
+            rawStream
+        }
         val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         return code to text
     }

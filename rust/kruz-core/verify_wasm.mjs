@@ -1,6 +1,6 @@
-﻿import fs from 'node:fs';
+import fs from 'node:fs';
 
-const bytes = fs.readFileSync('c:/Users/USER/Downloads/new social/web/public/wasm/kruz_core.wasm');
+const bytes = fs.readFileSync(new URL('../../web/public/wasm/kruz_core.wasm', import.meta.url));
 const { instance } = await WebAssembly.instantiate(bytes, {});
 const e = instance.exports;
 console.log('EXPORTS:', Object.keys(e).join(', '));
@@ -10,7 +10,7 @@ const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
 
-assert(e.kruz_engine_version() === 130, `version != 130 (${e.kruz_engine_version()})`);
+assert(e.kruz_engine_version() >= 130, `version < 130 (${e.kruz_engine_version()})`);
 
 // v1.2 ABI compatibility checks
 const p0 = e.kruz_kz_spot_price_cents(0n, 0, 1000);

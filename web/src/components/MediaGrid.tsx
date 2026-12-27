@@ -39,7 +39,12 @@ export function MediaGrid({
       <div
         onClick={(e) => {
           e.stopPropagation();
-          togglePlay();
+          if (onOpenMedia && !onRemoveAt) {
+            videoRef.current?.pause();
+            onOpenMedia(media, 0);
+          } else {
+            togglePlay();
+          }
         }}
         style={{
           position: 'relative',
@@ -72,7 +77,13 @@ export function MediaGrid({
           style={{ width: '100%', maxHeight, height: 'auto', objectFit: 'contain', display: 'block', background: '#000' }}
         />
         {!playing && (
-          <div
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePlay();
+            }}
+            aria-label="Play inline"
             style={{
               position: 'absolute',
               top: '50%',
@@ -87,11 +98,11 @@ export function MediaGrid({
               alignItems: 'center',
               justifyContent: 'center',
               color: '#fff',
-              pointerEvents: 'none',
+              cursor: 'pointer',
             }}
           >
             <Play size={20} weight="fill" />
-          </div>
+          </button>
         )}
         {clip.durationLabel && (
           <span

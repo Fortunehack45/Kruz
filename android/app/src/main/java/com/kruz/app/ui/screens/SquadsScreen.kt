@@ -251,7 +251,9 @@ fun SquadsScreen(
                                 .clickable { openCommunitySlug = activePost.community }
                                 .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
                         ) {
-                            KruzAvatar(activePost.communityMono, activePost.communityBg, activePost.communityAvatarRes, size = 28.dp)
+                            val activeCommAvatarUrl = activePost.communityAvatarUrl
+                                ?: communities.find { it.slug.equals(activePost.community, ignoreCase = true) }?.avatarUrl
+                            KruzAvatar(activePost.communityMono, activePost.communityBg, activePost.communityAvatarRes, avatarUrl = activeCommAvatarUrl, size = 28.dp)
                             Column {
                                 Text(activePost.community, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, lineHeight = 17.sp)
                                 Text("${activePost.campus} · Squad", color = p.inkMuted, fontSize = 11.5.sp, lineHeight = 13.sp)
@@ -303,7 +305,9 @@ fun SquadsScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(enabled = !activePost.anonymousMask) { onOpenProfile(activePost.author) },
                             ) {
                                 if (activePost.anonymousMask) {
                                     Box(
@@ -317,7 +321,14 @@ fun SquadsScreen(
                                         Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkPrimary, modifier = Modifier.size(13.dp))
                                     }
                                 } else {
-                                    KruzAvatar(activePost.author.take(2), 0xFF2C2C32, squadAvatarFor(activePost.author, false), size = 24.dp)
+                                    KruzAvatar(
+                                        initials = activePost.author.take(2),
+                                        colorHex = 0xFF2C2C32,
+                                        drawableRes = squadAvatarFor(activePost.author, false),
+                                        avatarUrl = activePost.authorAvatarUrl,
+                                        size = 24.dp,
+                                        isSquare = activePost.authorIsSquare,
+                                    )
                                 }
                                 Text(
                                     "u/${activePost.author}",
@@ -327,6 +338,12 @@ fun SquadsScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                if (!activePost.anonymousMask && activePost.authorVerified) {
+                                    VerifiedBadge(size = 13.dp, isOrg = activePost.authorIsSquare, isGov = activePost.authorIsGov)
+                                }
+                                if (!activePost.anonymousMask && !activePost.affiliatedOrg.isNullOrBlank()) {
+                                    KruzAffiliateBadge(orgName = activePost.affiliatedOrg, avatarUrl = activePost.affiliatedOrgAvatarUrl, size = 13.dp)
+                                }
                                 Text("· ${activePost.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
                             }
                             Text(
@@ -393,7 +410,27 @@ fun SquadsScreen(
                         val activeSqMedia = activePost.effectiveMedia
                         if (activeSqMedia.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
-                            KruzMediaGrid(media = activeSqMedia, maxHeightDp = 240.dp)
+                            KruzMediaGrid(
+                                media = activeSqMedia,
+                                maxHeightDp = 240.dp,
+                                postId = activePost.id,
+                                authorName = if (activePost.anonymousMask) "Anonymous" else activePost.author,
+                                authorHandle = if (activePost.anonymousMask) "" else activePost.author,
+                                authorAvatarUrl = if (activePost.anonymousMask) null else activePost.authorAvatarUrl,
+                                authorIsSquare = !activePost.anonymousMask && activePost.authorIsSquare,
+                                authorVerified = !activePost.anonymousMask && activePost.authorVerified,
+                                authorIsOrg = !activePost.anonymousMask && activePost.authorIsSquare,
+                                authorIsGov = !activePost.anonymousMask && activePost.authorIsGov,
+                                authorAffiliatedOrg = if (activePost.anonymousMask) null else activePost.affiliatedOrg,
+                                authorAffiliatedOrgAvatarUrl = if (activePost.anonymousMask) null else activePost.affiliatedOrgAvatarUrl,
+                                caption = activePost.title,
+                                likes = activePost.score,
+                                reposts = activePost.reposts,
+                                replies = totalCount,
+                                liked = activePost.userVote == 1,
+                                reposted = activePost.reposted,
+                                bookmarked = activePost.bookmarked,
+                            )
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -998,13 +1035,50 @@ fun SquadsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "u/${item.author} · ${item.timeAgo}",
-                                        color = p.inkMuted,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.clickable { if (!item.anonymousMask) onOpenProfile(item.author) },
-                                    )
-                                    Spacer(Modifier.weight(1f))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable(enabled = !item.anonymousMask) { onOpenProfile(item.author) },
+                                    ) {
+                                        if (item.anonymousMask) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .clip(CircleShape)
+                                                    .background(p.bgCard)
+                                                    .border(1.dp, p.borderHairline, CircleShape),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(11.dp))
+                                            }
+                                        } else {
+                                            KruzAvatar(
+                                                initials = item.author.take(2),
+                                                colorHex = 0xFF2C2C32,
+                                                drawableRes = squadAvatarFor(item.author, false),
+                                                avatarUrl = item.authorAvatarUrl,
+                                                size = 20.dp,
+                                                isSquare = item.authorIsSquare,
+                                            )
+                                        }
+                                        Text(
+                                            "u/${item.author}",
+                                            color = p.inkPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (!item.anonymousMask && item.authorVerified) {
+                                            VerifiedBadge(size = 12.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
+                                        }
+                                        if (!item.anonymousMask && !item.affiliatedOrg.isNullOrBlank()) {
+                                            KruzAffiliateBadge(orgName = item.affiliatedOrg, avatarUrl = item.affiliatedOrgAvatarUrl, size = 12.dp)
+                                        }
+                                        Text("· ${item.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
+                                    }
                                     Text(
                                         item.flair,
                                         color = p.inkSecondary,
@@ -1016,7 +1090,27 @@ fun SquadsScreen(
                                 Text(item.title, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, lineHeight = 21.sp)
                                 val sqM = item.effectiveMedia
                                 if (sqM.isNotEmpty()) {
-                                    KruzMediaGrid(media = sqM, maxHeightDp = 220.dp)
+                                    KruzMediaGrid(
+                                        media = sqM,
+                                        maxHeightDp = 220.dp,
+                                        postId = item.id,
+                                        authorName = if (item.anonymousMask) "Anonymous" else item.author,
+                                        authorHandle = if (item.anonymousMask) "" else item.author,
+                                        authorAvatarUrl = if (item.anonymousMask) null else item.authorAvatarUrl,
+                                        authorIsSquare = !item.anonymousMask && item.authorIsSquare,
+                                        authorVerified = !item.anonymousMask && item.authorVerified,
+                                        authorIsOrg = !item.anonymousMask && item.authorIsSquare,
+                                        authorIsGov = !item.anonymousMask && item.authorIsGov,
+                                        authorAffiliatedOrg = if (item.anonymousMask) null else item.affiliatedOrg,
+                                        authorAffiliatedOrgAvatarUrl = if (item.anonymousMask) null else item.affiliatedOrgAvatarUrl,
+                                        caption = item.title,
+                                        likes = item.score,
+                                        reposts = item.reposts,
+                                        replies = cnt,
+                                        liked = item.userVote == 1,
+                                        reposted = item.reposted,
+                                        bookmarked = item.bookmarked,
+                                    )
                                 } else {
                                     KruzRichText(
                                         text = item.body,
@@ -1493,7 +1587,9 @@ fun SquadsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable { openCommunitySlug = item.community },
                     ) {
-                        KruzAvatar(item.communityMono, item.communityBg, item.communityAvatarRes, size = 26.dp)
+                        val commAvatarUrl = item.communityAvatarUrl
+                            ?: communities.find { it.slug.equals(item.community, ignoreCase = true) }?.avatarUrl
+                        KruzAvatar(item.communityMono, item.communityBg, item.communityAvatarRes, avatarUrl = commAvatarUrl, size = 26.dp)
                         Text("${item.community} · ${item.timeAgo}", color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1512,6 +1608,36 @@ fun SquadsScreen(
                     }
                 }
                 val cardIsAnon = item.anonymousMask || item.flair.equals("Anonymous", ignoreCase = true)
+                if (!cardIsAnon) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.clickable { onOpenProfile(item.author) },
+                    ) {
+                        KruzAvatar(
+                            initials = item.author.take(2),
+                            colorHex = 0xFF2C2C32,
+                            drawableRes = squadAvatarFor(item.author, false),
+                            avatarUrl = item.authorAvatarUrl,
+                            size = 18.dp,
+                            isSquare = item.authorIsSquare,
+                        )
+                        Text(
+                            "u/${item.author}",
+                            color = p.inkSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (item.authorVerified) {
+                            VerifiedBadge(size = 11.5.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
+                        }
+                        if (!item.affiliatedOrg.isNullOrBlank()) {
+                            KruzAffiliateBadge(orgName = item.affiliatedOrg, avatarUrl = item.affiliatedOrgAvatarUrl, size = 11.5.dp)
+                        }
+                    }
+                }
                 if (item.crosspostOriginCommunity != null) {
                     Row(
                         modifier = Modifier
@@ -1558,7 +1684,27 @@ fun SquadsScreen(
                 )
                 val sqMedia = item.effectiveMedia
                 if (sqMedia.isNotEmpty()) {
-                    KruzMediaGrid(media = sqMedia, maxHeightDp = 224.dp)
+                    KruzMediaGrid(
+                        media = sqMedia,
+                        maxHeightDp = 224.dp,
+                        postId = item.id,
+                        authorName = if (cardIsAnon) "Anonymous" else item.author,
+                        authorHandle = if (cardIsAnon) "" else item.author,
+                        authorAvatarUrl = if (cardIsAnon) null else item.authorAvatarUrl,
+                        authorIsSquare = !cardIsAnon && item.authorIsSquare,
+                        authorVerified = !cardIsAnon && item.authorVerified,
+                        authorIsOrg = !cardIsAnon && item.authorIsSquare,
+                        authorIsGov = !cardIsAnon && item.authorIsGov,
+                        authorAffiliatedOrg = if (cardIsAnon) null else item.affiliatedOrg,
+                        authorAffiliatedOrgAvatarUrl = if (cardIsAnon) null else item.affiliatedOrgAvatarUrl,
+                        caption = item.title,
+                        likes = item.score,
+                        reposts = item.reposts,
+                        replies = count,
+                        liked = item.userVote == 1,
+                        reposted = item.reposted,
+                        bookmarked = item.bookmarked,
+                    )
                 } else {
                     KruzRichText(
                         text = item.body,
@@ -1690,9 +1836,22 @@ private fun CommentBranch(
                     Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(11.dp))
                 }
             } else {
-                KruzAvatar(comment.author.take(2), 0xFF2C2C32, squadAvatarFor(comment.author, false), size = 20.dp)
+                KruzAvatar(
+                    initials = comment.author.take(2),
+                    colorHex = 0xFF2C2C32,
+                    drawableRes = squadAvatarFor(comment.author, false),
+                    avatarUrl = comment.authorAvatarUrl,
+                    size = 20.dp,
+                    isSquare = comment.authorIsSquare,
+                )
             }
             Text(comment.author, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!comment.anonymousMask && comment.authorVerified) {
+                VerifiedBadge(size = 11.5.dp, isOrg = comment.authorIsSquare, isGov = comment.authorIsGov)
+            }
+            if (!comment.anonymousMask && !comment.affiliatedOrg.isNullOrBlank()) {
+                KruzAffiliateBadge(orgName = comment.affiliatedOrg, avatarUrl = comment.affiliatedOrgAvatarUrl, size = 11.5.dp)
+            }
             if (comment.isOp) {
                 Text(
                     "OP",
@@ -1730,21 +1889,40 @@ private fun CommentBranch(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (comment.anonymousMask) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(p.bgCard)
-                        .border(1.dp, p.borderHairline, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkPrimary.copy(alpha = 0.9f), modifier = Modifier.size(13.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier.clickable(enabled = !comment.anonymousMask) { onMentionClick(comment.author) },
+            ) {
+                if (comment.anonymousMask) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .border(1.dp, p.borderHairline, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkPrimary.copy(alpha = 0.9f), modifier = Modifier.size(13.dp))
+                    }
+                } else {
+                    KruzAvatar(
+                        initials = comment.author.take(2),
+                        colorHex = 0xFF2C2C32,
+                        drawableRes = squadAvatarFor(comment.author, false),
+                        avatarUrl = comment.authorAvatarUrl,
+                        size = 24.dp,
+                        isSquare = comment.authorIsSquare,
+                    )
                 }
-            } else {
-                KruzAvatar(comment.author.take(2), 0xFF2C2C32, squadAvatarFor(comment.author, false), size = 24.dp)
+                Text(comment.author, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!comment.anonymousMask && comment.authorVerified) {
+                    VerifiedBadge(size = 12.dp, isOrg = comment.authorIsSquare, isGov = comment.authorIsGov)
+                }
+                if (!comment.anonymousMask && !comment.affiliatedOrg.isNullOrBlank()) {
+                    KruzAffiliateBadge(orgName = comment.affiliatedOrg, avatarUrl = comment.affiliatedOrgAvatarUrl, size = 12.dp)
+                }
             }
-            Text(comment.author, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (comment.isOp) {
                 Text(
                     "OP",

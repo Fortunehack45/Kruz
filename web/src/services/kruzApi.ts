@@ -99,7 +99,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
-  const [{ data: postRows }, { data: storyRows }, { data: spaceRows }, { data: marketRows }] = await Promise.all([
+  const [{ data: postRows }, { data: storyRows }, { data: spaceRows }, { data: marketRows }, { data: commIconRows }] = await Promise.all([
     supabase
       .from('posts')
       .select('*, author:profiles!posts_author_id_fkey(*)')
@@ -117,7 +117,18 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       .order('started_at', { ascending: false })
       .limit(20),
     supabase.from('v_trending_markets').select('*').limit(30),
+    supabase.from('communities').select('slug,icon_url').limit(120),
   ]);
+  const commIconMap = new Map<string, string>();
+  for (const cr of commIconRows || []) {
+    const slug = String((cr as any)?.slug || '').trim().toLowerCase();
+    const icon = (cr as any)?.icon_url ? String((cr as any).icon_url).trim() : '';
+    if (slug && icon && icon.toLowerCase() !== 'null') {
+      commIconMap.set(slug, icon);
+      if (slug.startsWith('k/')) commIconMap.set(slug.slice(2), icon);
+      else commIconMap.set(`k/${slug}`, icon);
+    }
+  }
 
   const allPostIds = (postRows || []).map((r: any) => String(r.id)).filter(Boolean);
   const rawPostsById = new Map<string, any>();
@@ -358,12 +369,25 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       });
     } else if (r.kind === 'squad') {
       const pid = String(r.id);
+      const isAnonPost = Boolean(r.anonymous_mask);
+      const slugRaw = String(r.community_slug || 'k/general');
+      const commIcon = commIconMap.get(slugRaw.toLowerCase()) || commIconMap.get(`k/${slugRaw.toLowerCase()}`);
+      const aTier = String(r.author?.account_tier || 'free');
       const sqComments = rawComments.map((c: any) => {
+        const isAnonC = Boolean(c.anonymous_mask);
         const ca = c.author ? mapProfileRow(c.author) : null;
+        const cTier = String(c.author?.account_tier || 'free');
         const cid = String(c.id);
         return {
           id: cid,
-          author: c.anonymous_mask ? 'Anonymous' : (ca?.handle || 'kruz_user'),
+          author: isAnonC ? 'Anonymous' : (ca?.handle || 'kruz_user'),
+          authorAvatarUrl: isAnonC ? undefined : ca?.avatarUrl,
+          authorAvatarShape: isAnonC ? undefined : ca?.avatarShape,
+          authorVerified: !isAnonC && cTier !== 'free' && cTier !== '',
+          authorIsOrg: !isAnonC && (cTier.startsWith('org_') || ca?.avatarShape === 'square'),
+          authorIsGov: !isAnonC && (cTier === 'gov' || cTier === 'gov_school'),
+          affiliatedOrg: isAnonC ? undefined : ca?.affiliatedOrg,
+          affiliatedOrgAvatarUrl: isAnonC ? undefined : ca?.affiliatedOrgAvatarUrl,
           campus: r.campus || 'ALL',
           timeAgo: relativeTime(c.created_at),
           body: String(c.body || ''),
@@ -373,15 +397,21 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           reposted: repostedComments.has(cid),
           quotes: Number(c.quotes_count || 0),
           bookmarked: bookmarkedComments.has(cid),
-          anonymousMask: Boolean(c.anonymous_mask),
+          anonymousMask: isAnonC,
           children: [],
         };
       });
       squadPosts.push({
         id: r.id,
-        community: r.community_slug || 'k/general',
+        community: slugRaw,
         communityColor: '#FF4F04',
-        author: r.anonymous_mask ? 'Anonymous' : author.handle,
+        communityAvatarUrl: commIcon,
+        author: isAnonPost ? 'Anonymous' : author.handle,
+        authorAvatarUrl: isAnonPost ? undefined : author.avatarUrl,
+        authorAvatarShape: isAnonPost ? undefined : author.avatarShape,
+        authorVerified: !isAnonPost && aTier !== 'free' && aTier !== '',
+        authorIsOrg: !isAnonPost && (aTier.startsWith('org_') || author.avatarShape === 'square'),
+        authorIsGov: !isAnonPost && (aTier === 'gov' || aTier === 'gov_school'),
         campus: r.campus || 'ALL',
         timeAgo: relativeTime(r.created_at),
         flair: r.flair || 'Discussion',
@@ -389,8 +419,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         body: r.body || '',
         imageUrl: mediaList[0]?.url,
         mediaItems: mediaList,
-        affiliatedOrg: author.affiliatedOrg,
-        affiliatedOrgAvatarUrl: author.affiliatedOrgAvatarUrl,
+        affiliatedOrg: isAnonPost ? undefined : author.affiliatedOrg,
+        affiliatedOrgAvatarUrl: isAnonPost ? undefined : author.affiliatedOrgAvatarUrl,
         score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
         replyCount: Math.max(Number(r.replies_count || 0), sqComments.length),
         userVote: squadVoteMap.get(pid) || 0,
@@ -398,7 +428,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         bookmarked: bookmarkedPosts.has(pid),
         reposts: Number(r.reposts_count || 0),
         reposted: repostedPosts.has(pid),
-        anonymousMask: Boolean(r.anonymous_mask),
+        anonymousMask: isAnonPost,
         comments: sqComments,
       });
     } else if (r.kind === 'reel') {
@@ -827,6 +857,7 @@ export async function searchProfiles(query: string, limit = 20): Promise<UserPro
 
 export async function getProfileRelationship(handle: string): Promise<{
   following: boolean;
+  followsMe: boolean;
   followersCount: number;
   followingCount: number;
   postNotificationMode: 'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off';
@@ -838,6 +869,7 @@ export async function getProfileRelationship(handle: string): Promise<{
   const d = data as any;
   return {
     following: Boolean(d.following),
+    followsMe: Boolean(d.follows_me),
     followersCount: Number(d.followers_count || 0),
     followingCount: Number(d.following_count || 0),
     postNotificationMode: (d.post_notification_mode || 'off') as 'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off',
@@ -912,7 +944,10 @@ export async function listProfileConnections(
     p_limit: limit,
   });
   if (error || !Array.isArray(data)) return [];
-  return data.map((row: any) => mapProfileRow({ ...row, id: row.user_id || row.id }));
+  return data.map((row: any) => ({
+    ...mapProfileRow({ ...row, id: row.user_id || row.id }),
+    followsMe: Boolean(row.follows_me),
+  }));
 }
 
 export async function joinCommunity(slug: string): Promise<{ membersCount?: number; ok: boolean }> {

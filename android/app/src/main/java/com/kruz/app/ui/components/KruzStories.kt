@@ -835,6 +835,7 @@ private val STORY_MUSIC_TRACKS = listOf(
 fun StoryComposerOverlay(
     campus: String,
     onPublish: (slide: StorySlideItem, isCloseFriends: Boolean) -> Unit,
+    onPostToFeed: ((mediaUri: String, isVideo: Boolean, caption: String) -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -842,6 +843,7 @@ fun StoryComposerOverlay(
     var mode by remember { mutableStateOf("photo") } // "photo" | "text"
     var selectedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var selectedIsVideo by remember { mutableStateOf(false) }
+    var shutterFlash by remember { mutableStateOf(false) }
     var recentMedia by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
     var hasMediaPerm by remember {
         mutableStateOf(
@@ -867,6 +869,13 @@ fun StoryComposerOverlay(
     var closeFriends by remember { mutableStateOf(false) }
     var storyFrontCamera by remember { mutableStateOf(false) }
     var cameraTextureView by remember { mutableStateOf<android.view.TextureView?>(null) }
+
+    LaunchedEffect(shutterFlash) {
+        if (shutterFlash) {
+            delay(120)
+            shutterFlash = false
+        }
+    }
 
     val mediaPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasMediaPerm = KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false) ||
@@ -894,13 +903,44 @@ fun StoryComposerOverlay(
 
         if (mode == "photo") {
             if (selectedMediaUri != null) {
-                KruzMediaImage(
-                    resId = null,
-                    url = selectedMediaUri.toString(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                    if (selectedIsVideo) {
+                        KruzVideoPlayer(
+                            videoUrl = selectedMediaUri.toString(),
+                            isPlaying = true,
+                            isMuted = false,
+                            looping = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        KruzMediaImage(
+                            resId = null,
+                            url = selectedMediaUri.toString(),
+                            contentDescription = "Captured story media",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(start = 58.dp, top = 12.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x9912141A))
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                            .clickable {
+                                selectedMediaUri = null
+                                selectedIsVideo = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(KruzIcons.CameraBold, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        Text("Retake", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             } else {
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
                     KruzLiveCameraView(
@@ -932,7 +972,7 @@ fun StoryComposerOverlay(
                             Icon(KruzIcons.Image, contentDescription = "Open Gallery", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
 
-                        // Shutter button: captures current high-res Camera2 frame to JPEG cache file
+                        // Shutter button: captures upright high-res Camera2 frame to JPEG cache file
                         Box(
                             modifier = Modifier
                                 .size(72.dp)
@@ -942,12 +982,13 @@ fun StoryComposerOverlay(
                                 .clip(CircleShape)
                                 .background(Color.White)
                                 .clickable {
-                                    val bmp = cameraTextureView?.bitmap
+                                    val bmp = captureCameraFrame(cameraTextureView) ?: cameraTextureView?.bitmap
                                     if (bmp != null) {
                                         runCatching {
+                                            shutterFlash = true
                                             val outFile = java.io.File(ctx.cacheDir, "kruz_story_${System.currentTimeMillis()}.jpg")
                                             java.io.FileOutputStream(outFile).use { fos ->
-                                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 94, fos)
+                                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, fos)
                                             }
                                             selectedMediaUri = Uri.fromFile(outFile)
                                             selectedIsVideo = false
@@ -971,6 +1012,9 @@ fun StoryComposerOverlay(
                         }
                     }
                 }
+            }
+            if (shutterFlash) {
+                Box(modifier = Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.85f)))
             }
             Box(
                 modifier = Modifier
@@ -1416,6 +1460,26 @@ fun StoryComposerOverlay(
                 }
 
                 val canShareStory = mode == "text" || selectedMediaUri != null
+                if (selectedMediaUri != null && onPostToFeed != null && mode == "photo") {
+                    Box(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1F222C))
+                            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .clickable {
+                                onPostToFeed(
+                                    selectedMediaUri.toString(),
+                                    selectedIsVideo,
+                                    caption.trim().ifBlank { textOverlay.trim() },
+                                )
+                            }
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Post", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)

@@ -18,7 +18,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,7 +38,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.PostMediaItem
 import com.kruz.app.util.KruzShareHelper
+import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
+
+private fun fmtMediaTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+private val PLAYBACK_SPEEDS = listOf(1f, 1.25f, 1.5f, 2f, 0.5f)
 
 data class KruzMediaViewerPayload(
     val items: List<PostMediaItem>,
@@ -64,7 +78,8 @@ val LocalOpenMediaViewer = staticCompositionLocalOf<(KruzMediaViewerPayload) -> 
 
 /**
  * Full-screen X/Reddit-style Media Lightbox with HorizontalPager swiping, real aspect-ratio-safe
- * video playback, pinch-to-zoom, vertical drag-to-dismiss, and live synced engagement state & counts.
+ * video playback with scrubbing/speed/skip controls, pinch-to-zoom, vertical drag-to-dismiss,
+ * and live synced engagement state & counts.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -93,6 +108,43 @@ fun KruzMediaLightbox(
     var bookmarked by remember(payload.postId, payload.bookmarked) { mutableStateOf(payload.bookmarked) }
     var videoPaused by remember { mutableStateOf(false) }
     var videoMuted by remember { mutableStateOf(false) }
+    var positionMs by remember(pagerState.currentPage) { mutableLongStateOf(0L) }
+    var durationMs by remember(pagerState.currentPage) { mutableLongStateOf(0L) }
+    var buffering by remember(pagerState.currentPage) { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1f) }
+    var seekTargetMs by remember { mutableStateOf<Long?>(null) }
+    var seekNonce by remember { mutableIntStateOf(0) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var seekBadgeText by remember { mutableStateOf<String?>(null) }
+    var seekBadgeNonce by remember { mutableIntStateOf(0) }
+
+    val activeItem = items.getOrNull(pagerState.currentPage)
+    val activeIsVideo = activeItem?.isVideo == true
+
+    LaunchedEffect(showChrome, videoPaused, isScrubbing, activeIsVideo, pagerState.currentPage, seekNonce) {
+        if (activeIsVideo && showChrome && !videoPaused && !isScrubbing) {
+            delay(3200)
+            showChrome = false
+        }
+    }
+
+    LaunchedEffect(seekBadgeNonce) {
+        if (seekBadgeNonce > 0) {
+            delay(650)
+            seekBadgeText = null
+        }
+    }
+
+    fun seekRelative(deltaMs: Long) {
+        val dur = durationMs.coerceAtLeast(0L)
+        val next = (positionMs + deltaMs).coerceIn(0L, if (dur > 0L) dur else (positionMs + deltaMs).coerceAtLeast(0L))
+        positionMs = next
+        seekTargetMs = next
+        seekNonce += 1
+        seekBadgeText = if (deltaMs < 0) "-10s" else "+10s"
+        seekBadgeNonce += 1
+    }
 
     val scrimAlpha = (1f - (abs(dragDismissY) / 420f)).coerceIn(0.25f, 1f)
 
@@ -100,8 +152,8 @@ fun KruzMediaLightbox(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = scrimAlpha))
-            .pointerInput(currentScale) {
-                if (currentScale <= 1.02f) {
+            .pointerInput(currentScale, isScrubbing) {
+                if (currentScale <= 1.02f && !isScrubbing) {
                     detectVerticalDragGestures(
                         onDragEnd = {
                             if (abs(dragDismissY) > 130f) onDismiss() else dragDismissY = 0f
@@ -114,7 +166,7 @@ fun KruzMediaLightbox(
     ) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = currentScale <= 1.02f,
+            userScrollEnabled = currentScale <= 1.02f && !isScrubbing,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer { translationY = dragDismissY },
@@ -139,14 +191,15 @@ fun KruzMediaLightbox(
                     .pointerInput(page, media.isVideo) {
                         detectTapGestures(
                             onTap = {
-                                if (media.isVideo) {
-                                    videoPaused = !videoPaused
-                                } else {
-                                    showChrome = !showChrome
-                                }
+                                showChrome = !showChrome
                             },
-                            onDoubleTap = {
-                                if (!media.isVideo) {
+                            onDoubleTap = { offset ->
+                                if (media.isVideo) {
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    if (offset.x < w * 0.4f) seekRelative(-10_000L)
+                                    else if (offset.x > w * 0.6f) seekRelative(10_000L)
+                                    else videoPaused = !videoPaused
+                                } else {
                                     if (scale > 1.2f) {
                                         scale = 1f; offsetX = 0f; offsetY = 0f
                                     } else {
@@ -173,41 +226,89 @@ fun KruzMediaLightbox(
                 contentAlignment = Alignment.Center,
             ) {
                 if (media.isVideo) {
+                    val isCurrent = pagerState.currentPage == page
                     KruzVideoPlayer(
                         videoUrl = media.url,
                         fallbackResId = media.resId,
-                        isPlaying = !videoPaused && pagerState.currentPage == page,
+                        isPlaying = !videoPaused && isCurrent,
                         isMuted = videoMuted,
                         looping = true,
+                        playbackSpeed = playbackSpeed,
+                        seekToMs = if (isCurrent) seekTargetMs else null,
+                        seekNonce = if (isCurrent) seekNonce else 0,
+                        onTimeUpdate = if (isCurrent) { pos, dur ->
+                            if (!isScrubbing) {
+                                positionMs = pos
+                                durationMs = dur
+                            }
+                        } else null,
+                        onBufferingChange = if (isCurrent) { b -> buffering = b } else null,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    if (videoPaused) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xAA000000)),
-                            contentAlignment = Alignment.Center,
+                    if (isCurrent && (showChrome || videoPaused || buffering)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(28.dp),
                         ) {
-                            Icon(KruzIcons.PlayFill, contentDescription = "Resume video", tint = Color.White, modifier = Modifier.size(28.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xA614161B))
+                                    .clickable { seekRelative(-10_000L) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("-10", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(58.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xCC14161B))
+                                    .clickable {
+                                        videoPaused = !videoPaused
+                                        showChrome = true
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (buffering && !videoPaused) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (videoPaused) KruzIcons.PlayFill else KruzIcons.PauseFill,
+                                        contentDescription = if (videoPaused) "Play" else "Pause",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xA614161B))
+                                    .clickable { seekRelative(10_000L) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+10", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 110.dp)
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xAA16161B))
-                            .clickable { videoMuted = !videoMuted },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (videoMuted) KruzIcons.SpeakerSimpleHigh else KruzIcons.SpeakerHighFill,
-                            contentDescription = if (videoMuted) "Unmute" else "Mute",
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp),
-                        )
+                    if (isCurrent && seekBadgeText != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(if (seekBadgeText!!.startsWith("-")) Alignment.CenterStart else Alignment.CenterEnd)
+                                .padding(horizontal = 36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xCC000000))
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(seekBadgeText!!, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        }
                     }
                 } else {
                     KruzMediaImage(
@@ -316,9 +417,9 @@ fun KruzMediaLightbox(
             }
         }
 
-        // Bottom overlay chrome with live counts & synced states
+        // Bottom overlay chrome with video scrubber bar + live counts & synced states
         AnimatedVisibility(
-            visible = showChrome,
+            visible = showChrome || (activeIsVideo && videoPaused),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -326,11 +427,87 @@ fun KruzMediaLightbox(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xB3000000))
+                    .background(Color(0xC2000000))
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (activeIsVideo) {
+                    val liveFrac = if (isScrubbing) scrubFraction else if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+                    val displayPosMs = if (isScrubbing && durationMs > 0L) (scrubFraction * durationMs).toLong() else positionMs
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Slider(
+                            value = liveFrac,
+                            onValueChange = { frac ->
+                                isScrubbing = true
+                                scrubFraction = frac
+                            },
+                            onValueChangeFinished = {
+                                if (durationMs > 0L) {
+                                    val target = (scrubFraction * durationMs).toLong().coerceIn(0L, durationMs)
+                                    positionMs = target
+                                    seekTargetMs = target
+                                    seekNonce += 1
+                                }
+                                isScrubbing = false
+                            },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color.White,
+                                activeTrackColor = Color(0xFFFF4F04),
+                                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(26.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "${fmtMediaTime(displayPosMs)} / ${fmtMediaTime(durationMs)}",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val speedLabel = if (playbackSpeed % 1f == 0f) "${playbackSpeed.toInt()}x" else "${playbackSpeed}x"
+                                Text(
+                                    speedLabel,
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF20222A))
+                                        .clickable {
+                                            val curIdx = PLAYBACK_SPEEDS.indexOfFirst { abs(it - playbackSpeed) < 0.01f }
+                                            playbackSpeed = PLAYBACK_SPEEDS[(curIdx + 1) % PLAYBACK_SPEEDS.size]
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF20222A))
+                                        .clickable { videoMuted = !videoMuted },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (videoMuted) KruzIcons.SpeakerSimpleHigh else KruzIcons.SpeakerHighFill,
+                                        contentDescription = if (videoMuted) "Unmute" else "Mute",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (items.size > 1) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

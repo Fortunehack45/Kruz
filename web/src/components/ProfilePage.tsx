@@ -113,6 +113,7 @@ export function ProfilePage({
   const profile = !isSelf && liveProfile ? liveProfile : initialProfile;
   const [tab, setTab] = useState<'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
   const [following, setFollowing] = useState(false);
+  const [followsMe, setFollowsMe] = useState(false);
   const [followersLive, setFollowersLive] = useState<number | null>(null);
   const [followingLive, setFollowingLive] = useState<number | null>(null);
   const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>('off');
@@ -133,6 +134,7 @@ export function ProfilePage({
     setFollowersLive(null);
     setFollowingLive(null);
     setFollowing(false);
+    setFollowsMe(false);
     setPostNotifMode('off');
     if (isSelf || !initialProfile.handle) return;
     let active = true;
@@ -150,6 +152,7 @@ export function ProfilePage({
         }
         if (rel) {
           setFollowing(rel.following);
+          setFollowsMe(rel.followsMe);
           setFollowersLive(rel.followersCount);
           setFollowingLive(rel.followingCount);
           setPostNotifMode(rel.postNotificationMode);
@@ -728,26 +731,28 @@ export function ProfilePage({
                       <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginTop: 3, lineHeight: 1.38 }}>{person.bio}</div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    className={isFol ? 'r-chip' : 'btn-primary'}
-                    style={{ height: 32, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      const prevFol = isFol;
-                      setFollowedHandles((prev) => (prevFol ? prev.filter((x) => x !== person.handle) : [...prev, person.handle]));
-                      const res = await toggleFollow(person.handle);
-                      if (!res) {
-                        setFollowedHandles((prev) => (prevFol ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
-                        onToast('Could not update follow');
-                      } else {
-                        setFollowedHandles((prev) => (res.following ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
-                        onToast(res.following ? `Following @${person.handle}` : `Unfollowed @${person.handle}`);
-                      }
-                    }}
-                  >
-                    {isFol ? 'Following' : 'Follow'}
-                  </button>
+                  {!(isSelf && person.handle.toLowerCase() === profile.handle.toLowerCase()) && (
+                    <button
+                      type="button"
+                      className={isFol ? 'r-chip' : 'btn-primary'}
+                      style={{ height: 32, padding: '0 14px', fontSize: 12.5, fontWeight: 700 }}
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const prevFol = isFol;
+                        setFollowedHandles((prev) => (prevFol ? prev.filter((x) => x !== person.handle) : [...prev, person.handle]));
+                        const res = await toggleFollow(person.handle);
+                        if (!res) {
+                          setFollowedHandles((prev) => (prevFol ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
+                          onToast('Could not update follow');
+                        } else {
+                          setFollowedHandles((prev) => (res.following ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
+                          onToast(res.following ? `Following @${person.handle}` : `Unfollowed @${person.handle}`);
+                        }
+                      }}
+                    >
+                      {isFol ? 'Following' : (person.followsMe || (isSelf && (connectionsTab === 'Followers' || connectionsTab === 'Verified'))) ? 'Follow back' : 'Follow'}
+                    </button>
+                  )}
                 </div>
               );
             })
@@ -931,7 +936,7 @@ export function ProfilePage({
                   }
                 }}
               >
-                {following ? 'Following' : 'Follow'}
+                {following ? 'Following' : followsMe ? 'Follow back' : 'Follow'}
               </button>
             </>
           )}
@@ -962,7 +967,25 @@ export function ProfilePage({
             />
           )}
         </div>
-        <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</span>
+          {!isSelf && followsMe && (
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                color: 'var(--ink-secondary)',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-hairline)',
+                borderRadius: 6,
+                padding: '1px 6px',
+                lineHeight: 1.4,
+              }}
+            >
+              Follows you
+            </span>
+          )}
+        </div>
 
         {profile.bio && (
           <p style={{ margin: '10px 0', fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)' }}>

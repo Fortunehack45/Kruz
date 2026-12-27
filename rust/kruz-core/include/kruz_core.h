@@ -43,6 +43,28 @@ double kruz_kz_sell_proceeds_f64(double supply, double sell_shares, double heat_
 uint32_t kruz_kz_quote_bundle(double supply, double buy_budget_kz, double sell_shares, double hold_shares, double avg_entry_kz);
 uint32_t kruz_rank_pulse_batch(uint32_t count);
 
+/* v1.4 / v1.5 ranking engines & 1024-slot batch exports */
+double kruz_rank_for_you_v14(
+    double likes, double replies, double author_replies, double reposts,
+    double quotes, double bookmarks, double views, double dwell_secs,
+    double kz_volume, double age_hours, double affinity, double neg_signals
+);
+uint32_t kruz_rank_for_you_batch(uint32_t count);
+double kruz_rank_reel_v14(
+    double watch_ratio, double rewatches, double likes, double comments,
+    double shares, double saves, double skips, double age_hours
+);
+uint32_t kruz_rank_reels_batch(uint32_t count);
+double kruz_rank_story_closeness_v14(
+    double dm_recency_hours, double mutual_interactions,
+    double close_friends_flag, double unseen_flag, double age_hours
+);
+uint32_t kruz_rank_stories_batch(uint32_t count);
+double kruz_rank_squad_hot_v14(
+    double upvotes, double downvotes, double comments, double age_hours
+);
+uint32_t kruz_rank_squads_batch(uint32_t count);
+
 #ifdef __cplusplus
 }
 #endif

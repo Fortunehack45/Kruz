@@ -7,6 +7,10 @@ export interface SavedWebAccount {
   displayName: string;
   handle: string;
   avatarUrl?: string;
+  accountTier?: string;
+  avatarShape?: 'circle' | 'square';
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   accessToken: string;
   refreshToken: string;
 }

@@ -34,6 +34,7 @@ export interface UserProfile {
   website?: string;
   followers: number;
   following: number;
+  followsMe?: boolean;
 }
 
 export interface PollOption {
@@ -194,6 +195,13 @@ export interface PulsePost {
 export interface SquadComment {
   id: string;
   author: string;
+  authorAvatarUrl?: string;
+  authorAvatarShape?: AvatarShape;
+  authorVerified?: boolean;
+  authorIsOrg?: boolean;
+  authorIsGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
   campus: string;
   timeAgo: string;
   body: string;
@@ -214,7 +222,13 @@ export interface SquadPost {
   id: string;
   community: string;
   communityColor: string;
+  communityAvatarUrl?: string;
   author: string;
+  authorAvatarUrl?: string;
+  authorAvatarShape?: AvatarShape;
+  authorVerified?: boolean;
+  authorIsOrg?: boolean;
+  authorIsGov?: boolean;
   campus: string;
   timeAgo: string;
   flair: string;

@@ -161,9 +161,10 @@ fun ProfileScreen(
     var showVerifiedSheet by remember(initialVerifiedSheetOpen) { mutableStateOf(initialVerifiedSheetOpen) }
     var showAboutAccount by remember(initialAboutOpen) { mutableStateOf(initialAboutOpen) }
     var showPostNotifSheet by remember { mutableStateOf(false) }
-    var connectionsTab by remember(initialConnectionsTab) { mutableStateOf(initialConnectionsTab) }
+    var connectionsTab by remember(handle, initialConnectionsTab) { mutableStateOf(initialConnectionsTab) }
     var followedHandles by remember { mutableStateOf(emptySet<String>()) }
     var isFollowing by remember(handle) { mutableStateOf(false) }
+    var followsMe by remember(handle) { mutableStateOf(false) }
     var followBusy by remember(handle) { mutableStateOf(false) }
     var notifMode by remember(handle) { mutableStateOf("off") } // all_posts | all_posts_and_replies | live_only | off
 
@@ -172,6 +173,7 @@ fun ProfileScreen(
     var liveFollowersCount by remember(handle, followersCount) { mutableIntStateOf(followersCount) }
     var liveFollowingCount by remember(handle, followingCount) { mutableIntStateOf(followingCount) }
     var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
+    var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
 
     LaunchedEffect(handle, isSelf) {
         if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) return@LaunchedEffect
@@ -179,13 +181,14 @@ fun ProfileScreen(
             runCatching {
                 remoteProf = KruzSupabaseClient.fetchProfileByHandle(handle)
             }
-            runCatching {
-                KruzSupabaseClient.getProfileRelationship(handle).onSuccess { rel ->
-                    isFollowing = rel.optBoolean("following", false)
-                    notifMode = rel.optString("notif_mode", "off").ifBlank { "off" }
-                    if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
-                    if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
-                }
+        }
+        runCatching {
+            KruzSupabaseClient.getProfileRelationship(handle).onSuccess { rel ->
+                isFollowing = rel.optBoolean("following", false)
+                followsMe = rel.optBoolean("follows_me", false)
+                notifMode = rel.optString("notif_mode", "off").ifBlank { "off" }
+                if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
+                if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
             }
         }
     }
@@ -193,37 +196,43 @@ fun ProfileScreen(
     LaunchedEffect(handle, connectionsTab) {
         val activeC = connectionsTab ?: return@LaunchedEffect
         if (!KruzSupabaseClient.isSignedIn || handle.isBlank() || activeC == "Karma") return@LaunchedEffect
-        val kind = if (activeC.equals("Following", ignoreCase = true)) "following" else "followers"
-        val arr = KruzSupabaseClient.listProfileConnections(handle, kind, 60)
-        val parsed = buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
-                val nm = KruzSupabaseClient.optClean(o, "display_name") ?: h
-                val tierRaw = KruzSupabaseClient.optClean(o, "account_tier") ?: "free"
-                val t = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
-                if (activeC == "Verified" && t == SubscriptionTier.FREE) continue
-                add(
-                    ProfileConnectionEntry(
-                        name = nm,
-                        handle = h,
-                        initials = nm.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
-                        colorHex = 0xFF2E323B,
-                        avatarRes = null,
-                        avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
-                        bio = KruzSupabaseClient.optClean(o, "bio").orEmpty().ifBlank { "${KruzSupabaseClient.optClean(o, "campus") ?: "ALL"} on Kruz" },
-                        verified = t != SubscriptionTier.FREE,
-                        isOrg = t.isOrg,
-                        isGov = t.isGov,
-                        affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
-                        affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
-                        isFollowing = o.optBoolean("is_following", false),
-                    ),
-                )
+        connectionsLoading = true
+        try {
+            val kind = if (activeC.equals("Following", ignoreCase = true)) "following" else "followers"
+            val arr = KruzSupabaseClient.listProfileConnections(handle, kind, 60)
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
+                    val nm = KruzSupabaseClient.optClean(o, "display_name") ?: h
+                    val tierRaw = KruzSupabaseClient.optClean(o, "account_tier") ?: "free"
+                    val t = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                    if (activeC == "Verified" && t == SubscriptionTier.FREE) continue
+                    add(
+                        ProfileConnectionEntry(
+                            name = nm,
+                            handle = h,
+                            initials = nm.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                            colorHex = 0xFF2E323B,
+                            avatarRes = null,
+                            avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
+                            bio = KruzSupabaseClient.optClean(o, "bio").orEmpty().ifBlank { "${KruzSupabaseClient.optClean(o, "campus") ?: "ALL"} on Kruz" },
+                            verified = t != SubscriptionTier.FREE,
+                            isOrg = t.isOrg || KruzSupabaseClient.optClean(o, "avatar_shape") == "square",
+                            isGov = t.isGov,
+                            affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
+                            affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                            isFollowing = o.optBoolean("is_following", false),
+                            followsMe = o.optBoolean("follows_me", isSelf && activeC.equals("Followers", ignoreCase = true)),
+                        ),
+                    )
+                }
             }
+            liveConnections = parsed
+            followedHandles = parsed.filter { it.isFollowing }.map { it.handle }.toSet()
+        } finally {
+            connectionsLoading = false
         }
-        liveConnections = parsed
-        followedHandles = parsed.filter { it.isFollowing }.map { it.handle }.toSet()
     }
 
     val effUserName = if (isSelf) userName else (KruzSupabaseClient.optClean(remoteProf, "display_name") ?: userName)
@@ -950,6 +959,10 @@ fun ProfileScreen(
                         Text("Activity score at $effCampus", color = p.brand, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+            } else if (connectionsLoading && filteredPeople.isEmpty()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                    Text("Loading…", color = p.inkMuted, fontSize = 14.sp)
+                }
             } else if (filteredPeople.isEmpty()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                     Text(
@@ -970,6 +983,12 @@ fun ProfileScreen(
                 ) {
                     items(filteredPeople, key = { it.handle }) { person ->
                         val isFol = followedHandles.contains(person.handle)
+                        val isRowSelf = isSelf && person.handle.equals(handle, ignoreCase = true)
+                        val followLabel = when {
+                            isFol -> "Following"
+                            person.followsMe || (isSelf && (activeConnTab == "Followers" || activeConnTab == "Verified")) -> "Follow back"
+                            else -> "Follow"
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -996,33 +1015,35 @@ fun ProfileScreen(
                                 Text("@${person.handle}", color = p.inkMuted, fontSize = 12.5.sp)
                                 Text(person.bio, color = p.inkSecondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(
-                                if (isFol) "Following" else "Follow",
-                                color = if (isFol) p.inkPrimary else p.btnSolidInk,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (isFol) p.bgCard else p.btnSolidBg)
-                                    .clickable {
-                                        val nextFol = !isFol
-                                        followedHandles = if (nextFol) followedHandles + person.handle else followedHandles - person.handle
-                                        if (KruzSupabaseClient.isSignedIn) {
-                                            profileScope.launch {
-                                                KruzSupabaseClient.toggleFollow(person.handle).onSuccess { res ->
-                                                    val srvFol = res.optBoolean("following", nextFol)
-                                                    followedHandles = if (srvFol) followedHandles + person.handle else followedHandles - person.handle
-                                                    onFollowChanged(srvFol, res.optInt("followers_count", liveFollowersCount), res.optInt("following_count", liveFollowingCount))
-                                                }.onFailure { err ->
-                                                    followedHandles = if (nextFol) followedHandles - person.handle else followedHandles + person.handle
-                                                    onToast(err.message ?: "Could not update follow")
+                            if (!isRowSelf) {
+                                Text(
+                                    followLabel,
+                                    color = if (isFol) p.inkPrimary else p.btnSolidInk,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isFol) p.bgCard else p.btnSolidBg)
+                                        .clickable {
+                                            val nextFol = !isFol
+                                            followedHandles = if (nextFol) followedHandles + person.handle else followedHandles - person.handle
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                profileScope.launch {
+                                                    KruzSupabaseClient.toggleFollow(person.handle).onSuccess { res ->
+                                                        val srvFol = res.optBoolean("following", nextFol)
+                                                        followedHandles = if (srvFol) followedHandles + person.handle else followedHandles - person.handle
+                                                        onFollowChanged(srvFol, res.optInt("followers_count", liveFollowersCount), res.optInt("following_count", liveFollowingCount))
+                                                    }.onFailure { err ->
+                                                        followedHandles = if (nextFol) followedHandles - person.handle else followedHandles + person.handle
+                                                        onToast(err.message ?: "Could not update follow")
+                                                    }
                                                 }
                                             }
+                                            onToast(if (nextFol) "Following @${person.handle}" else "Unfollowed @${person.handle}")
                                         }
-                                        onToast(if (nextFol) "Following @${person.handle}" else "Unfollowed @${person.handle}")
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                            )
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1227,7 +1248,11 @@ fun ProfileScreen(
                                             .padding(horizontal = 14.dp, vertical = 8.dp),
                                     )
                                     Text(
-                                        if (isFollowing) "Following" else "Follow",
+                                        when {
+                                            isFollowing -> "Following"
+                                            followsMe -> "Follow back"
+                                            else -> "Follow"
+                                        },
                                         color = if (isFollowing) p.inkPrimary else p.btnSolidInk,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
@@ -1298,7 +1323,21 @@ fun ProfileScreen(
                                     )
                                 }
                             }
-                            Text(if (handle.isNotBlank()) "@$handle" else "@kruz_user", color = p.inkMuted, fontSize = 13.5.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(if (handle.isNotBlank()) "@$handle" else "@kruz_user", color = p.inkMuted, fontSize = 13.5.sp)
+                                if (!isSelf && followsMe) {
+                                    Text(
+                                        "Follows you",
+                                        color = p.inkSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(p.bgCard)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                         }
 
                         if (effBio.isNotBlank()) {
@@ -1479,7 +1518,27 @@ fun ProfileScreen(
                                 )
                                 val pMedia = post.effectiveMedia
                                 if (pMedia.isNotEmpty()) {
-                                    KruzMediaGrid(media = pMedia, maxHeightDp = 220.dp)
+                                    KruzMediaGrid(
+                                        media = pMedia,
+                                        maxHeightDp = 220.dp,
+                                        postId = post.id,
+                                        authorName = post.authorName,
+                                        authorHandle = post.handle,
+                                        authorAvatarUrl = post.avatarUrl,
+                                        authorIsSquare = post.isSquareAvatar,
+                                        authorVerified = post.verified,
+                                        authorIsOrg = post.isSquareAvatar,
+                                        authorIsGov = post.isGov,
+                                        authorAffiliatedOrg = post.affiliatedOrg,
+                                        authorAffiliatedOrgAvatarUrl = post.affiliatedOrgAvatarUrl,
+                                        caption = post.body,
+                                        likes = post.likes,
+                                        reposts = post.reposts,
+                                        replies = post.replies.size,
+                                        liked = post.liked,
+                                        reposted = post.reposted,
+                                        bookmarked = post.bookmarked,
+                                    )
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2233,6 +2292,7 @@ private data class ProfileConnectionEntry(
     val affiliatedOrg: String? = null,
     val affiliatedOrgAvatarUrl: String? = null,
     val isFollowing: Boolean = false,
+    val followsMe: Boolean = false,
 )
 
 @Composable

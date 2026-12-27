@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowsClockwise,
+  Camera,
   Check,
   Export,
   Heart,
@@ -491,14 +493,21 @@ export function StoryViewerModal({
 export function StoryComposerModal({
   campus,
   onPublish,
+  onPostToFeed,
   onClose,
 }: {
   campus: string;
   onPublish: (slide: StorySlide, closeFriends: boolean) => void;
+  onPostToFeed?: (mediaUrl: string, isVideo: boolean, caption: string) => void;
   onClose: () => void;
 }) {
   const [mode, setMode] = useState<'photo' | 'text'>('photo');
   const [mediaUrl, setMediaUrl] = useState('');
+  const [mediaIsVideo, setMediaIsVideo] = useState(false);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState(false);
+  const [shutterFlash, setShutterFlash] = useState(false);
   const [presetIdx, setPresetIdx] = useState(1);
   const [caption, setCaption] = useState('');
   const [locationLabel, setLocationLabel] = useState<string | null>(null);
@@ -515,15 +524,82 @@ export function StoryComposerModal({
   const [showMusicSheet, setShowMusicSheet] = useState(false);
   const [closeFriends, setCloseFriends] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const videoPreviewRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null);
   const preset = STORY_BG_PRESETS[presetIdx];
 
+  useEffect(() => {
+    const shouldRun = mode === 'photo' && !mediaUrl;
+    if (!shouldRun || !navigator.mediaDevices?.getUserMedia) {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      setCameraReady(false);
+      if (shouldRun) setCameraError(true);
+      return;
+    }
+    let cancelled = false;
+    setCameraError(false);
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode }, audio: false })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoPreviewRef.current) {
+          videoPreviewRef.current.srcObject = stream;
+          videoPreviewRef.current.play().catch(() => {});
+        }
+        setCameraReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCameraReady(false);
+          setCameraError(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      setCameraReady(false);
+    };
+  }, [mode, mediaUrl, facingMode]);
+
+  const capturePhoto = () => {
+    const v = videoPreviewRef.current;
+    if (!v || !v.videoWidth || !v.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    const c2d = canvas.getContext('2d');
+    if (!c2d) return;
+    if (facingMode === 'user') {
+      c2d.translate(canvas.width, 0);
+      c2d.scale(-1, 1);
+    }
+    c2d.drawImage(v, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    setShutterFlash(true);
+    setTimeout(() => setShutterFlash(false), 160);
+    setMediaIsVideo(false);
+    setMediaUrl(dataUrl);
+  };
+
   const handleFile = (file?: File | null) => {
     if (!file) return;
+    const isVid = file.type.startsWith('video/');
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        setMediaIsVideo(isVid);
         setMediaUrl(reader.result);
         setMode('photo');
       }
@@ -564,21 +640,50 @@ export function StoryComposerModal({
       {mode === 'photo' ? (
         mediaUrl ? (
           <>
-            <img src={mediaUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            {mediaIsVideo ? (
+              <video src={mediaUrl} autoPlay loop muted playsInline style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              <img src={mediaUrl} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+            )}
             <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 130, background: 'linear-gradient(180deg, rgba(0,0,0,0.72), transparent)' }} />
             <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 240, background: 'linear-gradient(0deg, rgba(0,0,0,0.85), transparent)' }} />
           </>
         ) : (
-          <div style={{ position: 'absolute', inset: 0, background: '#0A0B0E', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32, textAlign: 'center' }}>
-            <div style={{ fontSize: 17, fontWeight: 800, color: '#fff' }}>Pick a photo or video</div>
-            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.62)' }}>Choose from your device or switch to Text.</div>
-            <button type="button" onClick={() => fileRef.current?.click()} style={{ marginTop: 4, borderRadius: 999, padding: '9px 18px', background: '#fff', color: '#0A0B0E', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}>
-              Open Gallery
-            </button>
-          </div>
+          <>
+            <video
+              ref={videoPreviewRef}
+              autoPlay
+              playsInline
+              muted
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+                transform: facingMode === 'user' ? 'scaleX(-1)' : 'none',
+                display: cameraReady ? 'block' : 'none',
+              }}
+            />
+            {(!cameraReady || cameraError) && (
+              <div style={{ position: 'absolute', inset: 0, background: '#0A0B0E', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32, textAlign: 'center' }}>
+                <Camera size={32} color="rgba(255,255,255,0.65)" />
+                <div style={{ fontSize: 17, fontWeight: 800, color: '#fff' }}>Pick a photo or video</div>
+                <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.62)' }}>Allow camera access or choose from your device.</div>
+                <button type="button" onClick={() => fileRef.current?.click()} style={{ marginTop: 4, borderRadius: 999, padding: '9px 18px', background: '#fff', color: '#0A0B0E', fontSize: 13, fontWeight: 700, border: 'none', cursor: 'pointer' }}>
+                  Open Gallery
+                </button>
+              </div>
+            )}
+            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 130, background: 'linear-gradient(180deg, rgba(0,0,0,0.65), transparent)' }} />
+            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 240, background: 'linear-gradient(0deg, rgba(0,0,0,0.78), transparent)' }} />
+          </>
         )
       ) : (
         <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(180deg, ${preset.start}, ${preset.end})` }} />
+      )}
+      {shutterFlash && (
+        <div style={{ position: 'absolute', inset: 0, zIndex: 20, background: 'rgba(255,255,255,0.85)', pointerEvents: 'none' }} />
       )}
 
       <div style={{ position: 'relative', zIndex: 6, padding: 'calc(12px + var(--safe-top)) 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -713,23 +818,70 @@ export function StoryComposerModal({
               placeholder="Add a caption..."
               style={{ width: '100%', height: 42, borderRadius: 99, background: 'rgba(21,24,33,0.82)', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', padding: '0 16px', fontSize: 14, outline: 'none', caretColor: '#FF4F04' }}
             />
-            <div style={{ display: 'flex', gap: 8, overflowX: 'auto' }}>
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                style={{ width: 52, height: 66, borderRadius: 10, flexShrink: 0, background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.28)', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, fontSize: 9.5, fontWeight: 600 }}
-              >
-                <Plus size={16} weight="bold" />
-                Gallery
-              </button>
-              {mediaUrl && (
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button
                   type="button"
-                  onClick={() => setMediaUrl('')}
-                  style={{ width: 52, height: 66, borderRadius: 10, overflow: 'hidden', flexShrink: 0, border: '2.2px solid #FF4F04', padding: 0 }}
+                  onClick={() => fileRef.current?.click()}
+                  style={{ width: 52, height: 66, borderRadius: 10, flexShrink: 0, background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.28)', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, fontSize: 9.5, fontWeight: 600 }}
                 >
-                  <img src={mediaUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <Plus size={16} weight="bold" />
+                  Gallery
                 </button>
+                {mediaUrl && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { setMediaUrl(''); setMediaIsVideo(false); }}
+                      style={{ width: 52, height: 66, borderRadius: 10, overflow: 'hidden', flexShrink: 0, border: '2.2px solid #FF4F04', padding: 0, background: '#000' }}
+                      aria-label="Clear captured media"
+                    >
+                      {mediaIsVideo ? (
+                        <video src={mediaUrl} muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      ) : (
+                        <img src={mediaUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMediaUrl(''); setMediaIsVideo(false); }}
+                      style={{ height: 34, borderRadius: 99, padding: '0 13px', background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.22)', color: '#fff', fontSize: 12.5, fontWeight: 700 }}
+                    >
+                      Retake
+                    </button>
+                  </>
+                )}
+              </div>
+              {!mediaUrl && cameraReady && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                  <button
+                    type="button"
+                    onClick={capturePhoto}
+                    aria-label="Capture photo"
+                    style={{
+                      width: 68,
+                      height: 68,
+                      borderRadius: '50%',
+                      border: '3.5px solid #fff',
+                      background: 'transparent',
+                      padding: 4,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <span style={{ width: '100%', height: '100%', borderRadius: '50%', background: '#fff' }} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFacingMode((m) => (m === 'environment' ? 'user' : 'environment'))}
+                    aria-label="Flip camera"
+                    style={{ width: 42, height: 42, borderRadius: '50%', background: 'rgba(21,24,33,0.86)', border: '1px solid rgba(255,255,255,0.22)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ArrowsClockwise size={18} weight="bold" />
+                  </button>
+                </div>
               )}
             </div>
           </>
@@ -748,15 +900,24 @@ export function StoryComposerModal({
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 8 }}>
           <button
             type="button"
             onClick={() => setCloseFriends((v) => !v)}
-            style={{ height: 48, borderRadius: 99, background: 'rgba(21,24,33,0.86)', border: `1px solid ${closeFriends ? '#22C55E' : 'rgba(255,255,255,0.16)'}`, color: '#fff', padding: '0 16px', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 700 }}
+            style={{ height: 48, borderRadius: 99, background: 'rgba(21,24,33,0.86)', border: `1px solid ${closeFriends ? '#22C55E' : 'rgba(255,255,255,0.16)'}`, color: '#fff', padding: '0 14px', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 700, flexShrink: 0 }}
           >
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: closeFriends ? '#22C55E' : '#FF4F04' }} />
             {closeFriends ? 'Close Friends' : 'Your Story'}
           </button>
+          {mode === 'photo' && mediaUrl && onPostToFeed && (
+            <button
+              type="button"
+              onClick={() => onPostToFeed(mediaUrl, mediaIsVideo, caption.trim())}
+              style={{ height: 48, borderRadius: 99, padding: '0 16px', background: 'rgba(255,79,4,0.18)', border: '1px solid #FF4F04', color: '#fff', fontSize: 13.5, fontWeight: 800, flexShrink: 0 }}
+            >
+              Post
+            </button>
+          )}
           <button
             type="button"
             disabled={mode === 'photo' && !mediaUrl}
@@ -764,7 +925,7 @@ export function StoryComposerModal({
               onPublish(
                 {
                   id: `st-self-${Date.now()}`,
-                  type: mode,
+                  type: mode === 'photo' ? (mediaIsVideo ? 'video' : 'photo') : 'text',
                   mediaUrl: mode === 'photo' ? mediaUrl : undefined,
                   caption: caption.trim() || (mode === 'text' ? 'Good energy today' : ''),
                   bgStart: preset.start,
@@ -782,7 +943,7 @@ export function StoryComposerModal({
                 closeFriends,
               )
             }
-            style={{ flex: 1, height: 48, borderRadius: 99, opacity: mode === 'photo' && !mediaUrl ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14.5, fontWeight: 800 }}
+            style={{ flex: 1, height: 48, borderRadius: 99, opacity: mode === 'photo' && !mediaUrl ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14, fontWeight: 800 }}
           >
             Share Story
           </button>

@@ -54,6 +54,8 @@ import {
   upsertSavedWebAccount,
   type SavedWebAccount,
 } from './services/accountVault';
+import { Avatar } from './components/Avatar';
+import { AffiliateBadge, VerifiedSeal } from './components/Icons';
 import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
 import type {
   AiAgentSwitch,
@@ -407,6 +409,10 @@ export function App() {
               displayName: data.profile.name,
               handle: data.profile.handle,
               avatarUrl: data.profile.avatarUrl,
+              accountTier: data.profile.subscriptionTier || (data.profile.isGov ? 'gov_school' : data.profile.verified ? 'premium' : 'free'),
+              avatarShape: data.profile.avatarShape,
+              affiliatedOrg: data.profile.affiliatedOrg,
+              affiliatedOrgAvatarUrl: data.profile.affiliatedOrgAvatarUrl,
               accessToken: s.access_token,
               refreshToken: s.refresh_token || '',
             }),
@@ -434,6 +440,23 @@ export function App() {
       setLifetimeEarnedKz(data.lifetimeEarnedKz);
       setStreakCount(data.streakCount);
       setClaimedToday(data.claimedToday);
+      if (uid) {
+        try {
+          window.sessionStorage.setItem(
+            `kruz_web_snap_${uid}`,
+            JSON.stringify({
+              profile: data.profile || null,
+              posts: data.posts.slice(0, 25),
+              squadPosts: data.squadPosts.slice(0, 25),
+              communities: commList.slice(0, 40),
+              reels: data.reels.slice(0, 12),
+              ts: Date.now(),
+            }),
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
     } catch {
       // Keep calm empty state if offline
     } finally {
@@ -449,6 +472,22 @@ export function App() {
       setAuthUserId(uid);
       if (uid) {
         setAuthStage(null);
+        try {
+          const raw = window.sessionStorage.getItem(`kruz_web_snap_${uid}`);
+          if (raw) {
+            const snap = JSON.parse(raw);
+            if (snap?.profile?.id === uid) {
+              setUser(snap.profile);
+              if (Array.isArray(snap.posts) && snap.posts.length) setPosts(snap.posts);
+              if (Array.isArray(snap.squadPosts) && snap.squadPosts.length) setSquadPosts(snap.squadPosts);
+              if (Array.isArray(snap.communities) && snap.communities.length) setCommunities(snap.communities);
+              if (Array.isArray(snap.reels) && snap.reels.length) setReels(snap.reels);
+              setIsHydratingFeed(false);
+            }
+          }
+        } catch {
+          // ignore corrupt snapshot
+        }
         void hydrateLiveData(uid);
       } else {
         void hydrateLiveData(null);
@@ -467,6 +506,38 @@ export function App() {
       sub.subscription.unsubscribe();
     };
   }, []);
+
+  useEffect(() => {
+    if (!showAccountSwitcher) return;
+    const ids = savedAccounts.map((a) => a.userId).filter((id) => isUuid(id));
+    if (!ids.length) return;
+    let cancelled = false;
+    supabase
+      .from('profiles')
+      .select('id,display_name,handle,avatar_url,account_tier,avatar_shape,affiliated_org,affiliated_org_avatar_url')
+      .in('id', ids)
+      .then(({ data }) => {
+        if (cancelled || !Array.isArray(data) || !data.length) return;
+        const byId = new Map<string, any>(data.map((r: any) => [String(r.id), r]));
+        let nextList = listSavedWebAccounts();
+        for (const acc of nextList) {
+          const r = byId.get(acc.userId);
+          if (!r) continue;
+          nextList = upsertSavedWebAccount({
+            ...acc,
+            displayName: r.display_name || acc.displayName,
+            handle: r.handle || acc.handle,
+            avatarUrl: r.avatar_url || undefined,
+            accountTier: r.account_tier || acc.accountTier,
+            avatarShape: r.avatar_shape === 'square' ? 'square' : 'circle',
+            affiliatedOrg: r.affiliated_org || undefined,
+            affiliatedOrgAvatarUrl: r.affiliated_org_avatar_url || undefined,
+          });
+        }
+        setSavedAccounts(nextList);
+      });
+    return () => { cancelled = true; };
+  }, [showAccountSwitcher]);
 
   // Supabase Realtime: instant updates for profile verification/affiliate, notifications, and incoming calls (no reload needed!)
   useEffect(() => {
@@ -741,17 +812,29 @@ export function App() {
   };
 
   const handleCrosspostSquad = (source: SquadPost, targetCommunity: string, targetColor: string) => {
+    const tNorm = targetCommunity.toLowerCase();
+    const commIcon = communities.find((c) => c.slug.toLowerCase() === tNorm || c.slug.toLowerCase() === `k/${tNorm}`)?.avatarUrl;
+    const isOrg = Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square');
     const copy: SquadPost = {
       id: `sq-xp-${Date.now()}`,
       community: targetCommunity,
       communityColor: targetColor,
+      communityAvatarUrl: commIcon,
       author: user.handle,
+      authorAvatarUrl: user.avatarUrl,
+      authorAvatarShape: user.avatarShape,
+      authorVerified: user.verified,
+      authorIsOrg: isOrg,
+      authorIsGov: user.isGov,
+      affiliatedOrg: user.affiliatedOrg,
+      affiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
       campus,
       timeAgo: 'now',
       flair: source.flair,
       title: source.title,
       body: source.body,
       imageUrl: source.imageUrl,
+      mediaItems: source.mediaItems,
       score: 1,
       replyCount: 0,
       userVote: 1,
@@ -1397,6 +1480,50 @@ export function App() {
               onOpenCommunity={openCommunityPage}
               onBack={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(null); }}
               onUpdateProfile={(patch) => {
+                const prevHandle = user.handle;
+                const applyPatch = () => {
+                  const merged = { ...user, ...patch };
+                  const oldNorm = prevHandle.replace(/^@+/, '').toLowerCase();
+                  const newNorm = merged.handle.replace(/^@+/, '').toLowerCase();
+                  const isMine = (h?: string) => {
+                    const clean = (h || '').replace(/^@+/, '').toLowerCase();
+                    return Boolean(clean) && (clean === oldNorm || clean === newNorm);
+                  };
+                  const isOrg = Boolean(merged.subscriptionTier?.startsWith('org_') || merged.avatarShape === 'square');
+                  setUser(merged);
+                  setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
+                  if (patch.campus !== undefined) setCampus(patch.campus);
+                  // Propagate identity changes across existing surfaces (NEVER rewrite historical campus on old posts!)
+                  setPosts((prev) => prev.map((p) => {
+                    const nextReplies = p.replies.map((r) =>
+                      isMine(r.author.handle) ? { ...r, author: { ...r.author, name: merged.name, handle: merged.handle, avatarUrl: merged.avatarUrl, avatarShape: merged.avatarShape, verified: merged.verified, isGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl } } : r,
+                    );
+                    const nextQuote = p.quotedPost && isMine(p.quotedPost.handle)
+                      ? { ...p.quotedPost, authorName: merged.name, handle: merged.handle, avatarUrl: merged.avatarUrl, avatarShape: merged.avatarShape, verified: merged.verified, isGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl }
+                      : p.quotedPost;
+                    if (isMine(p.author.handle)) {
+                      return { ...p, author: { ...p.author, name: merged.name, handle: merged.handle, avatarUrl: merged.avatarUrl, avatarShape: merged.avatarShape, verified: merged.verified, isGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl }, replies: nextReplies, quotedPost: nextQuote };
+                    }
+                    return nextReplies !== p.replies || nextQuote !== p.quotedPost ? { ...p, replies: nextReplies, quotedPost: nextQuote } : p;
+                  }));
+                  const patchSqComments = (list: SquadComment[]): SquadComment[] => list.map((c) => {
+                    const nextKids = c.children?.length ? patchSqComments(c.children) : c.children;
+                    if (!c.anonymousMask && isMine(c.author)) {
+                      return { ...c, author: merged.handle, authorAvatarUrl: merged.avatarUrl, authorAvatarShape: merged.avatarShape, authorVerified: merged.verified, authorIsOrg: isOrg, authorIsGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl, children: nextKids };
+                    }
+                    return nextKids !== c.children ? { ...c, children: nextKids } : c;
+                  });
+                  setSquadPosts((prev) => prev.map((t) => {
+                    const nextComments = patchSqComments(t.comments);
+                    if (!t.anonymousMask && isMine(t.author)) {
+                      return { ...t, author: merged.handle, authorAvatarUrl: merged.avatarUrl, authorAvatarShape: merged.avatarShape, authorVerified: merged.verified, authorIsOrg: isOrg, authorIsGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl, comments: nextComments };
+                    }
+                    return nextComments !== t.comments ? { ...t, comments: nextComments } : t;
+                  }));
+                  setReels((prev) => prev.map((r) => isMine(r.creator.handle) ? { ...r, creator: { ...r.creator, name: merged.name, handle: merged.handle, avatarUrl: merged.avatarUrl, avatarShape: merged.avatarShape, verified: merged.verified, isGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl } } : r));
+                  setSelfStory((prev) => prev ? { ...prev, authorName: merged.name, handle: merged.handle, campus: merged.campus, avatarUrl: merged.avatarUrl, avatarShape: merged.avatarShape, verified: merged.verified, isGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl } : prev);
+                  setStories((prev) => prev.map((s) => (s.isSelf || isMine(s.handle)) ? { ...s, authorName: merged.name, handle: merged.handle, campus: merged.campus, avatarUrl: merged.avatarUrl, avatarShape: merged.avatarShape, verified: merged.verified, isGov: merged.isGov, affiliatedOrg: merged.affiliatedOrg, affiliatedOrgAvatarUrl: merged.affiliatedOrgAvatarUrl } : s));
+                };
                 if (authUserId) {
                   void supabase.from('profiles').update({
                     ...(patch.name !== undefined ? { display_name: patch.name.slice(0, 16) } : {}),
@@ -1414,13 +1541,11 @@ export function App() {
                     if (error) {
                       showToast(error.message || 'Could not update profile');
                     } else {
-                      setUser((prev) => ({ ...prev, ...patch }));
-                      setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
+                      applyPatch();
                     }
                   });
                 } else {
-                  setUser((prev) => ({ ...prev, ...patch }));
-                  setProfileViewUser((prev) => (prev ? { ...prev, ...patch } : prev));
+                  applyPatch();
                 }
               }}
               onMessageUser={async () => {
@@ -1799,9 +1924,17 @@ export function App() {
                   }}
                   onAddComment={(id, body, mask, parentCommentId) => {
                     const tempId = `sc-${Date.now()}`;
+                    const isOrg = Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square');
                     const newComment: SquadComment = {
                       id: tempId,
                       author: mask ? 'Anonymous' : user.handle,
+                      authorAvatarUrl: mask ? undefined : user.avatarUrl,
+                      authorAvatarShape: mask ? undefined : user.avatarShape,
+                      authorVerified: !mask && user.verified,
+                      authorIsOrg: !mask && isOrg,
+                      authorIsGov: !mask && user.isGov,
+                      affiliatedOrg: mask ? undefined : user.affiliatedOrg,
+                      affiliatedOrgAvatarUrl: mask ? undefined : user.affiliatedOrgAvatarUrl,
                       campus,
                       timeAgo: 'now',
                       body,
@@ -2949,8 +3082,25 @@ export function App() {
             campuses={CAMPUS_DIRECTORY}
             activeCampus={campus}
             onSelect={(code) => {
+              const prevCampus = campus;
               setCampus(code);
+              setUser((u) => ({ ...u, campus: code }));
+              setSelfStory((prev) => (prev ? { ...prev, campus: code } : prev));
               showToast(`Switched campus to ${code}`);
+              if (authUserId) {
+                void supabase
+                  .from('profiles')
+                  .update({ campus: code })
+                  .eq('id', authUserId)
+                  .then(({ error }) => {
+                    if (error) {
+                      setCampus(prevCampus);
+                      setUser((u) => ({ ...u, campus: prevCampus }));
+                      setSelfStory((prev) => (prev ? { ...prev, campus: prevCampus } : prev));
+                      showToast(error.message || 'Could not switch school (limit: 1x per 14 days)');
+                    }
+                  });
+              }
             }}
             onClose={() => setShowCampusPicker(false)}
           />
@@ -2968,6 +3118,9 @@ export function App() {
             onChangeAvatarShape={(shape: AvatarShape) => setUser((u) => ({ ...u, avatarShape: shape }))}
             onToggleAiSwitch={(key) => setAiSwitches((prev) => prev.map((s) => (s.key === key ? { ...s, enabled: !s.enabled } : s)))}
             onLogout={() => {
+              if (authUserId) {
+                try { window.sessionStorage.removeItem(`kruz_web_snap_${authUserId}`); } catch { /* ignore */ }
+              }
               void supabase.auth.signOut();
               setAuthUserId(null);
               resetAccountUiState();
@@ -3132,12 +3285,23 @@ export function App() {
               }).then((realId) => {
                 if (realId) setSquadPosts((prev) => prev.map((s) => (s.id === tempId ? { ...s, id: realId } : s)));
               });
+              const commNorm = community.toLowerCase();
+              const commIcon = communities.find((c) => c.slug.toLowerCase() === commNorm || c.slug.toLowerCase() === `k/${commNorm}`)?.avatarUrl;
+              const isOrg = Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square');
               setSquadPosts((prev) => [
                 {
                   id: tempId,
                   community,
                   communityColor: color,
+                  communityAvatarUrl: commIcon,
                   author: maskMode ? 'Anonymous' : user.handle,
+                  authorAvatarUrl: maskMode ? undefined : user.avatarUrl,
+                  authorAvatarShape: maskMode ? undefined : user.avatarShape,
+                  authorVerified: !maskMode && user.verified,
+                  authorIsOrg: !maskMode && isOrg,
+                  authorIsGov: !maskMode && user.isGov,
+                  affiliatedOrg: maskMode ? undefined : user.affiliatedOrg,
+                  affiliatedOrgAvatarUrl: maskMode ? undefined : user.affiliatedOrgAvatarUrl,
                   campus,
                   timeAgo: 'now',
                   flair,
@@ -3258,6 +3422,59 @@ export function App() {
         {showStoryComposer && (
           <StoryComposerModal
             campus={campus}
+            onPostToFeed={(mediaUrl, isVideo, cap) => {
+              const tempId = `p-cam-${Date.now()}`;
+              const mediaType: 'image' | 'video' = isVideo ? 'video' : 'image';
+              setPosts((prev) => [
+                {
+                  id: tempId,
+                  author: user,
+                  campus,
+                  timeAgo: 'now',
+                  timestampFull: 'Just now',
+                  category: 'for-you',
+                  body: cap,
+                  tags: [],
+                  mediaItems: [{ url: mediaUrl, type: mediaType }],
+                  likes: 0,
+                  reposts: 0,
+                  views: 1,
+                  replies: [],
+                  liked: false,
+                  reposted: false,
+                  bookmarked: false,
+                },
+                ...prev,
+              ]);
+              setShowStoryComposer(false);
+              setActiveTab('pulse');
+              showToast('Posted to feed');
+              if (authUserId) {
+                void (async () => {
+                  let finalUrl = mediaUrl;
+                  if (finalUrl.startsWith('data:') || finalUrl.startsWith('blob:')) {
+                    try {
+                      const resp = await fetch(finalUrl);
+                      const blob = await resp.blob();
+                      const ext = isVideo ? 'mp4' : (blob.type.includes('png') ? 'png' : 'jpg');
+                      const file = new File([blob], `post_${Date.now()}.${ext}`, { type: blob.type || (isVideo ? 'video/mp4' : 'image/jpeg') });
+                      const pub = await uploadKruzMedia(authUserId, file, 'posts');
+                      if (pub) finalUrl = pub;
+                    } catch {
+                      // keep local preview URL
+                    }
+                  }
+                  const realId = await handlePost('pulse', {
+                    campus,
+                    body: cap,
+                    media_json: [{ url: finalUrl, type: mediaType }],
+                  });
+                  if (realId) {
+                    setPosts((prev) => prev.map((p) => (p.id === tempId ? { ...p, id: realId, mediaItems: [{ url: finalUrl, type: mediaType }] } : p)));
+                  }
+                })();
+              }
+            }}
             onPublish={(slide: StorySlide, closeFriends: boolean) => {
               const myId = authUserId || 'st-self';
               setSelfStory((prev) =>
@@ -3398,9 +3615,17 @@ export function App() {
         {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
         {lightbox && (() => {
           const synced = lightbox.postId ? posts.find((p) => p.id === lightbox.postId) : null;
-          const livePayload = synced
+          const syncedSq = !synced && lightbox.postId ? squadPosts.find((s) => s.id === lightbox.postId) : null;
+          const livePayload: MediaLightboxPayload = synced
             ? {
                 ...lightbox,
+                authorAvatarUrl: synced.author.avatarUrl || lightbox.authorAvatarUrl,
+                authorAvatarShape: synced.author.avatarShape,
+                authorVerified: synced.author.verified,
+                authorIsOrg: Boolean(synced.author.subscriptionTier?.startsWith('org_') || synced.author.avatarShape === 'square'),
+                authorIsGov: synced.author.isGov,
+                affiliatedOrg: synced.author.affiliatedOrg,
+                affiliatedOrgAvatarUrl: synced.author.affiliatedOrgAvatarUrl,
                 likes: synced.likes,
                 reposts: synced.reposts,
                 replies: synced.replies.length,
@@ -3408,7 +3633,24 @@ export function App() {
                 reposted: Boolean(synced.reposted),
                 bookmarked: Boolean(synced.bookmarked),
               }
-            : lightbox;
+            : syncedSq
+              ? {
+                  ...lightbox,
+                  authorAvatarUrl: syncedSq.anonymousMask ? undefined : (syncedSq.authorAvatarUrl || syncedSq.communityAvatarUrl || lightbox.authorAvatarUrl),
+                  authorAvatarShape: syncedSq.anonymousMask ? undefined : syncedSq.authorAvatarShape,
+                  authorVerified: !syncedSq.anonymousMask && syncedSq.authorVerified,
+                  authorIsOrg: !syncedSq.anonymousMask && syncedSq.authorIsOrg,
+                  authorIsGov: !syncedSq.anonymousMask && syncedSq.authorIsGov,
+                  affiliatedOrg: syncedSq.anonymousMask ? undefined : syncedSq.affiliatedOrg,
+                  affiliatedOrgAvatarUrl: syncedSq.anonymousMask ? undefined : syncedSq.affiliatedOrgAvatarUrl,
+                  likes: syncedSq.score,
+                  reposts: syncedSq.reposts || 0,
+                  replies: (syncedSq.replyCount ?? 0),
+                  liked: syncedSq.userVote === 1,
+                  reposted: Boolean(syncedSq.reposted),
+                  bookmarked: Boolean(syncedSq.bookmarked),
+                }
+              : lightbox;
           return (
             <MediaLightbox
               payload={livePayload}
@@ -3419,22 +3661,47 @@ export function App() {
               }}
               onToggleLike={(pid) => {
                 const target = posts.find((p) => p.id === pid);
-                const nextActive = !target?.liked;
-                setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, liked: !p.liked, likes: p.likes + (p.liked ? -1 : 1) } : p)));
-                if (isUuid(pid)) syncEngagement(pid, 'like', nextActive);
+                if (target) {
+                  const nextActive = !target.liked;
+                  setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, liked: nextActive, likes: Math.max(0, p.likes + (nextActive ? 1 : -1)) } : p)));
+                  if (isUuid(pid)) syncEngagement(pid, 'like', nextActive);
+                } else {
+                  const sq = squadPosts.find((s) => s.id === pid);
+                  if (sq) {
+                    const nextVote: 1 | 0 = sq.userVote === 1 ? 0 : 1;
+                    const delta = nextVote - (sq.userVote ?? 0);
+                    setSquadPosts((prev) => prev.map((s) => (s.id === pid ? { ...s, userVote: nextVote, score: s.score + delta } : s)));
+                    if (authUserId && isUuid(pid)) void supabase.rpc('set_squad_vote', { p_post_id: pid, p_vote: nextVote });
+                  }
+                }
               }}
               onToggleRepost={(pid) => {
                 const target = posts.find((p) => p.id === pid);
-                const nextActive = !target?.reposted;
-                setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
-                if (isUuid(pid)) syncEngagement(pid, 'repost', nextActive);
+                if (target) {
+                  const nextActive = !target.reposted;
+                  setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, reposted: nextActive, reposts: Math.max(0, p.reposts + (nextActive ? 1 : -1)) } : p)));
+                  if (isUuid(pid)) syncEngagement(pid, 'repost', nextActive);
+                } else {
+                  const sq = squadPosts.find((s) => s.id === pid);
+                  if (sq) {
+                    const nextActive = !sq.reposted;
+                    setSquadPosts((prev) => prev.map((s) => (s.id === pid ? { ...s, reposted: nextActive, reposts: Math.max(0, (s.reposts || 0) + (nextActive ? 1 : -1)) } : s)));
+                    if (isUuid(pid)) syncEngagement(pid, 'repost', nextActive);
+                  }
+                }
               }}
               onToggleBookmark={(pid) => {
                 const target = posts.find((p) => p.id === pid);
-                const nextActive = !target?.bookmarked;
-                setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, bookmarked: !p.bookmarked } : p)));
+                const sq = squadPosts.find((s) => s.id === pid);
+                const was = Boolean(target?.bookmarked ?? sq?.bookmarked);
+                const nextActive = !was;
+                if (target) {
+                  setPosts((prev) => prev.map((p) => (p.id === pid ? { ...p, bookmarked: nextActive } : p)));
+                } else if (sq) {
+                  setSquadPosts((prev) => prev.map((s) => (s.id === pid ? { ...s, bookmarked: nextActive } : s)));
+                }
                 if (isUuid(pid)) syncEngagement(pid, 'bookmark', nextActive);
-                showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
+                showToast(was ? 'Removed from Bookmarks' : 'Added to Bookmarks');
               }}
               onToast={showToast}
             />
@@ -3524,6 +3791,12 @@ export function App() {
               </div>
               {savedAccounts.map((acc) => {
                 const isCur = acc.userId === authUserId;
+                const tier = (acc.accountTier || 'free').toLowerCase();
+                const isVerified = tier !== 'free' && tier !== '';
+                const isOrg = tier.startsWith('org_');
+                const isGov = tier === 'gov' || tier === 'gov_school';
+                const accShape: AvatarShape = isOrg && acc.avatarShape === 'square' ? 'square' : 'circle';
+                const accInit = (acc.displayName || acc.handle || 'K').split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K';
                 return (
                   <button
                     key={acc.userId}
@@ -3538,6 +3811,9 @@ export function App() {
                           showToast('Session expired — please sign in again');
                           setAuthStage('login');
                         } else {
+                          if (authUserId) {
+                            try { window.sessionStorage.removeItem(`kruz_web_snap_${authUserId}`); } catch { /* ignore */ }
+                          }
                           resetAccountUiState();
                           setAuthUserId(acc.userId);
                           void hydrateLiveData(acc.userId);
@@ -3550,17 +3826,29 @@ export function App() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      gap: 10,
                       padding: '10px 12px',
                       borderRadius: 14,
                       background: isCur ? 'var(--bg-input)' : 'transparent',
                       textAlign: 'left',
                     }}
                   >
-                    <span>
-                      <strong style={{ display: 'block', fontSize: 14, color: 'var(--ink-primary)' }}>{acc.displayName}</strong>
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{acc.handle}</span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <Avatar initials={accInit} color="#2E323B" src={acc.avatarUrl} shape={accShape} size={38} />
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 14, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {acc.displayName}
+                          </strong>
+                          {isVerified && <VerifiedSeal size={13.5} variant={isOrg ? 'org' : isGov ? 'gov' : 'premium'} />}
+                          {acc.affiliatedOrg && (
+                            <AffiliateBadge orgName={acc.affiliatedOrg} avatarUrl={acc.affiliatedOrgAvatarUrl} size={13} />
+                          )}
+                        </span>
+                        <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)' }}>@{acc.handle}</span>
+                      </span>
                     </span>
-                    {isCur && <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--brand)' }}>Active</span>}
+                    {isCur && <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--brand)', flexShrink: 0 }}>Active</span>}
                   </button>
                 );
               })}

@@ -130,7 +130,9 @@ function CommentNode({
   const displayScore = comment.score + curVote - (comment.userVote ?? 0);
   const hasChildren = Boolean(comment.children?.length);
   const drawRail = hasChildren && depth < 4;
-  const avatarSrc = squadAvatarFor(comment.author, comment.anonymousMask);
+  const avatarSrc = comment.anonymousMask ? undefined : (comment.authorAvatarUrl || squadAvatarFor(comment.author, comment.anonymousMask));
+  const isAnon = Boolean(comment.anonymousMask);
+  const cShape = !isAnon && (comment.authorAvatarShape === 'square' || comment.authorIsOrg) ? 'square' : 'circle';
   const railColor = comment.isOp ? 'rgba(255, 90, 54, 0.42)' : depth === 0 ? 'var(--border-strong)' : 'var(--border-hairline)';
 
   if (collapsed) {
@@ -138,26 +140,32 @@ function CommentNode({
       <div className={depth === 0 ? 'r-comment-block' : 'r-comment-nested'}>
         <button className="r-collapsed-card" onClick={() => setCollapsed(false)}>
           <Plus size={11} weight="bold" color="var(--brand)" style={{ flexShrink: 0 }} />
-          <span
-            style={{
-              width: 20,
-              height: 20,
-              borderRadius: '50%',
-              background: comment.anonymousMask ? 'var(--bg-card)' : '#2C2C32',
-              border: comment.anonymousMask ? '1px solid var(--border-hairline)' : 'none',
-              color: '#FFFFFF',
-              fontSize: 8.5,
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              overflow: 'hidden',
-              flexShrink: 0,
-            }}
-          >
-            {comment.anonymousMask ? <EyeSlash size={11} weight="bold" color="var(--ink-secondary)" /> : avatarSrc ? <img src={avatarSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : comment.author.slice(0, 2).toUpperCase()}
-          </span>
+          {isAnon ? (
+            <span
+              style={{
+                width: 20,
+                height: 20,
+                borderRadius: '50%',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-hairline)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <EyeSlash size={11} weight="bold" color="var(--ink-secondary)" />
+            </span>
+          ) : (
+            <Avatar initials={comment.author.slice(0, 2).toUpperCase()} color="#2C2C32" src={avatarSrc} shape={cShape} size={20} />
+          )}
           <strong style={{ color: 'var(--ink-primary)', fontSize: 12.5 }}>{comment.author}</strong>
+          {!isAnon && comment.authorVerified && (
+            <VerifiedSeal size={12} variant={comment.authorIsOrg ? 'org' : comment.authorIsGov ? 'gov' : 'premium'} />
+          )}
+          {!isAnon && comment.affiliatedOrg && (
+            <AffiliateBadge orgName={comment.affiliatedOrg} avatarUrl={comment.affiliatedOrgAvatarUrl} size={11.5} />
+          )}
           {comment.isOp && <span className="k-op-pill">OP</span>}
           <span style={{ color: 'var(--ink-muted)', fontSize: 11.5 }}>· {comment.timeAgo}</span>
           <span className="k-count-pill" style={{ marginLeft: 'auto' }}>+{countTree(comment)}</span>
@@ -168,34 +176,55 @@ function CommentNode({
 
   return (
     <div className={depth === 0 ? 'r-comment-block' : 'r-comment-nested'}>
-      <button
-        onClick={() => setCollapsed(true)}
-        style={{ display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left', width: '100%' }}
-        aria-label={`Collapse comment by ${comment.author}`}
-      >
-        <span
-          style={{
-            width: 24,
-            height: 24,
-            borderRadius: '50%',
-            background: comment.anonymousMask ? 'var(--bg-card)' : '#2C2C32',
-            border: comment.anonymousMask ? '1px solid var(--border-hairline)' : 'none',
-            color: '#FFFFFF',
-            fontSize: 9.5,
-            fontWeight: 700,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
-            flexShrink: 0,
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, textAlign: 'left', width: '100%' }}>
+        <button
+          type="button"
+          onClick={() => {
+            if (!isAnon && onOpenProfile) onOpenProfile(comment.author);
+            else setCollapsed(true);
           }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 7, textAlign: 'left', padding: 0, minWidth: 0 }}
+          aria-label={isAnon ? 'Anonymous comment' : `Open profile @${comment.author}`}
         >
-          {comment.anonymousMask ? <EyeSlash size={13} weight="bold" color="var(--ink-primary)" /> : avatarSrc ? <img src={avatarSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : comment.author.slice(0, 2).toUpperCase()}
-        </span>
-        <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{comment.author}</strong>
+          {isAnon ? (
+            <span
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-hairline)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <EyeSlash size={13} weight="bold" color="var(--ink-primary)" />
+            </span>
+          ) : (
+            <Avatar initials={comment.author.slice(0, 2).toUpperCase()} color="#2C2C32" src={avatarSrc} shape={cShape} size={24} />
+          )}
+          <strong style={{ fontSize: 13, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {comment.author}
+          </strong>
+          {!isAnon && comment.authorVerified && (
+            <VerifiedSeal size={12.5} variant={comment.authorIsOrg ? 'org' : comment.authorIsGov ? 'gov' : 'premium'} />
+          )}
+          {!isAnon && comment.affiliatedOrg && (
+            <AffiliateBadge orgName={comment.affiliatedOrg} avatarUrl={comment.affiliatedOrgAvatarUrl} size={12} />
+          )}
+        </button>
         {comment.isOp && <span className="k-op-pill">OP</span>}
-        <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>· {comment.timeAgo}</span>
-      </button>
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          aria-label={`Collapse comment by ${comment.author}`}
+          style={{ fontSize: 12, color: 'var(--ink-muted)', padding: 0, flexShrink: 0 }}
+        >
+          · {comment.timeAgo}
+        </button>
+      </div>
 
       {drawRail ? (
         <div style={{ display: 'grid', gridTemplateColumns: '24px 1fr', columnGap: 8, marginTop: 5 }}>
@@ -586,7 +615,10 @@ export function SquadsView({
     });
 
     const isAnonFlair = Boolean(activePost.anonymousMask) || activePost.flair.toLowerCase() === 'anonymous';
-    const opAvatarSrc = squadAvatarFor(activePost.author, activePost.anonymousMask);
+    const opIsAnon = Boolean(activePost.anonymousMask);
+    const opAvatarSrc = opIsAnon ? undefined : (activePost.authorAvatarUrl || squadAvatarFor(activePost.author, activePost.anonymousMask));
+    const opShape = !opIsAnon && (activePost.authorAvatarShape === 'square' || activePost.authorIsOrg) ? 'square' : 'circle';
+    const threadCommImg = activePost.communityAvatarUrl || meta?.img;
     const sqMentionQuery = activeMentionQuery(commentText);
 
     return (
@@ -619,7 +651,7 @@ export function SquadsView({
               style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, textAlign: 'left', padding: 0 }}
             >
               <span className="r-comm-avatar" style={{ width: 28, height: 28, background: meta?.bg || activePost.communityColor }}>
-                {meta?.img ? <img src={meta.img} alt="" /> : (meta?.mono || 'k/')}
+                {threadCommImg ? <img src={threadCommImg} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : (meta?.mono || 'k/')}
               </span>
               <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                 <strong style={{ fontSize: 15, lineHeight: '17px', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--ink-primary)' }}>
@@ -678,32 +710,38 @@ export function SquadsView({
               <button
                 type="button"
                 onClick={() => {
-                  if (!activePost.anonymousMask && onOpenProfile) onOpenProfile(activePost.author);
+                  if (!opIsAnon && onOpenProfile) onOpenProfile(activePost.author);
                 }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, textAlign: 'left', padding: 0 }}
+                style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, textAlign: 'left', padding: 0 }}
               >
-                <span
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: '50%',
-                    background: activePost.anonymousMask ? 'var(--bg-card)' : '#2C2C32',
-                    border: activePost.anonymousMask ? '1px solid var(--border-hairline)' : 'none',
-                    color: '#fff',
-                    fontSize: 9.5,
-                    fontWeight: 700,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    overflow: 'hidden',
-                    flexShrink: 0,
-                  }}
-                >
-                  {activePost.anonymousMask ? <EyeSlash size={13} weight="bold" color="var(--ink-primary)" /> : opAvatarSrc ? <img src={opAvatarSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : activePost.author.slice(0, 2).toUpperCase()}
-                </span>
+                {opIsAnon ? (
+                  <span
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: '50%',
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border-hairline)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <EyeSlash size={13} weight="bold" color="var(--ink-primary)" />
+                  </span>
+                ) : (
+                  <Avatar initials={activePost.author.slice(0, 2).toUpperCase()} color="#2C2C32" src={opAvatarSrc} shape={opShape} size={24} />
+                )}
                 <strong style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   u/{activePost.author}
                 </strong>
+                {!opIsAnon && activePost.authorVerified && (
+                  <VerifiedSeal size={13} variant={activePost.authorIsOrg ? 'org' : activePost.authorIsGov ? 'gov' : 'premium'} />
+                )}
+                {!opIsAnon && activePost.affiliatedOrg && (
+                  <AffiliateBadge orgName={activePost.affiliatedOrg} avatarUrl={activePost.affiliatedOrgAvatarUrl} size={12.5} />
+                )}
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}>· {activePost.timeAgo}</span>
               </button>
               <span
@@ -1099,6 +1137,9 @@ export function SquadsView({
               commPosts.map((post) => {
                 const voteClass = post.userVote === 1 ? 'up' : post.userVote === -1 ? 'down' : '';
                 const count = (post.replyCount ?? 0) + post.comments.reduce((s, c) => s + countTree(c), 0);
+                const pAnon = Boolean(post.anonymousMask);
+                const pAvatar = pAnon ? undefined : (post.authorAvatarUrl || squadAvatarFor(post.author, post.anonymousMask));
+                const pShape = !pAnon && (post.authorAvatarShape === 'square' || post.authorIsOrg) ? 'square' : 'circle';
                 return (
                   <article key={post.id} className="r-post" onClick={() => onOpenPost(post.id)}>
                     <div className="r-post-meta-row">
@@ -1106,11 +1147,25 @@ export function SquadsView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (!post.anonymousMask && onOpenProfile) onOpenProfile(post.author);
+                          if (!pAnon && onOpenProfile) onOpenProfile(post.author);
                         }}
-                        style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-secondary)', padding: 0 }}
+                        style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--ink-secondary)', padding: 0, minWidth: 0 }}
                       >
-                        <strong style={{ color: 'var(--ink-primary)' }}>u/{post.author}</strong> · {post.timeAgo}
+                        {pAnon ? (
+                          <span style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <EyeSlash size={11} weight="bold" color="var(--ink-secondary)" />
+                          </span>
+                        ) : (
+                          <Avatar initials={post.author.slice(0, 2).toUpperCase()} color="#2C2C32" src={pAvatar} shape={pShape} size={20} />
+                        )}
+                        <strong style={{ color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>u/{post.author}</strong>
+                        {!pAnon && post.authorVerified && (
+                          <VerifiedSeal size={12.5} variant={post.authorIsOrg ? 'org' : post.authorIsGov ? 'gov' : 'premium'} />
+                        )}
+                        {!pAnon && post.affiliatedOrg && (
+                          <AffiliateBadge orgName={post.affiliatedOrg} avatarUrl={post.affiliatedOrgAvatarUrl} size={12} />
+                        )}
+                        <span style={{ flexShrink: 0 }}>· {post.timeAgo}</span>
                       </button>
                       <span className="r-flair-pill">{post.flair}</span>
                     </div>
@@ -1408,6 +1463,10 @@ export function SquadsView({
         const voteClass = post.userVote === 1 ? 'up' : post.userVote === -1 ? 'down' : '';
         const count = (post.replyCount ?? 0) + post.comments.reduce((s, c) => s + countTree(c), 0);
         const meta = getCommMeta(post.community);
+        const feedCommImg = post.communityAvatarUrl || meta?.img;
+        const pAnon = Boolean(post.anonymousMask);
+        const pAvatar = pAnon ? undefined : (post.authorAvatarUrl || squadAvatarFor(post.author, post.anonymousMask));
+        const pShape = !pAnon && (post.authorAvatarShape === 'square' || post.authorIsOrg) ? 'square' : 'circle';
 
         return (
           <article key={post.id} className="r-post" onClick={() => onOpenPost(post.id)}>
@@ -1415,12 +1474,12 @@ export function SquadsView({
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); openCommunityPage(post.community); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-secondary)', padding: 0, textAlign: 'left' }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--ink-secondary)', padding: 0, textAlign: 'left', minWidth: 0 }}
               >
                 <span className="r-comm-avatar" style={{ background: meta?.bg || post.communityColor }}>
-                  {meta?.img ? <img src={meta.img} alt="" /> : (meta?.mono || 'k/')}
+                  {feedCommImg ? <img src={feedCommImg} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : (meta?.mono || 'k/')}
                 </span>
-                <span>
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   <strong style={{ color: 'var(--ink-primary)', fontWeight: 700 }}>{post.community}</strong> · {post.timeAgo}
                 </span>
               </button>
@@ -1434,6 +1493,29 @@ export function SquadsView({
                 <KruzMoreMenu items={buildSquadMenuItems(post)} iconSize={18} ariaLabel="Post options" />
               </div>
             </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!pAnon && onOpenProfile) onOpenProfile(post.author);
+              }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ink-muted)', marginTop: 2, marginBottom: 4, padding: 0, alignSelf: 'flex-start' }}
+            >
+              {pAnon ? (
+                <span style={{ width: 18, height: 18, borderRadius: '50%', background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <EyeSlash size={10} weight="bold" color="var(--ink-secondary)" />
+                </span>
+              ) : (
+                <Avatar initials={post.author.slice(0, 2).toUpperCase()} color="#2C2C32" src={pAvatar} shape={pShape} size={18} />
+              )}
+              <span style={{ color: 'var(--ink-secondary)', fontWeight: 600 }}>u/{post.author}</span>
+              {!pAnon && post.authorVerified && (
+                <VerifiedSeal size={12} variant={post.authorIsOrg ? 'org' : post.authorIsGov ? 'gov' : 'premium'} />
+              )}
+              {!pAnon && post.affiliatedOrg && (
+                <AffiliateBadge orgName={post.affiliatedOrg} avatarUrl={post.affiliatedOrgAvatarUrl} size={11.5} />
+              )}
+            </button>
 
             {post.crosspostOriginCommunity && (
               <button

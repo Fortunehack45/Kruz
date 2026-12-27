@@ -30,7 +30,12 @@ fun KruzVideoPlayer(
     isPlaying: Boolean = true,
     isMuted: Boolean = false,
     looping: Boolean = true,
+    playbackSpeed: Float = 1f,
+    seekToMs: Long? = null,
+    seekNonce: Int = 0,
     onProgress: ((Float) -> Unit)? = null,
+    onTimeUpdate: ((positionMs: Long, durationMs: Long) -> Unit)? = null,
+    onBufferingChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
@@ -52,13 +57,21 @@ fun KruzVideoPlayer(
     val latestPlaying by rememberUpdatedState(isPlaying)
     val latestMuted by rememberUpdatedState(isMuted)
     val latestLooping by rememberUpdatedState(looping)
+    val latestSpeed by rememberUpdatedState(playbackSpeed)
+    val latestBuffering by rememberUpdatedState(onBufferingChange)
 
     LaunchedEffect(isPlaying, preparedRef.value) {
         val mp = mediaPlayerRef.value ?: return@LaunchedEffect
         if (!preparedRef.value) return@LaunchedEffect
         runCatching {
-            if (isPlaying && !mp.isPlaying) mp.start()
-            else if (!isPlaying && mp.isPlaying) mp.pause()
+            if (isPlaying && !mp.isPlaying) {
+                mp.start()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && latestSpeed != 1f) {
+                    runCatching { mp.playbackParams = mp.playbackParams.setSpeed(latestSpeed) }
+                }
+            } else if (!isPlaying && mp.isPlaying) {
+                mp.pause()
+            }
         }
     }
 
@@ -69,19 +82,47 @@ fun KruzVideoPlayer(
         runCatching { mp.setVolume(vol, vol) }
     }
 
+    LaunchedEffect(playbackSpeed, preparedRef.value) {
+        val mp = mediaPlayerRef.value ?: return@LaunchedEffect
+        if (!preparedRef.value) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed)
+                if (!wasPlaying && mp.isPlaying) mp.pause()
+            }
+        }
+    }
+
+    LaunchedEffect(seekNonce, preparedRef.value) {
+        val target = seekToMs ?: return@LaunchedEffect
+        val mp = mediaPlayerRef.value ?: return@LaunchedEffect
+        if (!preparedRef.value || seekNonce <= 0) return@LaunchedEffect
+        runCatching {
+            val clamped = target.toInt().coerceIn(0, mp.duration.coerceAtLeast(0))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mp.seekTo(clamped.toLong(), MediaPlayer.SEEK_CLOSEST)
+            } else {
+                mp.seekTo(clamped)
+            }
+        }
+    }
+
     LaunchedEffect(videoUrl, isPlaying, preparedRef.value) {
-        if (onProgress == null) return@LaunchedEffect
+        if (onProgress == null && onTimeUpdate == null) return@LaunchedEffect
         while (true) {
             val mp = mediaPlayerRef.value
             if (mp != null && preparedRef.value) {
                 runCatching {
-                    val dur = mp.duration
+                    val dur = mp.duration.coerceAtLeast(0)
+                    val pos = mp.currentPosition.coerceAtLeast(0)
                     if (dur > 0) {
-                        onProgress((mp.currentPosition.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
+                        onProgress?.invoke((pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f))
                     }
+                    onTimeUpdate?.invoke(pos.toLong(), dur.toLong())
                 }
             }
-            delay(200)
+            delay(150)
         }
     }
 
@@ -132,6 +173,7 @@ fun KruzVideoPlayer(
                             val mp = MediaPlayer()
                             mediaPlayerRef.value = mp
                             runCatching {
+                                latestBuffering?.invoke(true)
                                 if (videoUrl.startsWith("content://") || videoUrl.startsWith("file://")) {
                                     mp.setDataSource(ctx, Uri.parse(videoUrl))
                                 } else {
@@ -139,6 +181,14 @@ fun KruzVideoPlayer(
                                 }
                                 mp.setSurface(surface)
                                 mp.isLooping = latestLooping
+                                mp.setOnInfoListener { _, what, _ ->
+                                    when (what) {
+                                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> latestBuffering?.invoke(true)
+                                        MediaPlayer.MEDIA_INFO_BUFFERING_END,
+                                        MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> latestBuffering?.invoke(false)
+                                    }
+                                    false
+                                }
                                 mp.setOnVideoSizeChangedListener { _, w, h ->
                                     videoW = w
                                     videoH = h
@@ -146,15 +196,25 @@ fun KruzVideoPlayer(
                                 }
                                 mp.setOnPreparedListener { player ->
                                     preparedRef.value = true
+                                    latestBuffering?.invoke(false)
                                     videoW = player.videoWidth
                                     videoH = player.videoHeight
                                     post { applyFitInsideMatrix(this@apply.width, this@apply.height) }
                                     val vol = if (latestMuted) 0f else 1f
                                     player.setVolume(vol, vol)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && latestSpeed != 1f) {
+                                        runCatching { player.playbackParams = player.playbackParams.setSpeed(latestSpeed) }
+                                    }
+                                    onTimeUpdate?.invoke(player.currentPosition.toLong(), player.duration.toLong().coerceAtLeast(0L))
                                     if (latestPlaying) player.start()
                                 }
-                                mp.setOnErrorListener { _, _, _ -> true }
+                                mp.setOnErrorListener { _, _, _ ->
+                                    latestBuffering?.invoke(false)
+                                    true
+                                }
                                 mp.prepareAsync()
+                            }.onFailure {
+                                latestBuffering?.invoke(false)
                             }
                         }
 

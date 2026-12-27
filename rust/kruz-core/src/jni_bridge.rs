@@ -173,3 +173,83 @@ pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeKzQuoteBundle
 ) -> i32 {
     crate::kruz_kz_quote_bundle(supply, buy_budget_kz, sell_shares, hold_shares, avg_entry_kz) as i32
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankForYouV14(
+    _env: JniEnv,
+    _cls: JClass,
+    likes: f64,
+    replies: f64,
+    author_replies: f64,
+    reposts: f64,
+    quotes: f64,
+    bookmarks: f64,
+    views: f64,
+    dwell_secs: f64,
+    kz_volume: f64,
+    age_hours: f64,
+    affinity: f64,
+    neg_signals: f64,
+) -> f64 {
+    crate::kruz_rank_for_you_v14(
+        likes,
+        replies,
+        author_replies,
+        reposts,
+        quotes,
+        bookmarks,
+        views,
+        dwell_secs,
+        kz_volume,
+        age_hours,
+        affinity,
+        neg_signals,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankReelV14(
+    _env: JniEnv,
+    _cls: JClass,
+    watch_ratio: f64,
+    rewatches: f64,
+    likes: f64,
+    comments: f64,
+    shares: f64,
+    saves: f64,
+    skips: f64,
+    age_hours: f64,
+) -> f64 {
+    crate::kruz_rank_reel_v14(watch_ratio, rewatches, likes, comments, shares, saves, skips, age_hours)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankStoryClosenessV14(
+    _env: JniEnv,
+    _cls: JClass,
+    dm_recency_hours: f64,
+    mutual_interactions: f64,
+    close_friends_flag: f64,
+    unseen_flag: f64,
+    age_hours: f64,
+) -> f64 {
+    crate::kruz_rank_story_closeness_v14(
+        dm_recency_hours,
+        mutual_interactions,
+        close_friends_flag,
+        unseen_flag,
+        age_hours,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankSquadHotV14(
+    _env: JniEnv,
+    _cls: JClass,
+    upvotes: f64,
+    downvotes: f64,
+    comments: f64,
+    age_hours: f64,
+) -> f64 {
+    crate::kruz_rank_squad_hot_v14(upvotes, downvotes, comments, age_hours)
+}

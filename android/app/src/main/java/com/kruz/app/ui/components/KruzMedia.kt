@@ -72,7 +72,25 @@ val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
 /** Lightweight memory cache for remote HTTPS and content:// media images. */
 private object KruzRemoteImageCache {
-    val bitmaps = LruCache<String, ImageBitmap>(48)
+    val bitmaps = LruCache<String, ImageBitmap>(128)
+}
+
+private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io.File {
+    val dir = java.io.File(ctx.cacheDir, "kruz_img_cache")
+    if (!dir.exists()) dir.mkdirs()
+    val md = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+    val hex = md.take(16).joinToString("") { "%02x".format(it) }
+    return java.io.File(dir, "$hex.img")
+}
+
+private fun decodeSampledBytes(bytes: ByteArray, maxDim: Int = 1080): android.graphics.Bitmap? {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    var sample = 1
+    while (opts.outWidth / sample > maxDim * 2 || opts.outHeight / sample > maxDim * 2) {
+        sample *= 2
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }
 
 @Composable
@@ -108,12 +126,27 @@ fun KruzMediaImage(
                             pathNoQuery.endsWith(".webm") ||
                             pathNoQuery.endsWith(".mkv") ||
                             pathNoQuery.endsWith(".m4v")
+                        val diskFile = runCatching { kruzImgCacheFile(ctx, url) }.getOrNull()
+                        if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
+                            val cached = runCatching {
+                                if (isVideoUrl) BitmapFactory.decodeFile(diskFile.absolutePath)?.asImageBitmap()
+                                else decodeSampledBytes(diskFile.readBytes())?.asImageBitmap()
+                            }.getOrNull()
+                            if (cached != null) return@runCatching cached
+                        }
                         if (isVideoUrl) {
                             val mmr = android.media.MediaMetadataRetriever()
                             try {
                                 mmr.setDataSource(url, HashMap())
                                 val frame = mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                                     ?: mmr.getFrameAtTime(0L)
+                                if (frame != null && diskFile != null) {
+                                    runCatching {
+                                        java.io.FileOutputStream(diskFile).use { fos ->
+                                            frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, fos)
+                                        }
+                                    }
+                                }
                                 frame?.asImageBitmap()
                             } finally {
                                 runCatching { mmr.release() }
@@ -124,16 +157,18 @@ fun KruzMediaImage(
                                 readTimeout = 10_000
                                 instanceFollowRedirects = true
                             }
-                            conn.inputStream.use { stream ->
-                                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            val bytes = conn.inputStream.use { it.readBytes() }
+                            if (bytes.isNotEmpty() && diskFile != null) {
+                                runCatching { diskFile.writeBytes(bytes) }
                             }
+                            decodeSampledBytes(bytes)?.asImageBitmap()
                         }
                     }
                     url.startsWith("content://") -> {
                         val uri = Uri.parse(url)
                         val decoded = runCatching {
                             ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                                BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                                decodeSampledBytes(stream.readBytes())?.asImageBitmap()
                             }
                         }.getOrNull()
                         if (decoded != null) {
@@ -151,6 +186,14 @@ fun KruzMediaImage(
                                 runCatching { mmr.release() }
                             }
                         }
+                    }
+                    url.startsWith("file://") || url.startsWith("/") -> {
+                        val path = if (url.startsWith("file://")) Uri.parse(url).path else url
+                        if (!path.isNullOrBlank()) {
+                            val f = java.io.File(path)
+                            if (f.exists()) runCatching { decodeSampledBytes(f.readBytes())?.asImageBitmap() }.getOrNull()
+                            else null
+                        } else null
                     }
                     else -> null
                 }
@@ -350,6 +393,13 @@ fun KruzMediaGrid(
     postId: String = "",
     authorName: String = "",
     authorHandle: String = "",
+    authorAvatarUrl: String? = null,
+    authorIsSquare: Boolean = false,
+    authorVerified: Boolean = false,
+    authorIsOrg: Boolean = false,
+    authorIsGov: Boolean = false,
+    authorAffiliatedOrg: String? = null,
+    authorAffiliatedOrgAvatarUrl: String? = null,
     caption: String = "",
     likes: Int = 0,
     reposts: Int = 0,
@@ -374,6 +424,13 @@ fun KruzMediaGrid(
                     postId = postId,
                     authorName = authorName,
                     authorHandle = authorHandle,
+                    authorAvatarUrl = authorAvatarUrl,
+                    authorIsSquare = authorIsSquare,
+                    authorVerified = authorVerified,
+                    authorIsOrg = authorIsOrg,
+                    authorIsGov = authorIsGov,
+                    authorAffiliatedOrg = authorAffiliatedOrg,
+                    authorAffiliatedOrgAvatarUrl = authorAffiliatedOrgAvatarUrl,
                     caption = caption,
                     likes = likes,
                     reposts = reposts,
@@ -399,7 +456,14 @@ fun KruzMediaGrid(
                 .clip(outerShape)
                 .background(Color.Black)
                 .border(1.dp, p.borderHairline, outerShape)
-                .clickable { playing = !playing },
+                .clickable {
+                    if (onRemoveAt == null) {
+                        playing = false
+                        handleTileTap(0)
+                    } else {
+                        playing = !playing
+                    }
+                },
         ) {
             KruzVideoPlayer(
                 videoUrl = clip.url,
@@ -414,35 +478,55 @@ fun KruzMediaGrid(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color(0xBB000000))
-                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                        .clickable { playing = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = KruzIcons.PlayFill,
-                        contentDescription = "Play",
+                        contentDescription = "Play inline",
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
-            if (clip.durationLabel.isNotBlank()) {
+            Row(
+                modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .size(28.dp)
+                        .clip(CircleShape)
                         .background(Color(0xCC000000))
-                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                        .clickable { playing = !playing },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = clip.durationLabel,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                    Icon(
+                        imageVector = if (playing) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                        contentDescription = if (playing) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp),
                     )
+                }
+                if (clip.durationLabel.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xCC000000))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = clip.durationLabel,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
             }
             Row(
@@ -461,7 +545,7 @@ fun KruzMediaGrid(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(KruzIcons.Export, contentDescription = "Expand video", tint = Color.White, modifier = Modifier.size(13.dp))
+                        Icon(KruzIcons.ArrowsOutSimple, contentDescription = "Expand video", tint = Color.White, modifier = Modifier.size(13.dp))
                     }
                 }
                 Box(
@@ -516,20 +600,23 @@ fun KruzMediaGrid(
             KruzMediaImage(
                 resId = item.resId,
                 url = item.url,
-                contentDescription = item.altText.ifBlank { "Photo ${index + 1}" },
+                contentDescription = item.altText.ifBlank { if (item.isVideo) "Video ${index + 1}" else "Photo ${index + 1}" },
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (item.isVideo && item.durationLabel.isNotBlank()) {
-                Box(
+            if (item.isVideo) {
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(5.dp))
                         .background(Color(0xCC000000))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(item.durationLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(9.dp))
+                    Text(item.durationLabel.ifBlank { "Video" }, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
             if (onRemoveAt != null) {

@@ -1,8 +1,8 @@
 [package]
 name = "kruz_core"
-version = "1.3.0"
+version = "1.5.0"
 edition = "2021"
-description = "Zero-dependency Rust core engine v1.3 for Kruz (Newton-Raphson Post Market bonding curve, batch feed ranking, Wilson sorting, creator analytics) compiled to WASM (Web), JNI (Android), and C-FFI (iOS)."
+description = "Zero-dependency Rust core engine v1.5 for Kruz (NaN-safe Newton-Raphson Post Market bonding curve, 1024-slot batch ranking for Pulse/Reels/Stories/Squads, Wilson sorting) compiled to WASM (Web), JNI (Android), and C-FFI (iOS)."
 
 [lib]
 name = "kruz_core"

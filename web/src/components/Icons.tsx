@@ -255,9 +255,6 @@ function affiliateVisualFor(orgName: string): { img?: string; bg: string; fg: st
     .slice(0, 2)
     .toUpperCase() || 'KZ';
   return { bg: '#22252E', fg: '#F4F5F7', mono: initials };
-  if (key === 'unilag sug') return { bg: '#1F232B', fg: '#E2E5EC', mono: 'UG' };
-  const mono = orgName.split(' ').map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'KZ';
-  return { bg: '#22252E', fg: '#F4F5F7', mono };
 }
 
 /** X-style rounded-square mini affiliation badge directly beside VerifiedSeal. */
@@ -279,7 +276,7 @@ export function AffiliateBadge({
     height: size,
     borderRadius: Math.max(3, Math.round(size * 0.25)),
     background: v.bg,
-    border: '1px solid var(--border-strong)',
+    border: '0.35px solid color-mix(in srgb, var(--border-strong) 50%, transparent)',
     color: v.fg,
     display: 'inline-flex',
     alignItems: 'center',

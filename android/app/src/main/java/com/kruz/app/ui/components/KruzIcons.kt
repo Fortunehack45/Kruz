@@ -693,6 +693,12 @@ object KruzIcons {
             "M216.49,184.49l-32,32a12,12,0,0,1-17-17L179,188H48a12,12,0,0,1,0-24H179l-11.52-11.51a12,12,0,0,1,17-17l32,32A12,12,0,0,1,216.49,184.49Zm-145-64a12,12,0,0,0,17-17L77,92H208a12,12,0,0,0,0-24H77L88.49,56.49a12,12,0,0,0-17-17l-32,32a12,12,0,0,0,0,17Z",
         )
     }
+    val ArrowsOutSimple: ImageVector by lazy {
+        buildPhosphorIcon(
+            "ArrowsOutSimple",
+            "M216,48V96a8,8,0,0,1-16,0V67.31l-42.34,42.35a8,8,0,0,1-11.32-11.32L188.69,56H160a8,8,0,0,1,0-16h48A8,8,0,0,1,216,48ZM98.34,146.34,56,188.69V160a8,8,0,0,0-16,0v48a8,8,0,0,0,8,8H96a8,8,0,0,0,0-16H67.31l42.35-42.34a8,8,0,0,0-11.32-11.32Z",
+        )
+    }
     val Clock: ImageVector by lazy {
         buildPhosphorIcon(
             "Clock",
@@ -935,7 +941,7 @@ fun KruzAffiliateBadge(
             .size(size)
             .clip(shape)
             .background(visual.bgColor)
-            .border(0.8.dp, p.borderStrong.copy(alpha = 0.72f), shape)
+            .border(0.25.dp, p.borderStrong.copy(alpha = 0.45f), shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {

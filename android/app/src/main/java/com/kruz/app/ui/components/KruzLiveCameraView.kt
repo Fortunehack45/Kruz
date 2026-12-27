@@ -248,3 +248,20 @@ private fun openBestCamera(
         )
     }
 }
+
+/** Captures a crisp upright bitmap matching the live TextureView preview transform. */
+fun captureCameraFrame(tv: TextureView?): android.graphics.Bitmap? {
+    if (tv == null || tv.width <= 0 || tv.height <= 0) return null
+    val raw = runCatching { tv.getBitmap(tv.width, tv.height) }.getOrNull() ?: return null
+    return runCatching {
+        val matrix = Matrix()
+        tv.getTransform(matrix)
+        if (matrix.isIdentity) return raw
+        val out = android.graphics.Bitmap.createBitmap(tv.width, tv.height, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        canvas.drawColor(android.graphics.Color.BLACK)
+        canvas.drawBitmap(raw, matrix, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        if (out != raw) raw.recycle()
+        out
+    }.getOrDefault(raw)
+}
