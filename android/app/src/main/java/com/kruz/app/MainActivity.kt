@@ -4666,16 +4666,16 @@ fun KruzAppRoot(
                             it.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_') == profileHandle.lowercase()
                         }
                         ProfileScreen(
-                            campus = if (viewingSelf) campus else (authorSample?.campus ?: vibePeerSample?.campus ?: campus),
+                            campus = if (viewingSelf) campus else (authorSample?.campus ?: vibePeerSample?.campus ?: ""),
                             posts = posts.filter { it.handle.equals(profileHandle, ignoreCase = true) },
                             savedPosts = posts.filter { it.bookmarked },
                             userName = if (viewingSelf) userName else (authorSample?.authorName ?: chatPeerSample?.name ?: vibePeerSample?.name ?: profileHandle),
                             handle = if (viewingSelf && selfHandle.isNotBlank()) selfHandle else profileHandle,
                             isSelf = viewingSelf,
                             userBio = if (viewingSelf) userBio else (vibePeerSample?.let { "${it.course} ${it.level} · ${it.interest}" } ?: ""),
-                            userDept = userDept,
-                            userLevel = userLevel,
-                            userLocation = if (viewingSelf) userLocation else (authorSample?.campus ?: vibePeerSample?.campus ?: campus),
+                            userDept = if (viewingSelf) userDept else "",
+                            userLevel = if (viewingSelf) userLevel else "",
+                            userLocation = if (viewingSelf) userLocation else "",
                             userWebsite = if (viewingSelf) userWebsite else "",
                             userBannerRes = if (viewingSelf) userBannerRes else null,
                             userAvatarRes = if (viewingSelf) userAvatarRes else (authorSample?.avatarRes ?: chatPeerSample?.avatarRes ?: vibePeerSample?.avatarRes),

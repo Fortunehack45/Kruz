@@ -299,11 +299,11 @@ fun ProfileScreen(
 
     val effUserName = if (isSelf) userName else (KruzSupabaseClient.optClean(remoteProf, "display_name") ?: userName)
     val effBio = if (isSelf) userBio else (KruzSupabaseClient.optClean(remoteProf, "bio") ?: userBio)
-    val effCampus = if (isSelf) campus else (KruzSupabaseClient.optClean(remoteProf, "campus") ?: campus)
-    val effDept = if (isSelf) userDept else (KruzSupabaseClient.optClean(remoteProf, "department") ?: userDept)
-    val effLevel = if (isSelf) userLevel else (KruzSupabaseClient.optClean(remoteProf, "academic_level") ?: userLevel)
-    val effLocation = if (isSelf) userLocation else (KruzSupabaseClient.optClean(remoteProf, "location") ?: userLocation)
-    val effWebsite = if (isSelf) userWebsite else (KruzSupabaseClient.optClean(remoteProf, "website") ?: userWebsite)
+    val effCampus = if (isSelf) campus else (KruzSupabaseClient.optClean(remoteProf, "campus") ?: campus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty())
+    val effDept = if (isSelf) userDept else KruzSupabaseClient.optClean(remoteProf, "department").orEmpty()
+    val effLevel = if (isSelf) userLevel else KruzSupabaseClient.optClean(remoteProf, "academic_level").orEmpty()
+    val effLocation = if (isSelf) userLocation else KruzSupabaseClient.optClean(remoteProf, "location").orEmpty()
+    val effWebsite = if (isSelf) userWebsite else KruzSupabaseClient.optClean(remoteProf, "website").orEmpty()
     val effAvatarUrl = if (isSelf) userAvatarUrl else (KruzSupabaseClient.optClean(remoteProf, "avatar_url") ?: userAvatarUrl)
     val effBannerUrl = if (isSelf) userBannerUrl else KruzSupabaseClient.optClean(remoteProf, "banner_url")
     val effTier = if (isSelf) subscriptionTier else {
@@ -312,10 +312,10 @@ fun ProfileScreen(
         else subscriptionTier
     }
     val effSquare = if (isSelf) isSquareAvatar else (effTier.isOrg && KruzSupabaseClient.optClean(remoteProf, "avatar_shape") == "square")
-    val effAffilOrg = if (isSelf) affiliatedOrg else (KruzSupabaseClient.optClean(remoteProf, "affiliated_org") ?: affiliatedOrg)
-    val effAffilOrgAvatar = if (isSelf) affiliatedOrgAvatarUrl else (KruzSupabaseClient.optClean(remoteProf, "affiliated_org_avatar_url") ?: affiliatedOrgAvatarUrl)
-    val effJoinedDate = if (isSelf) joinedDate else (KruzSupabaseClient.optClean(remoteProf, "created_at")?.take(10) ?: joinedDate)
-    val effVerifiedSince = if (isSelf) verifiedSince else (KruzSupabaseClient.optClean(remoteProf, "verified_since")?.take(10) ?: verifiedSince)
+    val effAffilOrg = if (isSelf) affiliatedOrg else KruzSupabaseClient.optClean(remoteProf, "affiliated_org")
+    val effAffilOrgAvatar = if (isSelf) affiliatedOrgAvatarUrl else KruzSupabaseClient.optClean(remoteProf, "affiliated_org_avatar_url")
+    val effJoinedDate = if (isSelf) joinedDate else KruzSupabaseClient.optClean(remoteProf, "created_at")?.take(10).orEmpty()
+    val effVerifiedSince = if (isSelf) verifiedSince else KruzSupabaseClient.optClean(remoteProf, "verified_since")?.take(10).orEmpty()
 
     BackHandler(enabled = editOpen || showVerifiedSheet || showAboutAccount || showPostNotifSheet || connectionsTab != null) {
         when {
@@ -869,15 +869,24 @@ fun ProfileScreen(
                         .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                 ) {
-                    AboutAccountRow(KruzIcons.CalendarBlank, "Date joined", "March 2026")
+                    AboutAccountRow(KruzIcons.CalendarBlank, "Date joined", effJoinedDate?.takeIf { it.isNotBlank() } ?: "Not set")
                     Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    AboutAccountRow(KruzIcons.MapPin, "Account based in", userLocation.ifBlank { "Lagos, Nigeria" })
+                    AboutAccountRow(
+                        KruzIcons.MapPin,
+                        "Account based in",
+                        effLocation.ifBlank { effCampus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty() }.ifBlank { "Not set" },
+                    )
                     Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
                     AboutAccountRow(KruzIcons.Phone, "Connected via", "Kruz for Android")
                     Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
                     AboutAccountRow(KruzIcons.Clock, "Username changes", "0 changes · Never renamed")
                     Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    AboutAccountRow(KruzIcons.GraduationCap, "Campus verification", "$campus · $userDept · $userLevel")
+                    val campVerifyLabel = listOf(
+                        effCampus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty(),
+                        effDept,
+                        effLevel,
+                    ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Not set" }
+                    AboutAccountRow(KruzIcons.GraduationCap, "Campus verification", campVerifyLabel)
                     Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
                     Row(
                         modifier = Modifier
@@ -1451,16 +1460,21 @@ fun ProfileScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Icon(KruzIcons.MapPin, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
-                                Text(effLocation.ifBlank { effCampus }, color = p.inkMuted, fontSize = 12.5.sp)
-                            }
-                            val deptLevel = listOf(effDept.trim(), effLevel.trim()).filter { it.isNotEmpty() }.joinToString(" · ")
-                            if (deptLevel.isNotEmpty()) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Icon(KruzIcons.GraduationCap, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
-                                    Text(deptLevel, color = p.inkMuted, fontSize = 12.5.sp)
+                        val locDisplay = effLocation.trim().ifBlank { effCampus.trim().takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty() }
+                        val deptLevel = listOf(effDept.trim(), effLevel.trim()).filter { it.isNotEmpty() }.joinToString(" · ")
+                        if (locDisplay.isNotEmpty() || deptLevel.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (locDisplay.isNotEmpty()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Icon(KruzIcons.MapPin, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                                        Text(locDisplay, color = p.inkMuted, fontSize = 12.5.sp)
+                                    }
+                                }
+                                if (deptLevel.isNotEmpty()) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Icon(KruzIcons.GraduationCap, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                                        Text(deptLevel, color = p.inkMuted, fontSize = 12.5.sp)
+                                    }
                                 }
                             }
                         }

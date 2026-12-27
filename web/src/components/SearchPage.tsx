@@ -93,13 +93,26 @@ export function SearchPage({
     let active = true;
     (async () => {
       try {
-        const [{ data: commRows }, { data: grpRows }, { data: sugRows }] = await Promise.all([
+        const { data: sessionData } = await supabase.auth.getSession();
+        const myId = sessionData?.session?.user?.id;
+        const [{ data: commRows }, { data: grpRows }, { data: sugRows }, followRes] = await Promise.all([
           supabase.from('communities').select('slug,name,description,campus,accent_color,icon_url,banner_url,members_count,is_private').eq('is_private', false).order('members_count', { ascending: false }).limit(60),
           supabase.from('conversations').select('id,title,description,avatar_url,accent_color,invite_code,members_count').eq('kind', 'group').eq('is_public', true).order('members_count', { ascending: false }).limit(40),
           supabase.rpc('get_suggested_creators', { p_limit: 8 }),
+          myId ? supabase.from('follows').select('followee:profiles!follows_followee_id_fkey(handle)').eq('follower_id', myId) : Promise.resolve({ data: null }),
         ]);
         if (!active) return;
+        const nextFollowed: Record<string, boolean> = {};
+        if (Array.isArray((followRes as any)?.data)) {
+          for (const row of (followRes as any).data) {
+            const h = row?.followee?.handle;
+            if (h) nextFollowed[String(h).toLowerCase()] = true;
+          }
+        }
         if (Array.isArray(sugRows) && sugRows.length > 0) {
+          for (const u of sugRows as any[]) {
+            if (u.is_following && u.handle) nextFollowed[String(u.handle).toLowerCase()] = true;
+          }
           setSuggestedPeople(sugRows.map((u: any) => {
             const name = String(u.display_name || u.handle || 'Kruz User');
             const handle = String(u.handle || 'kruz_user');
@@ -117,6 +130,9 @@ export function SearchPage({
               orgAvatarUrl: u.affiliated_org_avatar_url || undefined,
             };
           }));
+        }
+        if (Object.keys(nextFollowed).length > 0) {
+          setFollowed((prev) => ({ ...prev, ...nextFollowed }));
         }
         if (commRows?.length) {
           setRemoteCommunities(commRows.map((c: any) => ({
@@ -328,7 +344,9 @@ export function SearchPage({
             {suggestedPeople.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 15, padding: '0 16px' }}>Who to follow</strong>
-                {suggestedPeople.slice(0, 5).map((u) => (
+                {suggestedPeople.slice(0, 5).map((u) => {
+                  const isFol = Boolean(followed[u.handle.toLowerCase()] ?? followed[u.handle]);
+                  return (
                   <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
                     <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
                       <Avatar initials={u.initials} color={u.color} src={u.img} shape={u.isOrg ? 'square' : 'circle'} size={40} />
@@ -344,22 +362,24 @@ export function SearchPage({
                     <button
                       type="button"
                       onClick={async () => {
-                        const prev = Boolean(followed[u.handle]);
-                        setFollowed((p) => ({ ...p, [u.handle]: !prev }));
+                        const key = u.handle.toLowerCase();
+                        const prev = Boolean(followed[key] ?? followed[u.handle]);
+                        setFollowed((p) => ({ ...p, [key]: !prev }));
                         const res = await toggleFollow(u.handle);
                         if (!res) {
-                          setFollowed((p) => ({ ...p, [u.handle]: prev }));
+                          setFollowed((p) => ({ ...p, [key]: prev }));
                           onToast('Could not update follow');
                         } else {
-                          setFollowed((p) => ({ ...p, [u.handle]: res.following }));
+                          setFollowed((p) => ({ ...p, [key]: res.following }));
                         }
                       }}
-                      style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: followed[u.handle] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: followed[u.handle] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
+                      style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: isFol ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: isFol ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
                     >
-                      {followed[u.handle] ? 'Following' : 'Follow'}
+                      {isFol ? 'Following' : 'Follow'}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -444,7 +464,9 @@ export function SearchPage({
             {(tab === 'top' || tab === 'people') && matchedPeople.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 14.5, padding: '0 16px' }}>People</strong>
-                {(tab === 'top' ? matchedPeople.slice(0, 2) : matchedPeople).map((u) => (
+                {(tab === 'top' ? matchedPeople.slice(0, 2) : matchedPeople).map((u) => {
+                  const isFol = Boolean(followed[u.handle.toLowerCase()] ?? followed[u.handle]);
+                  return (
                   <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>
                     <button type="button" onClick={() => onOpenProfile(u.handle)} style={{ display: 'flex', alignItems: 'center', gap: 11, flex: 1, textAlign: 'left' }}>
                       <Avatar initials={u.initials} color={u.color} src={u.img} shape={u.isOrg ? 'square' : 'circle'} size={40} />
@@ -460,22 +482,24 @@ export function SearchPage({
                     <button
                       type="button"
                       onClick={async () => {
-                        const prev = Boolean(followed[u.handle]);
-                        setFollowed((p) => ({ ...p, [u.handle]: !prev }));
+                        const key = u.handle.toLowerCase();
+                        const prev = Boolean(followed[key] ?? followed[u.handle]);
+                        setFollowed((p) => ({ ...p, [key]: !prev }));
                         const res = await toggleFollow(u.handle);
                         if (!res) {
-                          setFollowed((p) => ({ ...p, [u.handle]: prev }));
+                          setFollowed((p) => ({ ...p, [key]: prev }));
                           onToast('Could not update follow');
                         } else {
-                          setFollowed((p) => ({ ...p, [u.handle]: res.following }));
+                          setFollowed((p) => ({ ...p, [key]: res.following }));
                         }
                       }}
-                      style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: followed[u.handle] ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: followed[u.handle] ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
+                      style={{ borderRadius: 99, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, background: isFol ? 'var(--bg-card)' : 'var(--btn-solid-bg)', color: isFol ? 'var(--ink-secondary)' : 'var(--btn-solid-ink)' }}
                     >
-                      {followed[u.handle] ? 'Following' : 'Follow'}
+                      {isFol ? 'Following' : 'Follow'}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

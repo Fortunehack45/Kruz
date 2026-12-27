@@ -265,10 +265,19 @@ fun ChatHubScreen(
     }
     var selectedServerId by remember { mutableStateOf("dm") }
     var openThreadId by remember(initialThreadId) { mutableStateOf(initialThreadId) }
-    LaunchedEffect(initialThreadId) {
-        if (!initialThreadId.isNullOrBlank()) openThreadId = initialThreadId
-    }
     var openChannelId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialThreadId) {
+        if (!initialThreadId.isNullOrBlank()) {
+            openThreadId = initialThreadId
+            onThreadOpenChange(true)
+        }
+    }
+    LaunchedEffect(openThreadId, openChannelId) {
+        onThreadOpenChange(openThreadId != null || openChannelId != null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onThreadOpenChange(false) }
+    }
     var actionMenuMsgId by remember(initialThreadId, initialActionMsgId) { mutableStateOf(initialActionMsgId) }
     var editingMsg by remember { mutableStateOf<ChatMessageItem?>(null) }
     var showRoomInfo by remember(initialThreadId, initialShowInfo) { mutableStateOf(initialShowInfo && initialThreadId != null) }

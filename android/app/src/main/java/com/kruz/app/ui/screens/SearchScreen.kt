@@ -150,9 +150,23 @@ fun SearchScreen(
     // Live-fetch public communities (even with 0 posts) & public group chats from Supabase
     LaunchedEffect(Unit) {
         isLoadingDiscovery = true
+        // Hydrate real followed handles from Supabase so Follow/Following state is always accurate
+        if (KruzSupabaseClient.isSignedIn && currentUserHandle.isNotBlank()) {
+            runCatching {
+                val arr = KruzSupabaseClient.listProfileConnections(currentUserHandle, "following", 200)
+                val set = buildSet {
+                    for (i in 0 until arr.length()) {
+                        val h = KruzSupabaseClient.optClean(arr.optJSONObject(i), "handle")?.lowercase()
+                        if (!h.isNullOrBlank()) add(h)
+                    }
+                }
+                if (set.isNotEmpty()) followedHandles = followedHandles + set
+            }
+        }
         runCatching {
             val sugArr = KruzSupabaseClient.fetchSuggestedCreators(8).getOrNull()
             if (sugArr != null && sugArr.length() > 0) {
+                val preFollowed = mutableSetOf<String>()
                 suggestedPeople = buildList {
                     for (i in 0 until sugArr.length()) {
                         val u = sugArr.optJSONObject(i) ?: continue
@@ -161,6 +175,7 @@ fun SearchScreen(
                         val tier = KruzSupabaseClient.optClean(u, "account_tier") ?: "free"
                         val isOrg = tier.startsWith("org_")
                         val isGov = tier == "gov_school"
+                        if (u.optBoolean("is_following", false)) preFollowed.add(h.lowercase())
                         add(
                             SearchPersonItem(
                                 handle = h,
@@ -175,6 +190,7 @@ fun SearchScreen(
                         )
                     }
                 }
+                if (preFollowed.isNotEmpty()) followedHandles = followedHandles + preFollowed
             }
         }
         runCatching {
@@ -605,23 +621,24 @@ fun SearchScreen(
                             SearchSectionTitle("Who to follow", null) {}
                         }
                         items(suggestedPeople.take(5), key = { "sug-${it.handle}" }) { user ->
-                            val isFollowing = followedHandles.contains(user.handle)
+                            val key = user.handle.lowercase()
+                            val isFollowing = followedHandles.contains(key)
                             SearchPersonRow(
                                 user = user,
                                 isFollowing = isFollowing,
                                 onFollow = {
                                     val wasFollowing = isFollowing
-                                    followedHandles = if (wasFollowing) followedHandles - user.handle else followedHandles + user.handle
+                                    followedHandles = if (wasFollowing) followedHandles - key else followedHandles + key
                                     if (KruzSupabaseClient.isSignedIn) {
                                         scope.launch {
                                             val res = KruzSupabaseClient.toggleFollow(user.handle)
                                             val body = res.getOrNull()
                                             if (res.isFailure || body == null) {
-                                                followedHandles = if (wasFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                followedHandles = if (wasFollowing) followedHandles + key else followedHandles - key
                                                 onToast("Could not update follow")
                                             } else {
                                                 val nowFollowing = body.optBoolean("following", !wasFollowing)
-                                                followedHandles = if (nowFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                followedHandles = if (nowFollowing) followedHandles + key else followedHandles - key
                                             }
                                         }
                                     }
@@ -786,23 +803,24 @@ fun SearchScreen(
                             }
                             val peopleList = if (activeTab == 0) matchedPeople.take(2) else matchedPeople
                             items(peopleList, key = { "pe-${it.handle}" }) { user ->
-                                val isFollowing = followedHandles.contains(user.handle)
+                                val key = user.handle.lowercase()
+                                val isFollowing = followedHandles.contains(key)
                                 SearchPersonRow(
                                     user = user,
                                     isFollowing = isFollowing,
                                     onFollow = {
                                         val wasFollowing = isFollowing
-                                        followedHandles = if (wasFollowing) followedHandles - user.handle else followedHandles + user.handle
+                                        followedHandles = if (wasFollowing) followedHandles - key else followedHandles + key
                                         if (KruzSupabaseClient.isSignedIn) {
                                             scope.launch {
                                                 val res = KruzSupabaseClient.toggleFollow(user.handle)
                                                 val body = res.getOrNull()
                                                 if (res.isFailure || body == null) {
-                                                    followedHandles = if (wasFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                    followedHandles = if (wasFollowing) followedHandles + key else followedHandles - key
                                                     onToast("Could not update follow")
                                                 } else {
                                                     val nowFollowing = body.optBoolean("following", !wasFollowing)
-                                                    followedHandles = if (nowFollowing) followedHandles + user.handle else followedHandles - user.handle
+                                                    followedHandles = if (nowFollowing) followedHandles + key else followedHandles - key
                                                 }
                                             }
                                         }

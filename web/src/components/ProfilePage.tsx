@@ -656,11 +656,11 @@ export function ProfilePage({
 
           <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '6px 16px' }}>
             {[
-              { icon: <CalendarBlank size={18} />, label: 'Date joined', value: 'March 2026' },
-              { icon: <MapPin size={18} />, label: 'Account based in', value: profile.location || 'Lagos, Nigeria' },
+              { icon: <CalendarBlank size={18} />, label: 'Date joined', value: profile.joinedDate || 'Not set' },
+              { icon: <MapPin size={18} />, label: 'Account based in', value: profile.location || (profile.campus && profile.campus !== 'ALL' ? profile.campus : 'Not set') },
               { icon: <DeviceMobile size={18} />, label: 'Connected via', value: 'Kruz for Web' },
               { icon: <Clock size={18} />, label: 'Username changes', value: '0 changes · Never renamed' },
-              { icon: <GraduationCap size={18} />, label: 'Campus verification', value: `${profile.campus} · ${profile.department} · ${profile.level}` },
+              { icon: <GraduationCap size={18} />, label: 'Campus verification', value: [profile.campus && profile.campus !== 'ALL' ? profile.campus : '', profile.department, profile.level].filter(Boolean).join(' · ') || 'Not set' },
             ].map((row, idx) => (
               <div key={row.label} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 0', borderTop: idx === 0 ? 'none' : '1px solid var(--border-hairline)' }}>
                 <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -1081,30 +1081,40 @@ export function ProfilePage({
           </p>
         )}
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <MapPin size={14} /> {profile.location || profile.campus}
-          </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <GraduationCap size={14} /> {profile.department} · {profile.level}
-          </span>
-          {profile.website && (
-            <button
-              type="button"
-              onClick={() => onOpenUrl?.(profile.website!.startsWith('http') ? profile.website! : `https://${profile.website}`)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand)', fontSize: 12.5, padding: 0 }}
-            >
-              <LinkSimple size={14} /> {profile.website}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setShowAboutAccount(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)', fontSize: 12.5, padding: 0 }}
-          >
-            <CalendarBlank size={14} /> Joined {(profile as any).joinedDate || new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-          </button>
-        </div>
+        {(() => {
+          const locDisplay = (profile.location || '').trim() || (profile.campus && profile.campus !== 'ALL' ? profile.campus : '');
+          const deptLevel = [profile.department, profile.level].filter((s) => Boolean(s && s.trim())).join(' · ');
+          return (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12.5, color: 'var(--ink-muted)', marginBottom: 12 }}>
+              {locDisplay && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <MapPin size={14} /> {locDisplay}
+                </span>
+              )}
+              {deptLevel && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <GraduationCap size={14} /> {deptLevel}
+                </span>
+              )}
+              {profile.website && (
+                <button
+                  type="button"
+                  onClick={() => onOpenUrl?.(profile.website!.startsWith('http') ? profile.website! : `https://${profile.website}`)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--brand)', fontSize: 12.5, padding: 0 }}
+                >
+                  <LinkSimple size={14} /> {profile.website}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAboutAccount(true)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)', fontSize: 12.5, padding: 0 }}
+              >
+                <CalendarBlank size={14} /> Joined {(profile as any).joinedDate || new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+              </button>
+            </div>
+          );
+        })()}
 
         <div style={{ display: 'flex', gap: 16, fontSize: 13.5 }}>
           <button type="button" onClick={() => setConnectionsTab('Following')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>

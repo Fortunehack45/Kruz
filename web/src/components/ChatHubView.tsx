@@ -369,6 +369,10 @@ export function ChatHubView({
   const activeRoomKey = openThread?.id || openChannel?.id || '';
 
   useEffect(() => {
+    onThreadOpenChange?.(openThreadId !== null || openChannelId !== null);
+  }, [openThreadId, openChannelId, onThreadOpenChange]);
+
+  useEffect(() => {
     const el = scrollRef.current;
     if (!el || !activeRoomKey) return;
     el.scrollTop = el.scrollHeight;
