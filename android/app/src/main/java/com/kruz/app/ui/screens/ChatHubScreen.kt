@@ -238,6 +238,7 @@ fun ChatHubScreen(
     onJoinPublicGroup: (ChatThreadItem) -> Unit = {},
     onLeaveGroup: (String) -> Unit = {},
     onStartDmWithUser: (userId: String, name: String, handle: String, avatarUrl: String?) -> Unit = { _, _, _, _ -> },
+    onStartDirectCall: (peerHandle: String, peerName: String, mode: String) -> Unit = { _, _, _ -> },
     onEditorOpenChange: (Boolean) -> Unit = {},
     onThreadOpenChange: (Boolean) -> Unit = {},
     onToast: (String) -> Unit = {},
@@ -1446,7 +1447,14 @@ fun ChatHubScreen(
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(p.bgCard)
-                                    .clickable { activeCallMode = "audio" },
+                                    .clickable {
+                                        val handle = openThread?.peerHandle?.trim()?.removePrefix("@").orEmpty()
+                                        if (openThread?.type == "dm" && handle.isNotBlank()) {
+                                            onStartDirectCall(handle, openThread?.name ?: handle, "voice")
+                                        } else {
+                                            activeCallMode = "audio"
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(KruzIcons.Phone, contentDescription = "Voice call", tint = p.inkPrimary, modifier = Modifier.size(16.dp))
@@ -1456,7 +1464,14 @@ fun ChatHubScreen(
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(p.bgCard)
-                                    .clickable { activeCallMode = "video" },
+                                    .clickable {
+                                        val handle = openThread?.peerHandle?.trim()?.removePrefix("@").orEmpty()
+                                        if (openThread?.type == "dm" && handle.isNotBlank()) {
+                                            onStartDirectCall(handle, openThread?.name ?: handle, "video")
+                                        } else {
+                                            activeCallMode = "video"
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(KruzIcons.VideoCamera, contentDescription = "Video call", tint = p.inkPrimary, modifier = Modifier.size(17.dp))

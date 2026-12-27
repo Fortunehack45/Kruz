@@ -527,6 +527,23 @@ fun VibeMatchScreen(
                     }
                 } else {
                 Box(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
+                    val myUid = com.kruz.app.data.KruzSupabaseClient.currentUserId.orEmpty()
+                    val vibeRoomId = remember(myUid, peer.id) {
+                        val ids = listOf(myUid.ifBlank { "local" }, peer.id).sorted()
+                        val raw = "vibe:${ids[0]}_${ids[1]}".replace(Regex("[^A-Za-z0-9:_-]"), "")
+                        raw.take(72)
+                    }
+                    com.kruz.app.ui.components.KruzRtcBridge(
+                        roomKey = vibeRoomId,
+                        mode = "call",
+                        role = "caller",
+                        displayName = "Kruz Vibe",
+                        muted = micMuted,
+                        camOn = !voiceOnly && !camOff,
+                        speakerOn = true,
+                        showVideoSurface = !voiceOnly && !camOff,
+                        modifier = if (!voiceOnly && !camOff) Modifier.fillMaxSize() else Modifier.size(1.dp),
+                    )
                     if (voiceOnly) {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),

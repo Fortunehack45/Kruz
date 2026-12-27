@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const MAX_FRAME_BYTES = 256 * 1024;
-const ROOM_RE = /^(call|space):[A-Za-z0-9_-]{4,80}$/;
+const ROOM_RE = /^(call|space|vibe):[A-Za-z0-9_-]{4,80}$/;
 
 /**
  * Returns public STUN servers plus optional TURN servers from Railway env vars
@@ -148,7 +148,8 @@ export function attachRtcSignaling(server, { verifyBearerUser }) {
 
     let user;
     try {
-      const auth = await verifyBearerUser(token);
+      const bearerHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      const auth = await verifyBearerUser(bearerHeader);
       user = auth?.user || auth;
       if (!user?.id) {
         rejectUpgrade(socket, 401, 'Unauthorized');

@@ -170,6 +170,11 @@ fun SettingsPrivacySheet(
         modifier = Modifier
             .fillMaxSize()
             .background(p.bgCanvas)
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {

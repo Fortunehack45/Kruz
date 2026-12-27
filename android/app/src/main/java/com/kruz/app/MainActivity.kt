@@ -4633,6 +4633,41 @@ fun KruzAppRoot(
                                                 discordServers = discordServers + srv
                                             }
                                         },
+                                        onStartDirectCall = { peerHandle, peerName, mode ->
+                                            if (!KruzSupabaseClient.isSignedIn) {
+                                                showToast("Sign in to make calls")
+                                            } else {
+                                                scope.launch {
+                                                    val prof = KruzSupabaseClient.fetchProfileByHandle(peerHandle)
+                                                    val peerId = KruzSupabaseClient.optClean(prof, "id")
+                                                    if (peerId.isNullOrBlank()) {
+                                                        showToast("Could not reach @$peerHandle")
+                                                        return@launch
+                                                    }
+                                                    KruzSupabaseClient.createCall(mode, peerName, listOf(peerId), null)
+                                                        .onSuccess { res ->
+                                                            val cid = res.optString("id")
+                                                            val updated = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                                            myCalls = updated
+                                                            activeCall = updated.find { it.id == cid }
+                                                                ?: KruzCallRecord(
+                                                                    id = cid,
+                                                                    hostId = KruzSupabaseClient.currentUserId.orEmpty(),
+                                                                    callType = mode,
+                                                                    mode = "direct",
+                                                                    title = peerName,
+                                                                    status = "ringing",
+                                                                    inviteCode = res.optString("invite_code"),
+                                                                    scheduledFor = null,
+                                                                    myStatus = "joined",
+                                                                    participants = emptyList(),
+                                                                )
+                                                        }.onFailure { err ->
+                                                            showToast(KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not start call"))
+                                                        }
+                                                }
+                                            }
+                                        },
                                         onThreadOpenChange = { chatRoomOpen = it },
                                         onEditorOpenChange = { groupEditorOpen = it },
                                         onToast = ::showToast,
@@ -5624,6 +5659,16 @@ fun KruzAppRoot(
                     renderComposerAndStory()
 
                     val renderActiveSheets: @Composable BoxScope.() -> Unit = {
+                        if (activeSheet != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                    ),
+                            ) {
                     when (activeSheet) {
                         "premium", "premium_org" -> PremiumScreen(
                             currentTier = subscriptionTier,
@@ -6125,6 +6170,8 @@ fun KruzAppRoot(
                             onBack = { activeSheet = null },
                         )
                     }
+                            }
+                        }
                     }
                     renderActiveSheets()
                     com.kruz.app.ui.components.KruzMonetizationOverlays(
@@ -6634,6 +6681,29 @@ fun KruzAppRoot(
                                 showToast("Welcome to Kruz, ${userName.substringBefore(" ")}")
                             },
                         )
+                    }
+
+                    // Fast 3s incoming-call poll while signed in so calls ring immediately on the callee's device
+                    LaunchedEffect(authStage, accountSwitchNonce) {
+                        if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
+                        while (true) {
+                            kotlinx.coroutines.delay(3000)
+                            if (!KruzSupabaseClient.isSignedIn) continue
+                            try {
+                                val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                myCalls = liveCalls
+                                val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
+                                if (ringing != null && activeCall == null) {
+                                    incomingCall = ringing
+                                } else if (ringing == null && incomingCall != null && activeCall == null) {
+                                    incomingCall = null
+                                }
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                // ignore transient network blips
+                            }
+                        }
                     }
 
                     // Live background sync loop every 8s while signed in (crash-proof on background/resume!)

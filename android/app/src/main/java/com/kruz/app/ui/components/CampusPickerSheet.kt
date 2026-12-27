@@ -196,7 +196,16 @@ fun CampusPickerSheet(
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner ->
-                        if (query.isEmpty()) Text("Search university, polytechnic, college, or state...", color = p.inkMuted, fontSize = 13.sp)
+                        if (query.isEmpty()) {
+                            Text(
+                                "Search school, acronym, or state...",
+                                color = p.inkMuted,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         inner()
                     },
                 )

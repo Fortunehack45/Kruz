@@ -140,7 +140,7 @@ export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }:
           <div className="search-pill">
             <MagnifyingGlass size={15} weight="bold" />
             <input
-              placeholder="Search university, polytechnic, college, or state..."
+              placeholder="Search school, acronym, or state..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
