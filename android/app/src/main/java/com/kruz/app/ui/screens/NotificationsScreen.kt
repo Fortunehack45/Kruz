@@ -226,7 +226,7 @@ private fun NotificationRow(
                     initials = n.actorInitials.ifBlank { "K" },
                     colorHex = n.accentHex,
                     drawableRes = n.avatarRes,
-                    imageUrl = n.actorAvatarUrl,
+                    avatarUrl = n.actorAvatarUrl,
                     size = 42.dp,
                     isSquare = n.actorIsSquare,
                 )

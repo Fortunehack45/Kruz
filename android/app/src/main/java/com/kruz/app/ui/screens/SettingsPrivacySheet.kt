@@ -284,7 +284,7 @@ fun SettingsPrivacySheet(
                                     initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" },
                                     colorHex = 0xFF2E323B,
                                     drawableRes = userAvatarRes,
-                                    imageUrl = userAvatarUrl,
+                                    avatarUrl = userAvatarUrl,
                                     size = 56.dp,
                                     isSquare = isSquareAvatar,
                                     isSelfAvatar = true,
