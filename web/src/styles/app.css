@@ -4005,3 +4005,212 @@ img { display: block; }
     overflow: hidden;
   }
 }
+
+
+/* ============================================================================
+   KRUZ TRUE DESKTOP & TABLET RESPONSIVE OVERHAUL (>= 768px / >= 1024px / >= 1180px)
+   ============================================================================ */
+.desktop-auth-hero {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .app-outer {
+    background: var(--bg-canvas);
+    display: flex;
+    justify-content: center;
+    align-items: stretch;
+    padding: 0 12px;
+    width: 100%;
+    height: 100dvh;
+  }
+
+  .mobile-shell {
+    flex: 1;
+    width: 100%;
+    max-width: 680px;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border-left: 1px solid var(--border-hairline);
+    border-right: 1px solid var(--border-hairline);
+  }
+
+  .mobile-shell.is-wide-stage {
+    max-width: 1040px;
+  }
+
+  /* Hide mobile bottom tab bar on tablet & desktop (Left Rail replaces it!) */
+  .bottom-bar,
+  .bottom-nav {
+    display: none !important;
+  }
+
+  /* Compact icon rail on 768px–1023px */
+  .desktop-rail-left {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    width: 72px;
+    flex-shrink: 0;
+    height: 100dvh;
+    position: sticky;
+    top: 0;
+    padding: 14px 8px 18px;
+    overflow-y: auto;
+  }
+
+  .desktop-nav-label {
+    display: none;
+  }
+
+  .desktop-brand-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 8px 8px 14px;
+  }
+
+  .desktop-nav-item {
+    justify-content: center;
+    padding: 11px;
+  }
+
+  .desktop-compose-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 46px;
+    height: 46px;
+    margin: 10px auto 0;
+    padding: 0;
+  }
+
+  .desktop-account-pill {
+    justify-content: center;
+    padding: 6px;
+  }
+
+  /* Split-screen Desktop Welcome & Onboarding (X.com / Bluesky style) */
+  .app-outer.is-auth-stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    justify-items: center;
+    background: #000000;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .app-outer.is-auth-stage .desktop-auth-hero {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100dvh;
+    background: #08080A;
+    border-right: 1px solid var(--border-hairline);
+    padding: 48px;
+  }
+
+  .desktop-auth-hero-inner {
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .desktop-auth-mascot {
+    width: 88px;
+    height: 88px;
+    border-radius: 24px;
+    object-fit: cover;
+  }
+
+  .desktop-auth-brand {
+    font-size: 40px;
+    font-weight: 800;
+    letter-spacing: -1.8px;
+    color: #FFFFFF;
+    line-height: 1;
+  }
+
+  .desktop-auth-brand span {
+    color: #FF4F04;
+  }
+
+  .desktop-auth-headline {
+    margin: 0;
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -1.2px;
+    line-height: 1.12;
+    color: #F4F4F6;
+  }
+
+  .desktop-auth-sub {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.55;
+    color: #9A9AA3;
+  }
+
+  .app-outer.is-auth-stage .mobile-shell {
+    width: 100%;
+    max-width: 460px;
+    height: min(760px, calc(100dvh - 48px));
+    max-height: 760px;
+    border-radius: 26px;
+    border: 1px solid var(--border-hairline);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+}
+
+@media (min-width: 1024px) {
+  .desktop-rail-left {
+    width: 248px;
+    padding: 14px 16px 18px 4px;
+  }
+
+  .desktop-nav-label {
+    display: inline;
+  }
+
+  .desktop-brand-btn {
+    justify-content: flex-start;
+    padding: 8px 12px 14px;
+  }
+
+  .desktop-nav-item {
+    justify-content: space-between;
+    padding: 10px 14px;
+  }
+
+  .desktop-compose-cta {
+    width: 100%;
+    height: 44px;
+    margin: 10px 0 0;
+  }
+
+  .desktop-account-pill {
+    justify-content: flex-start;
+    padding: 9px 12px;
+  }
+}
+
+@media (min-width: 1180px) {
+  .desktop-rail-right {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 320px;
+    flex-shrink: 0;
+    height: 100dvh;
+    position: sticky;
+    top: 0;
+    padding: 16px 4px 20px 20px;
+    overflow-y: auto;
+  }
+}

@@ -1,4 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  BookmarkSimple,
+  ChartLineUp,
+  ChatCircle,
+  FilmSlate,
+  GearSix,
+  House,
+  MagnifyingGlass,
+  Phone,
+  Plus,
+  TrendUp,
+  User,
+  UsersThree,
+  VideoCamera,
+  Wallet,
+} from '@phosphor-icons/react';
 import { PencilSimpleLine, Repeat } from '@phosphor-icons/react';
 import { BRAND } from './config/brand';
 import { initRustCore } from './engine/rustCore';
@@ -902,50 +919,74 @@ export function App() {
 
   return (
     <div className={`app-outer ${authStage ? 'is-auth-stage' : ''}`}>
+      {authStage && (
+        <section className="desktop-auth-hero" aria-hidden="true">
+          <div className="desktop-auth-hero-inner">
+            <img src="/og-preview.png" alt="Kruz" className="desktop-auth-mascot" />
+            <div className="desktop-auth-brand">
+              kruz<span>.</span>
+            </div>
+            <h1 className="desktop-auth-headline">Your crowd, all right here.</h1>
+            <p className="desktop-auth-sub">
+              Posts, Squads, Reels, VibeMatch, Voice &amp; Video Calls, and the Post Market — built for real communities.
+            </p>
+          </div>
+        </section>
+      )}
       {!authStage && (
         <aside className="desktop-rail-left" aria-label="Primary navigation">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
             <button
               type="button"
+              className="desktop-brand-btn"
               onClick={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); }}
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px 14px', textAlign: 'left' }}
             >
-              <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-1px', color: 'var(--ink-primary)' }}>
+              <img src="/og-preview.png" alt="" style={{ width: 28, height: 28, borderRadius: 8 }} />
+              <span className="desktop-nav-label" style={{ fontSize: 23, fontWeight: 800, letterSpacing: '-1px', color: 'var(--ink-primary)' }}>
                 kruz<span style={{ color: 'var(--brand)' }}>.</span>
               </span>
             </button>
             {[
-              { id: 'pulse', label: 'Home', active: !profileViewUser && activeTab === 'pulse', onClick: () => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
-              { id: 'squads', label: 'Squads', active: !profileViewUser && activeTab === 'squads', onClick: () => { setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
-              { id: 'vibe', label: 'VibeMatch', active: !profileViewUser && activeTab === 'vibe', onClick: () => { setProfileViewUser(null); setActiveTab('vibe'); } },
-              { id: 'reels', label: 'Reels', active: !profileViewUser && activeTab === 'reels', onClick: () => { setProfileViewUser(null); setActiveTab('reels'); } },
-              { id: 'chat', label: 'Messages', badge: unreadMessages, active: !profileViewUser && activeTab === 'chat', onClick: () => { setProfileViewUser(null); setActiveTab('chat'); } },
-              { id: 'calls', label: 'Calls', active: showCallsHub, onClick: () => { void refreshCallsAndFriends(); setShowCallsHub(true); } },
-              { id: 'search', label: 'Explore', active: showSearch, onClick: () => setShowSearch(true) },
-              { id: 'notifs', label: 'Notifications', badge: unreadNotifs, active: sheet === 'notifications', onClick: () => setSheet('notifications') },
-              { id: 'bookmarks', label: 'Bookmarks', active: sheet === 'bookmarks', onClick: () => setSheet('bookmarks') },
-              { id: 'market', label: 'Post Market', active: sheet === 'post-market', onClick: () => setSheet('post-market') },
-              { id: 'studio', label: 'Creator Studio', active: sheet === 'creator-studio', onClick: () => setSheet('creator-studio') },
-              { id: 'wallet', label: 'KZ Wallet', active: sheet === 'wallet', onClick: () => setSheet('wallet') },
-              { id: 'profile', label: 'Profile', active: Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
-              { id: 'settings', label: 'Settings', active: sheet === 'settings', onClick: () => setSheet('settings') },
-            ].map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`desktop-nav-item ${item.active ? 'active' : ''}`}
-                onClick={item.onClick}
-              >
-                <span>{item.label}</span>
-                {item.badge ? <span className="desktop-nav-badge">{item.badge}</span> : null}
-              </button>
-            ))}
+              { id: 'pulse', label: 'Home', icon: House, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'pulse', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
+              { id: 'squads', label: 'Squads', icon: UsersThree, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'squads', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
+              { id: 'vibe', label: 'VibeMatch', icon: VideoCamera, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'vibe', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setActiveTab('vibe'); } },
+              { id: 'reels', label: 'Reels', icon: FilmSlate, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'reels', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setActiveTab('reels'); } },
+              { id: 'chat', label: 'Messages', icon: ChatCircle, badge: unreadMessages, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'chat', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setActiveTab('chat'); } },
+              { id: 'calls', label: 'Calls', icon: Phone, active: showCallsHub, onClick: () => { setSheet(null); void refreshCallsAndFriends(); setShowCallsHub(true); } },
+              { id: 'search', label: 'Explore', icon: MagnifyingGlass, active: showSearch, onClick: () => setShowSearch(true) },
+              { id: 'notifs', label: 'Notifications', icon: Bell, badge: unreadNotifs, active: sheet === 'notifications', onClick: () => { setShowCallsHub(false); setSheet('notifications'); } },
+              { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkSimple, active: sheet === 'bookmarks', onClick: () => { setShowCallsHub(false); setSheet('bookmarks'); } },
+              { id: 'market', label: 'Post Market', icon: TrendUp, active: sheet === 'post-market', onClick: () => { setShowCallsHub(false); setSheet('post-market'); } },
+              { id: 'studio', label: 'Creator Studio', icon: ChartLineUp, active: sheet === 'creator-studio', onClick: () => { setShowCallsHub(false); setSheet('creator-studio'); } },
+              { id: 'wallet', label: 'KZ Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowCallsHub(false); setSheet('wallet'); } },
+              { id: 'profile', label: 'Profile', icon: User, active: Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowCallsHub(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
+              { id: 'settings', label: 'Settings', icon: GearSix, active: sheet === 'settings', onClick: () => { setShowCallsHub(false); setSheet('settings'); } },
+            ].map((item) => {
+              const IconComp = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`desktop-nav-item ${item.active ? 'active' : ''}`}
+                  onClick={item.onClick}
+                  title={item.label}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
+                    <IconComp size={21} weight={item.active ? 'fill' : 'regular'} />
+                    <span className="desktop-nav-label">{item.label}</span>
+                  </span>
+                  {item.badge ? <span className="desktop-nav-badge">{item.badge}</span> : null}
+                </button>
+              );
+            })}
             <button
               type="button"
               className="desktop-compose-cta"
               onClick={() => openComposer(activeTab === 'squads' ? 'squad' : 'post')}
+              title="New Post"
             >
-              Post
+              <Plus size={19} weight="bold" />
+              <span className="desktop-nav-label">Post</span>
             </button>
           </div>
           <button
@@ -955,11 +996,12 @@ export function App() {
               setSavedAccounts(listSavedWebAccounts());
               setShowAccountSwitcher(true);
             }}
+            title="Switch or add account"
           >
             <span className="desktop-account-avatar">
               {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : user.initials}
             </span>
-            <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+            <span className="desktop-nav-label" style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
               <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
               <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
             </span>
