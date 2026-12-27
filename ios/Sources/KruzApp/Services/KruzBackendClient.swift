@@ -229,6 +229,57 @@ public final class KruzBackendClient {
         await callRPC("join_call_by_code", body: ["p_invite_code": code])
     }
 
+    // MARK: - Paystack Payments & Monetization (via Railway API)
+    public func fetchMonetizationStatus() async -> [String: Any]? {
+        await callRPC("get_my_monetization_status")
+    }
+
+    public func initializePaystackCheckout(kind: String, billingCycle: String = "monthly", verificationRequestId: String? = nil) async -> Result<[String: Any], Error> {
+        guard let token = accessToken, !token.isEmpty else {
+            return .failure(NSError(domain: "KruzPay", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign in required"]))
+        }
+        guard let url = URL(string: "\(railwayBaseURL)/v1/payments/paystack/initialize") else {
+            return .failure(NSError(domain: "KruzPay", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid payment endpoint"]))
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = [
+            "kind": kind,
+            "billingCycle": billingCycle,
+            "source": "ios",
+            "callbackUrl": "kruz://payment/callback",
+        ]
+        if let vId = verificationRequestId, !vId.isEmpty {
+            body["verificationRequestId"] = vId
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(code) || (obj["ok"] as? Bool) == false {
+                let msg = (obj["error"] as? String) ?? "Could not start Paystack checkout"
+                return .failure(NSError(domain: "KruzPay", code: code, userInfo: [NSLocalizedDescriptionKey: msg]))
+            }
+            return .success(obj)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func verifyPaystackPayment(reference: String) async -> [String: Any]? {
+        guard let token = accessToken, !token.isEmpty,
+              let enc = reference.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(railwayBaseURL)/v1/payments/paystack/verify?reference=\(enc)") else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return obj
+    }
+
     public func suggestAvailableHandles(base: String, exclude: String? = nil, limit: Int = 5) async -> [String]? {
         guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/suggest_available_handles") else { return nil }
         var req = URLRequest(url: url)

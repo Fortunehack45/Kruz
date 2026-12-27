@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, CheckCircle, Minus, SealCheck, ShieldCheck } from '@phosphor-icons/react';
 import type { SubscriptionTier } from '../types';
 import { supabase } from '../services/supabase';
+import { initializePaystackCheckout } from '../services/monetizationApi';
 import { VerifiedSeal } from './Icons';
 
 interface PremiumPageProps {
@@ -29,6 +30,8 @@ interface VerificationReqRow {
   requested_tier: string;
   org_name: string;
   status: string;
+  billing_cycle?: string | null;
+  payment_status?: string | null;
   review_note?: string | null;
   created_at: string;
 }
@@ -180,6 +183,7 @@ export function PremiumPage({
   const [proofUrl, setProofUrl] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [payingKey, setPayingKey] = useState<string | null>(null);
   const [myRequests, setMyRequests] = useState<VerificationReqRow[]>([]);
 
   const loadMyRequests = async () => {
@@ -215,15 +219,44 @@ export function PremiumPage({
     }
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (isCurrent) return;
     if (isApplicationTier) {
       setShowApplyForm(true);
       return;
     }
-    onSelectTier(activePlan.id);
-    if (activePlan.id === 'free') onToast('Switched to Free plan');
-    else onToast(`Activated ${activePlan.name}`);
+    if (activePlan.id === 'free') {
+      onSelectTier('free');
+      onToast('Switched to Free plan');
+      return;
+    }
+    setPayingKey(activePlan.id);
+    const res = await initializePaystackCheckout({
+      kind: activePlan.id,
+      billingCycle: billing,
+    });
+    setPayingKey(null);
+    if (!res.ok) {
+      onToast(res.error || 'Could not start Paystack checkout');
+      return;
+    }
+    window.location.assign(res.authorizationUrl);
+  };
+
+  const handlePayOrgRequest = async (req: VerificationReqRow) => {
+    if (!req.requested_tier.startsWith('org_') || req.requested_tier === 'org_custom') return;
+    setPayingKey(req.id);
+    const res = await initializePaystackCheckout({
+      kind: req.requested_tier,
+      billingCycle: req.billing_cycle === 'annual' ? 'annual' : 'monthly',
+      verificationRequestId: req.id,
+    });
+    setPayingKey(null);
+    if (!res.ok) {
+      onToast(res.error || 'Could not start Paystack checkout');
+      return;
+    }
+    window.location.assign(res.authorizationUrl);
   };
 
   const submitApplication = async () => {
@@ -482,17 +515,36 @@ export function PremiumPage({
                   <div style={{ fontSize: 13, fontWeight: 700 }}>{req.org_name}</div>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{req.requested_tier.replace(/_/g, ' ')}{req.review_note ? ` · ${req.review_note}` : ''}</div>
                 </div>
-                <span style={{
-                  fontSize: 11,
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  padding: '3px 9px',
-                  borderRadius: 99,
-                  background: req.status === 'approved' ? 'rgba(52,211,153,0.16)' : req.status === 'rejected' ? 'rgba(239,68,68,0.16)' : 'rgba(255,79,4,0.16)',
-                  color: req.status === 'approved' ? 'var(--emerald)' : req.status === 'rejected' ? 'var(--crimson)' : 'var(--brand)',
-                }}>
-                  {req.status}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {req.status === 'approved' && req.requested_tier.startsWith('org_') && req.requested_tier !== 'org_custom' && req.payment_status !== 'paid' && (
+                    <button
+                      type="button"
+                      disabled={payingKey === req.id}
+                      onClick={() => void handlePayOrgRequest(req)}
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '4px 10px',
+                        borderRadius: 99,
+                        background: 'var(--brand)',
+                        color: '#fff',
+                      }}
+                    >
+                      {payingKey === req.id ? 'Opening...' : 'Pay with Paystack'}
+                    </button>
+                  )}
+                  <span style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    padding: '3px 9px',
+                    borderRadius: 99,
+                    background: req.status === 'approved' ? 'rgba(52,211,153,0.16)' : req.status === 'rejected' ? 'rgba(239,68,68,0.16)' : 'rgba(255,79,4,0.16)',
+                    color: req.status === 'approved' ? 'var(--emerald)' : req.status === 'rejected' ? 'var(--crimson)' : 'var(--brand)',
+                  }}>
+                    {req.payment_status === 'paid' ? 'Paid' : req.status}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
@@ -508,8 +560,8 @@ export function PremiumPage({
         </div>
         <button
           type="button"
-          disabled={isCurrent}
-          onClick={handleConfirm}
+          disabled={isCurrent || Boolean(payingKey)}
+          onClick={() => void handleConfirm()}
           style={{
             height: 46,
             borderRadius: 99,
@@ -517,17 +569,20 @@ export function PremiumPage({
             color: isCurrent ? 'var(--ink-muted)' : 'var(--btn-solid-ink)',
             fontSize: 14.5,
             fontWeight: 700,
+            opacity: payingKey ? 0.7 : 1,
           }}
         >
-          {isCurrent
-            ? 'Current plan'
-            : activePlan.id === 'gov_school'
-              ? 'Apply free · Campus & SUG'
-              : activePlan.id.startsWith('org_')
-                ? `Request ${activePlan.name}`
-                : activePlan.id === 'free'
-                  ? 'Switch to Free'
-                  : `Subscribe · ${fmt(selectedPrice!)}/mo`}
+          {payingKey
+            ? 'Redirecting to Paystack...'
+            : isCurrent
+              ? 'Current plan'
+              : activePlan.id === 'gov_school'
+                ? 'Apply free · Campus & SUG'
+                : activePlan.id.startsWith('org_')
+                  ? `Request ${activePlan.name}`
+                  : activePlan.id === 'free'
+                    ? 'Switch to Free'
+                    : `Pay with Paystack · ${fmt(selectedPrice!)}/mo`}
         </button>
       </div>
     </div>

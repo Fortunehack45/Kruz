@@ -1491,6 +1491,93 @@ object KruzSupabaseClient {
     suspend fun toggleSpaceReminder(spaceId: String): Result<JSONObject> =
         rpc("toggle_space_reminder", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
 
+    // ─── Paystack Payments, Monetization & Creator Payouts (via Railway API) ──
+    private const val RAILWAY_API_URL = "https://kruz-production.up.railway.app"
+
+    private suspend fun railwayRequest(
+        method: String,
+        path: String,
+        body: JSONObject? = null,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        val token = accessToken ?: return@withContext Result.failure(IllegalStateException("Sign in required"))
+        val conn = (URL("$RAILWAY_API_URL$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json")
+            if (body != null) doOutput = true
+        }
+        try {
+            if (body != null) {
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+            if (code !in 200..299 || !json.optBoolean("ok", true)) {
+                return@withContext Result.failure(IllegalStateException(json.optString("error").ifBlank { "Request failed ($code)" }))
+            }
+            Result.success(json)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
+    suspend fun fetchMonetizationStatus(): Result<JSONObject> =
+        rpc("get_my_monetization_status", JSONObject()).mapCatching { JSONObject(it) }
+
+    suspend fun enrollCreatorProgram(program: String): Result<JSONObject> =
+        railwayRequest("POST", "/v1/monetization/enroll", JSONObject().put("program", program))
+
+    suspend fun initializePaystackCheckout(
+        kind: String,
+        billingCycle: String = "monthly",
+        verificationRequestId: String? = null,
+        amountKobo: Long? = null,
+        recipientId: String? = null,
+    ): Result<JSONObject> {
+        val payload = JSONObject()
+            .put("kind", kind)
+            .put("billingCycle", billingCycle)
+            .put("source", "android")
+            .put("callbackUrl", "kruz://payment/callback")
+        if (!verificationRequestId.isNullOrBlank()) payload.put("verificationRequestId", verificationRequestId)
+        if (amountKobo != null && amountKobo > 0L) payload.put("amountKobo", amountKobo)
+        if (!recipientId.isNullOrBlank()) payload.put("recipientId", recipientId)
+        return railwayRequest("POST", "/v1/payments/paystack/initialize", payload)
+    }
+
+    suspend fun verifyPaystackPayment(reference: String): Result<JSONObject> =
+        railwayRequest("GET", "/v1/payments/paystack/verify?reference=${java.net.URLEncoder.encode(reference, "UTF-8")}")
+
+    suspend fun listNigerianBanks(): Result<org.json.JSONArray> =
+        railwayRequest("GET", "/v1/payouts/banks").mapCatching { it.optJSONArray("data") ?: org.json.JSONArray() }
+
+    suspend fun resolveBankAccount(accountNumber: String, bankCode: String): Result<String> =
+        railwayRequest(
+            "POST",
+            "/v1/payouts/resolve-account",
+            JSONObject().put("accountNumber", accountNumber).put("bankCode", bankCode),
+        ).mapCatching { it.optJSONObject("data")?.optString("account_name").orEmpty() }
+
+    suspend fun saveBankAccount(bankCode: String, bankName: String, accountNumber: String): Result<JSONObject> =
+        railwayRequest(
+            "POST",
+            "/v1/payouts/bank-account",
+            JSONObject().put("bankCode", bankCode).put("bankName", bankName).put("accountNumber", accountNumber),
+        )
+
+    suspend fun submitWithdrawal(payoutAccountId: String, amountKobo: Long): Result<JSONObject> =
+        railwayRequest(
+            "POST",
+            "/v1/payouts/withdraw",
+            JSONObject().put("payoutAccountId", payoutAccountId).put("amountKobo", amountKobo),
+        )
+
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {
             val obj = JSONObject(raw)

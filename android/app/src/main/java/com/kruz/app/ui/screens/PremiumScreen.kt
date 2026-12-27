@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.LocalOpenInAppBrowser
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.launch
@@ -45,6 +46,8 @@ private data class VerificationReqItem(
     val requestedTier: String,
     val orgName: String,
     val status: String,
+    val billingCycle: String = "monthly",
+    val paymentStatus: String = "",
     val reviewNote: String?,
 )
 
@@ -60,6 +63,8 @@ fun PremiumScreen(
 ) {
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
+    val openInAppBrowser = LocalOpenInAppBrowser.current
+    var payingKey by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf(initialTab) }
     var annual by remember { mutableStateOf(false) }
     var selectedTier by remember {
@@ -96,6 +101,8 @@ fun PremiumScreen(
                             requestedTier = o.optString("requested_tier"),
                             orgName = o.optString("org_name"),
                             status = o.optString("status", "pending"),
+                            billingCycle = o.optString("billing_cycle", "monthly"),
+                            paymentStatus = o.optString("payment_status", ""),
                             reviewNote = KruzSupabaseClient.optClean(o, "review_note"),
                         ),
                     )
@@ -459,16 +466,47 @@ fun PremiumScreen(
                                         fontSize = 11.5.sp,
                                     )
                                 }
-                                Text(
-                                    req.status.uppercase(),
-                                    color = statusColor,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(statusColor.copy(alpha = 0.14f))
-                                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (req.status == "approved" && req.requestedTier.startsWith("org_") && req.requestedTier != "org_custom" && req.paymentStatus != "paid") {
+                                        Text(
+                                            if (payingKey == req.id) "..." else "Pay",
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.brand)
+                                                .clickable(enabled = payingKey == null) {
+                                                    payingKey = req.id
+                                                    scope.launch {
+                                                        KruzSupabaseClient.initializePaystackCheckout(
+                                                            kind = req.requestedTier,
+                                                            billingCycle = if (req.billingCycle == "annual") "annual" else "monthly",
+                                                            verificationRequestId = req.id,
+                                                        ).onSuccess { res ->
+                                                            val authUrl = res.optString("authorization_url")
+                                                            if (authUrl.isNotBlank()) openInAppBrowser(authUrl)
+                                                            else onToast("Paystack did not return a checkout URL")
+                                                        }.onFailure { err ->
+                                                            onToast(err.message ?: "Could not start Paystack checkout")
+                                                        }
+                                                        payingKey = null
+                                                    }
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                    Text(
+                                        if (req.paymentStatus == "paid") "PAID" else req.status.uppercase(),
+                                        color = statusColor,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(statusColor.copy(alpha = 0.14f))
+                                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -500,28 +538,42 @@ fun PremiumScreen(
                     .height(46.dp)
                     .clip(CircleShape)
                     .background(if (isCurrent) p.bgCard else p.btnSolidBg)
-                    .clickable(enabled = !isCurrent) {
+                    .clickable(enabled = !isCurrent && payingKey == null) {
                         if (isApplicationTier) {
                             showApplyForm = true
+                        } else if (activePlan.tier == SubscriptionTier.FREE) {
+                            onSelectTier(SubscriptionTier.FREE)
+                            onToast("Switched to Free plan")
                         } else {
-                            onSelectTier(activePlan.tier)
-                            onToast(
-                                when (activePlan.tier) {
-                                    SubscriptionTier.FREE -> "Switched to Free plan"
-                                    else -> "Activated ${activePlan.name}"
-                                },
-                            )
+                            payingKey = activePlan.tier.name
+                            scope.launch {
+                                KruzSupabaseClient.initializePaystackCheckout(
+                                    kind = activePlan.tier.name.lowercase(),
+                                    billingCycle = if (annual) "annual" else "monthly",
+                                ).onSuccess { res ->
+                                    val authUrl = res.optString("authorization_url")
+                                    if (authUrl.isNotBlank()) {
+                                        openInAppBrowser(authUrl)
+                                    } else {
+                                        onToast("Paystack did not return a checkout URL")
+                                    }
+                                }.onFailure { err ->
+                                    onToast(err.message ?: "Could not start Paystack checkout")
+                                }
+                                payingKey = null
+                            }
                         }
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     when {
+                        payingKey != null -> "Opening Paystack..."
                         isCurrent -> "Current plan"
                         activePlan.tier == SubscriptionTier.GOV_SCHOOL -> "Apply free · Campus & SUG"
                         activePlan.tier.isOrg -> "Request ${activePlan.name}"
                         activePlan.tier == SubscriptionTier.FREE -> "Switch to Free"
-                        else -> "Subscribe · ₦${String.format("%,d", selectedPrice!!)}/mo"
+                        else -> "Pay with Paystack · ₦${String.format("%,d", selectedPrice!!)}/mo"
                     },
                     color = if (isCurrent) p.inkMuted else p.btnSolidInk,
                     fontSize = 14.5.sp,

@@ -667,3 +667,93 @@ export interface NotificationItem {
   targetConversationId?: string;
   targetCommunitySlug?: string;
 }
+
+export interface MonetizationGate {
+  key: string;
+  label: string;
+  current: number;
+  target: number;
+  met: boolean;
+}
+
+export interface PayoutAccount {
+  id: string;
+  bank_code: string;
+  bank_name: string;
+  account_number: string;
+  account_name: string;
+  is_default: boolean;
+  verified_at?: string;
+}
+
+export interface PayoutRequestItem {
+  id: string;
+  reference: string;
+  amount_kobo: number;
+  transfer_fee_kobo: number;
+  stamp_duty_kobo: number;
+  net_kobo: number;
+  status: string;
+  failure_reason?: string;
+  created_at: string;
+}
+
+export interface CashLedgerEntry {
+  id: string;
+  entry_type: string;
+  amount_kobo: number;
+  status: string;
+  available_at?: string;
+  title: string;
+  subtitle?: string;
+  created_at: string;
+}
+
+export interface MonetizationStatus {
+  balances: {
+    available_kobo: number;
+    pending_kobo: number;
+    lifetime_earned_kobo: number;
+    estimated_cycle_kobo: number;
+    current_cycle_pool_kobo: number;
+    current_cycle_quality_score: number;
+    current_cycle_qualified_views: number;
+    current_cycle_verified_views: number;
+    tier_multiplier_bps: number;
+  };
+  enrollment: {
+    tips_enabled: boolean;
+    rewards_enabled: boolean;
+    suspended: boolean;
+    tier1_eligible: boolean;
+    tier2_eligible: boolean;
+  };
+  config: {
+    tips_min_followers: number;
+    tips_min_views_90d: number;
+    tips_min_account_days: number;
+    tips_min_posts_30d: number;
+    tips_platform_fee_bps: number;
+    rewards_min_followers: number;
+    rewards_min_verified_followers: number;
+    rewards_min_views_90d: number;
+    rewards_min_account_days: number;
+    rewards_min_posts_30d: number;
+    rewards_pool_bps: number;
+    rewards_per_creator_cap_bps: number;
+    min_withdrawal_kobo: number;
+    daily_withdrawal_limit_kobo: number;
+    hold_days: number;
+  };
+  tier1_gates: MonetizationGate[];
+  tier2_gates: MonetizationGate[];
+  accounts: PayoutAccount[];
+  payout_requests: PayoutRequestItem[];
+  ledger: CashLedgerEntry[];
+}
+
+export interface NigerianBank {
+  code: string;
+  name: string;
+  slug?: string;
+}

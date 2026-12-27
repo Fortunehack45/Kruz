@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Article,
   ArrowsClockwise,
+  Bank,
   Check,
   ClockCounterClockwise,
   Flag,
@@ -18,7 +19,7 @@ import {
 } from '@phosphor-icons/react';
 import { adminCheckSession, adminFetch, adminLogin, adminLogout, KRUZ_API_URL } from './adminApi';
 
-type Tab = 'overview' | 'requests' | 'users' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
+type Tab = 'overview' | 'requests' | 'monetization' | 'users' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
 
 interface OverviewData {
   users?: number;
@@ -97,6 +98,16 @@ export function AdminApp() {
   const [bcCampus, setBcCampus] = useState('ALL');
 
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+
+  // Monetization & Paystack state
+  const [payList, setPayList] = useState<any[]>([]);
+  const [payoutList, setPayoutList] = useState<any[]>([]);
+  const [payoutFilter, setPayoutFilter] = useState<'pending_review' | 'processing' | 'success' | 'rejected' | 'failed' | 'all'>('pending_review');
+  const [mConfig, setMConfig] = useState<any | null>(null);
+  const [cyclePreview, setCyclePreview] = useState<any | null>(null);
+  const [cycleDays, setCycleDays] = useState('14');
+  const [cycleLabel, setCycleLabel] = useState('');
+  const [cycleBusy, setCycleBusy] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -187,13 +198,22 @@ export function AdminApp() {
       const res = await adminFetch('/v1/admin/audit?limit=100');
       if (res.ok) setAuditLogs(Array.isArray(res.data?.data) ? res.data.data : []);
       else showToast(res.error);
+    } else if (target === 'monetization') {
+      const [paysRes, outsRes, cfgRes] = await Promise.all([
+        adminFetch('/v1/admin/payments?limit=80'),
+        adminFetch(`/v1/admin/payouts?status=${encodeURIComponent(payoutFilter)}&limit=80`),
+        adminFetch('/v1/admin/monetization/config'),
+      ]);
+      if (paysRes.ok) setPayList(Array.isArray(paysRes.data?.data) ? paysRes.data.data : []);
+      if (outsRes.ok) setPayoutList(Array.isArray(outsRes.data?.data) ? outsRes.data.data : []);
+      if (cfgRes.ok && cfgRes.data?.config) setMConfig(cfgRes.data.config);
     }
     setLoading(false);
   };
 
   useEffect(() => {
     if (adminEmail) void loadTab(tab);
-  }, [adminEmail, tab, reqFilter, reportFilter, postKind]);
+  }, [adminEmail, tab, reqFilter, reportFilter, postKind, payoutFilter]);
 
   const runLedgerCheck = async () => {
     const res = await adminFetch('/v1/admin/ledger-verify');
@@ -313,6 +333,59 @@ export function AdminApp() {
     showToast('Broadcast notification sent');
   };
 
+  const formatNgnAdmin = (kobo: number) =>
+    `₦${((Number(kobo) || 0) / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+  const decidePayout = async (id: string, decision: 'approve' | 'reject') => {
+    const reason = decision === 'reject' ? (window.prompt('Reason for rejecting & refunding payout:') || 'Rejected by admin') : '';
+    if (decision === 'approve' && !window.confirm('Approve and dispatch Paystack bank transfer?')) return;
+    const res = await adminFetch('/v1/admin/payouts/decide', {
+      method: 'POST',
+      body: JSON.stringify({ requestId: id, decision, reason }),
+    });
+    if (!res.ok) { showToast(res.error); return; }
+    showToast(decision === 'approve' ? 'Paystack transfer dispatched' : 'Payout rejected & refunded');
+    void loadTab('monetization');
+  };
+
+  const saveMonetizationConfig = async () => {
+    if (!mConfig) return;
+    const res = await adminFetch('/v1/admin/monetization/config', {
+      method: 'PATCH',
+      body: JSON.stringify(mConfig),
+    });
+    if (!res.ok) { showToast(res.error); return; }
+    showToast('Monetization config saved');
+    void loadTab('monetization');
+  };
+
+  const previewCycle = async () => {
+    setCycleBusy(true);
+    const res = await adminFetch(`/v1/admin/monetization/cycle-preview?days=${encodeURIComponent(cycleDays || '14')}`);
+    setCycleBusy(false);
+    if (!res.ok) { showToast(res.error); return; }
+    setCyclePreview(res.data?.data || res.data);
+  };
+
+  const finalizeCycle = async () => {
+    if (!cyclePreview) { showToast('Run preview first'); return; }
+    if (!window.confirm(`Finalize cycle and credit ${formatNgnAdmin(cyclePreview.distributed_kobo || 0)} across creators?`)) return;
+    setCycleBusy(true);
+    const res = await adminFetch('/v1/admin/monetization/cycle-finalize', {
+      method: 'POST',
+      body: JSON.stringify({
+        label: cycleLabel.trim() || `Cycle ${new Date().toISOString().slice(0, 10)}`,
+        days: Number(cycleDays) || 14,
+      }),
+    });
+    setCycleBusy(false);
+    if (!res.ok) { showToast(res.error); return; }
+    setCyclePreview(null);
+    setCycleLabel('');
+    showToast('Reward cycle finalized');
+    void loadTab('monetization');
+  };
+
   if (!authReady) {
     return (
       <div className="auth-shell">
@@ -356,6 +429,7 @@ export function AdminApp() {
   const navItems: { id: Tab; label: string; icon: any; badge?: number }[] = [
     { id: 'overview', label: 'Overview', icon: SquaresFour },
     { id: 'requests', label: 'Verification', icon: SealCheck, badge: overview.pending_requests || 0 },
+    { id: 'monetization', label: 'Monetization', icon: Bank },
     { id: 'users', label: 'Users & Badges', icon: Users },
     { id: 'reports', label: 'Reports', icon: Flag, badge: overview.open_reports || 0 },
     { id: 'posts', label: 'Posts', icon: Article },
@@ -692,6 +766,154 @@ export function AdminApp() {
               <div className="field"><label>Body</label><textarea className="textarea" rows={3} value={bcBody} onChange={(e) => setBcBody(e.target.value)} placeholder="Write notification text..." /></div>
               <div className="field"><label>Campus (ALL or code like UNILAG)</label><input className="input" value={bcCampus} onChange={(e) => setBcCampus(e.target.value)} /></div>
               <button className="btn btn-solid" onClick={sendBroadcast}>Send broadcast</button>
+            </div>
+          </div>
+        )}
+
+        {tab === 'monetization' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="kpi-grid">
+              <div className="card">
+                <div className="kpi-label">Inbound Revenue (NGN)</div>
+                <div className="kpi-value" style={{ color: 'var(--emerald)' }}>
+                  {formatNgnAdmin(payList.filter((p) => p.status === 'success').reduce((s, p) => s + Number(p.amount_kobo || 0), 0))}
+                </div>
+              </div>
+              <div className="card">
+                <div className="kpi-label">Successful Charges</div>
+                <div className="kpi-value">{payList.filter((p) => p.status === 'success').length}</div>
+              </div>
+              <div className="card">
+                <div className="kpi-label">Pending Withdrawals</div>
+                <div className="kpi-value" style={{ color: 'var(--brand)' }}>
+                  {payoutList.filter((p) => p.status === 'pending_review').length}
+                </div>
+              </div>
+              <div className="card">
+                <div className="kpi-label">Pool Share (%)</div>
+                <div className="kpi-value">{mConfig ? `${(Number(mConfig.rewards_pool_bps || 0) / 100).toFixed(0)}%` : '40%'}</div>
+              </div>
+            </div>
+
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                <strong style={{ fontSize: 15 }}>Creator Withdrawals</strong>
+                <div className="toolbar">
+                  {(['pending_review', 'processing', 'success', 'rejected', 'failed', 'all'] as const).map((st) => (
+                    <button key={st} className={`btn btn-sm ${payoutFilter === st ? 'btn-solid' : 'btn-ghost'}`} onClick={() => setPayoutFilter(st)}>
+                      {st.replace('_', ' ').toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Creator</th>
+                      <th>Bank Account</th>
+                      <th>Gross</th>
+                      <th>Fees</th>
+                      <th>Net</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payoutList.length === 0 ? (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 24 }}>No {payoutFilter.replace('_', ' ')} withdrawals.</td></tr>
+                    ) : payoutList.map((r) => (
+                      <tr key={r.id}>
+                        <td><strong>{r.display_name}</strong><div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{r.handle}</div></td>
+                        <td>{r.bank_name}<div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{r.account_name} · {r.account_number}</div></td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums' }}>{formatNgnAdmin(r.amount_kobo)}</td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 }}>{formatNgnAdmin(Number(r.transfer_fee_kobo || 0) + Number(r.stamp_duty_kobo || 0))}</td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{formatNgnAdmin(r.net_kobo)}</td>
+                        <td><span className={r.status === 'success' ? 'pill pill-green' : r.status === 'rejected' || r.status === 'failed' ? 'pill pill-red' : 'pill pill-orange'}>{r.status}</span></td>
+                        <td>
+                          {r.status === 'pending_review' && (
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button className="btn btn-emerald btn-sm" onClick={() => void decidePayout(r.id, 'approve')}><Check size={13} weight="bold" /> Approve &amp; Pay</button>
+                              <button className="btn btn-danger btn-sm" onClick={() => void decidePayout(r.id, 'reject')}><X size={13} weight="bold" /> Reject</button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <strong style={{ fontSize: 15 }}>Bi-Weekly Rewards Cycle</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div className="field"><label>Cycle label</label><input className="input" value={cycleLabel} onChange={(e) => setCycleLabel(e.target.value)} placeholder="e.g. Jan 2027 W1" /></div>
+                  <div className="field"><label>Lookback days</label><input className="input" type="number" min={1} max={90} value={cycleDays} onChange={(e) => setCycleDays(e.target.value)} /></div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-ghost" disabled={cycleBusy} onClick={() => void previewCycle()}>Preview Cycle</button>
+                  <button className="btn btn-primary" disabled={cycleBusy || !cyclePreview} onClick={() => void finalizeCycle()}>Finalize Cycle</button>
+                </div>
+                {cyclePreview && (
+                  <div style={{ padding: 12, borderRadius: 12, background: 'var(--bg-canvas)', fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div>Pool: <strong>{formatNgnAdmin(cyclePreview.pool_kobo || 0)}</strong> · Distributed: <strong style={{ color: 'var(--emerald)' }}>{formatNgnAdmin(cyclePreview.distributed_kobo || 0)}</strong></div>
+                    <div>Per-creator cap: <strong>{formatNgnAdmin(cyclePreview.cap_per_creator_kobo || 0)}</strong> · Eligible creators: <strong>{Array.isArray(cyclePreview.creators) ? cyclePreview.creators.length : 0}</strong></div>
+                  </div>
+                )}
+              </div>
+
+              {mConfig && (
+                <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <strong style={{ fontSize: 15 }}>Monetization &amp; Fee Config</strong>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div className="field"><label>Pool share (bps, 4000=40%)</label><input className="input" type="number" value={mConfig.rewards_pool_bps ?? 4000} onChange={(e) => setMConfig({ ...mConfig, rewards_pool_bps: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Creator cap (bps, 1500=15%)</label><input className="input" type="number" value={mConfig.rewards_per_creator_cap_bps ?? 1500} onChange={(e) => setMConfig({ ...mConfig, rewards_per_creator_cap_bps: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Tip fee (bps, 500=5%)</label><input className="input" type="number" value={mConfig.tips_platform_fee_bps ?? 500} onChange={(e) => setMConfig({ ...mConfig, tips_platform_fee_bps: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Min withdrawal (kobo)</label><input className="input" type="number" value={mConfig.min_withdrawal_kobo ?? 500000} onChange={(e) => setMConfig({ ...mConfig, min_withdrawal_kobo: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Tips min followers</label><input className="input" type="number" value={mConfig.tips_min_followers ?? 100} onChange={(e) => setMConfig({ ...mConfig, tips_min_followers: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Rewards min followers</label><input className="input" type="number" value={mConfig.rewards_min_followers ?? 500} onChange={(e) => setMConfig({ ...mConfig, rewards_min_followers: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Rewards min views (90d)</label><input className="input" type="number" value={mConfig.rewards_min_views_90d ?? 50000} onChange={(e) => setMConfig({ ...mConfig, rewards_min_views_90d: Number(e.target.value) })} /></div>
+                    <div className="field"><label>Hold days</label><input className="input" type="number" value={mConfig.hold_days ?? 7} onChange={(e) => setMConfig({ ...mConfig, hold_days: Number(e.target.value) })} /></div>
+                  </div>
+                  <button className="btn btn-solid" onClick={() => void saveMonetizationConfig()}>Save Config</button>
+                </div>
+              )}
+            </div>
+
+            <div className="card">
+              <strong style={{ fontSize: 15 }}>Inbound Paystack Payments</strong>
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>User</th>
+                      <th>Purpose</th>
+                      <th>Plan</th>
+                      <th>Amount</th>
+                      <th>Channel</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payList.length === 0 ? (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 24 }}>No Paystack payments recorded yet.</td></tr>
+                    ) : payList.map((p) => (
+                      <tr key={p.id}>
+                        <td style={{ fontSize: 12, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>{String(p.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+                        <td>@{p.handle || 'user'}</td>
+                        <td>{p.purpose}</td>
+                        <td>{p.plan_id || '-'}</td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{formatNgnAdmin(p.amount_kobo)}</td>
+                        <td>{p.channel || '-'}</td>
+                        <td><span className={p.status === 'success' ? 'pill pill-green' : p.status === 'pending' ? 'pill pill-orange' : 'pill pill-red'}>{p.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

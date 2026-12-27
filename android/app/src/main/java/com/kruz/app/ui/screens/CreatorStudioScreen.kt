@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.InspirationTrendItem
+import com.kruz.app.model.MonetizationStatusModel
 import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.SubscriptionTier
@@ -132,6 +133,7 @@ fun CreatorStudioScreen(
     marketAssets: List<PostMarketAssetItem>,
     inspiration: List<InspirationTrendItem>,
     kzBalance: Double,
+    monetizationStatus: MonetizationStatusModel? = null,
     onTradeMarket: (String, String, Double, Double, Double) -> Unit,
     onSendTraderChat: (String, String) -> Unit,
     onOpenWallet: () -> Unit,
@@ -441,7 +443,7 @@ fun CreatorStudioScreen(
                                 StudioCompactRow(
                                     icon = KruzIcons.Coins,
                                     title = "Content Rewards",
-                                    badge = "Soon",
+                                    badge = if (monetizationStatus?.rewardsEnabled == true) "Live" else "Enroll",
                                     onClick = { view = "payouts" },
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = p.borderHairline, modifier = Modifier.padding(horizontal = 14.dp))
@@ -929,6 +931,83 @@ fun CreatorStudioScreen(
                         }
                     }
 
+                    "payouts" -> {
+                        val ms = monetizationStatus ?: MonetizationStatusModel()
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    if (ms.rewardsEnabled) "Enrolled" else "Bi-weekly NGN pool",
+                                    color = if (ms.rewardsEnabled) p.emerald else p.inkPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(CircleShape).background(if (ms.rewardsEnabled) Color(0x1F10B981) else p.bgCard).padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                                Text("Content Rewards", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(p.bgCard).padding(10.dp)) {
+                                        Text("Available cash", color = p.inkMuted, fontSize = 11.sp)
+                                        Text("₦${String.format("%,.2f", ms.availableKobo / 100.0)}", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                    Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(p.bgCard).padding(10.dp)) {
+                                        Text("Estimated cycle", color = p.inkMuted, fontSize = 11.sp)
+                                        Text("₦${String.format("%,.2f", ms.estimatedCycleKobo / 100.0)}", color = p.emerald, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                                Text(
+                                    "Quality score: ${ms.currentCycleQualityScore} (${ms.currentCycleQualifiedViews} qualified views, ${String.format("%.2f", ms.tierMultiplierBps / 10000.0)}x tier multiplier). 40% of net Premium revenue enters the pool every 14 days, capped at 15% per creator.",
+                                    color = p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "Open Cash Wallet",
+                                        color = p.btnSolidInk,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clip(CircleShape).background(p.btnSolidBg).clickable(onClick = onOpenWallet).padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                    Text(
+                                        "Premium Plans",
+                                        color = p.inkPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clip(CircleShape).border(1.dp, p.borderStrong, CircleShape).clickable(onClick = onOpenPremium).padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (ms.tier2Gates.isNotEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.bgSubtle).border(1.dp, p.borderHairline, RoundedCornerShape(18.dp)).padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text("Rewards Milestones", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    ms.tier2Gates.forEach { g ->
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(g.label, color = if (g.met) p.inkPrimary else p.inkSecondary, fontSize = 12.5.sp)
+                                            Text(
+                                                if (g.target == 1L) (if (g.met) "Done" else "Required") else "${String.format("%,d", g.current)} / ${String.format("%,d", g.target)}",
+                                                color = if (g.met) p.emerald else p.inkMuted,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     else -> {
                         item {
                             Column(
@@ -941,10 +1020,9 @@ fun CreatorStudioScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text("Coming soon", color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 10.dp, vertical = 4.dp))
-                                Text(if (view == "payouts") "Content Rewards" else "Creator Subscriptions", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("Creator Subscriptions", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                                 Text(
-                                    if (view == "payouts") "Real-currency creator payouts launch in a future phase once monetization eligibility gates finalize. Until then, Post Market trades run strictly in non-cash Kruz Points (KZ)."
-                                    else "Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside cash payouts.",
+                                    "Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside direct creator payouts.",
                                     color = p.inkSecondary,
                                     fontSize = 13.5.sp,
                                     lineHeight = 20.sp,

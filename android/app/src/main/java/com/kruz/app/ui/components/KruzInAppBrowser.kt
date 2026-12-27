@@ -255,10 +255,20 @@ fun KruzInAppBrowserSheet(
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val scheme = request?.url?.scheme?.lowercase()
+                                    val uri = request?.url ?: return true
+                                    val scheme = uri.scheme?.lowercase()
                                     if (scheme == "http" || scheme == "https") {
-                                        currentUrl = request.url.toString()
+                                        currentUrl = uri.toString()
                                         return false
+                                    }
+                                    if (scheme == "kruz") {
+                                        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                            setPackage(context.packageName)
+                                            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                        }
+                                        runCatching { context.startActivity(intent) }
+                                        onDismiss()
+                                        return true
                                     }
                                     return true
                                 }

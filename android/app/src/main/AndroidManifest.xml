@@ -52,6 +52,7 @@
                 <data android:scheme="kruz" android:host="g" />
                 <data android:scheme="kruz" android:host="auth" />
                 <data android:scheme="kruz" android:host="shortcut" />
+                <data android:scheme="kruz" android:host="payment" />
             </intent-filter>
 
             <meta-data

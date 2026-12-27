@@ -20,7 +20,8 @@ import {
   rustEngagementRatePct,
 } from '../engine/rustCore';
 import { supabase } from '../services/supabase';
-import type { InspirationItem, PostMarketAsset, PulsePost, SubscriptionTier } from '../types';
+import { formatNgn } from '../services/monetizationApi';
+import type { InspirationItem, MonetizationStatus, PostMarketAsset, PulsePost, SubscriptionTier } from '../types';
 import { Avatar } from './Avatar';
 import { KzCoinMark, VerifiedSeal } from './Icons';
 import { AreaLineChart, PostMarketSheet } from './PostMarketSheet';
@@ -35,6 +36,7 @@ interface CreatorStudioPageProps {
   marketAssets: PostMarketAsset[];
   inspiration: InspirationItem[];
   kzBalance: number;
+  monetizationStatus?: MonetizationStatus | null;
   onTradeMarket: (
     assetId: string,
     side: 'buy' | 'sell',
@@ -130,6 +132,7 @@ export function CreatorStudioPage({
   marketAssets,
   inspiration,
   kzBalance,
+  monetizationStatus,
   onTradeMarket,
   onSendTraderChat,
   onOpenWallet,
@@ -445,7 +448,7 @@ export function CreatorStudioPage({
               <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', overflow: 'hidden' }}>
                 <CompactRow icon={<BookOpen size={19} />} title="Creator Academy" badge={`${completedLessons.length}/${ACADEMY_LESSONS.length}`} onClick={() => setView('academy')} />
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
-                <CompactRow icon={<Coins size={19} />} title="Content Rewards" badge="Soon" onClick={() => setView('payouts')} />
+                <CompactRow icon={<Coins size={19} />} title="Content Rewards" badge={monetizationStatus?.enrollment.rewards_enabled ? 'Live' : 'Enroll'} onClick={() => setView('payouts')} />
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
                 <CompactRow icon={<Crown size={19} />} title="Subscriptions" badge={verified ? 'Soon' : 'Premium'} onClick={() => setView('subscriptions')} />
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
@@ -790,16 +793,62 @@ export function CreatorStudioPage({
           );
         })}
 
-        {(view === 'payouts' || view === 'subscriptions') && (
+        {view === 'payouts' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <span className="v11-tier-badge" style={{ alignSelf: 'flex-start' }}>
+                {monetizationStatus?.enrollment.rewards_enabled ? 'Enrolled' : 'Bi-weekly NGN pool'}
+              </span>
+              <strong style={{ fontSize: 18 }}>Content Rewards</strong>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div style={{ padding: 10, borderRadius: 12, background: 'var(--bg-card)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Available cash</div>
+                  <strong style={{ fontSize: 15, fontVariantNumeric: 'tabular-nums' }}>
+                    {formatNgn(monetizationStatus?.balances.available_kobo ?? 0)}
+                  </strong>
+                </div>
+                <div style={{ padding: 10, borderRadius: 12, background: 'var(--bg-card)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Estimated cycle</div>
+                  <strong style={{ fontSize: 15, color: 'var(--emerald)', fontVariantNumeric: 'tabular-nums' }}>
+                    {formatNgn(monetizationStatus?.balances.estimated_cycle_kobo ?? 0)}
+                  </strong>
+                </div>
+              </div>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)', lineHeight: 1.45 }}>
+                Quality score: <strong>{monetizationStatus?.balances.current_cycle_quality_score ?? 0}</strong> ({monetizationStatus?.balances.current_cycle_qualified_views ?? 0} qualified views, {((monetizationStatus?.balances.tier_multiplier_bps ?? 10000) / 10000).toFixed(2)}x tier multiplier). 40% of net Premium revenue enters the pool every 14 days, capped at 15% per creator.
+              </p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn-primary" style={{ padding: '8px 14px', fontSize: 13 }} onClick={onOpenWallet}>
+                  Open Cash Wallet
+                </button>
+                <button className="btn-outline" style={{ padding: '8px 14px', fontSize: 13 }} onClick={onOpenPremium}>
+                  View Premium Plans
+                </button>
+              </div>
+            </div>
+
+            {monetizationStatus && (
+              <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 14 }}>Rewards Milestones</strong>
+                {monetizationStatus.tier2_gates.map((g) => (
+                  <div key={g.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5 }}>
+                    <span style={{ color: g.met ? 'var(--ink-primary)' : 'var(--ink-secondary)' }}>{g.label}</span>
+                    <strong style={{ color: g.met ? 'var(--emerald)' : 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                      {g.target === 1 ? (g.met ? 'Done' : 'Required') : `${g.current.toLocaleString()} / ${g.target.toLocaleString()}`}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {view === 'subscriptions' && (
           <div className="v11-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <span className="v11-tier-badge" style={{ alignSelf: 'flex-start' }}>Coming soon</span>
-            <strong style={{ fontSize: 18 }}>
-              {view === 'payouts' ? 'Content Rewards' : 'Creator Subscriptions'}
-            </strong>
+            <strong style={{ fontSize: 18 }}>Creator Subscriptions</strong>
             <p style={{ margin: 0, fontSize: 14, color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-              {view === 'payouts'
-                ? 'Real-currency creator payouts launch in a future phase once monetization eligibility gates finalize. Until then, Post Market trades run strictly in non-cash Kruz Points (KZ).'
-                : 'Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside cash payouts.'}
+              Monthly paid subscriber tiers are moving into Creator Studio and will launch alongside direct creator payouts.
             </p>
             <button className="btn-outline" style={{ alignSelf: 'flex-start', marginTop: 4 }} onClick={onOpenPremium}>
               View Premium Plans

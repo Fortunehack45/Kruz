@@ -25,6 +25,8 @@ import {
   EMPTY_PROFILE,
 } from './data/constants';
 import { supabase } from './services/supabase';
+import { fetchMonetizationStatus, verifyPaystackPayment } from './services/monetizationApi';
+import type { MonetizationStatus } from './types';
 import {
   createSpace,
   deleteOwnCommentAny,
@@ -222,6 +224,7 @@ export function App() {
   const [streakCount, setStreakCount] = useState<number>(0);
   const [claimedToday, setClaimedToday] = useState<boolean>(false);
   const [walletTxs, setWalletTxs] = useState<WalletTransaction[]>([]);
+  const [monetizationStatus, setMonetizationStatus] = useState<MonetizationStatus | null>(null);
   const [bookmarkedComments, setBookmarkedComments] = useState<BookmarkedCommentItem[]>([]);
   const [aiSwitches, setAiSwitches] = useState<AiAgentSwitch[]>(DEFAULT_AI_SWITCHES);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -325,6 +328,7 @@ export function App() {
     setStories([]);
     setSelfStory(null);
     setKzBalance(0);
+    setMonetizationStatus(null);
     setLifetimeEarnedKz(0);
     setStreakCount(0);
     setClaimedToday(false);
@@ -571,6 +575,33 @@ export function App() {
       sub.subscription.unsubscribe();
     };
   }, []);
+
+  const refreshMonetization = async () => {
+    const status = await fetchMonetizationStatus();
+    if (status) setMonetizationStatus(status);
+  };
+
+  useEffect(() => {
+    if (!authUserId) return;
+    void refreshMonetization();
+    const qs = new URLSearchParams(window.location.search);
+    const ref = qs.get('paystack_ref') || qs.get('reference') || qs.get('trxref');
+    if (!ref) return;
+    qs.delete('paystack_ref');
+    qs.delete('reference');
+    qs.delete('trxref');
+    const nextSearch = qs.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`);
+    void verifyPaystackPayment(ref).then((res) => {
+      if (res.ok && res.status === 'success') {
+        showToast(res.purpose === 'creator_tip' ? 'Tip sent via Paystack!' : 'Payment verified! Subscription activated.');
+        void hydrateLiveData(authUserId);
+        void refreshMonetization();
+      } else {
+        showToast(res.error || 'Payment verification pending.');
+      }
+    });
+  }, [authUserId]);
 
   useEffect(() => {
     if (!showAccountSwitcher) return;
@@ -3098,6 +3129,7 @@ export function App() {
             marketAssets={marketAssets}
             inspiration={[]}
             kzBalance={kzBalance}
+            monetizationStatus={monetizationStatus}
             onTradeMarket={handleTradeMarket}
             onSendTraderChat={handleSendTraderChat}
             onOpenWallet={() => setSheet('wallet')}
@@ -3120,6 +3152,8 @@ export function App() {
             claimedToday={claimedToday}
             positions={marketAssets}
             transactions={walletTxs}
+            monetizationStatus={monetizationStatus}
+            onRefreshMonetization={refreshMonetization}
             onClaimDaily={(reward) => {
               if (authUserId) {
                 void supabase.rpc('claim_daily_kz_reward').then(({ data, error }) => {
@@ -3145,6 +3179,7 @@ export function App() {
               ]);
             }}
             onOpenPostMarket={() => setSheet('post-market')}
+            onOpenPremium={() => setSheet('premium')}
             onOpenAsset={(assetId) => setOpenMarketAssetId(assetId)}
             onClose={() => setSheet(null)}
             onToast={showToast}

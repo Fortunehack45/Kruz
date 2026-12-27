@@ -790,3 +790,58 @@ data class KruzPreviewData(
     val lifetimeEarnedKz: Double = 0.0,
     val streakCount: Int = 0,
 )
+
+@Immutable
+data class MonetizationGateItem(
+    val key: String,
+    val label: String,
+    val current: Long,
+    val target: Long,
+    val met: Boolean,
+)
+
+@Immutable
+data class PayoutAccountItem(
+    val id: String,
+    val bankCode: String,
+    val bankName: String,
+    val accountNumber: String,
+    val accountName: String,
+    val isDefault: Boolean,
+)
+
+@Immutable
+data class CashLedgerEntryItem(
+    val id: String,
+    val entryType: String,
+    val amountKobo: Long,
+    val status: String,
+    val title: String,
+    val subtitle: String,
+)
+
+@Immutable
+data class NigerianBankItem(
+    val code: String,
+    val name: String,
+)
+
+@Immutable
+data class MonetizationStatusModel(
+    val availableKobo: Long = 0L,
+    val pendingKobo: Long = 0L,
+    val lifetimeEarnedKobo: Long = 0L,
+    val estimatedCycleKobo: Long = 0L,
+    val currentCycleQualityScore: Long = 0L,
+    val currentCycleQualifiedViews: Int = 0,
+    val tierMultiplierBps: Int = 10000,
+    val tipsEnabled: Boolean = false,
+    val rewardsEnabled: Boolean = false,
+    val tier1Eligible: Boolean = false,
+    val tier2Eligible: Boolean = false,
+    val minWithdrawalKobo: Long = 200_000L,
+    val tier1Gates: List<MonetizationGateItem> = emptyList(),
+    val tier2Gates: List<MonetizationGateItem> = emptyList(),
+    val accounts: List<PayoutAccountItem> = emptyList(),
+    val ledger: List<CashLedgerEntryItem> = emptyList(),
+)

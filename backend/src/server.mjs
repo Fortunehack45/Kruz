@@ -1,4 +1,5 @@
 import http from 'node:http';
+import crypto from 'node:crypto';
 import {
   getEngineVersion,
   initWasmEngine,
@@ -11,18 +12,36 @@ import {
 } from './wasmEngine.mjs';
 import {
   callSupabaseRpc,
+  callSupabaseRpcService,
   fetchCommunityForOg,
   fetchGroupForOg,
   fetchPostForOg,
   fetchProfileForOg,
   fetchSupabaseTable,
+  hasServiceRoleKey,
   isSupabaseConfigured,
+  isUuid,
   refreshAccessToken,
   signInWithPassword,
   updateProfile,
   upsertProfile,
   verifyBearerUser,
 } from './supabaseClient.mjs';
+import {
+  MAX_TIP_KOBO,
+  MIN_TIP_KOBO,
+  calcWithdrawalFeesKobo,
+  createTransferRecipient,
+  getPaystackPublicKey,
+  initializeTransaction,
+  initiateTransfer,
+  isPaystackConfigured,
+  listNigerianBanks,
+  resolveBankAccount,
+  resolvePlanAmountKobo,
+  verifyPaystackSignature,
+  verifyTransaction,
+} from './paystack.mjs';
 import {
   renderCommunityOgPng,
   renderDefaultOgPng,
@@ -150,7 +169,7 @@ function resolvePostPreviewMediaUrl(post) {
   return null;
 }
 
-function readJsonBody(req) {
+function readRawBody(req) {
   return new Promise((resolve, reject) => {
     let total = 0;
     const chunks = [];
@@ -163,15 +182,19 @@ function readJsonBody(req) {
       }
       chunks.push(chunk);
     });
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        resolve(raw ? JSON.parse(raw) : {});
-      } catch {
-        reject(new Error('Invalid JSON'));
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
+  });
+}
+
+function readJsonBody(req) {
+  return readRawBody(req).then((buf) => {
+    try {
+      const raw = buf.toString('utf8');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      throw new Error('Invalid JSON');
+    }
   });
 }
 
@@ -1182,6 +1205,384 @@ const server = http.createServer(async (req, res) => {
         { p_invite_code: body.inviteCode || '' },
         auth.token,
       );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    // ─── Paystack Payments, Monetization & Payouts API ─────────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/payments/config') {
+      return sendJson(req, res, 200, {
+        ok: true,
+        configured: isPaystackConfigured(),
+        serviceRoleConfigured: hasServiceRoleKey(),
+        publicKey: getPaystackPublicKey(),
+      });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/payments/paystack/initialize') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+        return sendJson(req, res, 503, {
+          ok: false,
+          error: 'Paystack checkout is not configured yet on the server (set PAYSTACK_SECRET_KEY and SUPABASE_SERVICE_ROLE_KEY on Railway).',
+        });
+      }
+      const body = await readJsonBody(req);
+      const kind = String(body.kind || body.planId || '').trim();
+      const email = String(auth.user.email || body.email || '').trim();
+      if (!email || !email.includes('@')) {
+        return sendJson(req, res, 400, { ok: false, error: 'A valid account email is required for Paystack checkout.' });
+      }
+      const callbackUrl = typeof body.callbackUrl === 'string' && /^(https:\/\/|kruz:\/\/)/i.test(body.callbackUrl.trim())
+        ? body.callbackUrl.trim()
+        : `${PUBLIC_APP_URL}/`;
+
+      let purpose = 'subscription';
+      let planId = null;
+      let billingCycle = body.billingCycle === 'annual' ? 'annual' : 'monthly';
+      let amountKobo = 0;
+      let targetCreatorId = null;
+      let verificationRequestId = null;
+
+      if (kind === 'creator_tip') {
+        purpose = 'creator_tip';
+        targetCreatorId = String(body.recipientId || body.targetCreatorId || '').trim();
+        if (!isUuid(targetCreatorId) || targetCreatorId === auth.user.id) {
+          return sendJson(req, res, 400, { ok: false, error: 'Choose a valid creator to tip (cannot tip yourself).' });
+        }
+        amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+        if (amountKobo < MIN_TIP_KOBO || amountKobo > MAX_TIP_KOBO) {
+          return sendJson(req, res, 400, { ok: false, error: 'Tip must be between ₦200 and ₦500,000.' });
+        }
+      } else {
+        const resolved = resolvePlanAmountKobo(kind, billingCycle);
+        if (!resolved) {
+          return sendJson(req, res, 400, { ok: false, error: 'Invalid plan selected for checkout.' });
+        }
+        planId = kind;
+        billingCycle = resolved.billingCycle;
+        amountKobo = resolved.amountKobo;
+
+        if (kind.startsWith('org_')) {
+          purpose = 'org_verification';
+          const reqIdParam = String(body.verificationRequestId || '').trim();
+          const reqFilter = isUuid(reqIdParam)
+            ? `id=eq.${encodeURIComponent(reqIdParam)}&user_id=eq.${encodeURIComponent(auth.user.id)}`
+            : `user_id=eq.${encodeURIComponent(auth.user.id)}&requested_tier=eq.${encodeURIComponent(kind)}&status=eq.approved`;
+          const rows = await fetchSupabaseTable('verification_requests', `${reqFilter}&order=created_at.desc&limit=1`, auth.token);
+          const approvedRow = Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+          if (!approvedRow || approvedRow.status !== 'approved') {
+            return sendJson(req, res, 403, { ok: false, error: 'Organization verification request must be approved before payment.' });
+          }
+          verificationRequestId = approvedRow.id;
+        }
+      }
+
+      const reference = `krz_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const created = await callSupabaseRpcService('service_create_pending_payment', {
+        p_user_id: auth.user.id,
+        p_reference: reference,
+        p_purpose: purpose,
+        p_plan_id: planId,
+        p_billing_cycle: billingCycle,
+        p_amount_kobo: amountKobo,
+        p_target_creator_id: targetCreatorId,
+        p_verification_request_id: verificationRequestId,
+        p_metadata: { source: String(body.source || 'app').slice(0, 32) },
+      });
+      if (!created.ok) {
+        return sendJson(req, res, created.status || 500, { ok: false, error: 'Could not record pending payment.', detail: created.data });
+      }
+
+      const sep = callbackUrl.includes('?') ? '&' : '?';
+      const initRes = await initializeTransaction({
+        email,
+        amountKobo,
+        reference,
+        callbackUrl: callbackUrl.includes('paystack_ref=') ? callbackUrl : `${callbackUrl}${sep}paystack_ref=${encodeURIComponent(reference)}`,
+        metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId },
+      });
+      if (!initRes.ok) {
+        return sendJson(req, res, initRes.status || 502, { ok: false, error: initRes.error || 'Could not initialize Paystack checkout.' });
+      }
+      return sendJson(req, res, 200, {
+        ok: true,
+        reference,
+        amount_kobo: amountKobo,
+        authorization_url: initRes.data?.authorization_url,
+        access_code: initRes.data?.access_code,
+      });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/payments/paystack/verify') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const reference = String(url.searchParams.get('reference') || '').trim();
+      if (!reference || !/^[a-zA-Z0-9_-]{6,80}$/.test(reference)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid payment reference.' });
+      }
+      const ownRows = await fetchSupabaseTable(
+        'payments',
+        `reference=eq.${encodeURIComponent(reference)}&user_id=eq.${encodeURIComponent(auth.user.id)}&limit=1`,
+        auth.token,
+      );
+      if (!Array.isArray(ownRows) || ownRows.length === 0) {
+        return sendJson(req, res, 404, { ok: false, error: 'Payment reference not found for your account.' });
+      }
+      const existing = ownRows[0];
+      if (existing.status === 'success') {
+        return sendJson(req, res, 200, { ok: true, status: 'success', already_fulfilled: true, purpose: existing.purpose, plan_id: existing.plan_id, amount_kobo: existing.amount_kobo });
+      }
+      const txRes = await verifyTransaction(reference);
+      if (!txRes.ok) {
+        return sendJson(req, res, txRes.status || 502, { ok: false, error: txRes.error || 'Could not verify payment.' });
+      }
+      const tx = txRes.data || {};
+      if (tx.status !== 'success') {
+        return sendJson(req, res, 200, { ok: false, status: tx.status || 'pending', error: tx.gateway_response || 'Payment not completed yet.' });
+      }
+      const ful = await callSupabaseRpcService('service_fulfill_paystack_charge', {
+        p_reference: reference,
+        p_paystack_tx_id: Number(tx.id || 0),
+        p_amount_kobo: Math.floor(Number(tx.amount || 0)),
+        p_currency: String(tx.currency || 'NGN'),
+        p_channel: String(tx.channel || 'card'),
+        p_fee_kobo: Math.floor(Number(tx.fees || 0)),
+      });
+      if (!ful.ok) {
+        return sendJson(req, res, ful.status || 500, { ok: false, error: 'Could not fulfill verified payment.', detail: ful.data });
+      }
+      return sendJson(req, res, 200, { ok: true, status: 'success', ...ful.data });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/payments/paystack/webhook') {
+      const rawBuf = await readRawBody(req);
+      const sig = req.headers['x-paystack-signature'];
+      if (!verifyPaystackSignature(rawBuf, sig)) {
+        return sendJson(req, res, 401, { ok: false, error: 'Invalid Paystack signature' });
+      }
+      let payload = {};
+      try {
+        payload = rawBuf.length ? JSON.parse(rawBuf.toString('utf8')) : {};
+      } catch {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid JSON payload' });
+      }
+      const event = String(payload.event || '').trim();
+      const d = payload.data || {};
+      if (event === 'charge.success' && d.reference) {
+        await callSupabaseRpcService('service_fulfill_paystack_charge', {
+          p_reference: String(d.reference),
+          p_paystack_tx_id: Number(d.id || 0),
+          p_amount_kobo: Math.floor(Number(d.amount || 0)),
+          p_currency: String(d.currency || 'NGN'),
+          p_channel: String(d.channel || 'card'),
+          p_fee_kobo: Math.floor(Number(d.fees || 0)),
+        });
+      } else if ((event === 'transfer.success' || event === 'transfer.failed' || event === 'transfer.reversed') && d.reference) {
+        const st = event === 'transfer.success' ? 'success' : event === 'transfer.reversed' ? 'reversed' : 'failed';
+        await callSupabaseRpcService('service_finalize_paystack_transfer', {
+          p_reference: String(d.reference),
+          p_status: st,
+          p_transfer_code: d.transfer_code ? String(d.transfer_code) : null,
+          p_failure_reason: String(d.reason || d.failures || ''),
+        });
+      }
+      return sendJson(req, res, 200, { ok: true, received: event || 'unknown' });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/monetization/status') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('get_my_monetization_status', {}, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/monetization/enroll') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('enroll_creator_monetization', { p_program: String(body.program || '') }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/payouts/banks') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const banks = await listNigerianBanks();
+      return sendJson(req, res, banks.ok ? 200 : banks.status || 502, banks);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/payouts/resolve-account') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const resolved = await resolveBankAccount(body.accountNumber, body.bankCode);
+      return sendJson(req, res, resolved.ok ? 200 : resolved.status || 400, resolved);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/payouts/bank-account') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+        return sendJson(req, res, 503, { ok: false, error: 'Paystack payouts are not configured on this server.' });
+      }
+      const body = await readJsonBody(req);
+      const accountNumber = String(body.accountNumber || '').replace(/\D/g, '');
+      const bankCode = String(body.bankCode || '').trim();
+      const bankName = String(body.bankName || '').trim();
+      if (!/^[0-9]{10}$/.test(accountNumber) || !bankCode || !bankName) {
+        return sendJson(req, res, 400, { ok: false, error: 'Select a bank and enter a 10-digit NUBAN account number.' });
+      }
+      const resolved = await resolveBankAccount(accountNumber, bankCode);
+      if (!resolved.ok || !resolved.data?.account_name) {
+        return sendJson(req, res, resolved.status || 400, { ok: false, error: resolved.error || 'Could not verify bank account name.' });
+      }
+      const accountName = String(resolved.data.account_name).trim();
+      const recipient = await createTransferRecipient({ name: accountName, accountNumber, bankCode });
+      if (!recipient.ok || !recipient.data?.recipient_code) {
+        return sendJson(req, res, recipient.status || 502, { ok: false, error: recipient.error || 'Could not register payout recipient.' });
+      }
+      const saved = await callSupabaseRpcService('service_save_payout_account', {
+        p_user_id: auth.user.id,
+        p_bank_code: bankCode,
+        p_bank_name: bankName,
+        p_account_number: accountNumber,
+        p_account_name: accountName,
+        p_recipient_code: String(recipient.data.recipient_code),
+      });
+      return sendJson(req, res, saved.ok ? 200 : saved.status || 500, saved);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/payouts/withdraw') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const accountId = String(body.payoutAccountId || body.accountId || '').trim();
+      const amountKobo = Math.floor(Number(body.amountKobo ?? (Number(body.amountNgn || 0) * 100)) || 0);
+      if (!isUuid(accountId) || amountKobo <= 0) {
+        return sendJson(req, res, 400, { ok: false, error: 'Select a verified bank account and enter a valid amount.' });
+      }
+      const feePreview = calcWithdrawalFeesKobo(amountKobo);
+      const rpc = await callSupabaseRpc('request_creator_withdrawal', {
+        p_payout_account_id: accountId,
+        p_amount_kobo: amountKobo,
+      }, auth.token);
+      if (!rpc.ok || !rpc.data?.request) {
+        return sendJson(req, res, rpc.status || 400, { ok: false, error: rpc.data?.message || rpc.data?.error || 'Could not submit withdrawal.', detail: rpc.data });
+      }
+      const reqRow = rpc.data.request;
+      if (reqRow.status === 'processing' && rpc.data.recipient_code && hasServiceRoleKey() && isPaystackConfigured()) {
+        const tr = await initiateTransfer({
+          amountKobo: Number(reqRow.net_kobo || feePreview.netKobo),
+          recipientCode: String(rpc.data.recipient_code),
+          reference: String(reqRow.reference),
+          reason: String(rpc.data.reason || 'Kruz Creator Payout'),
+        });
+        if (!tr.ok) {
+          await callSupabaseRpcService('service_finalize_paystack_transfer', {
+            p_reference: String(reqRow.reference),
+            p_status: 'failed',
+            p_transfer_code: null,
+            p_failure_reason: tr.error || 'Transfer rejected by Paystack',
+          });
+          return sendJson(req, res, tr.status || 502, { ok: false, error: tr.error || 'Transfer failed and was refunded to your Cash Wallet.' });
+        }
+      }
+      return sendJson(req, res, 200, { ok: true, request: reqRow, fees: feePreview });
+    }
+
+    // ─── Admin Monetization & Payouts API ──────────────────────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/admin/payments') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const status = url.searchParams.get('status') || null;
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 80)));
+      const rpc = await callSupabaseRpc('admin_list_payments', { p_status: status === 'all' ? null : status, p_limit: limit }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/payouts') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const status = url.searchParams.get('status') || null;
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 80)));
+      const rpc = await callSupabaseRpc('admin_list_payouts', { p_status: status === 'all' ? null : status, p_limit: limit }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/payouts/decide') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const decision = String(body.decision || '').trim();
+      const rpc = await callSupabaseRpc('admin_decide_payout', {
+        p_request_id: body.requestId || body.id,
+        p_decision: decision,
+        p_reason: String(body.reason || '').trim(),
+      }, auth.token);
+      if (!rpc.ok || !rpc.data?.ok) {
+        return sendJson(req, res, rpc.status || 400, { ok: false, error: rpc.data?.message || rpc.data?.error || 'Could not update payout request.', detail: rpc.data });
+      }
+      if (decision === 'approve') {
+        if (!isPaystackConfigured() || !hasServiceRoleKey()) {
+          return sendJson(req, res, 503, { ok: false, error: 'Marked processing, but PAYSTACK_SECRET_KEY / SUPABASE_SERVICE_ROLE_KEY is missing on Railway.' });
+        }
+        const tr = await initiateTransfer({
+          amountKobo: Number(rpc.data.net_kobo || 0),
+          recipientCode: String(rpc.data.recipient_code || ''),
+          reference: String(rpc.data.reference || ''),
+          reason: String(rpc.data.reason || 'Kruz Creator Payout'),
+        });
+        if (!tr.ok) {
+          await callSupabaseRpcService('service_finalize_paystack_transfer', {
+            p_reference: String(rpc.data.reference || ''),
+            p_status: 'failed',
+            p_transfer_code: null,
+            p_failure_reason: tr.error || 'Paystack transfer dispatch failed',
+          });
+          return sendJson(req, res, tr.status || 502, { ok: false, error: tr.error || 'Transfer failed; funds refunded to creator.' });
+        }
+        return sendJson(req, res, 200, { ok: true, data: rpc.data, transfer: tr.data });
+      }
+      return sendJson(req, res, 200, { ok: true, data: rpc.data });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/monetization/config') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const rows = await fetchSupabaseTable('monetization_config', 'id=eq.1&limit=1', auth.token);
+      return sendJson(req, res, 200, { ok: true, config: Array.isArray(rows) && rows.length > 0 ? rows[0] : null });
+    }
+
+    if (req.method === 'PATCH' && url.pathname === '/v1/admin/monetization/config') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc('admin_update_monetization_config', { p_patch: body || {} }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/monetization/cycle-preview') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const days = Math.min(90, Math.max(1, Number(url.searchParams.get('days') || 14)));
+      const poolRaw = url.searchParams.get('poolKobo');
+      const poolKobo = poolRaw !== null && poolRaw !== '' ? Math.max(0, Math.floor(Number(poolRaw))) : null;
+      const rpc = await callSupabaseRpc('admin_preview_monetization_cycle', { p_days: days, p_pool_kobo: poolKobo }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/monetization/cycle-finalize') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const days = Math.min(90, Math.max(1, Number(body.days || 14)));
+      const poolKobo = body.poolKobo !== undefined && body.poolKobo !== null && body.poolKobo !== '' ? Math.max(0, Math.floor(Number(body.poolKobo))) : null;
+      const rpc = await callSupabaseRpc('admin_finalize_monetization_cycle', {
+        p_label: String(body.label || '').trim(),
+        p_days: days,
+        p_pool_kobo: poolKobo,
+      }, auth.token);
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 

@@ -231,3 +231,90 @@ theorem tamper_breaks_entry_hash
   exact hDiffPayload hpay
 
 end KruzEconomy
+
+
+/-! ### 7. Kruz Monetization & Paystack Payout Invariants (Integer Kobo) -/
+
+namespace KruzMonetization
+
+def paystackTransferFee (amountKobo : Nat) : Nat :=
+  if amountKobo ≤ 500000 then 1000
+  else if amountKobo ≤ 5000000 then 2500
+  else 5000
+
+def ntaStampDuty (amountKobo : Nat) : Nat :=
+  if amountKobo ≥ 1000000 then 5000 else 0
+
+def totalWithdrawalFee (amountKobo : Nat) : Nat :=
+  paystackTransferFee amountKobo + ntaStampDuty amountKobo
+
+def sumList : List Nat → Nat
+  | [] => 0
+  | x :: xs => x + sumList xs
+
+def payoutShare (poolKobo weight totalWeight capKobo : Nat) : Nat :=
+  if totalWeight = 0 then 0
+  else Nat.min ((poolKobo * weight) / totalWeight) capKobo
+
+theorem withdrawal_breakdown_conservation (amt : Nat)
+    (h : totalWithdrawalFee amt ≤ amt) :
+    (amt - totalWithdrawalFee amt) + paystackTransferFee amt + ntaStampDuty amt = amt := by
+  unfold totalWithdrawalFee at *
+  omega
+
+theorem failed_transfer_refund_exact (bal amt : Nat) (h : amt ≤ bal) :
+    (bal - amt) + amt = bal := by
+  omega
+
+private theorem sum_div_le (pool denom : Nat) :
+    ∀ ws : List Nat, sumList (ws.map (fun w => (pool * w) / denom)) * denom ≤ pool * sumList ws
+  | [] => by simp [sumList]
+  | w :: ws => by
+    have ih := sum_div_le pool denom ws
+    have h1 : (pool * w) / denom * denom ≤ pool * w := Nat.div_mul_le_self (pool * w) denom
+    simp only [List.map_cons, sumList]
+    rw [Nat.add_mul, Nat.mul_add]
+    exact Nat.add_le_add h1 ih
+
+private theorem sum_map_min_le (pool denom cap : Nat) :
+    ∀ ws : List Nat,
+      sumList (ws.map (fun w => Nat.min ((pool * w) / denom) cap)) ≤
+      sumList (ws.map (fun w => (pool * w) / denom))
+  | [] => by simp [sumList]
+  | w :: ws => by
+    have ih := sum_map_min_le pool denom cap ws
+    have h1 : Nat.min ((pool * w) / denom) cap ≤ (pool * w) / denom := Nat.min_le_left _ _
+    simp only [List.map_cons, sumList]
+    exact Nat.add_le_add h1 ih
+
+private theorem sum_payoutShare_eq_zero (pool cap : Nat) :
+    ∀ ws : List Nat, sumList (ws.map (fun w => payoutShare pool w 0 cap)) = 0
+  | [] => by simp [sumList]
+  | w :: ws => by
+    simp only [List.map_cons, sumList, payoutShare, ite_true, Nat.zero_add]
+    exact sum_payoutShare_eq_zero pool cap ws
+
+/-- INVARIANT: Total cycle disbursements across any set of creator weights
+    NEVER exceed the funded cycle pool `poolKobo` (exact integer-kobo solvency). -/
+theorem pool_solvency (pool cap : Nat) (weights : List Nat) :
+    sumList (weights.map (fun w => payoutShare pool w (sumList weights) cap)) ≤ pool := by
+  by_cases h0 : sumList weights = 0
+  · rw [h0, sum_payoutShare_eq_zero]
+    exact Nat.zero_le pool
+  · have hEq :
+        weights.map (fun w => payoutShare pool w (sumList weights) cap) =
+        weights.map (fun w => Nat.min ((pool * w) / sumList weights) cap) := by
+      simp [payoutShare, h0]
+    rw [hEq]
+    have hmin := sum_map_min_le pool (sumList weights) cap weights
+    have hdiv := sum_div_le pool (sumList weights) weights
+    have hpos : 0 < sumList weights := Nat.pos_of_ne_zero h0
+    have hle_mul :
+        sumList (weights.map (fun w => (pool * w) / sumList weights)) * sumList weights ≤
+        pool * sumList weights := hdiv
+    have hle :
+        sumList (weights.map (fun w => (pool * w) / sumList weights)) ≤ pool :=
+      Nat.le_of_mul_le_mul_right hle_mul hpos
+    exact Nat.le_trans hmin hle
+
+end KruzMonetization

@@ -546,6 +546,81 @@ private fun DrawerMenuRow(
     }
 }
 
+private fun parseMonetizationStatusJson(obj: org.json.JSONObject): MonetizationStatusModel {
+    val bal = obj.optJSONObject("balances")
+    val enr = obj.optJSONObject("enrollment")
+    val cfg = obj.optJSONObject("config")
+    fun parseGates(arr: org.json.JSONArray?): List<MonetizationGateItem> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            val g = arr.optJSONObject(i) ?: continue
+            add(
+                MonetizationGateItem(
+                    key = g.optString("key"),
+                    label = g.optString("label"),
+                    current = g.optLong("current", 0L),
+                    target = g.optLong("target", 1L),
+                    met = g.optBoolean("met", false),
+                ),
+            )
+        }
+    }
+    val accts = buildList {
+        val arr = obj.optJSONArray("accounts")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val a = arr.optJSONObject(i) ?: continue
+                add(
+                    PayoutAccountItem(
+                        id = a.optString("id"),
+                        bankCode = a.optString("bank_code"),
+                        bankName = a.optString("bank_name"),
+                        accountNumber = a.optString("account_number"),
+                        accountName = a.optString("account_name"),
+                        isDefault = a.optBoolean("is_default", false),
+                    ),
+                )
+            }
+        }
+    }
+    val ledger = buildList {
+        val arr = obj.optJSONArray("ledger")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val l = arr.optJSONObject(i) ?: continue
+                add(
+                    CashLedgerEntryItem(
+                        id = l.optString("id"),
+                        entryType = l.optString("entry_type"),
+                        amountKobo = l.optLong("amount_kobo", 0L),
+                        status = l.optString("status", "available"),
+                        title = l.optString("title"),
+                        subtitle = l.optString("subtitle"),
+                    ),
+                )
+            }
+        }
+    }
+    return MonetizationStatusModel(
+        availableKobo = bal?.optLong("available_kobo", 0L) ?: 0L,
+        pendingKobo = bal?.optLong("pending_kobo", 0L) ?: 0L,
+        lifetimeEarnedKobo = bal?.optLong("lifetime_earned_kobo", 0L) ?: 0L,
+        estimatedCycleKobo = bal?.optLong("estimated_cycle_kobo", 0L) ?: 0L,
+        currentCycleQualityScore = bal?.optLong("current_cycle_quality_score", 0L) ?: 0L,
+        currentCycleQualifiedViews = bal?.optInt("current_cycle_qualified_views", 0) ?: 0,
+        tierMultiplierBps = bal?.optInt("tier_multiplier_bps", 10000) ?: 10000,
+        tipsEnabled = enr?.optBoolean("tips_enabled", false) ?: false,
+        rewardsEnabled = enr?.optBoolean("rewards_enabled", false) ?: false,
+        tier1Eligible = enr?.optBoolean("tier1_eligible", false) ?: false,
+        tier2Eligible = enr?.optBoolean("tier2_eligible", false) ?: false,
+        minWithdrawalKobo = cfg?.optLong("min_withdrawal_kobo", 200_000L) ?: 200_000L,
+        tier1Gates = parseGates(obj.optJSONArray("tier1_gates")),
+        tier2Gates = parseGates(obj.optJSONArray("tier2_gates")),
+        accounts = accts,
+        ledger = ledger,
+    )
+}
+
 @Composable
 fun KruzAppRoot(
     initialPreviewRoute: String? = null,
@@ -667,6 +742,8 @@ fun KruzAppRoot(
     var lifetimeEarnedKz by remember { mutableStateOf(previewData?.lifetimeEarnedKz ?: 0.0) }
     var streakCount by remember { mutableStateOf(previewData?.streakCount ?: 0) }
     var claimedToday by remember { mutableStateOf(false) }
+    var monetizationStatus by remember { mutableStateOf<MonetizationStatusModel?>(null) }
+    var lastVerifiedPaymentRef by remember { mutableStateOf<String?>(null) }
     var showCampusPicker by remember { mutableStateOf(initialPreviewRoute == "campus_picker") }
     var openMarketAssetId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "post_market_sheet") marketAssets.firstOrNull()?.id else null) }
     var walletTxs by remember { mutableStateOf(previewData?.walletTxs ?: emptyList()) }
@@ -807,6 +884,7 @@ fun KruzAppRoot(
         userJoinedDate = ""
         userVerifiedSince = ""
         userEmail = ""
+        monetizationStatus = null
         notifPrefs = NotificationPrefs()
         lastNotifId = null
         pinnedPostId = null
@@ -1093,11 +1171,31 @@ fun KruzAppRoot(
         }
     }
 
-    LaunchedEffect(initialDeepLinkUri, posts.size, threads.size) {
+    LaunchedEffect(initialDeepLinkUri, deepLinkNonce, posts.size, threads.size) {
         val uri = initialDeepLinkUri ?: return@LaunchedEffect
         val scheme = uri.scheme?.lowercase().orEmpty()
         val host = uri.host?.lowercase().orEmpty()
         if (scheme == "kruz" && host == "shortcut") return@LaunchedEffect
+        // Handle Paystack checkout callback: kruz://payment/callback?paystack_ref=...
+        if (scheme == "kruz" && host == "payment") {
+            val ref = uri.getQueryParameter("paystack_ref") ?: uri.getQueryParameter("reference") ?: uri.getQueryParameter("trxref")
+            browserUrl = null
+            if (!ref.isNullOrBlank() && ref != lastVerifiedPaymentRef) {
+                lastVerifiedPaymentRef = ref
+                KruzSupabaseClient.verifyPaystackPayment(ref).onSuccess { res ->
+                    if (res.optBoolean("ok", false) && res.optString("status") == "success") {
+                        toastMsg = "Payment verified! Subscription activated."
+                        KruzSupabaseClient.fetchMonetizationStatus().onSuccess { monetizationStatus = parseMonetizationStatusJson(it) }
+                        accountSwitchNonce += 1
+                    } else {
+                        toastMsg = res.optString("error").ifBlank { "Payment verification pending." }
+                    }
+                }.onFailure { err ->
+                    toastMsg = err.message ?: "Payment verification failed."
+                }
+            }
+            return@LaunchedEffect
+        }
         // Handle Google OAuth PKCE / implicit callback: kruz://auth/callback
         if (scheme == "kruz" && host == "auth") {
             val code = uri.getQueryParameter("code")
@@ -5418,6 +5516,7 @@ fun KruzAppRoot(
                             marketAssets = marketAssets,
                             inspiration = emptyList(),
                             kzBalance = kzBalance,
+                            monetizationStatus = monetizationStatus,
                             onTradeMarket = ::handleTradeMarket,
                             onSendTraderChat = ::handleSendTraderChat,
                             onOpenWallet = { activeSheet = "wallet" },
@@ -5438,6 +5537,16 @@ fun KruzAppRoot(
                             claimedToday = claimedToday,
                             positions = marketAssets,
                             transactions = walletTxs,
+                            monetizationStatus = monetizationStatus,
+                            onRefreshMonetization = {
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        KruzSupabaseClient.fetchMonetizationStatus().onSuccess {
+                                            monetizationStatus = parseMonetizationStatusJson(it)
+                                        }
+                                    }
+                                }
+                            },
                             onClaimDaily = { reward ->
                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
@@ -5485,6 +5594,7 @@ fun KruzAppRoot(
                                 }
                             },
                             onOpenPostMarket = { activeSheet = "post_market" },
+                            onOpenPremium = { activeSheet = "premium" },
                             onOpenAsset = { id -> openMarketAssetId = id },
                             onClose = { activeSheet = null },
                             onToast = ::showToast,
