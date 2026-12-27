@@ -1491,6 +1491,39 @@ object KruzSupabaseClient {
     suspend fun toggleSpaceReminder(spaceId: String): Result<JSONObject> =
         rpc("toggle_space_reminder", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
 
+    suspend fun getSpaceRoomState(spaceId: String): Result<JSONObject> =
+        rpc("get_space_room_state", JSONObject().put("p_space_id", spaceId)).mapCatching { JSONObject(it) }
+
+    suspend fun setSpaceMute(spaceId: String, muted: Boolean, targetUserId: String? = null): Result<JSONObject> =
+        rpc(
+            "set_space_mute",
+            JSONObject()
+                .put("p_space_id", spaceId)
+                .put("p_muted", muted)
+                .apply { if (!targetUserId.isNullOrBlank()) put("p_target_user_id", targetUserId) },
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun toggleSpaceHand(spaceId: String, raised: Boolean): Result<JSONObject> =
+        rpc("toggle_space_hand", JSONObject().put("p_space_id", spaceId).put("p_raised", raised)).mapCatching { JSONObject(it) }
+
+    suspend fun moderateSpaceParticipant(spaceId: String, targetUserId: String?, action: String): Result<JSONObject> =
+        rpc(
+            "moderate_space_participant",
+            JSONObject()
+                .put("p_space_id", spaceId)
+                .put("p_target_user_id", targetUserId ?: JSONObject.NULL)
+                .put("p_action", action),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun sendSpaceMessage(spaceId: String, body: String): Result<JSONObject> =
+        rpc("send_space_message", JSONObject().put("p_space_id", spaceId).put("p_body", body)).mapCatching { JSONObject(it) }
+
+    suspend fun sendSpaceReaction(spaceId: String, emoji: String): Result<JSONObject> =
+        rpc("send_space_reaction", JSONObject().put("p_space_id", spaceId).put("p_emoji", emoji)).mapCatching { JSONObject(it) }
+
+    suspend fun getPostMarketActivity(postId: String): Result<JSONObject> =
+        rpc("get_post_market_activity", JSONObject().put("p_post_id", postId)).mapCatching { JSONObject(it) }
+
     // ─── Paystack Payments, Monetization & Creator Payouts (via Railway API) ──
     private const val RAILWAY_API_URL = "https://kruz-production.up.railway.app"
 

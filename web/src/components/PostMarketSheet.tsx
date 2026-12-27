@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { BookmarkSimple, Flame, PaperPlaneRight, X } from '@phosphor-icons/react';
+import { useEffect, useMemo, useState } from 'react';
+import { BookmarkSimple, Flame, PaperPlaneRight, Play, X } from '@phosphor-icons/react';
 import {
   formatKz,
   kzBuyShares,
@@ -7,9 +7,11 @@ import {
   kzSellProceeds,
   kzSpotPrice,
 } from '../engine/rustCore';
+import { getPostMarketActivity } from '../services/kruzApi';
 import type { PostMarketAsset } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal } from './Icons';
+import { PersonRowSkeleton } from './KruzSkeleton';
 import { useDraggableSheet } from './useDraggableSheet';
 
 function formatViewsShort(n: number): string {
@@ -18,77 +20,154 @@ function formatViewsShort(n: number): string {
   return String(n);
 }
 
+function fmtTradeAge(iso?: string): string {
+  if (!iso) return 'now';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'now';
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 60) return 'now';
+  if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}h`;
+  return `${Math.floor(sec / 86400)}d`;
+}
+
 const BUY_PRESETS = [10, 25, 50, 100];
 const SELL_PCT_PRESETS = [25, 50, 75, 100];
 const TIMEFRAMES = ['1H', '24H', '7D', 'ALL'] as const;
 type Timeframe = (typeof TIMEFRAMES)[number];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VIDEO_URL_RE = /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i;
 
-interface TapeEntry {
-  id: string;
-  trader: string;
-  side: 'buy' | 'sell';
-  shares: number;
-  kzAmount: number;
-  time: string;
+function MarketMediaThumb({
+  mediaUrl,
+  thumbnailUrl,
+  isVideo,
+}: {
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+  isVideo?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  const src = thumbnailUrl || mediaUrl;
+  const srcIsVideo = Boolean(src && VIDEO_URL_RE.test(src));
+
+  if (!src || failed) {
+    return (
+      <div style={{ width: '100%', height: '100%', background: '#14161C', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        {isVideo ? <Play size={16} weight="fill" color="#FFFFFF" /> : null}
+      </div>
+    );
+  }
+  if (srcIsVideo) {
+    return (
+      <video
+        src={`${src}#t=0.5`}
+        muted
+        playsInline
+        preload="metadata"
+        onError={() => setFailed(true)}
+        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', pointerEvents: 'none' }}
+      />
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      onError={() => setFailed(true)}
+      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+    />
+  );
 }
 
 export function AreaLineChart({
   points,
   positive = true,
-  height = 92,
+  height = 116,
+  scrubIndex = null,
+  onScrub,
 }: {
   points: number[];
   positive?: boolean;
   height?: number;
+  scrubIndex?: number | null;
+  onScrub?: (idx: number | null) => void;
 }) {
-  const min = Math.min(...points);
-  const max = Math.max(...points);
-  const span = Math.max(0.05, max - min);
+  const safe = points.length >= 2 ? points : [points[0] ?? 1, points[0] ?? 1];
+  const min = Math.min(...safe);
+  const max = Math.max(...safe);
+  const span = max - min;
+  const isFlat = span < 0.001;
   const w = 360;
   const h = height;
-  const pad = 8;
-  const coords = points.map((p, i) => ({
-    x: pad + (i / Math.max(1, points.length - 1)) * (w - pad * 2),
-    y: h - pad - ((p - min) / span) * (h - pad * 2),
+  const padH = 14;
+  const padV = 14;
+  const coords = safe.map((p, i) => ({
+    x: padH + (i / Math.max(1, safe.length - 1)) * (w - padH * 2),
+    y: isFlat ? h / 2 : h - padV - ((p - min) / span) * (h - padV * 2),
   }));
-  const lineD = coords
-    .map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
-    .join(' ');
-  const areaD = `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${h - pad} L${coords[0].x.toFixed(1)},${h - pad} Z`;
+
+  let lineD = `M${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const c0 = coords[i];
+    const c1 = coords[i + 1];
+    const cx = (c0.x + c1.x) / 2;
+    lineD += ` C${cx.toFixed(1)},${c0.y.toFixed(1)} ${cx.toFixed(1)},${c1.y.toFixed(1)} ${c1.x.toFixed(1)},${c1.y.toFixed(1)}`;
+  }
+  const areaD = `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${h} L${coords[0].x.toFixed(1)},${h} Z`;
   const stroke = positive ? 'var(--emerald)' : 'var(--crimson)';
-  const gradId = positive ? 'kz-area-up' : 'kz-area-dn';
+  const gradId = positive ? 'kz-area-up-v41' : 'kz-area-dn-v41';
+  const activePt = scrubIndex !== null ? coords[Math.max(0, Math.min(coords.length - 1, scrubIndex))] : coords[coords.length - 1];
 
   return (
-    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+    <svg
+      width="100%"
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      onPointerMove={(e) => {
+        if (!onScrub) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        onScrub(Math.round(frac * (safe.length - 1)));
+      }}
+      onPointerLeave={() => onScrub?.(null)}
+      style={{ display: 'block', touchAction: 'none' }}
+    >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={positive ? '#10B981' : '#EF4444'} stopOpacity="0.18" />
+          <stop offset="0%" stopColor={positive ? '#10B981' : '#EF4444'} stopOpacity={isFlat ? '0.08' : '0.22'} />
           <stop offset="100%" stopColor={positive ? '#10B981' : '#EF4444'} stopOpacity="0" />
         </linearGradient>
       </defs>
+      <line
+        x1={padH}
+        y1={coords[0].y}
+        x2={w - padH}
+        y2={coords[0].y}
+        stroke="var(--ink-muted)"
+        strokeOpacity="0.22"
+        strokeWidth="1"
+        strokeDasharray="4 4"
+      />
       <path d={areaD} fill={`url(#${gradId})`} />
-      <path d={lineD} fill="none" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={coords[coords.length - 1].x} cy={coords[coords.length - 1].y} r="3.2" fill={stroke} />
+      <path d={lineD} fill="none" stroke={stroke} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      {scrubIndex !== null && (
+        <line
+          x1={activePt.x}
+          y1={6}
+          x2={activePt.x}
+          y2={h - 6}
+          stroke="var(--ink-muted)"
+          strokeOpacity="0.35"
+          strokeWidth="1"
+        />
+      )}
+      <circle cx={activePt.x} cy={activePt.y} r="7" fill={positive ? '#10B981' : '#EF4444'} fillOpacity="0.24" />
+      <circle cx={activePt.x} cy={activePt.y} r="3.6" fill={stroke} />
     </svg>
   );
-}
-
-function buildTimeframeSeries(base: number[], tf: Timeframe): number[] {
-  if (base.length < 4) return base;
-  if (tf === '1H') {
-    const tail = base.slice(-5);
-    return [tail[0], tail[0] * 1.02, tail[1] * 0.99, tail[2], tail[3] * 1.01, tail[4]];
-  }
-  if (tf === '7D') {
-    return base.flatMap((v, i) =>
-      i < base.length - 1 ? [v, Number(((v + base[i + 1]) / 2 + (i % 2 === 0 ? -0.07 : 0.08)).toFixed(2))] : [v],
-    );
-  }
-  if (tf === 'ALL') {
-    const start = Math.max(0.5, base[0] * 0.62);
-    return [start, start * 1.18, start * 1.09, ...base];
-  }
-  return base;
 }
 
 interface PostMarketSheetProps {
@@ -106,7 +185,7 @@ interface PostMarketSheetProps {
   onToast: (msg: string) => void;
 }
 
-/** Tight, zero-dead-space flat editorial Post Market sheet (`Overview | Activity | Chat`) powered by non-cash KZ. */
+/** Minimalist borderless Kruz Post Market sheet backed strictly by live Supabase holders & trades. */
 export function PostMarketSheet({
   asset,
   kzBalance,
@@ -124,46 +203,93 @@ export function PostMarketSheet({
   const [chatDraft, setChatDraft] = useState('');
   const [watchlisted, setWatchlisted] = useState(false);
   const [expandPreviewMedia, setExpandPreviewMedia] = useState(false);
+  const [scrubIdx, setScrubIdx] = useState<number | null>(null);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
+  const rawPostId = asset.id.startsWith('pm-') ? asset.id.slice(3) : asset.id;
+  const isRealPost = UUID_RE.test(rawPostId);
+
+  const [activityLoading, setActivityLoading] = useState(isRealPost);
+  const [liveSupply, setLiveSupply] = useState(asset.sharesSupply);
+  const [liveVolume, setLiveVolume] = useState(asset.volumeKz);
+  const [liveHoldersCount, setLiveHoldersCount] = useState(asset.holders);
+  const [liveHeat, setLiveHeat] = useState(asset.heatScore);
+  const [liveFloor, setLiveFloor] = useState(asset.priceFloorKz || 0.1);
+  const [liveTopPct, setLiveTopPct] = useState(0);
+  const [holders, setHolders] = useState<NonNullable<Awaited<ReturnType<typeof getPostMarketActivity>>>['holders']>([]);
+  const [recentTrades, setRecentTrades] = useState<NonNullable<Awaited<ReturnType<typeof getPostMarketActivity>>>['recentTrades']>([]);
+  const [priceHistory, setPriceHistory] = useState<Array<{ t: string; p: number }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isRealPost) {
+      setActivityLoading(false);
+      return;
+    }
+    setActivityLoading(holders.length === 0 && recentTrades.length === 0);
+    void getPostMarketActivity(rawPostId).then((res) => {
+      if (!active || !res) {
+        if (active) setActivityLoading(false);
+        return;
+      }
+      if (res.hasMarket) {
+        setLiveSupply(res.sharesSupply);
+        setLiveVolume(res.volumeKz);
+        setLiveHoldersCount(res.holdersCount);
+        setLiveHeat(res.heatScore);
+        setLiveFloor(res.priceFloorKz);
+        setLiveTopPct(res.topHoldersPct);
+      }
+      setHolders(res.holders);
+      setRecentTrades(res.recentTrades);
+      setPriceHistory(res.priceHistory);
+      setActivityLoading(false);
+    });
+    return () => { active = false; };
+  }, [rawPostId, isRealPost, refreshNonce]);
+
   const sheet = useDraggableSheet({
     allowExpand: true,
-    defaultHeight: 'min(84%, 700px)',
+    defaultHeight: 'min(85%, 720px)',
     expandedHeight: '94%',
     onDismiss: onClose,
   });
-  const [tradeTape, setTradeTape] = useState<TapeEntry[]>([]);
 
-  const spot = kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
-  const marketCapKz = spot * asset.sharesSupply;
-  const chartPoints = useMemo(() => buildTimeframeSeries(asset.sparkline, timeframe), [asset.sparkline, timeframe]);
+  const spot = kzSpotPrice(liveSupply, liveHeat, asset.ageHours);
+  const marketCapKz = spot * liveSupply;
+
+  const chartPoints = useMemo(() => {
+    const now = Date.now();
+    const windowMs =
+      timeframe === '1H' ? 3_600_000 : timeframe === '24H' ? 86_400_000 : timeframe === '7D' ? 7 * 86_400_000 : Number.POSITIVE_INFINITY;
+    const filtered = priceHistory.filter((pt) => {
+      if (!Number.isFinite(windowMs)) return true;
+      const ms = Date.parse(pt.t);
+      return Number.isFinite(ms) && now - ms <= windowMs;
+    });
+    if (filtered.length >= 2) return filtered.map((pt) => pt.p);
+    if (filtered.length === 1) return [filtered[0].p, spot];
+    return [spot, spot];
+  }, [priceHistory, timeframe, spot]);
+
+  const displayPrice = scrubIdx !== null ? (chartPoints[scrubIdx] ?? spot) : spot;
   const lowPt = Math.min(...chartPoints);
   const highPt = Math.max(...chartPoints);
-  const deltaPct = useMemo(() => {
-    if (timeframe === '24H') return asset.change24hPct;
-    const first = chartPoints[0] || spot;
-    const last = chartPoints[chartPoints.length - 1] || spot;
-    return first > 0 ? ((last - first) / first) * 100 : asset.change24hPct;
-  }, [asset.change24hPct, chartPoints, spot, timeframe]);
+  const firstPt = chartPoints[0] || 0;
+  const lastPt = chartPoints[chartPoints.length - 1] || 0;
+  const deltaPct = firstPt > 0 && Math.abs(lastPt - firstPt) > 0.0001 ? ((lastPt - firstPt) / firstPt) * 100 : 0;
   const up = deltaPct >= 0;
+  const accentColor = up ? 'var(--emerald)' : 'var(--crimson)';
+
   const effectiveBuyKz = Math.max(0, buyAmountKz);
-  const buyShares = effectiveBuyKz > 0 ? kzBuyShares(asset.sharesSupply, effectiveBuyKz, asset.heatScore, asset.ageHours, 300) : 0;
+  const buyShares = effectiveBuyKz > 0 ? kzBuyShares(liveSupply, effectiveBuyKz, liveHeat, asset.ageHours, 300) : 0;
   const sellQty = Math.round(((asset.ownedShares * sellPct) / 100) * 100) / 100;
-  const sellOut = sellQty > 0 ? kzSellProceeds(asset.sharesSupply, sellQty, asset.heatScore, asset.ageHours, 300) : 0;
+  const sellOut = sellQty > 0 ? kzSellProceeds(liveSupply, sellQty, liveHeat, asset.ageHours, 300) : 0;
   const fee = tradeMode === 'buy' ? kzFee(effectiveBuyKz, 300) : kzFee(sellOut / 0.97, 300);
-  const newSupplyPreview = tradeMode === 'buy' ? asset.sharesSupply + buyShares : Math.max(0, asset.sharesSupply - sellQty);
-  const postTradeSpot = kzSpotPrice(newSupplyPreview, asset.heatScore, asset.ageHours);
+  const newSupplyPreview = tradeMode === 'buy' ? liveSupply + buyShares : Math.max(0, liveSupply - sellQty);
+  const postTradeSpot = kzSpotPrice(newSupplyPreview, liveHeat, asset.ageHours);
   const impactPct = spot > 0 ? ((postTradeSpot - spot) / spot) * 100 : 0;
   const pnlKz = asset.ownedShares > 0 ? (spot - asset.avgEntryKz) * asset.ownedShares : 0;
-
-  const holders = useMemo(() => {
-    if (asset.sharesSupply <= 0 && asset.ownedShares <= 0) return [];
-    const total = Math.max(0.01, asset.sharesSupply);
-    const list = [
-      ...(asset.ownedShares > 0
-        ? [{ name: 'You', handle: 'you', initials: 'Y', color: '#2E323B', avatarUrl: undefined, shares: asset.ownedShares, pct: Math.min(100, (asset.ownedShares / total) * 100), isCreator: false, isYou: true }]
-        : []),
-    ];
-    return list.sort((a, b) => b.shares - a.shares).slice(0, 5);
-  }, [asset]);
 
   return (
     <div className="sheet-backdrop" onClick={onClose} style={{ ...sheet.backdropStyle, zIndex: 96 }}>
@@ -175,666 +301,734 @@ export function PostMarketSheet({
           flexDirection: 'column',
           overflow: 'hidden',
           background: 'var(--bg-subtle)',
+          borderRadius: '26px 26px 0 0',
         }}
         onClick={(e) => e.stopPropagation()}
       >
         <div {...sheet.handleProps} style={{ flexShrink: 0 }}>
           <div className="sheet-handle" />
 
-          {/* Row 1: Compact Ticker + Campus Pill | Watchlist & Close */}
-          <div style={{ padding: '8px 18px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
-              <strong style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em', flexShrink: 0 }}>Post {asset.ticker.replace(/^\$/, '')}</strong>
-              {asset.authorTier !== 'free' && (
-                <VerifiedSeal size={13.5} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
+          {/* Minimalist Header */}
+          <div style={{ padding: '8px 18px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <KzCoinMark size={18} />
+              <strong style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.02em' }}>Post Market</strong>
+              {asset.campus && (
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: 'var(--ink-secondary)',
+                    background: 'var(--bg-input)',
+                    padding: '2.5px 8px',
+                    borderRadius: 999,
+                  }}
+                >
+                  {asset.campus}
+                </span>
               )}
-              {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={14} />}
-              <span
-                style={{
-                  fontSize: 10.5,
-                  fontWeight: 700,
-                  color: 'var(--ink-secondary)',
-                  background: 'var(--bg-input)',
-                  padding: '2px 8px',
-                  borderRadius: 999,
-                }}
-              >
-                {asset.campus}
-              </span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <button
                 className="top-circle-btn"
                 style={{
                   width: 32,
                   height: 32,
-                  background: watchlisted ? 'rgba(255,90,54,0.14)' : 'var(--bg-input)',
+                  background: watchlisted ? 'rgba(255,79,4,0.14)' : 'var(--bg-input)',
                   color: watchlisted ? 'var(--brand)' : 'var(--ink-secondary)',
                 }}
                 onClick={() => {
                   setWatchlisted((v) => {
                     const next = !v;
-                    onToast(next ? `Added Post ${asset.ticker.replace(/^\$/, '')} to watchlist` : 'Removed from watchlist');
+                    onToast(next ? 'Added post to watchlist' : 'Removed from watchlist');
                     return next;
                   });
                 }}
                 aria-label="Watchlist"
               >
-                <BookmarkSimple size={16} weight={watchlisted ? 'fill' : 'regular'} />
+                <BookmarkSimple size={15} weight={watchlisted ? 'fill' : 'regular'} />
               </button>
               <button className="top-circle-btn" style={{ width: 32, height: 32 }} onClick={onClose} aria-label="Close">
-                <X size={15} weight="bold" />
+                <X size={14} weight="bold" />
               </button>
             </div>
           </div>
 
-          {/* Row 2: Clean Editorial Post Preview Card with crisp Media Thumbnail + tap-to-expand */}
+          {/* Borderless Kruz Editorial Post Preview Card */}
           <div
             style={{
-              margin: '0 18px 8px',
-              padding: 10,
-              borderRadius: 14,
-              background: 'var(--dc-card-bg)',
-              border: '1px solid var(--border-hairline)',
+              margin: '0 18px 12px',
+              padding: 13,
+              borderRadius: 18,
+              background: 'var(--bg-card)',
               display: 'flex',
               flexDirection: 'column',
-              gap: 8,
+              gap: 10,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                    <Avatar
-                      initials={asset.authorInitials}
-                      color={asset.authorColor}
-                      src={asset.authorAvatarUrl}
-                      size={20}
-                      shape={asset.authorTier.startsWith('org_') ? 'square' : 'circle'}
-                    />
-                    <strong style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {asset.authorName}
-                    </strong>
-                    <span style={{ fontSize: 11, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                  <Avatar
+                    initials={asset.authorInitials}
+                    color={asset.authorColor}
+                    src={asset.authorAvatarUrl}
+                    size={34}
+                    shape={asset.authorTier.startsWith('org_') && asset.authorIsSquare ? 'square' : 'circle'}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                      <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {asset.authorName}
+                      </strong>
+                      {asset.authorTier !== 'free' && (
+                        <VerifiedSeal size={13} variant={asset.authorTier.startsWith('org_') ? 'org' : asset.authorTier === 'gov_school' ? 'gov' : 'premium'} />
+                      )}
+                      {asset.affiliatedOrg && asset.affiliatedOrg.toLowerCase() !== 'null' && (
+                        <AffiliateBadge orgName={asset.affiliatedOrg} avatarUrl={asset.affiliatedOrgAvatarUrl} size={13} />
+                      )}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       @{asset.authorHandle}
-                    </span>
+                      {asset.views > 0 ? ` · ${formatViewsShort(asset.views)} ${asset.views === 1 ? 'view' : 'views'}` : ''}
+                    </div>
                   </div>
-                  <span style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>
-                    {formatViewsShort(asset.views)} {asset.views === 1 ? 'view' : 'views'}
-                  </span>
                 </div>
-                <div
-                  style={{
-                    fontSize: 12.5,
-                    lineHeight: 1.4,
-                    color: 'var(--ink-primary)',
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {asset.postSnippet}
-                </div>
+                {asset.postSnippet && (
+                  <div
+                    style={{
+                      fontSize: 13,
+                      lineHeight: 1.4,
+                      color: 'var(--ink-primary)',
+                      display: '-webkit-box',
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {asset.postSnippet}
+                  </div>
+                )}
               </div>
 
-              {asset.mediaUrl && !expandPreviewMedia && (
+              {(asset.mediaUrl || asset.thumbnailUrl) && !expandPreviewMedia && (
                 <button
                   type="button"
                   onClick={() => setExpandPreviewMedia(true)}
                   aria-label="Expand post media"
                   style={{
                     position: 'relative',
-                    width: 58,
-                    height: 58,
-                    borderRadius: 10,
+                    width: 62,
+                    height: 62,
+                    borderRadius: 12,
                     overflow: 'hidden',
                     flexShrink: 0,
-                    border: '1px solid var(--border-hairline)',
                     padding: 0,
+                    background: '#14161C',
                   }}
                 >
-                  <img src={asset.mediaUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                  {(asset.isVideo || (asset.mediaCount ?? 0) > 1) && (
+                  <MarketMediaThumb mediaUrl={asset.mediaUrl} thumbnailUrl={asset.thumbnailUrl} isVideo={asset.isVideo} />
+                  {asset.isVideo ? (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: '50%',
+                        top: '50%',
+                        transform: 'translate(-50%, -50%)',
+                        width: 24,
+                        height: 24,
+                        borderRadius: '50%',
+                        background: 'rgba(10,11,14,0.72)',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Play size={11} weight="fill" />
+                    </span>
+                  ) : (asset.mediaCount ?? 0) > 1 ? (
                     <span
                       style={{
                         position: 'absolute',
                         right: 4,
                         bottom: 4,
-                        borderRadius: 6,
+                        borderRadius: 99,
                         background: 'rgba(10,11,14,0.82)',
                         color: '#FFFFFF',
                         fontSize: 9,
                         fontWeight: 700,
-                        padding: '1.5px 4px',
+                        padding: '2px 5px',
                       }}
                     >
-                      {asset.isVideo ? `▶ ${asset.videoDurationLabel || 'Video'}` : `+${(asset.mediaCount ?? 1) - 1}`}
+                      +{(asset.mediaCount ?? 1) - 1}
                     </span>
-                  )}
+                  ) : null}
                 </button>
               )}
             </div>
 
-            {asset.mediaUrl && expandPreviewMedia && (
-              <button
-                type="button"
-                onClick={() => setExpandPreviewMedia(false)}
-                aria-label="Collapse post media"
+            {(asset.mediaUrl || asset.thumbnailUrl) && expandPreviewMedia && (
+              <div
                 style={{
                   position: 'relative',
                   width: '100%',
-                  height: 164,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   overflow: 'hidden',
-                  border: '1px solid var(--border-hairline)',
-                  padding: 0,
+                  background: '#0A0B0E',
                 }}
               >
-                <img src={asset.mediaUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                <span
+                {(asset.isVideo || Boolean(asset.mediaUrl && VIDEO_URL_RE.test(asset.mediaUrl))) && asset.mediaUrl ? (
+                  <video
+                    src={asset.mediaUrl}
+                    poster={asset.thumbnailUrl}
+                    controls
+                    autoPlay
+                    muted
+                    playsInline
+                    style={{ width: '100%', maxHeight: 230, objectFit: 'contain', display: 'block', background: '#0A0B0E' }}
+                  />
+                ) : (
+                  <img
+                    src={asset.mediaUrl || asset.thumbnailUrl}
+                    alt=""
+                    onClick={() => setExpandPreviewMedia(false)}
+                    style={{ width: '100%', maxHeight: 230, objectFit: 'contain', display: 'block', background: '#0A0B0E', cursor: 'pointer' }}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setExpandPreviewMedia(false)}
+                  aria-label="Collapse post media"
                   style={{
                     position: 'absolute',
                     right: 8,
-                    bottom: 8,
-                    borderRadius: 99,
-                    background: 'rgba(10,11,14,0.82)',
+                    top: 8,
+                    width: 28,
+                    height: 28,
+                    borderRadius: '50%',
+                    background: 'rgba(10,11,14,0.78)',
                     color: '#FFFFFF',
-                    fontSize: 10.5,
-                    fontWeight: 600,
-                    padding: '4px 9px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
-                  {asset.isVideo ? `▶ ${asset.videoDurationLabel || 'Video'}` : (asset.mediaCount ?? 0) > 1 ? `${asset.mediaCount} photos · Tap to shrink` : 'Tap to shrink'}
-                </span>
-              </button>
+                  <X size={12} weight="bold" />
+                </button>
+              </div>
             )}
           </div>
         </div>
 
-        {/* 3 flat underline tabs: Overview | Activity | Chat */}
-        <div style={{ display: 'flex', gap: 24, padding: '0 18px', borderBottom: '1px solid var(--border-hairline)', flexShrink: 0 }}>
-          {(['overview', 'activity', 'chat'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setSheetTab(st)}
-              style={{
-                padding: '10px 0',
-                position: 'relative',
-                fontSize: 13.5,
-                fontWeight: sheetTab === st ? 700 : 500,
-                color: sheetTab === st ? 'var(--ink-primary)' : 'var(--ink-muted)',
-              }}
-            >
-              {st === 'overview' ? 'Overview' : st === 'activity' ? 'Activity' : `Chat (${asset.traderChat.length})`}
-              {sheetTab === st && (
-                <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, background: 'var(--ink-primary)', borderRadius: 99 }} />
-              )}
-            </button>
-          ))}
+        {/* Minimal borderless segmented tabs */}
+        <div
+          style={{
+            display: 'flex',
+            gap: 4,
+            margin: '0 18px 2px',
+            padding: 3,
+            borderRadius: 12,
+            background: 'var(--bg-input)',
+            flexShrink: 0,
+          }}
+        >
+          {(['overview', 'activity', 'chat'] as const).map((st) => {
+            const active = sheetTab === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setSheetTab(st)}
+                style={{
+                  flex: 1,
+                  height: 34,
+                  borderRadius: 9,
+                  fontSize: 13,
+                  fontWeight: active ? 700 : 500,
+                  background: active ? 'var(--bg-card)' : 'transparent',
+                  color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                }}
+              >
+                {st === 'overview'
+                  ? 'Overview'
+                  : st === 'activity'
+                    ? (liveHoldersCount > 0 ? `Activity (${liveHoldersCount})` : 'Activity')
+                    : (asset.traderChat.length > 0 ? `Chat (${asset.traderChat.length})` : 'Chat')}
+              </button>
+            );
+          })}
         </div>
 
         {sheetTab === 'overview' && (
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto' }}>
-            {/* Hero Price + Heat pill */}
-            <div style={{ padding: '14px 18px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                  <KzCoinMark size={21} />
-                  <strong style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
-                    {formatKz(spot)}
-                  </strong>
-                  <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-muted)' }}>KZ</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, fontSize: 12, fontWeight: 600 }}>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: up ? 'var(--emerald)' : 'var(--crimson)' }} />
-                  <span className={up ? 'v11-pos' : 'v11-neg'} style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {up ? '+' : ''}
-                    {deltaPct.toFixed(1)}%
-                  </span>
-                  <span style={{ color: 'var(--ink-muted)' }}>
-                    {timeframe === '1H' ? 'past hour' : timeframe === '24H' ? 'today' : timeframe === '7D' ? 'past week' : 'all time'}
-                  </span>
-                </div>
-              </div>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '4px 9px',
-                  borderRadius: 999,
-                  background: 'rgba(255,90,54,0.14)',
-                  border: '1px solid rgba(255,90,54,0.35)',
-                  color: 'var(--brand)',
-                  fontSize: 11,
-                  fontWeight: 700,
-                }}
-              >
-                <Flame size={12} weight="fill" /> Heat {asset.heatScore}
-              </span>
-            </div>
-
-            <div style={{ padding: '2px 0' }}>
-              <AreaLineChart points={chartPoints} positive={up} height={92} />
-            </div>
-
-            {/* Timeframe switcher + L/H range */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 18px 12px' }}>
-              <div style={{ display: 'flex', gap: 4 }}>
-                {TIMEFRAMES.map((tf) => {
-                  const active = timeframe === tf;
-                  return (
-                    <button
-                      key={tf}
-                      onClick={() => setTimeframe(tf)}
-                      style={{
-                        padding: '4px 9px',
-                        borderRadius: 6,
-                        fontSize: 11,
-                        fontWeight: active ? 700 : 600,
-                        color: active ? (up ? 'var(--emerald)' : 'var(--crimson)') : 'var(--ink-muted)',
-                        background: active ? (up ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)') : 'transparent',
-                      }}
-                    >
-                      {tf}
-                    </button>
-                  );
-                })}
-              </div>
-              <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-                L {formatKz(lowPt)} · H {formatKz(highPt)}
-              </span>
-            </div>
-
-            {/* Flat 4-column hairline metric strip */}
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, 1fr)',
-                borderTop: '1px solid var(--border-hairline)',
-                borderBottom: '1px solid var(--border-hairline)',
-              }}
-            >
-              {[
-                { label: 'Volume', value: formatKz(asset.volumeKz) },
-                { label: 'Mkt Cap', value: formatKz(marketCapKz) },
-                { label: 'Holders', value: `${asset.holders}` },
-                { label: 'Floor', value: '0.10' },
-              ].map((stat, idx) => (
-                <div key={stat.label} style={{ padding: '10px', borderRight: idx < 3 ? '1px solid var(--border-hairline)' : 'none' }}>
-                  <div style={{ fontSize: 10.5, color: 'var(--ink-muted)', fontWeight: 500 }}>{stat.label}</div>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, marginTop: 1, fontVariantNumeric: 'tabular-nums' }}>{stat.value}</div>
-                </div>
-              ))}
-            </div>
-
-            {asset.ownedShares > 0 && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 18px', borderBottom: '1px solid var(--border-hairline)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto' }}>
+              <div style={{ padding: '16px 20px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Position · {asset.ownedShares.toFixed(2)} sh</div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Avg entry {formatKz(asset.avgEntryKz)} KZ</div>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
+                    <strong style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
+                      {formatKz(displayPrice)}
+                    </strong>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-muted)' }}>KZ</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, fontSize: 12.5, fontWeight: 600 }}>
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: accentColor }} />
+                    <span style={{ color: accentColor, fontVariantNumeric: 'tabular-nums' }}>
+                      {up ? '+' : ''}
+                      {deltaPct.toFixed(1)}%
+                    </span>
+                    <span style={{ color: 'var(--ink-muted)', fontWeight: 500 }}>
+                      {scrubIdx !== null ? 'selected point' : timeframe === '1H' ? 'past hour' : timeframe === '24H' ? 'today' : timeframe === '7D' ? 'past week' : 'all time'}
+                    </span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span className={pnlKz >= 0 ? 'v11-pos' : 'v11-neg'} style={{ fontWeight: 700, fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>
-                    {pnlKz >= 0 ? '+' : ''}
-                    {formatKz(pnlKz)} KZ
-                  </span>
-                  <button
-                    onClick={() => setTradeMode('sell')}
-                    style={{ fontSize: 11, fontWeight: 700, padding: '4px 10px', borderRadius: 999, background: 'var(--bg-input)', border: '1px solid var(--border-hairline)' }}
-                  >
-                    Sell
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Compact Trade Panel */}
-            <div style={{ padding: '12px 18px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', gap: 20, borderBottom: '1px solid var(--border-hairline)' }}>
-                {(['buy', 'sell'] as const).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setTradeMode(m)}
+                {liveHeat > 0 && (
+                  <span
                     style={{
-                      paddingBottom: 7,
-                      position: 'relative',
-                      fontSize: 13.5,
-                      fontWeight: tradeMode === m ? 700 : 500,
-                      color: tradeMode === m ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '5px 10px',
+                      borderRadius: 999,
+                      background: 'rgba(255,79,4,0.14)',
+                      color: 'var(--brand)',
+                      fontSize: 11.5,
+                      fontWeight: 700,
                     }}
                   >
-                    {m === 'buy' ? 'Buy' : 'Sell'}
-                    {tradeMode === m && (
-                      <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, background: 'var(--ink-primary)', borderRadius: 99 }} />
-                    )}
-                  </button>
+                    <Flame size={12} weight="fill" /> Heat {liveHeat}
+                  </span>
+                )}
+              </div>
+
+              <AreaLineChart points={chartPoints} positive={up} height={116} scrubIndex={scrubIdx} onScrub={setScrubIdx} />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 20px' }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {TIMEFRAMES.map((tf) => {
+                    const active = timeframe === tf;
+                    return (
+                      <button
+                        key={tf}
+                        type="button"
+                        onClick={() => { setTimeframe(tf); setScrubIdx(null); }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          fontSize: 11.5,
+                          fontWeight: active ? 700 : 600,
+                          color: active ? accentColor : 'var(--ink-muted)',
+                          background: active ? (up ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)') : 'transparent',
+                        }}
+                      >
+                        {tf}
+                      </button>
+                    );
+                  })}
+                </div>
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                  L {formatKz(lowPt)} · H {formatKz(highPt)}
+                </span>
+              </div>
+
+              {/* Borderless 4-stat row */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '14px 20px', fontVariantNumeric: 'tabular-nums' }}>
+                {[
+                  { label: 'VOLUME', value: formatKz(liveVolume) },
+                  { label: 'MKT CAP', value: formatKz(marketCapKz) },
+                  { label: 'HOLDERS', value: String(liveHoldersCount) },
+                  { label: 'FLOOR', value: liveFloor.toFixed(2) },
+                ].map((stat) => (
+                  <div key={stat.label}>
+                    <div style={{ fontSize: 10, color: 'var(--ink-muted)', fontWeight: 700, letterSpacing: '0.05em' }}>{stat.label}</div>
+                    <div style={{ fontSize: 14, fontWeight: 800, marginTop: 2 }}>{stat.value}</div>
+                  </div>
                 ))}
               </div>
 
-              {tradeMode === 'buy' ? (
-                <>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {BUY_PRESETS.map((amt) => {
-                      const sel = buyAmountKz === amt;
-                      return (
-                        <button
-                          key={amt}
-                          onClick={() => { setBuyAmountKz(amt); setCustomInput(String(amt)); }}
-                          style={{
-                            flex: 1,
-                            height: 33,
-                            borderRadius: 8,
-                            fontSize: 12,
-                            fontWeight: 700,
-                            border: `1px solid ${sel ? 'var(--ink-primary)' : 'var(--border-hairline)'}`,
-                            background: sel ? 'var(--btn-solid-bg)' : 'transparent',
-                            color: sel ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
-                          }}
-                        >
-                          {amt}
-                        </button>
-                      );
-                    })}
+              {asset.ownedShares > 0 && (
+                <div
+                  style={{
+                    margin: '0 18px 12px',
+                    padding: '11px 14px',
+                    borderRadius: 14,
+                    background: 'var(--bg-card)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700 }}>Your position · {asset.ownedShares.toFixed(2)} sh</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>Avg entry {formatKz(asset.avgEntryKz)} KZ</div>
+                  </div>
+                  <span style={{ fontWeight: 800, fontSize: 13, color: pnlKz >= 0 ? 'var(--emerald)' : 'var(--crimson)', fontVariantNumeric: 'tabular-nums' }}>
+                    {pnlKz >= 0 ? '+' : ''}
+                    {formatKz(pnlKz)} KZ
+                  </span>
+                </div>
+              )}
+
+              {/* Borderless Trade Panel */}
+              <div style={{ padding: '4px 18px 12px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', gap: 4, padding: 3, borderRadius: 12, background: 'var(--bg-input)' }}>
+                  {(['buy', 'sell'] as const).map((m) => (
                     <button
-                      onClick={() => { const m = Math.floor(kzBalance); setBuyAmountKz(m); setCustomInput(String(m)); }}
+                      key={m}
+                      type="button"
+                      onClick={() => setTradeMode(m)}
                       style={{
                         flex: 1,
-                        height: 33,
-                        borderRadius: 8,
-                        fontSize: 11.5,
-                        fontWeight: 800,
-                        border: `1px solid ${kzBalance > 0 && Math.abs(buyAmountKz - kzBalance) < 0.01 ? 'var(--ink-primary)' : 'var(--border-hairline)'}`,
-                        background: kzBalance > 0 && Math.abs(buyAmountKz - kzBalance) < 0.01 ? 'var(--btn-solid-bg)' : 'transparent',
-                        color: kzBalance > 0 && Math.abs(buyAmountKz - kzBalance) < 0.01 ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
+                        height: 34,
+                        borderRadius: 9,
+                        fontSize: 13,
+                        fontWeight: 700,
+                        background: tradeMode === m ? 'var(--btn-solid-bg)' : 'transparent',
+                        color: tradeMode === m ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
                       }}
                     >
-                      MAX
+                      {m === 'buy' ? 'Buy' : 'Sell'}
                     </button>
-                  </div>
+                  ))}
+                </div>
 
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      height: 40,
-                      borderRadius: 10,
-                      background: 'var(--dc-input-bg)',
-                      border: '1px solid var(--border-hairline)',
-                      padding: '0 12px',
-                    }}
-                  >
-                    <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Amount</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <input
-                        value={customInput}
-                        inputMode="decimal"
-                        onChange={(e) => {
-                          const cleaned = e.target.value.replace(/[^0-9.]/g, '').slice(0, 8);
-                          setCustomInput(cleaned);
-                          setBuyAmountKz(parseFloat(cleaned) || 0);
-                        }}
+                {tradeMode === 'buy' ? (
+                  <>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      {BUY_PRESETS.map((amt) => {
+                        const sel = buyAmountKz === amt;
+                        return (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => { setBuyAmountKz(amt); setCustomInput(String(amt)); }}
+                            style={{
+                              flex: 1,
+                              height: 36,
+                              borderRadius: 10,
+                              fontSize: 12.5,
+                              fontWeight: 700,
+                              background: sel ? 'rgba(255,79,4,0.16)' : 'var(--bg-card)',
+                              color: sel ? 'var(--brand)' : 'var(--ink-primary)',
+                            }}
+                          >
+                            {amt}
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => { const m = Math.floor(kzBalance); setBuyAmountKz(m); setCustomInput(String(m)); }}
                         style={{
-                          width: 86,
-                          textAlign: 'right',
-                          background: 'transparent',
-                          border: 'none',
-                          outline: 'none',
-                          fontSize: 14,
-                          fontWeight: 700,
-                          color: 'var(--ink-primary)',
+                          flex: 1,
+                          height: 36,
+                          borderRadius: 10,
+                          fontSize: 11.5,
+                          fontWeight: 800,
+                          background: kzBalance > 0 && Math.abs(buyAmountKz - Math.floor(kzBalance)) < 0.01 ? 'rgba(255,79,4,0.16)' : 'var(--bg-card)',
+                          color: kzBalance > 0 && Math.abs(buyAmountKz - Math.floor(kzBalance)) < 0.01 ? 'var(--brand)' : 'var(--ink-primary)',
                         }}
-                      />
-                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)' }}>KZ</span>
+                      >
+                        MAX
+                      </button>
                     </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {SELL_PCT_PRESETS.map((pct) => {
-                      const sel = sellPct === pct;
-                      return (
-                        <button
-                          key={pct}
-                          onClick={() => setSellPct(pct)}
-                          style={{
-                            flex: 1,
-                            height: 33,
-                            borderRadius: 8,
-                            fontSize: 12.5,
-                            fontWeight: 700,
-                            border: `1px solid ${sel ? 'var(--ink-primary)' : 'var(--border-hairline)'}`,
-                            background: sel ? 'var(--btn-solid-bg)' : 'transparent',
-                            color: sel ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        height: 44,
+                        borderRadius: 12,
+                        background: 'var(--bg-card)',
+                        padding: '0 14px',
+                      }}
+                    >
+                      <span style={{ fontSize: 13, color: 'var(--ink-muted)', fontWeight: 500 }}>Amount</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          value={customInput}
+                          inputMode="decimal"
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/[^0-9.]/g, '').slice(0, 8);
+                            setCustomInput(cleaned);
+                            setBuyAmountKz(parseFloat(cleaned) || 0);
                           }}
-                        >
-                          {pct}%
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      height: 40,
-                      borderRadius: 10,
-                      background: 'var(--dc-input-bg)',
-                      border: '1px solid var(--border-hairline)',
-                      padding: '0 12px',
-                    }}
-                  >
-                    <span style={{ fontSize: 12.5, color: 'var(--ink-muted)', fontWeight: 500 }}>Shares</span>
-                    <strong style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)', fontVariantNumeric: 'tabular-nums' }}>
-                      {sellQty.toFixed(2)} sh
-                    </strong>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Sticky bottom order dock (keeps sheet height locked across every tab) */}
-          <div
-            style={{
-              flexShrink: 0,
-              borderTop: '1px solid var(--border-hairline)',
-              background: 'var(--bg-subtle)',
-              padding: '12px 18px 14px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--ink-primary)', fontWeight: 600 }}>
-                  {tradeMode === 'buy' ? `Est. receive ${buyShares.toFixed(2)} sh` : `Est. proceeds ${formatKz(sellOut)} KZ`}
-                </span>
-                <span style={{ fontWeight: 700, color: impactPct >= 0 ? 'var(--emerald)' : 'var(--crimson)' }}>
-                  Impact {impactPct >= 0 ? '+' : ''}
-                  {impactPct.toFixed(1)}%
-                </span>
+                          style={{
+                            width: 92,
+                            textAlign: 'right',
+                            background: 'transparent',
+                            border: 'none',
+                            outline: 'none',
+                            fontSize: 15,
+                            fontWeight: 700,
+                            color: 'var(--ink-primary)',
+                          }}
+                        />
+                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>KZ</span>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      {SELL_PCT_PRESETS.map((pct) => {
+                        const sel = sellPct === pct;
+                        return (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setSellPct(pct)}
+                            style={{
+                              flex: 1,
+                              height: 36,
+                              borderRadius: 10,
+                              fontSize: 12.5,
+                              fontWeight: 700,
+                              background: sel ? 'rgba(255,79,4,0.16)' : 'var(--bg-card)',
+                              color: sel ? 'var(--brand)' : 'var(--ink-primary)',
+                            }}
+                          >
+                            {pct}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        height: 44,
+                        borderRadius: 12,
+                        background: 'var(--bg-card)',
+                        padding: '0 14px',
+                      }}
+                    >
+                      <span style={{ fontSize: 13, color: 'var(--ink-muted)', fontWeight: 500 }}>Shares</span>
+                      <strong style={{ fontSize: 15, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                        {sellQty.toFixed(2)} sh
+                      </strong>
+                    </div>
+                  </>
+                )}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ink-muted)' }}>
-                <span>Fee 3% (1% creator · {formatKz(fee)} KZ)</span>
-                <span>Bal: {formatKz(kzBalance)} KZ</span>
+            </div>
+
+            <div style={{ flexShrink: 0, background: 'var(--bg-subtle)', padding: '12px 18px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ fontWeight: 600 }}>
+                    {tradeMode === 'buy' ? `Est. receive ${buyShares.toFixed(2)} sh` : `Est. proceeds ${formatKz(sellOut)} KZ`}
+                  </span>
+                  <span style={{ fontWeight: 700, color: impactPct >= 0 ? 'var(--emerald)' : 'var(--crimson)' }}>
+                    Impact {impactPct >= 0 ? '+' : ''}
+                    {impactPct.toFixed(1)}%
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--ink-muted)', fontSize: 11.5 }}>
+                  <span>Fee 3% (1% creator · {formatKz(fee)} KZ)</span>
+                  <span>Bal: {formatKz(kzBalance)} KZ</span>
+                </div>
+              </div>
+
+              <button
+                className="btn-primary"
+                style={{ height: 46, borderRadius: 999, fontSize: 14.5 }}
+                disabled={tradeMode === 'buy' ? effectiveBuyKz <= 0 || kzBalance < effectiveBuyKz : sellQty <= 0}
+                onClick={() => {
+                  if (tradeMode === 'buy') {
+                    onTradeMarket(asset.id, 'buy', buyShares, -effectiveBuyKz, liveSupply + buyShares);
+                    onToast(`Bought ${buyShares.toFixed(2)} sh for ${formatKz(effectiveBuyKz)} KZ`);
+                  } else {
+                    onTradeMarket(asset.id, 'sell', sellQty, sellOut, Math.max(0, liveSupply - sellQty));
+                    onToast(`Sold ${sellQty.toFixed(2)} sh for ${formatKz(sellOut)} KZ`);
+                  }
+                  setRefreshNonce((n) => n + 1);
+                }}
+              >
+                {tradeMode === 'buy' ? `Buy ${formatKz(effectiveBuyKz)} KZ` : `Sell ${sellPct}%`}
+              </button>
+
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)', textAlign: 'center' }}>
+                Non-cash Kruz Points (KZ)
               </div>
             </div>
-
-            <button
-              className="btn-primary"
-              style={{ height: 44, borderRadius: 999, fontSize: 14.5 }}
-              disabled={tradeMode === 'buy' ? effectiveBuyKz <= 0 || kzBalance < effectiveBuyKz : sellQty <= 0}
-              onClick={() => {
-                if (tradeMode === 'buy') {
-                  onTradeMarket(asset.id, 'buy', buyShares, -effectiveBuyKz, asset.sharesSupply + buyShares);
-                  setTradeTape((prev) => [
-                    { id: `t-${Date.now()}`, trader: 'you', side: 'buy', shares: buyShares, kzAmount: effectiveBuyKz, time: 'now' },
-                    ...prev,
-                  ]);
-                  onToast(`Bought ${buyShares.toFixed(2)} sh for ${formatKz(effectiveBuyKz)} KZ`);
-                } else {
-                  onTradeMarket(asset.id, 'sell', sellQty, sellOut, Math.max(0, asset.sharesSupply - sellQty));
-                  setTradeTape((prev) => [
-                    { id: `t-${Date.now()}`, trader: 'you', side: 'sell', shares: sellQty, kzAmount: sellOut, time: 'now' },
-                    ...prev,
-                  ]);
-                  onToast(`Sold ${sellQty.toFixed(2)} sh for ${formatKz(sellOut)} KZ`);
-                }
-              }}
-            >
-              {tradeMode === 'buy' ? `Buy ${formatKz(effectiveBuyKz)} KZ` : `Sell ${sellPct}%`}
-            </button>
-
-            <div style={{ fontSize: 11, color: 'var(--ink-muted)', textAlign: 'center' }}>
-              Non-cash Kruz Points (KZ) · No cash conversion yet
-            </div>
-          </div>
           </div>
         )}
 
         {sheetTab === 'activity' && (
-          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 0 18px' }}>
-            <div style={{ padding: '0 18px 10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
-                <strong style={{ color: 'var(--ink-primary)' }}>Top 5 holders</strong>
-                <span style={{ color: 'var(--ink-muted)' }}>62% of supply · 0.10 KZ floor</span>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 18px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {activityLoading ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {[0, 1, 2, 3].map((i) => <PersonRowSkeleton key={i} showButton={false} />)}
               </div>
-              <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
-                <div style={{ width: '62%', height: '100%', borderRadius: 99, background: 'var(--emerald)' }} />
+            ) : holders.length === 0 ? (
+              <div style={{ borderRadius: 16, background: 'var(--bg-card)', padding: '22px 20px', textAlign: 'center' }}>
+                <strong style={{ display: 'block', fontSize: 14, color: 'var(--ink-primary)' }}>No holders yet</strong>
+                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Be the first to back this post.</span>
               </div>
-            </div>
-
-            {holders.map((h) => (
-              <div
-                key={`${h.handle}-${h.isYou}`}
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 18px' }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <Avatar initials={h.initials} color={h.color} src={h.avatarUrl} size={30} />
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <strong style={{ fontSize: 13 }}>{h.name}</strong>
-                      {h.isCreator && (
-                        <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', padding: '1px 6px', borderRadius: 99 }}>
-                          Creator
-                        </span>
-                      )}
-                      {h.isYou && (
-                        <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', padding: '1px 6px', borderRadius: 99 }}>
-                          You
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{h.handle}</div>
+            ) : (
+              <>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 7 }}>
+                    <strong>{holders.length === 1 ? 'Top holder' : `Top ${holders.length} holders`}</strong>
+                    <span style={{ color: 'var(--ink-muted)' }}>{liveTopPct.toFixed(1)}% of supply</span>
+                  </div>
+                  <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-input)', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.max(0, Math.min(100, liveTopPct))}%`, height: '100%', borderRadius: 99, background: 'var(--emerald)' }} />
                   </div>
                 </div>
-                <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>{h.shares.toFixed(2)} sh</div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{h.pct.toFixed(1)}%</div>
-                </div>
-              </div>
-            ))}
 
-            <div className="dc-cat-label" style={{ padding: '14px 18px 6px', borderTop: '1px solid var(--border-hairline)', marginTop: 8 }}>
-              Recent Trades
+                {holders.map((h) => {
+                  const isOrg = h.accountTier.startsWith('org_');
+                  const isGov = h.accountTier === 'gov' || h.accountTier === 'gov_school';
+                  return (
+                    <div
+                      key={`${h.userId}-${h.handle}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 12px',
+                        borderRadius: 14,
+                        background: 'var(--bg-card)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Avatar initials={h.name.slice(0, 2).toUpperCase()} color="#2E323B" src={h.avatarUrl} shape={h.avatarShape} size={34} />
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <strong style={{ fontSize: 13 }}>{h.name}</strong>
+                            {h.accountTier !== 'free' && <VerifiedSeal size={12} variant={isOrg ? 'org' : isGov ? 'gov' : 'premium'} />}
+                            {h.affiliatedOrg && <AffiliateBadge orgName={h.affiliatedOrg} avatarUrl={h.affiliatedOrgAvatarUrl} size={12} />}
+                            {h.isCreator && (
+                              <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,79,4,0.14)', padding: '1px 6px', borderRadius: 99 }}>
+                                Creator
+                              </span>
+                            )}
+                            {h.isYou && (
+                              <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', padding: '1px 6px', borderRadius: 99 }}>
+                                You
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{h.handle}</div>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                        <div style={{ fontSize: 12.5, fontWeight: 700 }}>{h.shares.toFixed(2)} sh</div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{h.pct.toFixed(1)}%</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+
+            <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.06em', color: 'var(--ink-muted)', marginTop: 8 }}>
+              RECENT TRADES
             </div>
-            {tradeTape.map((t) => (
-              <div
-                key={t.id}
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 18px', fontSize: 12.5 }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span
-                    style={{
-                      fontSize: 10,
-                      fontWeight: 800,
-                      padding: '2px 7px',
-                      borderRadius: 6,
-                      color: t.side === 'buy' ? 'var(--emerald)' : 'var(--crimson)',
-                      background: t.side === 'buy' ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
-                    }}
-                  >
-                    {t.side.toUpperCase()}
-                  </span>
-                  <strong>{t.trader}</strong>
+            {!activityLoading && recentTrades.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--ink-muted)', padding: '4px 0' }}>No trades yet.</div>
+            ) : (
+              recentTrades.map((t) => (
+                <div
+                  key={t.id}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 0', fontSize: 12.5 }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        padding: '2px 7px',
+                        borderRadius: 6,
+                        color: t.side === 'buy' ? 'var(--emerald)' : 'var(--crimson)',
+                        background: t.side === 'buy' ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                      }}
+                    >
+                      {t.side.toUpperCase()}
+                    </span>
+                    <span style={{ fontWeight: 600 }}>{t.traderName}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontVariantNumeric: 'tabular-nums' }}>
+                    <span style={{ color: 'var(--ink-secondary)', fontSize: 12 }}>
+                      {t.shares.toFixed(2)} sh · {formatKz(t.kzAmount)} KZ
+                    </span>
+                    <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{fmtTradeAge(t.createdAt)}</span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontVariantNumeric: 'tabular-nums' }}>
-                  <span style={{ color: 'var(--ink-secondary)', fontWeight: 600 }}>
-                    {t.shares.toFixed(2)} sh · {formatKz(t.kzAmount)} KZ
-                  </span>
-                  <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{t.time}</span>
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         )}
 
         {sheetTab === 'chat' && (
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-            <div className="sheet-body" style={{ flex: 1, minHeight: 0, overflowY: 'auto', gap: 14 }}>
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
               {asset.traderChat.length === 0 ? (
-                <div style={{ padding: 28, textAlign: 'center', fontSize: 13, color: 'var(--ink-muted)' }}>
-                  No trader comments yet. Start the conversation.
+                <div style={{ borderRadius: 16, background: 'var(--bg-card)', padding: 24, textAlign: 'center' }}>
+                  <strong style={{ display: 'block', fontSize: 14, color: 'var(--ink-primary)' }}>No trader messages yet</strong>
+                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Share your take on this post.</span>
                 </div>
               ) : (
                 asset.traderChat.map((m) => (
-                  <div key={m.id} style={{ display: 'flex', gap: 10 }}>
-                    <Avatar initials={m.initials} color={m.color} src={m.avatarUrl} size={32} />
+                  <div key={m.id} style={{ display: 'flex', gap: 10, padding: 12, borderRadius: 14, background: 'var(--bg-card)' }}>
+                    <Avatar initials={m.initials} color={m.color} src={m.avatarUrl} size={30} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: 13 }}>{m.author}</strong>
-                        <span
-                          style={{
-                            fontSize: 10.5,
-                            fontWeight: 700,
-                            color: m.pnlPct >= 0 ? 'var(--emerald)' : 'var(--crimson)',
-                            fontVariantNumeric: 'tabular-nums',
-                          }}
-                        >
-                          {m.shares.toFixed(1)} sh · {m.pnlPct >= 0 ? '+' : ''}
-                          {m.pnlPct}%
-                        </span>
-                        <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{m.time}</span>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+                        <strong>{m.author}</strong>
+                        <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>@{m.handle} · {m.time}</span>
                       </div>
-                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 2 }}>{m.text}</div>
+                      <div style={{ fontSize: 13, lineHeight: 1.4, marginTop: 2 }}>{m.text}</div>
                     </div>
                   </div>
                 ))
               )}
             </div>
-            <div className="dc-composer" style={{ flexShrink: 0 }}>
-              <div className="dc-input-box">
-                <input
-                  placeholder="Say something to holders..."
-                  value={chatDraft}
-                  onChange={(e) => setChatDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && chatDraft.trim()) {
-                      onSendTraderChat(asset.id, chatDraft.trim());
-                      setChatDraft('');
-                    }
-                  }}
-                />
-              </div>
-              <button
-                className="top-circle-btn"
-                style={{
-                  width: 36,
-                  height: 36,
-                  background: chatDraft.trim() ? 'var(--brand)' : 'var(--bg-input)',
-                  color: chatDraft.trim() ? '#FFFFFF' : 'var(--ink-muted)',
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 16px 14px', background: 'var(--bg-subtle)' }}>
+              <input
+                value={chatDraft}
+                onChange={(e) => setChatDraft(e.target.value)}
+                placeholder="Message traders..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && chatDraft.trim()) {
+                    onSendTraderChat(asset.id, chatDraft.trim());
+                    setChatDraft('');
+                  }
                 }}
+                style={{
+                  flex: 1,
+                  height: 42,
+                  borderRadius: 999,
+                  background: 'var(--bg-card)',
+                  border: 'none',
+                  outline: 'none',
+                  color: 'var(--ink-primary)',
+                  padding: '0 16px',
+                  fontSize: 13.5,
+                }}
+              />
+              <button
+                type="button"
+                disabled={!chatDraft.trim()}
                 onClick={() => {
                   if (!chatDraft.trim()) return;
                   onSendTraderChat(asset.id, chatDraft.trim());
                   setChatDraft('');
+                }}
+                aria-label="Send"
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: '50%',
+                  background: chatDraft.trim() ? 'var(--brand)' : 'var(--bg-input)',
+                  color: chatDraft.trim() ? '#FFFFFF' : 'var(--ink-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
                 <PaperPlaneRight size={16} weight="fill" />

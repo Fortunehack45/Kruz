@@ -555,36 +555,45 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 
   const spaces: AudioSpace[] = (spaceRows || []).map((sp: any) => mapSpaceRow(sp, myReminderIds));
 
-  const marketAssets: PostMarketAsset[] = (marketRows || []).map((m: any) => ({
-    id: m.id,
-    ticker: m.ticker || 'KRUZ',
-    postSnippet: m.post_snippet || '',
-    authorName: m.author_name || m.author_handle || 'Creator',
-    authorHandle: m.author_handle || 'user',
-    authorInitials: String(m.author_name || 'K').slice(0, 2).toUpperCase(),
-    authorAvatarUrl: m.author_avatar_url || undefined,
-    authorColor: '#2E323B',
-    authorTier: (m.author_tier || 'free'),
-    affiliatedOrg: (m.affiliated_org && String(m.affiliated_org).trim().toLowerCase() !== 'null') ? m.affiliated_org : undefined,
-    affiliatedOrgAvatarUrl: (m.affiliated_org_avatar_url && String(m.affiliated_org_avatar_url).trim().toLowerCase() !== 'null') ? m.affiliated_org_avatar_url : undefined,
-    campus: m.campus || 'ALL',
-    sharesSupply: Number(m.shares_supply || 1),
-    heatScore: Number(m.heat_score || 10),
-    ageHours: Math.max(0.2, (Date.now() - Date.parse(m.created_at || '')) / 3_600_000 || 1),
-    priceFloorKz: Number(m.price_floor_kz || 0.1),
-    change24hPct: 0,
-    volumeKz: Number(m.volume_kz || 0),
-    holders: Number(m.holders_count || 0),
-    ownedShares: 0,
-    avgEntryKz: 0,
-    sparkline: [1.0, 1.0],
-    views: Number(m.views_count || 0),
-    category: 'campus',
-    mediaUrl: Array.isArray(m.media_json) ? m.media_json[0]?.url : undefined,
-    mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
-    isVideo: Array.isArray(m.media_json) ? m.media_json[0]?.type === 'video' : false,
-    traderChat: [],
-  }));
+  const marketAssets: PostMarketAsset[] = (marketRows || []).map((m: any) => {
+    const firstM = Array.isArray(m.media_json) ? m.media_json[0] : null;
+    const mUrl = firstM?.url || undefined;
+    const mThumb = firstM?.thumbnail_url || firstM?.poster_url || firstM?.cover_url || undefined;
+    const mTier = String(m.author_tier || 'free');
+    const isVid = firstM?.type === 'video' || Boolean(mUrl && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(mUrl));
+    return {
+      id: m.id,
+      ticker: m.ticker || 'POST',
+      postSnippet: m.post_snippet || '',
+      authorName: m.author_name || m.author_handle || 'Creator',
+      authorHandle: m.author_handle || 'user',
+      authorInitials: String(m.author_name || 'K').slice(0, 2).toUpperCase(),
+      authorAvatarUrl: m.author_avatar_url || undefined,
+      authorIsSquare: mTier.startsWith('org_') && String(m.author_avatar_shape || 'circle') === 'square',
+      authorColor: '#2E323B',
+      authorTier: mTier as any,
+      affiliatedOrg: (m.affiliated_org && String(m.affiliated_org).trim().toLowerCase() !== 'null') ? m.affiliated_org : undefined,
+      affiliatedOrgAvatarUrl: (m.affiliated_org_avatar_url && String(m.affiliated_org_avatar_url).trim().toLowerCase() !== 'null') ? m.affiliated_org_avatar_url : undefined,
+      campus: m.campus || 'ALL',
+      sharesSupply: Number(m.shares_supply || 0),
+      heatScore: Number(m.heat_score || 0),
+      ageHours: Math.max(0.2, (Date.now() - Date.parse(m.created_at || '')) / 3_600_000 || 1),
+      priceFloorKz: Number(m.price_floor_kz || 0.1),
+      change24hPct: 0,
+      volumeKz: Number(m.volume_kz || 0),
+      holders: Number(m.holders_count || 0),
+      ownedShares: 0,
+      avgEntryKz: 0,
+      sparkline: [],
+      views: Number(m.views_count || 0),
+      category: 'campus',
+      mediaUrl: mUrl,
+      thumbnailUrl: mThumb,
+      mediaCount: Array.isArray(m.media_json) ? m.media_json.length : 0,
+      isVideo: isVid,
+      traderChat: [],
+    };
+  });
 
   let walletTxs: WalletTransaction[] = [];
   let notifications: NotificationItem[] = [];
@@ -1471,6 +1480,232 @@ export async function toggleSpaceReminder(spaceId: string): Promise<{ ok: boolea
     reminded: Boolean((data as any).reminded),
     remindersCount: Number((data as any).reminders_count ?? 0),
   };
+}
+
+export async function getPostMarketActivity(postId: string): Promise<{
+  hasMarket: boolean;
+  sharesSupply: number;
+  volumeKz: number;
+  holdersCount: number;
+  heatScore: number;
+  priceFloorKz: number;
+  topHoldersPct: number;
+  holders: Array<{
+    userId: string;
+    name: string;
+    handle: string;
+    avatarUrl?: string;
+    accountTier: string;
+    avatarShape: 'circle' | 'square';
+    affiliatedOrg?: string;
+    affiliatedOrgAvatarUrl?: string;
+    shares: number;
+    pct: number;
+    isCreator: boolean;
+    isYou: boolean;
+  }>;
+  recentTrades: Array<{
+    id: string;
+    traderName: string;
+    traderHandle: string;
+    traderAvatarUrl?: string;
+    traderTier: string;
+    traderShape: 'circle' | 'square';
+    side: 'buy' | 'sell';
+    shares: number;
+    kzAmount: number;
+    spotAfterKz: number;
+    createdAt: string;
+  }>;
+  priceHistory: Array<{ t: string; p: number }>;
+} | null> {
+  const { data, error } = await supabase.rpc('get_post_market_activity', { p_post_id: postId });
+  if (error || !data || typeof data !== 'object') return null;
+  const r = data as Record<string, any>;
+  return {
+    hasMarket: Boolean(r.has_market),
+    sharesSupply: Number(r.shares_supply || 0),
+    volumeKz: Number(r.volume_kz || 0),
+    holdersCount: Number(r.holders_count || 0),
+    heatScore: Number(r.heat_score || 0),
+    priceFloorKz: Number(r.price_floor_kz || 0.1),
+    topHoldersPct: Number(r.top_holders_pct || 0),
+    holders: Array.isArray(r.holders)
+      ? r.holders.map((h: any) => ({
+          userId: String(h.user_id || ''),
+          name: String(h.name || h.handle || 'User'),
+          handle: String(h.handle || 'user'),
+          avatarUrl: h.avatar_url || undefined,
+          accountTier: String(h.account_tier || 'free'),
+          avatarShape: String(h.avatar_shape || 'circle') === 'square' && String(h.account_tier || '').startsWith('org_') ? 'square' : 'circle',
+          affiliatedOrg: h.affiliated_org || undefined,
+          affiliatedOrgAvatarUrl: h.affiliated_org_avatar_url || undefined,
+          shares: Number(h.shares || 0),
+          pct: Number(h.pct || 0),
+          isCreator: Boolean(h.is_creator),
+          isYou: Boolean(h.is_you),
+        }))
+      : [],
+    recentTrades: Array.isArray(r.recent_trades)
+      ? r.recent_trades.map((tr: any) => ({
+          id: String(tr.id || ''),
+          traderName: String(tr.trader_name || tr.trader_handle || 'User'),
+          traderHandle: String(tr.trader_handle || 'user'),
+          traderAvatarUrl: tr.trader_avatar_url || undefined,
+          traderTier: String(tr.trader_tier || 'free'),
+          traderShape: String(tr.trader_shape || 'circle') === 'square' && String(tr.trader_tier || '').startsWith('org_') ? 'square' : 'circle',
+          side: tr.side === 'sell' ? 'sell' : 'buy',
+          shares: Number(tr.shares || 0),
+          kzAmount: Number(tr.kz_amount || 0),
+          spotAfterKz: Number(tr.spot_after_kz || 0),
+          createdAt: String(tr.created_at || ''),
+        }))
+      : [],
+    priceHistory: Array.isArray(r.price_history)
+      ? r.price_history.map((pt: any) => ({ t: String(pt.t || ''), p: Number(pt.p || 0) }))
+      : [],
+  };
+}
+
+export interface SpaceRoomParticipant {
+  userId: string;
+  name: string;
+  handle: string;
+  avatarUrl?: string;
+  accountTier: string;
+  avatarShape: 'circle' | 'square';
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  role: 'host' | 'cohost' | 'speaker' | 'listener';
+  isMuted: boolean;
+  handRaised: boolean;
+  speaking: boolean;
+}
+
+export interface SpaceRoomMessage {
+  id: string;
+  userId: string;
+  name: string;
+  handle: string;
+  avatarUrl?: string;
+  accountTier: string;
+  avatarShape: 'circle' | 'square';
+  body: string;
+  createdAt: string;
+}
+
+export interface SpaceRoomReaction {
+  id: string;
+  userId: string;
+  emoji: string;
+  createdAt: string;
+}
+
+export interface SpaceRoomState {
+  ok: boolean;
+  status: 'scheduled' | 'live' | 'ended';
+  hostId?: string;
+  listenersCount: number;
+  participants: SpaceRoomParticipant[];
+  messages: SpaceRoomMessage[];
+  reactions: SpaceRoomReaction[];
+}
+
+export async function getSpaceRoomState(spaceId: string): Promise<SpaceRoomState | null> {
+  const { data, error } = await supabase.rpc('get_space_room_state', { p_space_id: spaceId });
+  if (error || !data) return null;
+  const r: any = data;
+  return {
+    ok: Boolean(r.ok),
+    status: r.status === 'ended' ? 'ended' : r.status === 'scheduled' ? 'scheduled' : 'live',
+    hostId: r.host_id ? String(r.host_id) : undefined,
+    listenersCount: Number(r.listeners_count || 0),
+    participants: Array.isArray(r.participants)
+      ? r.participants.map((p: any) => {
+          const tier = String(p.account_tier || 'free').toLowerCase();
+          return {
+            userId: String(p.user_id || ''),
+            name: String(p.name || p.handle || 'User'),
+            handle: String(p.handle || 'user'),
+            avatarUrl: p.avatar_url || undefined,
+            accountTier: tier,
+            avatarShape: tier.startsWith('org_') && String(p.avatar_shape || 'circle') === 'square' ? 'square' : 'circle',
+            affiliatedOrg: p.affiliated_org || undefined,
+            affiliatedOrgAvatarUrl: p.affiliated_org_avatar_url || undefined,
+            role: p.role === 'host' || p.role === 'cohost' || p.role === 'speaker' ? p.role : 'listener',
+            isMuted: Boolean(p.is_muted),
+            handRaised: Boolean(p.hand_raised),
+            speaking: Boolean(p.speaking),
+          };
+        })
+      : [],
+    messages: Array.isArray(r.messages)
+      ? r.messages.map((m: any) => {
+          const tier = String(m.account_tier || 'free').toLowerCase();
+          return {
+            id: String(m.id || ''),
+            userId: String(m.user_id || ''),
+            name: String(m.name || m.handle || 'User'),
+            handle: String(m.handle || 'user'),
+            avatarUrl: m.avatar_url || undefined,
+            accountTier: tier,
+            avatarShape: tier.startsWith('org_') && String(m.avatar_shape || 'circle') === 'square' ? 'square' : 'circle',
+            body: String(m.body || ''),
+            createdAt: String(m.created_at || ''),
+          };
+        })
+      : [],
+    reactions: Array.isArray(r.reactions)
+      ? r.reactions.map((rx: any) => ({
+          id: String(rx.id || ''),
+          userId: String(rx.user_id || ''),
+          emoji: String(rx.emoji || '🔥'),
+          createdAt: String(rx.created_at || ''),
+        }))
+      : [],
+  };
+}
+
+export async function setSpaceMute(spaceId: string, muted: boolean, targetUserId?: string): Promise<boolean> {
+  const { error } = await supabase.rpc('set_space_mute', {
+    p_space_id: spaceId,
+    p_muted: muted,
+    p_target_user_id: targetUserId ?? null,
+  });
+  return !error;
+}
+
+export async function toggleSpaceHand(spaceId: string, raised: boolean): Promise<boolean> {
+  const { error } = await supabase.rpc('toggle_space_hand', {
+    p_space_id: spaceId,
+    p_raised: raised,
+  });
+  return !error;
+}
+
+export async function moderateSpaceParticipant(
+  spaceId: string,
+  targetUserId: string | null,
+  action: 'approve_speaker' | 'invite_speaker' | 'move_to_listener' | 'decline_hand' | 'mute' | 'mute_all' | 'make_cohost' | 'remove',
+): Promise<boolean> {
+  const { error } = await supabase.rpc('moderate_space_participant', {
+    p_space_id: spaceId,
+    p_target_user_id: targetUserId,
+    p_action: action,
+  });
+  return !error;
+}
+
+export async function sendSpaceMessage(spaceId: string, body: string): Promise<{ ok: boolean; id?: string }> {
+  const { data, error } = await supabase.rpc('send_space_message', { p_space_id: spaceId, p_body: body });
+  if (error) return { ok: false };
+  return { ok: true, id: (data as any)?.id };
+}
+
+export async function sendSpaceReaction(spaceId: string, emoji: string): Promise<{ ok: boolean; id?: string }> {
+  const { data, error } = await supabase.rpc('send_space_reaction', { p_space_id: spaceId, p_emoji: emoji });
+  if (error) return { ok: false };
+  return { ok: true, id: (data as any)?.id };
 }
 
 export { uploadKruzMedia };

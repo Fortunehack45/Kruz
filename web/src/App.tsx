@@ -1197,23 +1197,25 @@ export function App() {
 
   const openMarketForPulsePost = (post: PulsePost) => {
     const existing = marketAssets.find(
-      (a) => a.id === `pm-${post.id}` || a.postSnippet === post.body,
+      (a) => a.id === `pm-${post.id}` || a.id === post.id,
     );
     if (existing) {
       setOpenMarketAssetId(existing.id);
       return;
     }
-    const cleanHandle = post.author.handle.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4) || 'KRUZ';
+    const firstMedia = post.mediaItems?.[0];
+    const isOrg = Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square');
     const newAsset: PostMarketAsset = {
       id: `pm-${post.id}`,
-      ticker: cleanHandle,
+      ticker: post.author.handle.toUpperCase().slice(0, 4) || 'POST',
       postSnippet: post.body,
       authorName: post.author.name,
       authorHandle: post.author.handle,
       authorInitials: post.author.initials,
       authorAvatarUrl: post.author.avatarUrl,
+      authorIsSquare: isOrg && post.author.avatarShape === 'square',
       authorColor: post.author.accentColor,
-      authorTier: post.author.subscriptionTier || (post.author.verified ? 'premium' : 'free'),
+      authorTier: post.author.subscriptionTier || (post.author.isGov ? 'gov_school' : post.author.verified ? 'premium' : 'free'),
       affiliatedOrg: post.author.affiliatedOrg,
       affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
       campus: post.author.campus,
@@ -1226,13 +1228,14 @@ export function App() {
       holders: 0,
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [1.0, 1.0],
+      sparkline: [],
       views: post.views,
       category: 'campus',
-      mediaUrl: post.mediaItems?.[0]?.url || post.imageUrl,
+      mediaUrl: firstMedia?.url || post.imageUrl,
+      thumbnailUrl: firstMedia?.thumbnailUrl,
       mediaCount: post.mediaItems?.length || (post.imageUrl ? 1 : 0),
-      isVideo: post.mediaItems?.[0]?.type === 'video',
-      videoDurationLabel: post.mediaItems?.[0]?.durationLabel || '',
+      isVideo: firstMedia?.type === 'video',
+      videoDurationLabel: firstMedia?.durationLabel || '',
       traderChat: [],
     };
     setMarketAssets((prev) => [newAsset, ...prev]);
@@ -1242,16 +1245,26 @@ export function App() {
   const openMarketForSquadPost = (sq: SquadPost) => {
     const existing = marketAssets.find((a) => a.id === `pm-${sq.id}`);
     if (existing) { setOpenMarketAssetId(existing.id); return; }
-    const tag = sq.community.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4) || 'SQD';
+    const firstMedia = sq.mediaItems?.[0];
+    const cleanHandle = sq.author.replace(/^u\//, '').replace(/^@/, '');
+    const knownPost = !sq.anonymousMask ? posts.find((p) => p.author.handle.toLowerCase() === cleanHandle.toLowerCase()) : undefined;
+    const isOrg = !sq.anonymousMask && Boolean(sq.authorIsOrg || knownPost?.author.subscriptionTier?.startsWith('org_'));
+    const isGov = !sq.anonymousMask && Boolean(sq.authorIsGov || knownPost?.author.isGov);
+    const isVerified = !sq.anonymousMask && Boolean(sq.authorVerified || knownPost?.author.verified);
+    const tier: SubscriptionTier = isGov ? 'gov_school' : isOrg ? 'org_starter' : isVerified ? 'premium' : 'free';
     const newAsset: PostMarketAsset = {
       id: `pm-${sq.id}`,
-      ticker: tag,
-      postSnippet: sq.title,
-      authorName: sq.author,
-      authorHandle: sq.author.replace(/\s+/g, '').toLowerCase(),
-      authorInitials: sq.author.slice(0, 2).toUpperCase(),
-      authorColor: sq.communityColor || '#2C2C32',
-      authorTier: 'free',
+      ticker: cleanHandle.toUpperCase().slice(0, 4) || 'POST',
+      postSnippet: sq.body ? `${sq.title}\n${sq.body}` : sq.title,
+      authorName: sq.anonymousMask ? 'Anonymous' : (knownPost?.author.name || cleanHandle),
+      authorHandle: sq.anonymousMask ? 'anonymous' : cleanHandle,
+      authorInitials: sq.anonymousMask ? 'AN' : cleanHandle.slice(0, 2).toUpperCase(),
+      authorAvatarUrl: sq.anonymousMask ? undefined : (sq.authorAvatarUrl || knownPost?.author.avatarUrl),
+      authorIsSquare: !sq.anonymousMask && isOrg && (sq.authorAvatarShape === 'square' || knownPost?.author.avatarShape === 'square'),
+      authorColor: sq.anonymousMask ? '#2E323B' : (knownPost?.author.accentColor || sq.communityColor || '#2E323B'),
+      authorTier: tier,
+      affiliatedOrg: sq.anonymousMask ? undefined : (sq.affiliatedOrg || knownPost?.author.affiliatedOrg),
+      affiliatedOrgAvatarUrl: sq.anonymousMask ? undefined : (sq.affiliatedOrgAvatarUrl || knownPost?.author.affiliatedOrgAvatarUrl),
       campus: sq.campus,
       sharesSupply: 0,
       heatScore: 0,
@@ -1262,13 +1275,14 @@ export function App() {
       holders: 0,
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [1.0, 1.0],
-      views: sq.score || 0,
+      sparkline: [],
+      views: 0,
       category: 'campus',
-      mediaUrl: sq.mediaItems?.[0]?.url || sq.imageUrl,
+      mediaUrl: firstMedia?.url || sq.imageUrl,
+      thumbnailUrl: firstMedia?.thumbnailUrl,
       mediaCount: sq.mediaItems?.length || (sq.imageUrl ? 1 : 0),
-      isVideo: sq.mediaItems?.[0]?.type === 'video',
-      videoDurationLabel: sq.mediaItems?.[0]?.durationLabel || '',
+      isVideo: firstMedia?.type === 'video',
+      videoDurationLabel: firstMedia?.durationLabel || '',
       traderChat: [],
     };
     setMarketAssets((prev) => [newAsset, ...prev]);
@@ -1278,17 +1292,18 @@ export function App() {
   const openMarketForReel = (reel: ReelItem) => {
     const existing = marketAssets.find((a) => a.id === `pm-${reel.id}`);
     if (existing) { setOpenMarketAssetId(existing.id); return; }
-    const tag = reel.creator.handle.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 4) || 'REEL';
+    const isOrg = Boolean(reel.creator.subscriptionTier?.startsWith('org_') || reel.creator.avatarShape === 'square');
     const newAsset: PostMarketAsset = {
       id: `pm-${reel.id}`,
-      ticker: tag,
+      ticker: reel.creator.handle.toUpperCase().slice(0, 4) || 'REEL',
       postSnippet: reel.caption,
       authorName: reel.creator.name,
       authorHandle: reel.creator.handle,
       authorInitials: reel.creator.initials,
       authorAvatarUrl: reel.creator.avatarUrl,
+      authorIsSquare: isOrg && reel.creator.avatarShape === 'square',
       authorColor: reel.creator.accentColor,
-      authorTier: reel.creator.subscriptionTier || (reel.creator.verified ? 'premium' : 'free'),
+      authorTier: reel.creator.subscriptionTier || (reel.creator.isGov ? 'gov_school' : reel.creator.verified ? 'premium' : 'free'),
       affiliatedOrg: reel.creator.affiliatedOrg,
       affiliatedOrgAvatarUrl: reel.creator.affiliatedOrgAvatarUrl,
       campus: reel.creator.campus,
@@ -1301,13 +1316,14 @@ export function App() {
       holders: 0,
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [1.0, 1.0],
-      views: reel.likes || 0,
+      sparkline: [],
+      views: 0,
       category: 'trending',
-      mediaUrl: reel.videoPosterUrl,
+      mediaUrl: reel.videoUrl || reel.videoPosterUrl || reel.thumbnailUrl,
+      thumbnailUrl: reel.thumbnailUrl || reel.videoPosterUrl,
       mediaCount: 1,
       isVideo: true,
-      videoDurationLabel: '0:24',
+      videoDurationLabel: '',
       traderChat: [],
     };
     setMarketAssets((prev) => [newAsset, ...prev]);
@@ -3050,6 +3066,7 @@ export function App() {
         {activeSpace && !isFullBleed && !isThreadOpen && !isChatRoomOpen && (
           <SpaceMiniPlayer
             space={activeSpace}
+            currentUserId={authUserId || ''}
             initialExpanded={spaceInitialExpanded}
             isHost={Boolean(activeSpace.hostId && activeSpace.hostId === authUserId)}
             onLeave={handleLeaveSpace}

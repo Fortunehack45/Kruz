@@ -1,18 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Broadcast,
   CaretDown,
   HandPalm,
+  Microphone,
   MicrophoneSlash,
   PaperPlaneRight,
   Waveform,
   X,
 } from '@phosphor-icons/react';
+import {
+  getSpaceRoomState,
+  moderateSpaceParticipant,
+  sendSpaceMessage,
+  sendSpaceReaction,
+  setSpaceMute,
+  toggleSpaceHand,
+  type SpaceRoomMessage,
+  type SpaceRoomParticipant,
+} from '../services/kruzApi';
 import type { AudioSpace } from '../types';
 import { Avatar } from './Avatar';
+import { AffiliateBadge, VerifiedSeal } from './Icons';
 
 interface SpaceMiniPlayerProps {
   space: AudioSpace;
+  currentUserId?: string;
   initialExpanded?: boolean;
   isHost?: boolean;
   onLeave: () => void;
@@ -20,11 +33,19 @@ interface SpaceMiniPlayerProps {
   onToast: (msg: string) => void;
 }
 
-const QUICK_REACTS = ['🔥', '😂', '👏', '💯', '❤️'];
+interface FloatingReaction {
+  localId: string;
+  emoji: string;
+  xPct: number;
+}
 
-/** Full-Screen Live Audio Space Room with sleek docked mini-player when minimized. */
+const QUICK_REACTS = ['🔥', '😂', '👏', '💯', '❤️'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Full-Screen X-style Live Audio Space Room with matching-shape speaking rings, real mic/moderation controls & live floating reactions. */
 export function SpaceMiniPlayer({
   space,
+  currentUserId = '',
   initialExpanded = true,
   isHost = false,
   onLeave,
@@ -33,19 +54,192 @@ export function SpaceMiniPlayer({
 }: SpaceMiniPlayerProps) {
   const [expanded, setExpanded] = useState(initialExpanded);
   const [handRaised, setHandRaised] = useState(false);
+  const [selfMuted, setSelfMuted] = useState(!isHost);
   const [draft, setDraft] = useState('');
-  const [messages, setMessages] = useState<{ id: string; name: string; text: string }[]>([]);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [modTarget, setModTarget] = useState<SpaceRoomParticipant | null>(null);
+  const [participants, setParticipants] = useState<SpaceRoomParticipant[]>([]);
+  const [messages, setMessages] = useState<SpaceRoomMessage[]>([]);
+  const [listenerCount, setListenerCount] = useState(Math.max(1, space.listeners));
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReaction[]>([]);
+  const [avatarReactions, setAvatarReactions] = useState<Record<string, string>>({});
+  const seenRxRef = useRef<Set<string>>(new Set());
+  const firstPollRef = useRef(true);
+  const isUuidSpace = UUID_RE.test(space.id);
 
-  const sendMsg = () => {
-    if (!draft.trim()) return;
-    setMessages((prev) => [...prev, { id: `sm-${Date.now()}`, name: 'You', text: draft.trim() }]);
+  const spawnFloatingEmoji = (emoji: string, userId?: string) => {
+    const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const xPct = 14 + Math.random() * 72;
+    setFloatingReactions((prev) => [...prev.slice(-16), { localId, emoji, xPct }]);
+    if (userId) {
+      setAvatarReactions((prev) => ({ ...prev, [userId]: emoji }));
+      window.setTimeout(() => {
+        setAvatarReactions((prev) => {
+          if (prev[userId] !== emoji) return prev;
+          const next = { ...prev };
+          delete next[userId];
+          return next;
+        });
+      }, 2800);
+    }
+    window.setTimeout(() => {
+      setFloatingReactions((prev) => prev.filter((r) => r.localId !== localId));
+    }, 2400);
+  };
+
+  useEffect(() => {
+    if (!isUuidSpace || !expanded) return;
+    let active = true;
+    const poll = async () => {
+      const res = await getSpaceRoomState(space.id);
+      if (!active || !res || !res.ok) return;
+      if (res.status === 'ended' && !isHost) {
+        onToast('This Space has ended');
+        onLeave();
+        return;
+      }
+      setListenerCount(Math.max(1, res.listenersCount));
+      if (res.participants.length > 0) {
+        setParticipants(res.participants);
+        const mine = res.participants.find((pt) => pt.userId === currentUserId);
+        if (mine) {
+          setSelfMuted(mine.isMuted);
+          setHandRaised(mine.handRaised);
+        }
+      }
+      setMessages(res.messages);
+      for (const rx of res.reactions) {
+        if (!rx.id || seenRxRef.current.has(rx.id)) continue;
+        seenRxRef.current.add(rx.id);
+        if (!firstPollRef.current) {
+          spawnFloatingEmoji(rx.emoji, rx.userId);
+        }
+      }
+      firstPollRef.current = false;
+    };
+    void poll();
+    const t = window.setInterval(() => { void poll(); }, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(t);
+    };
+  }, [space.id, isUuidSpace, expanded, currentUserId, isHost]);
+
+  const effectiveParticipants = useMemo<SpaceRoomParticipant[]>(() => {
+    if (participants.length > 0) return participants;
+    const h = space.speakers[0];
+    const isSq = Boolean(space.hostIsSquare || h?.isSquare);
+    const tier = space.hostIsGov ? 'gov_school' : isSq ? 'org_starter' : space.hostVerified ? 'premium' : 'free';
+    return [{
+      userId: space.hostId || (isHost ? currentUserId : 'host'),
+      name: h?.name || space.hostName || 'Host',
+      handle: space.hostHandle || 'host',
+      avatarUrl: h?.avatarUrl || space.hostAvatarUrl,
+      accountTier: tier,
+      avatarShape: isSq ? 'square' : 'circle',
+      affiliatedOrg: space.hostAffiliatedOrg,
+      affiliatedOrgAvatarUrl: space.hostAffiliatedOrgAvatarUrl,
+      role: 'host',
+      isMuted: isHost ? selfMuted : !(h?.speaking ?? true),
+      handRaised: false,
+      speaking: isHost ? !selfMuted : (h?.speaking ?? space.isLive),
+    }];
+  }, [participants, space, selfMuted, isHost, currentUserId]);
+
+  const meRow = effectiveParticipants.find((pt) => pt.userId === currentUserId);
+  const iAmHost = isHost || Boolean(space.hostId && space.hostId === currentUserId) || meRow?.role === 'host';
+  const iAmModerator = iAmHost || meRow?.role === 'cohost';
+  const iAmOnStage = iAmHost || meRow?.role === 'cohost' || meRow?.role === 'speaker';
+
+  const stageParticipants = effectiveParticipants.filter((pt) => pt.role === 'host' || pt.role === 'cohost' || pt.role === 'speaker');
+  const requestParticipants = effectiveParticipants.filter((pt) => pt.role === 'listener' && pt.handRaised);
+  const listenerParticipants = effectiveParticipants.filter((pt) => pt.role === 'listener' && !pt.handRaised);
+  const totalListening = Math.max(1, listenerCount, effectiveParticipants.length);
+  const othersListening = Math.max(0, totalListening - stageParticipants.length);
+
+  const handleToggleMic = async () => {
+    const next = !selfMuted;
+    setSelfMuted(next);
+    setParticipants((prev) => prev.map((pt) => (pt.userId === currentUserId ? { ...pt, isMuted: next, speaking: !next } : pt)));
+    if (isUuidSpace) {
+      const ok = await setSpaceMute(space.id, next);
+      if (!ok) {
+        setSelfMuted(!next);
+        onToast('Could not update microphone');
+        return;
+      }
+    }
+    onToast(next ? 'Microphone muted' : "You're live — mic on");
+  };
+
+  const handleToggleHand = async () => {
+    const next = !handRaised;
+    setHandRaised(next);
+    if (isUuidSpace) {
+      const ok = await toggleSpaceHand(space.id, next);
+      if (!ok) {
+        setHandRaised(!next);
+        onToast('Could not update request');
+        return;
+      }
+    }
+    onToast(next ? 'Requested to speak — host notified' : 'Request cancelled');
+  };
+
+  const handleModerate = async (
+    target: SpaceRoomParticipant | null,
+    action: 'approve_speaker' | 'invite_speaker' | 'move_to_listener' | 'decline_hand' | 'mute' | 'mute_all' | 'make_cohost' | 'remove',
+    msg: string,
+  ) => {
+    if (!isUuidSpace) {
+      onToast(msg);
+      setModTarget(null);
+      return;
+    }
+    const ok = await moderateSpaceParticipant(space.id, target?.userId ?? null, action);
+    if (ok) {
+      onToast(msg);
+      setModTarget(null);
+      const latest = await getSpaceRoomState(space.id);
+      if (latest?.ok) {
+        setParticipants(latest.participants);
+        setListenerCount(Math.max(1, latest.listenersCount));
+      }
+    } else {
+      onToast('Action failed');
+    }
+  };
+
+  const handleReact = async (emoji: string) => {
+    spawnFloatingEmoji(emoji, currentUserId || effectiveParticipants[0]?.userId);
+    if (isUuidSpace) {
+      const res = await sendSpaceReaction(space.id, emoji);
+      if (res.id) seenRxRef.current.add(res.id);
+    }
+  };
+
+  const sendMsg = async () => {
+    const clean = draft.trim();
+    if (!clean) return;
     setDraft('');
+    setMessages((prev) => [...prev, {
+      id: `local-${Date.now()}`,
+      userId: currentUserId,
+      name: 'You',
+      handle: 'you',
+      accountTier: 'free',
+      avatarShape: 'circle',
+      body: clean,
+      createdAt: new Date().toISOString(),
+    }]);
+    if (isUuidSpace) {
+      await sendSpaceMessage(space.id, clean);
+    }
   };
 
   if (expanded) {
     return (
-      <div className="space-room-page">
+      <div className="space-room-page" style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
         <header className="space-room-header">
           <button className="top-circle-btn" onClick={() => setExpanded(false)} aria-label="Minimize space">
             <CaretDown size={18} weight="bold" />
@@ -53,25 +247,25 @@ export function SpaceMiniPlayer({
 
           <span className="space-live-pill">
             <span className="live-dot" />
-            LIVE · {space.listeners} listening
+            LIVE · {totalListening} listening
           </span>
 
-          <button className="space-leave-pill" onClick={() => (isHost ? setConfirmEnd(true) : onLeave())}>
-            {isHost ? 'End' : 'Leave'}
+          <button className="space-leave-pill" onClick={() => (iAmHost ? setConfirmEnd(true) : onLeave())}>
+            {iAmHost ? 'End' : 'Leave'}
           </button>
         </header>
 
         {confirmEnd && (
-          <div style={{ margin: '6px 16px 0', padding: '10px 14px', borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid rgba(239,68,68,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ margin: '6px 16px 0', padding: '12px 16px', borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>End this Space for everyone?</span>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <button type="button" onClick={() => setConfirmEnd(false)} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>Cancel</button>
-              <button type="button" onClick={() => { setConfirmEnd(false); (onEndSpace || onLeave)(); }} style={{ fontSize: 12.5, fontWeight: 700, color: '#FFFFFF', background: 'var(--crimson, #EF4444)', borderRadius: 99, padding: '4px 12px' }}>End</button>
+              <button type="button" onClick={() => { setConfirmEnd(false); (onEndSpace || onLeave)(); }} style={{ fontSize: 12.5, fontWeight: 700, color: '#FFFFFF', background: 'var(--crimson, #EF4444)', borderRadius: 99, padding: '5px 14px' }}>End</button>
             </div>
           </div>
         )}
 
-        <div className="full-page-scroll" style={{ padding: '12px 16px 20px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="full-page-scroll" style={{ padding: '10px 16px 20px', display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div>
             <span className="r-chip" style={{ height: 26, fontSize: 11.5, marginBottom: 8, display: 'inline-flex', alignItems: 'center' }}>
               {space.campus} · {space.topic}
@@ -81,60 +275,183 @@ export function SpaceMiniPlayer({
             </h1>
           </div>
 
+          {/* STAGE */}
           <div>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 10 }}>
-              Stage · {space.speakers.length} speakers
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                Stage · {stageParticipants.length} {stageParticipants.length === 1 ? 'speaker' : 'speakers'}
+              </span>
+              {iAmModerator && stageParticipants.some((pt) => pt.userId !== space.hostId && !pt.isMuted) && (
+                <button
+                  type="button"
+                  onClick={() => void handleModerate(null, 'mute_all', 'Muted all speakers')}
+                  style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink-secondary)', background: 'var(--bg-card)', borderRadius: 99, padding: '4px 11px' }}
+                >
+                  Mute all
+                </button>
+              )}
             </div>
-            <div className="space-speakers-grid">
-              {space.speakers.map((s) => (
-                <div key={s.name} className="space-speaker-tile">
-                  <div className={`space-avatar-ring ${s.speaking ? 'speaking' : ''}`}>
-                    <Avatar initials={s.initials} color={s.color} src={s.avatarUrl} shape={s.isSquare ? 'square' : 'circle'} size={60} />
-                    <span className={`space-mic-badge ${s.speaking ? 'speaking' : ''}`}>
-                      {s.speaking ? <Waveform size={11} weight="bold" /> : <MicrophoneSlash size={11} weight="bold" />}
+            <div className="space-speakers-grid" style={{ gridTemplateColumns: stageParticipants.length === 2 || stageParticipants.length === 4 ? 'repeat(2, minmax(0, 1fr))' : undefined }}>
+              {stageParticipants.map((s) => {
+                const isSq = s.avatarShape === 'square';
+                const canManage = iAmModerator && s.userId !== currentUserId;
+                const activeEmoji = avatarReactions[s.userId];
+                const isOrg = s.accountTier.startsWith('org_');
+                const isGov = s.accountTier === 'gov_school' || s.accountTier === 'gov';
+                const roleLabel = s.speaking ? 'Speaking' : s.role === 'host' ? 'Host · Muted' : s.role === 'cohost' ? 'Co-host' : 'Speaker';
+                return (
+                  <button
+                    key={s.userId}
+                    type="button"
+                    disabled={!canManage}
+                    onClick={() => canManage && setModTarget(s)}
+                    className="space-speaker-tile"
+                    style={{
+                      border: 'none',
+                      padding: '16px 10px',
+                      borderRadius: 20,
+                      cursor: canManage ? 'pointer' : 'default',
+                    }}
+                  >
+                    <div
+                      className={`space-avatar-ring ${s.speaking ? 'speaking' : ''} ${isSq ? 'is-square' : ''}`}
+                      style={{ borderRadius: isSq ? '26%' : '50%' }}
+                    >
+                      <Avatar initials={s.name.slice(0, 2).toUpperCase()} color="#2E323B" src={s.avatarUrl} shape={s.avatarShape} size={58} />
+                      {activeEmoji && (
+                        <span className="space-avatar-react-bubble">{activeEmoji}</span>
+                      )}
+                      <span className={`space-mic-badge ${s.speaking ? 'speaking' : ''}`} style={{ borderRadius: isSq ? 7 : '50%' }}>
+                        {s.speaking ? <Waveform size={11} weight="bold" /> : <MicrophoneSlash size={11} weight="bold" />}
+                      </span>
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, maxWidth: '100%' }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {s.name}
+                      </strong>
+                      {s.accountTier !== 'free' && <VerifiedSeal size={12} variant={isOrg ? 'org' : isGov ? 'gov' : 'premium'} />}
+                      {s.affiliatedOrg && <AffiliateBadge orgName={s.affiliatedOrg} avatarUrl={s.affiliatedOrgAvatarUrl} size={12} />}
+                    </div>
+                    <span style={{ fontSize: 11.5, color: s.speaking ? 'var(--brand)' : 'var(--ink-muted)', fontWeight: s.speaking ? 600 : 500 }}>
+                      {roleLabel}
                     </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* HOST SPEAKER REQUESTS */}
+          {iAmModerator && requestParticipants.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand)', letterSpacing: '0.06em' }}>
+                REQUESTS TO SPEAK · {requestParticipants.length}
+              </div>
+              {requestParticipants.map((req) => (
+                <div
+                  key={req.userId}
+                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderRadius: 16, background: 'var(--bg-subtle)' }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Avatar initials={req.name.slice(0, 2).toUpperCase()} color="#2E323B" src={req.avatarUrl} shape={req.avatarShape} size={36} />
+                    <div>
+                      <strong style={{ fontSize: 13, display: 'block' }}>{req.name}</strong>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{req.handle}</span>
+                    </div>
                   </div>
-                  <strong style={{ fontSize: 13, color: 'var(--ink-primary)' }}>{s.name}</strong>
-                  <span style={{ fontSize: 11, color: s.speaking ? 'var(--brand)' : 'var(--ink-muted)', fontWeight: s.speaking ? 600 : 400 }}>
-                    {s.speaking ? 'Speaking' : s.role}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      onClick={() => void handleModerate(req, 'approve_speaker', `${req.name} can now speak`)}
+                      style={{ background: 'var(--brand)', color: '#FFFFFF', borderRadius: 99, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}
+                    >
+                      Allow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleModerate(req, 'decline_hand', 'Dismissed request')}
+                      style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--bg-card)', color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                      aria-label="Decline"
+                    >
+                      <X size={12} weight="bold" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
+          )}
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
-            <div style={{ display: 'inline-flex' }}>
-              {space.speakers.slice(0, 3).map((s, idx) => (
-                <span key={s.name} style={{ marginLeft: idx === 0 ? 0 : -8, border: '2px solid var(--bg-subtle)', borderRadius: '50%' }}>
-                  <Avatar initials={s.initials} color={s.color} src={s.avatarUrl} size={24} />
-                </span>
-              ))}
+          {/* LISTENERS */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px', borderRadius: 16, background: 'var(--bg-subtle)' }}>
+              <div style={{ display: 'inline-flex' }}>
+                {effectiveParticipants.slice(0, 3).map((s, idx) => (
+                  <span key={s.userId} style={{ marginLeft: idx === 0 ? 0 : -8, border: '2px solid var(--bg-subtle)', borderRadius: s.avatarShape === 'square' ? 7 : '50%' }}>
+                    <Avatar initials={s.name.slice(0, 2).toUpperCase()} color="#2E323B" src={s.avatarUrl} shape={s.avatarShape} size={24} />
+                  </span>
+                ))}
+              </div>
+              <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                {othersListening === 0 ? "You're the first here · Data Saver audio" : (
+                  <><strong>{othersListening}</strong> {othersListening === 1 ? 'other' : 'others'} listening · Data Saver audio</>
+                )}
+              </span>
             </div>
-            <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-              <strong>{Math.max(1, space.listeners - space.speakers.length)}</strong> others listening · Data Saver audio
-            </span>
+
+            {listenerParticipants.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8 }}>
+                {listenerParticipants.map((lp) => {
+                  const canInvite = iAmModerator && lp.userId !== currentUserId;
+                  return (
+                    <button
+                      key={lp.userId}
+                      type="button"
+                      disabled={!canInvite}
+                      onClick={() => canInvite && setModTarget(lp)}
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '6px 2px', cursor: canInvite ? 'pointer' : 'default' }}
+                    >
+                      <div style={{ position: 'relative' }}>
+                        <Avatar initials={lp.name.slice(0, 2).toUpperCase()} color="#2E323B" src={lp.avatarUrl} shape={lp.avatarShape} size={40} />
+                        {avatarReactions[lp.userId] && (
+                          <span className="space-avatar-react-bubble" style={{ width: 20, height: 20, fontSize: 11, left: 'auto', right: -4, top: -4 }}>
+                            {avatarReactions[lp.userId]}
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {lp.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
+          {/* LIVE CHAT */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               Live chat
             </div>
-            {messages.map((m) => (
+            {messages.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>No messages yet. Say hello!</div>
+            ) : messages.map((m) => (
               <div key={m.id} className="space-chat-msg">
-                <strong style={{ color: m.name === 'You' ? 'var(--brand)' : 'var(--ink-primary)', marginRight: 6 }}>{m.name}</strong>
-                <span style={{ color: 'var(--ink-secondary)' }}>{m.text}</span>
+                <strong style={{ color: m.userId === currentUserId || m.name === 'You' ? 'var(--brand)' : 'var(--ink-primary)', marginRight: 6 }}>{m.name}</strong>
+                <span style={{ color: 'var(--ink-secondary)' }}>{m.body}</span>
               </div>
             ))}
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 6px' }}>
+          {/* REACTIONS */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px' }}>
             {QUICK_REACTS.map((em) => (
               <button
                 key={em}
+                type="button"
                 className="top-circle-btn"
-                style={{ width: 42, height: 42, fontSize: 19 }}
-                onClick={() => onToast(`Sent ${em}`)}
+                style={{ width: 46, height: 46, fontSize: 20, background: 'var(--bg-subtle)' }}
+                onClick={() => void handleReact(em)}
               >
                 {em}
               </button>
@@ -142,44 +459,142 @@ export function SpaceMiniPlayer({
           </div>
         </div>
 
+        {/* FLOATING REACTIONS LAYER */}
+        <div className="space-floating-reactions" aria-hidden="true">
+          {floatingReactions.map((rx) => (
+            <span
+              key={rx.localId}
+              className="space-floating-emoji"
+              style={{ left: `${rx.xPct}%` }}
+            >
+              {rx.emoji}
+            </span>
+          ))}
+        </div>
+
+        {/* BOTTOM DOCK */}
         <div className="space-room-dock">
-          <button
-            className="r-chip"
-            style={{
-              height: 40,
-              padding: '0 13px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: handRaised ? 'var(--btn-solid-bg)' : 'var(--bg-card)',
-              color: handRaised ? 'var(--btn-solid-ink)' : 'var(--ink-primary)',
-              flexShrink: 0,
-            }}
-            onClick={() => {
-              setHandRaised((v) => !v);
-              onToast(!handRaised ? 'Hand raised — host notified' : 'Hand lowered');
-            }}
-          >
-            <HandPalm size={17} weight={handRaised ? 'fill' : 'regular'} />
-            <span>{handRaised ? 'Raised' : 'Raise'}</span>
-          </button>
+          {iAmOnStage ? (
+            <button
+              type="button"
+              className="r-chip"
+              style={{
+                height: 42,
+                padding: '0 14px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                background: !selfMuted ? 'var(--brand)' : 'var(--bg-card)',
+                color: !selfMuted ? '#FFFFFF' : 'var(--ink-primary)',
+                flexShrink: 0,
+              }}
+              onClick={() => void handleToggleMic()}
+            >
+              {!selfMuted ? <Microphone size={17} weight="fill" /> : <MicrophoneSlash size={17} weight="fill" />}
+              <span>{!selfMuted ? 'Mic on' : 'Muted'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="r-chip"
+              style={{
+                height: 42,
+                padding: '0 13px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                background: handRaised ? 'var(--btn-solid-bg)' : 'var(--bg-card)',
+                color: handRaised ? 'var(--btn-solid-ink)' : 'var(--ink-primary)',
+                flexShrink: 0,
+              }}
+              onClick={() => void handleToggleHand()}
+            >
+              <HandPalm size={17} weight={handRaised ? 'fill' : 'regular'} />
+              <span>{handRaised ? 'Requested' : 'Request'}</span>
+            </button>
+          )}
           <input
             className="input-field"
-            style={{ borderRadius: 99, height: 40, padding: '0 14px' }}
+            style={{ borderRadius: 99, height: 42, padding: '0 15px' }}
             placeholder="Say something..."
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && sendMsg()}
+            onKeyDown={(e) => e.key === 'Enter' && void sendMsg()}
           />
           <button
+            type="button"
             className="top-circle-btn"
-            style={{ width: 40, height: 40, background: draft.trim() ? 'var(--brand)' : 'var(--bg-card)', color: draft.trim() ? '#FFFFFF' : 'var(--ink-muted)' }}
-            onClick={sendMsg}
+            style={{ width: 42, height: 42, background: draft.trim() ? 'var(--brand)' : 'var(--bg-card)', color: draft.trim() ? '#FFFFFF' : 'var(--ink-muted)' }}
+            onClick={() => void sendMsg()}
             aria-label="Send message"
           >
             <PaperPlaneRight size={17} weight="fill" />
           </button>
         </div>
+
+        {/* HOST MODERATION ACTION SHEET */}
+        {modTarget && (
+          <div className="sheet-backdrop" onClick={() => setModTarget(null)} style={{ zIndex: 98 }}>
+            <div
+              className="sheet-card"
+              onClick={(e) => e.stopPropagation()}
+              style={{ width: '100%', maxWidth: 460, padding: '18px 20px 24px', display: 'flex', flexDirection: 'column', gap: 10, borderRadius: '24px 24px 0 0' }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 }}>
+                <Avatar initials={modTarget.name.slice(0, 2).toUpperCase()} color="#2E323B" src={modTarget.avatarUrl} shape={modTarget.avatarShape} size={44} />
+                <div>
+                  <strong style={{ fontSize: 15.5, display: 'block' }}>{modTarget.name}</strong>
+                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{modTarget.handle} · {modTarget.role}</span>
+                </div>
+              </div>
+              {modTarget.role === 'listener' && (
+                <button
+                  type="button"
+                  onClick={() => void handleModerate(modTarget, 'invite_speaker', `${modTarget.name} moved to stage`)}
+                  style={{ height: 46, borderRadius: 14, background: 'rgba(255,79,4,0.14)', color: 'var(--brand)', fontWeight: 600, fontSize: 14, textAlign: 'left', padding: '0 16px' }}
+                >
+                  {modTarget.handRaised ? 'Approve request to speak' : 'Invite to speak'}
+                </button>
+              )}
+              {(modTarget.role === 'speaker' || modTarget.role === 'cohost') && !modTarget.isMuted && (
+                <button
+                  type="button"
+                  onClick={() => void handleModerate(modTarget, 'mute', `Muted ${modTarget.name}`)}
+                  style={{ height: 46, borderRadius: 14, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 14, textAlign: 'left', padding: '0 16px' }}
+                >
+                  Mute microphone
+                </button>
+              )}
+              {(modTarget.role === 'speaker' || modTarget.role === 'cohost') && (
+                <button
+                  type="button"
+                  onClick={() => void handleModerate(modTarget, 'move_to_listener', `${modTarget.name} moved to listeners`)}
+                  style={{ height: 46, borderRadius: 14, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 14, textAlign: 'left', padding: '0 16px' }}
+                >
+                  Move back to listeners
+                </button>
+              )}
+              {iAmHost && modTarget.role !== 'cohost' && modTarget.role !== 'host' && (
+                <button
+                  type="button"
+                  onClick={() => void handleModerate(modTarget, 'make_cohost', `${modTarget.name} is now a co-host`)}
+                  style={{ height: 46, borderRadius: 14, background: 'var(--bg-card)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 14, textAlign: 'left', padding: '0 16px' }}
+                >
+                  Make co-host
+                </button>
+              )}
+              {modTarget.role !== 'host' && (
+                <button
+                  type="button"
+                  onClick={() => void handleModerate(modTarget, 'remove', `Removed ${modTarget.name}`)}
+                  style={{ height: 46, borderRadius: 14, background: 'rgba(239,68,68,0.12)', color: 'var(--crimson)', fontWeight: 600, fontSize: 14, textAlign: 'left', padding: '0 16px' }}
+                >
+                  Remove from Space
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -196,10 +611,21 @@ export function SpaceMiniPlayer({
             {space.title}
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500 }}>
-            LIVE · {space.listeners} listening · Tap to open
+            LIVE · {totalListening} listening · Tap to open
           </div>
         </div>
       </button>
+      {iAmOnStage && (
+        <button
+          type="button"
+          className="icon-btn"
+          style={{ width: 30, height: 30, borderRadius: '50%', background: !selfMuted ? 'var(--brand)' : 'var(--bg-card)', color: !selfMuted ? '#FFFFFF' : 'var(--ink-primary)' }}
+          onClick={() => void handleToggleMic()}
+          aria-label="Toggle microphone"
+        >
+          {!selfMuted ? <Microphone size={14} weight="fill" /> : <MicrophoneSlash size={14} weight="fill" />}
+        </button>
+      )}
       <button className="icon-btn" style={{ width: 30, height: 30 }} onClick={onLeave} aria-label="Leave space">
         <X size={16} weight="bold" />
       </button>

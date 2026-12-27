@@ -251,7 +251,6 @@ export function WalletPage({
             padding: 4,
             borderRadius: 99,
             background: 'var(--bg-subtle)',
-            border: '1px solid var(--border-hairline)',
           }}
         >
           <button
@@ -343,42 +342,45 @@ export function WalletPage({
               )}
             </div>
 
-            {/* Current Cycle Estimate Banner */}
+            {/* Current Cycle Estimate Card — clean 2-row borderless layout */}
             <button
               onClick={() => setShowHowEarnings(true)}
               style={{
                 width: '100%',
                 textAlign: 'left',
-                padding: '13px 14px',
-                borderRadius: 16,
+                padding: '16px 18px',
+                borderRadius: 20,
                 background: 'var(--bg-subtle)',
-                border: '1px solid var(--border-hairline)',
+                border: 'none',
                 display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
+                flexDirection: 'column',
                 gap: 10,
               }}
             >
-              <div>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>Estimated bi-weekly pool share</div>
-                <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>
-                  {formatNgn(balances?.estimated_cycle_kobo ?? 0)}
-                </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%' }}>
+                <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)', fontWeight: 500 }}>
+                  Bi-weekly pool estimate
+                </span>
+                <span style={{ fontSize: 12, color: 'var(--brand)', fontWeight: 600, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                  How it works ›
+                </span>
               </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: 11, color: 'var(--brand)', fontWeight: 700 }}>How earnings work →</div>
-                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                  Score {balances?.current_cycle_quality_score ?? 0} · {((balances?.tier_multiplier_bps ?? 10000) / 10000).toFixed(2)}x
-                </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, width: '100%' }}>
+                <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', color: 'var(--ink-primary)' }}>
+                  {formatNgn(balances?.estimated_cycle_kobo ?? 0)}
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', fontWeight: 600, background: 'var(--bg-card)', padding: '4px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>
+                  Score {balances?.current_cycle_quality_score ?? 0} · {((balances?.tier_multiplier_bps ?? 10000) / 10000).toFixed(2)}×
+                </span>
               </div>
             </button>
 
             {/* Tier 1: Creator Tips Milestones */}
-            <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 11 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
+            <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <strong style={{ fontSize: 14.5 }}>Tier 1: Creator Tips</strong>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Receive direct Naira tips (95% yours)</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 1 }}>Receive direct Naira tips (95% yours)</div>
                 </div>
                 {enrollment?.tips_enabled ? (
                   <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 9px' }}>Active</span>
@@ -399,11 +401,11 @@ export function WalletPage({
             </div>
 
             {/* Tier 2: Content Rewards Milestones */}
-            <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 11 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div>
+            <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <strong style={{ fontSize: 14.5 }}>Tier 2: Content Rewards</strong>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Share 40% of net Premium revenue pool</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 1 }}>Share 40% of net Premium revenue pool</div>
                 </div>
                 {enrollment?.rewards_enabled ? (
                   <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--emerald)', background: 'rgba(16,185,129,0.14)', borderRadius: 99, padding: '3px 9px' }}>Active</span>
@@ -440,14 +442,14 @@ export function WalletPage({
                     onClick={() => setCashFilter(f)}
                     style={{
                       flexShrink: 0,
-                      padding: '6px 13px',
+                      padding: '7px 14px',
                       borderRadius: 99,
-                      fontSize: 12,
-                      fontWeight: 700,
+                      fontSize: 12.5,
+                      fontWeight: 600,
                       textTransform: 'capitalize',
                       background: cashFilter === f ? 'var(--btn-solid-bg)' : 'var(--bg-subtle)',
                       color: cashFilter === f ? 'var(--btn-solid-ink)' : 'var(--ink-secondary)',
-                      border: cashFilter === f ? '1px solid transparent' : '1px solid var(--border-hairline)',
+                      border: 'none',
                     }}
                   >
                     {f}
@@ -458,8 +460,9 @@ export function WalletPage({
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {filteredLedger.length === 0 ? (
-                <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--ink-muted)', borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
-                  No cash transactions yet. Complete milestones to start earning Naira.
+                <div style={{ padding: '26px 20px', textAlign: 'center', borderRadius: 18, background: 'var(--bg-subtle)' }}>
+                  <strong style={{ display: 'block', fontSize: 14, color: 'var(--ink-primary)' }}>No cash activity yet</strong>
+                  <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Complete milestones to start earning Naira.</span>
                 </div>
               ) : filteredLedger.map((entry) => {
                 const credit = entry.amount_kobo >= 0;
@@ -472,10 +475,9 @@ export function WalletPage({
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 10,
-                      padding: '12px 13px',
-                      borderRadius: 16,
+                      padding: '13px 14px',
+                      borderRadius: 18,
                       background: 'var(--bg-subtle)',
-                      border: '1px solid var(--border-hairline)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>

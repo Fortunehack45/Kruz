@@ -2317,7 +2317,6 @@ fun KruzAppRoot(
             openMarketAssetId = existing.id
             return
         }
-        val cleanHandle = post.handle.filter { it.isLetter() }.uppercase().take(4).ifEmpty { "KRUZ" }
         val firstMedia = post.effectiveMedia.firstOrNull()
         val aTier = when {
             post.isGov -> SubscriptionTier.GOV_SCHOOL
@@ -2327,13 +2326,14 @@ fun KruzAppRoot(
         }
         val newAsset = PostMarketAssetItem(
             id = "pm-${post.id}",
-            ticker = cleanHandle,
+            ticker = post.handle.uppercase().take(4).ifEmpty { "POST" },
             postSnippet = post.body,
             authorName = post.authorName,
             authorHandle = post.handle,
             authorInitials = post.initials,
             authorAvatarRes = post.avatarRes,
             authorAvatarUrl = post.avatarUrl,
+            authorIsSquare = aTier.isOrg && post.isSquareAvatar,
             authorColorHex = post.accentHex,
             authorTier = aTier,
             affiliatedOrg = post.affiliatedOrg,
@@ -2348,11 +2348,12 @@ fun KruzAppRoot(
             holders = 0,
             ownedShares = 0.0,
             avgEntryKz = 0.0,
-            sparkline = listOf(1.0f, 1.0f),
+            sparkline = emptyList(),
             views = post.views,
             category = "campus",
             mediaRes = firstMedia?.resId,
             mediaUrl = firstMedia?.url,
+            thumbnailUrl = firstMedia?.thumbnailUrl,
             mediaCount = post.effectiveMedia.size,
             isVideo = firstMedia?.isVideo == true,
             videoDurationLabel = firstMedia?.durationLabel.orEmpty(),
@@ -2365,20 +2366,37 @@ fun KruzAppRoot(
     fun openMarketForSquadThread(sq: SquadThreadItem) {
         val existing = marketAssets.find { it.id == "pm-${sq.id}" }
         if (existing != null) { openMarketAssetId = existing.id; return }
-        val tag = sq.community.filter { it.isLetter() }.uppercase().take(4).ifEmpty { "SQD" }
         val firstMedia = sq.effectiveMedia.firstOrNull()
+        val aTier = when {
+            sq.anonymousMask -> SubscriptionTier.FREE
+            sq.authorIsGov -> SubscriptionTier.GOV_SCHOOL
+            sq.authorIsSquare -> SubscriptionTier.ORG_STARTER
+            sq.authorVerified -> SubscriptionTier.PREMIUM
+            else -> SubscriptionTier.FREE
+        }
+        val authorClean = sq.author.removePrefix("u/").removePrefix("@")
+        val knownProfPost = if (!sq.anonymousMask) posts.firstOrNull { it.handle.equals(authorClean, ignoreCase = true) } else null
         val newAsset = PostMarketAssetItem(
             id = "pm-${sq.id}",
-            ticker = tag,
-            postSnippet = sq.title,
-            authorName = sq.author,
-            authorHandle = sq.author.replace(" ", "").lowercase(),
-            authorInitials = sq.author.take(2).uppercase(),
-            authorAvatarRes = sq.communityAvatarRes,
-            authorColorHex = sq.communityBg,
-            authorTier = SubscriptionTier.FREE,
-            affiliatedOrg = sq.affiliatedOrg,
-            affiliatedOrgAvatarUrl = sq.affiliatedOrgAvatarUrl,
+            ticker = authorClean.uppercase().take(4).ifEmpty { "POST" },
+            postSnippet = if (sq.body.isNotBlank()) "${sq.title}\n${sq.body}" else sq.title,
+            authorName = if (sq.anonymousMask) "Anonymous" else (knownProfPost?.authorName ?: authorClean),
+            authorHandle = if (sq.anonymousMask) "anonymous" else authorClean,
+            authorInitials = if (sq.anonymousMask) "AN" else authorClean.take(2).uppercase(),
+            authorAvatarRes = if (sq.anonymousMask) null else knownProfPost?.avatarRes,
+            authorAvatarUrl = if (sq.anonymousMask) null else (sq.authorAvatarUrl ?: knownProfPost?.avatarUrl),
+            authorIsSquare = !sq.anonymousMask && aTier.isOrg && (sq.authorIsSquare || knownProfPost?.isSquareAvatar == true),
+            authorColorHex = if (sq.anonymousMask) 0xFF2E323B else (knownProfPost?.accentHex ?: sq.communityBg),
+            authorTier = if (!sq.anonymousMask && aTier == SubscriptionTier.FREE && knownProfPost != null) {
+                when {
+                    knownProfPost.isGov -> SubscriptionTier.GOV_SCHOOL
+                    knownProfPost.isSquareAvatar -> SubscriptionTier.ORG_STARTER
+                    knownProfPost.verified -> SubscriptionTier.PREMIUM
+                    else -> SubscriptionTier.FREE
+                }
+            } else aTier,
+            affiliatedOrg = if (sq.anonymousMask) null else (sq.affiliatedOrg ?: knownProfPost?.affiliatedOrg),
+            affiliatedOrgAvatarUrl = if (sq.anonymousMask) null else (sq.affiliatedOrgAvatarUrl ?: knownProfPost?.affiliatedOrgAvatarUrl),
             campus = sq.campus,
             sharesSupply = 0.0,
             heatScore = 0,
@@ -2389,11 +2407,12 @@ fun KruzAppRoot(
             holders = 0,
             ownedShares = 0.0,
             avgEntryKz = 0.0,
-            sparkline = listOf(1.0f, 1.0f),
+            sparkline = emptyList(),
             views = 0,
             category = "campus",
             mediaRes = firstMedia?.resId,
             mediaUrl = firstMedia?.url,
+            thumbnailUrl = firstMedia?.thumbnailUrl,
             mediaCount = sq.effectiveMedia.size,
             isVideo = firstMedia?.isVideo == true,
             videoDurationLabel = firstMedia?.durationLabel.orEmpty(),
@@ -2406,23 +2425,24 @@ fun KruzAppRoot(
     fun openMarketForReel(reel: ReelCardItem) {
         val existing = marketAssets.find { it.id == "pm-${reel.id}" }
         if (existing != null) { openMarketAssetId = existing.id; return }
-        val tag = reel.creatorHandle.filter { it.isLetter() }.uppercase().take(4).ifEmpty { "REEL" }
+        val aTier = when {
+            reel.creatorIsGov -> SubscriptionTier.GOV_SCHOOL
+            reel.creatorIsOrg -> SubscriptionTier.ORG_STARTER
+            reel.creatorVerified -> SubscriptionTier.PREMIUM
+            else -> SubscriptionTier.FREE
+        }
         val newAsset = PostMarketAssetItem(
             id = "pm-${reel.id}",
-            ticker = tag,
+            ticker = reel.creatorHandle.uppercase().take(4).ifEmpty { "REEL" },
             postSnippet = reel.caption,
             authorName = reel.creatorHandle,
             authorHandle = reel.creatorHandle,
             authorInitials = reel.creatorInitials,
             authorAvatarRes = reel.creatorAvatarRes,
             authorAvatarUrl = reel.creatorAvatarUrl,
+            authorIsSquare = aTier.isOrg && reel.creatorIsOrg,
             authorColorHex = reel.creatorColor,
-            authorTier = when {
-                reel.creatorIsGov -> SubscriptionTier.GOV_SCHOOL
-                reel.creatorIsOrg -> SubscriptionTier.ORG_STARTER
-                reel.creatorVerified -> SubscriptionTier.PREMIUM
-                else -> SubscriptionTier.FREE
-            },
+            authorTier = aTier,
             affiliatedOrg = reel.affiliatedOrg,
             affiliatedOrgAvatarUrl = reel.affiliatedOrgAvatarUrl,
             campus = reel.campus,
@@ -2435,12 +2455,13 @@ fun KruzAppRoot(
             holders = 0,
             ownedShares = 0.0,
             avgEntryKz = 0.0,
-            sparkline = listOf(1.0f, 1.0f),
+            sparkline = emptyList(),
             views = 0,
             category = "trending",
             mediaRes = reel.posterRes,
-            mediaUrl = reel.posterUrl,
-            mediaCount = if (reel.posterRes != null || !reel.posterUrl.isNullOrBlank()) 1 else 0,
+            mediaUrl = reel.videoUrl ?: reel.posterUrl,
+            thumbnailUrl = reel.posterUrl,
+            mediaCount = if (reel.posterRes != null || !reel.posterUrl.isNullOrBlank() || !reel.videoUrl.isNullOrBlank()) 1 else 0,
             isVideo = true,
             videoDurationLabel = "",
             traderChat = emptyList(),

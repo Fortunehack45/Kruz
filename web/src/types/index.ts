@@ -543,6 +543,7 @@ export interface PostMarketAsset {
   authorHandle: string;
   authorInitials: string;
   authorAvatarUrl?: string;
+  authorIsSquare?: boolean;
   authorColor: string;
   authorTier: SubscriptionTier;
   affiliatedOrg?: string;
@@ -561,6 +562,7 @@ export interface PostMarketAsset {
   views: number;
   category: 'trending' | 'early' | 'campus';
   mediaUrl?: string;
+  thumbnailUrl?: string;
   mediaCount?: number;
   isVideo?: boolean;
   videoDurationLabel?: string;

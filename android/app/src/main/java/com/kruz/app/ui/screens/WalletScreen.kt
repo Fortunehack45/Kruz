@@ -184,7 +184,6 @@ fun WalletScreen(
                             .fillMaxWidth()
                             .clip(CircleShape)
                             .background(p.bgSubtle)
-                            .border(1.dp, p.borderHairline, CircleShape)
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -215,11 +214,10 @@ fun WalletScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(22.dp))
                                 .background(p.bgSubtle)
-                                .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
-                                .padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -283,7 +281,6 @@ fun WalletScreen(
                                         .height(42.dp)
                                         .clip(CircleShape)
                                         .background(p.bgCard)
-                                        .border(1.dp, p.borderHairline, CircleShape)
                                         .clickable {
                                             showBankSheet = true
                                             selectedBank = null; accountNumber = ""; resolvedName = ""
@@ -325,24 +322,70 @@ fun WalletScreen(
                     }
 
                     item {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(p.bgSubtle)
-                                .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
                                 .clickable { showHowEarnings = true }
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column {
-                                Text("Estimated bi-weekly pool share", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                Text(formatNgn(ms.estimatedCycleKobo), color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Bi-weekly pool estimate",
+                                    color = p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        "How it works",
+                                        color = p.brand,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        KruzIcons.CaretRightBold,
+                                        contentDescription = null,
+                                        tint = p.brand,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("How earnings work →", color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                Text("Score ${ms.currentCycleQualityScore} · ${String.format("%.2f", ms.tierMultiplierBps / 10000.0)}x", color = p.inkMuted, fontSize = 11.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom,
+                            ) {
+                                Text(
+                                    formatNgn(ms.estimatedCycleKobo),
+                                    color = p.inkPrimary,
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.6).sp,
+                                )
+                                Text(
+                                    "Score ${ms.currentCycleQualityScore} · ${String.format("%.2f", ms.tierMultiplierBps / 10000.0)}×",
+                                    color = p.inkSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
                             }
                         }
                     }
@@ -351,16 +394,15 @@ fun WalletScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(p.bgSubtle)
-                                .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                     Text("Tier 1: Creator Tips", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("Receive direct Naira tips (95% yours)", color = p.inkMuted, fontSize = 11.5.sp)
+                                    Text("Receive direct Naira tips (95% yours)", color = p.inkMuted, fontSize = 12.sp)
                                 }
                                 if (ms.tipsEnabled) {
                                     Text("Active", color = p.emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(Color(0x1F10B981)).padding(horizontal = 9.dp, vertical = 3.dp))
@@ -394,16 +436,15 @@ fun WalletScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(20.dp))
                                 .background(p.bgSubtle)
-                                .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                     Text("Tier 2: Content Rewards", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("Share 40% of net Premium revenue pool", color = p.inkMuted, fontSize = 11.5.sp)
+                                    Text("Share 40% of net Premium revenue pool", color = p.inkMuted, fontSize = 12.sp)
                                 }
                                 if (ms.rewardsEnabled) {
                                     Text("Active", color = p.emerald, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(Color(0x1F10B981)).padding(horizontal = 9.dp, vertical = 3.dp))
@@ -455,14 +496,13 @@ fun WalletScreen(
                                 Text(
                                     lbl,
                                     color = if (active) p.btnSolidInk else p.inkSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(if (active) p.btnSolidBg else p.bgSubtle)
-                                        .border(1.dp, if (active) Color.Transparent else p.borderHairline, CircleShape)
                                         .clickable { cashFilter = id }
-                                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
                                 )
                             }
                         }
@@ -470,11 +510,17 @@ fun WalletScreen(
 
                     if (filteredLedger.isEmpty()) {
                         item {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(p.bgSubtle).border(1.dp, p.borderHairline, RoundedCornerShape(16.dp)).padding(20.dp),
-                                contentAlignment = Alignment.Center,
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(p.bgSubtle)
+                                    .padding(horizontal = 20.dp, vertical = 26.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text("No cash transactions yet. Complete milestones to start earning Naira.", color = p.inkMuted, fontSize = 13.sp)
+                                Text("No cash activity yet", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text("Complete milestones to start earning Naira.", color = p.inkMuted, fontSize = 12.5.sp)
                             }
                         }
                     } else {
@@ -484,10 +530,9 @@ fun WalletScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(p.bgSubtle)
-                                    .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                    .padding(horizontal = 13.dp, vertical = 12.dp),
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
