@@ -3980,3 +3980,28 @@ img { display: block; }
     border-radius: 0;
   }
 }
+
+/* Full desktop adaptation for all modals, sheets, threads, reels, and chat */
+@media (min-width: 1024px) {
+  .sheet-panel {
+    max-width: 600px !important;
+    margin: 0 auto !important;
+    border-radius: 24px 24px 0 0;
+  }
+
+  .mobile-shell .thread-page,
+  .mobile-shell .full-page-overlay,
+  .mobile-shell .edit-profile-page,
+  .mobile-shell .composer-page {
+    max-width: 100%;
+    width: 100%;
+  }
+
+  .mobile-shell.is-wide-stage .reels-viewport,
+  .mobile-shell.is-wide-stage .reel-slide {
+    max-width: 480px;
+    margin: 0 auto;
+    border-radius: 18px;
+    overflow: hidden;
+  }
+}

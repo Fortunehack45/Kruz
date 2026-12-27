@@ -141,65 +141,10 @@ fun VibeMatchScreen(
             "lobby" -> {
                 // Background: full-bleed viewfinder (Video) or calm matte stage (Voice)
                 if (!voiceOnly) {
-                    val selfBmp = com.kruz.app.ui.components.LocalUserAvatarBitmap.current
-                    if (selfBmp != null) {
-                        Image(
-                            bitmap = selfBmp,
-                            contentDescription = "Your camera preview",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { scaleX = if (frontCamera) 1f else -1f },
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(VIBE_BG)
-                                .padding(bottom = 140.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp)
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .background(Color(0xFF141418))
-                                    .padding(vertical = 36.dp, horizontal = 24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF1E1E24)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        KruzIcons.VideoCameraFill,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                }
-                                Text(
-                                    "Camera ready",
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.4).sp,
-                                )
-                                Text(
-                                    "Instant 1-on-1 live video. Tap Start when you're ready.",
-                                    color = Color(0xFF9CA3AF),
-                                    fontSize = 13.sp,
-                                    textAlign = TextAlign.Center,
-                                    lineHeight = 19.sp,
-                                )
-                            }
-                        }
-                    }
+                    com.kruz.app.ui.components.KruzLiveCameraView(
+                        frontCamera = frontCamera,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     if (privacyVeil) {
                         Box(
                             modifier = Modifier

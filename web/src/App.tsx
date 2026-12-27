@@ -11,6 +11,13 @@ import { supabase } from './services/supabase';
 import { fetchAllLiveData, fetchCommunities, mapProfileRow, uploadKruzMedia } from './services/kruzApi';
 import { postShareUrl } from './services/shareLinks';
 import { InAppBrowserSheet } from './components/InAppBrowserSheet';
+import { ActiveCallOverlay, CallsHubPage, IncomingCallOverlay, type CallRecordWeb, type MutualFriendWeb } from './components/CallsHubPage';
+import {
+  listSavedWebAccounts,
+  MAX_SAVED_ACCOUNTS,
+  upsertSavedWebAccount,
+  type SavedWebAccount,
+} from './services/accountVault';
 import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
 import type {
   AiAgentSwitch,
@@ -201,6 +208,29 @@ export function App() {
   );
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
+  const [showCallsHub, setShowCallsHub] = useState(false);
+  const [myCalls, setMyCalls] = useState<CallRecordWeb[]>([]);
+  const [mutualFriends, setMutualFriends] = useState<MutualFriendWeb[]>([]);
+  const [activeCall, setActiveCall] = useState<CallRecordWeb | null>(null);
+  const [incomingCall, setIncomingCall] = useState<CallRecordWeb | null>(null);
+  const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedWebAccount[]>(() => listSavedWebAccounts());
+
+  const refreshCallsAndFriends = async () => {
+    const [cRes, fRes] = await Promise.all([
+      supabase.rpc('list_my_calls'),
+      supabase.rpc('list_mutual_friends'),
+    ]);
+    if (Array.isArray(cRes.data)) {
+      const list = cRes.data as CallRecordWeb[];
+      setMyCalls(list);
+      const ringing = list.find((c) => c.my_status === 'ringing' && c.status !== 'ended');
+      if (ringing) setIncomingCall((cur) => cur ?? ringing);
+    }
+    if (Array.isArray(fRes.data)) {
+      setMutualFriends(fRes.data as MutualFriendWeb[]);
+    }
+  };
 
   const hydrateLiveData = async (uid?: string | null) => {
     try {
@@ -213,7 +243,23 @@ export function App() {
           ...data.profile!,
           avatarUrl: data.profile!.avatarUrl || (data.profile!.id === prev.id ? prev.avatarUrl : undefined),
         }));
+        const sessRes = await supabase.auth.getSession();
+        const s = sessRes.data.session;
+        if (s?.user?.id && s.access_token) {
+          setSavedAccounts(
+            upsertSavedWebAccount({
+              userId: s.user.id,
+              email: s.user.email || '',
+              displayName: data.profile.name,
+              handle: data.profile.handle,
+              avatarUrl: data.profile.avatarUrl,
+              accessToken: s.access_token,
+              refreshToken: s.refresh_token || '',
+            }),
+          );
+        }
       }
+      if (uid) void refreshCallsAndFriends();
       setPosts(data.posts);
       setSquadPosts(data.squadPosts);
       setCommunities(commList);
@@ -259,6 +305,52 @@ export function App() {
       sub.subscription.unsubscribe();
     };
   }, []);
+
+  // Supabase Realtime: instant updates for profile verification/affiliate, notifications, and incoming calls (no reload needed!)
+  useEffect(() => {
+    if (!authUserId) return;
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission().catch(() => {});
+    }
+    const channel = supabase
+      .channel(`kruz-live-${authUserId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${authUserId}` },
+        () => {
+          void hydrateLiveData(authUserId);
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${authUserId}` },
+        (payload) => {
+          const row = payload.new as Record<string, any>;
+          const nTitle = String(row?.title || 'Kruz');
+          const nBody = String(row?.body || '');
+          showToast(nTitle);
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+            try {
+              new Notification(nTitle, { body: nBody, icon: '/og-preview.png' });
+            } catch {
+              // ignore browser restriction
+            }
+          }
+          void hydrateLiveData(authUserId);
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'call_participants', filter: `user_id=eq.${authUserId}` },
+        () => {
+          void refreshCallsAndFriends();
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [authUserId]);
 
   const deepLinkHandledRef = useRef(false);
 
@@ -828,6 +920,7 @@ export function App() {
               { id: 'vibe', label: 'VibeMatch', active: !profileViewUser && activeTab === 'vibe', onClick: () => { setProfileViewUser(null); setActiveTab('vibe'); } },
               { id: 'reels', label: 'Reels', active: !profileViewUser && activeTab === 'reels', onClick: () => { setProfileViewUser(null); setActiveTab('reels'); } },
               { id: 'chat', label: 'Messages', badge: unreadMessages, active: !profileViewUser && activeTab === 'chat', onClick: () => { setProfileViewUser(null); setActiveTab('chat'); } },
+              { id: 'calls', label: 'Calls', active: showCallsHub, onClick: () => { void refreshCallsAndFriends(); setShowCallsHub(true); } },
               { id: 'search', label: 'Explore', active: showSearch, onClick: () => setShowSearch(true) },
               { id: 'notifs', label: 'Notifications', badge: unreadNotifs, active: sheet === 'notifications', onClick: () => setSheet('notifications') },
               { id: 'bookmarks', label: 'Bookmarks', active: sheet === 'bookmarks', onClick: () => setSheet('bookmarks') },
@@ -858,7 +951,10 @@ export function App() {
           <button
             type="button"
             className="desktop-account-pill"
-            onClick={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); }}
+            onClick={() => {
+              setSavedAccounts(listSavedWebAccounts());
+              setShowAccountSwitcher(true);
+            }}
           >
             <span className="desktop-account-avatar">
               {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : user.initials}
@@ -1025,7 +1121,11 @@ export function App() {
               initialTab={profileInitialTab === 'saved' ? 'likes' : profileInitialTab}
               initialEditOpen={profileInitialEdit}
               pinnedPostId={pinnedPostId}
-              onTogglePinPost={(id) => setPinnedPostId((cur) => (cur === id ? null : id))}
+              onTogglePinPost={(id) => {
+                const nextPin = pinnedPostId === id ? null : id;
+                setPinnedPostId(nextPin);
+                if (authUserId) void supabase.from('profiles').update({ pinned_post_id: nextPin }).eq('id', authUserId);
+              }}
               onDeletePost={deletePostEverywhere}
               onOpenSquad={(sqId) => {
                 setProfileViewUser(null);
@@ -1110,7 +1210,11 @@ export function App() {
                   }}
                   onDeletePost={deletePostEverywhere}
                   pinnedPostId={pinnedPostId}
-                  onTogglePinPost={(id) => setPinnedPostId((cur) => (cur === id ? null : id))}
+                  onTogglePinPost={(id) => {
+                    const nextPin = pinnedPostId === id ? null : id;
+                    setPinnedPostId(nextPin);
+                    if (authUserId) void supabase.from('profiles').update({ pinned_post_id: nextPin }).eq('id', authUserId);
+                  }}
                   onOpenPremium={() => { setOpenPulsePostId(null); setSheet('premium'); }}
                   onToggleLike={(id) => {
                     const target = posts.find((p) => p.id === id);
@@ -2583,6 +2687,141 @@ export function App() {
         })()}
         {browserUrl && (
           <InAppBrowserSheet url={browserUrl} onClose={() => setBrowserUrl(null)} onToast={showToast} />
+        )}
+        {showCallsHub && (
+          <CallsHubPage
+            currentUserId={authUserId}
+            calls={myCalls}
+            friends={mutualFriends}
+            onStartCall={async (cType, cTitle, fIds, schedIso) => {
+              const { data, error } = await supabase.rpc('create_call', {
+                p_call_type: cType,
+                p_title: cTitle,
+                p_invitee_ids: fIds,
+                p_scheduled_for: schedIso,
+              });
+              if (error) { showToast(error.message || 'Could not start call'); return; }
+              await refreshCallsAndFriends();
+              if (schedIso) {
+                showToast(`Call scheduled · Code ${data?.invite_code || ''}`);
+              } else if (data?.id) {
+                const cRes = await supabase.rpc('list_my_calls');
+                const found = Array.isArray(cRes.data) ? (cRes.data as CallRecordWeb[]).find((c) => c.id === data.id) : null;
+                if (found) setActiveCall(found);
+              }
+            }}
+            onJoinByCode={async (code) => {
+              const { data, error } = await supabase.rpc('join_call_by_code', { p_invite_code: code });
+              if (error) { showToast(error.message || 'Invalid call code'); return; }
+              await refreshCallsAndFriends();
+              const cRes = await supabase.rpc('list_my_calls');
+              const found = Array.isArray(cRes.data) ? (cRes.data as CallRecordWeb[]).find((c) => c.id === data?.id) : null;
+              if (found) setActiveCall(found);
+            }}
+            onRejoinCall={async (call) => {
+              await supabase.rpc('respond_to_call', { p_call_id: call.id, p_action: 'join' });
+              setActiveCall(call);
+            }}
+            onBack={() => setShowCallsHub(false)}
+          />
+        )}
+        {activeCall && (
+          <ActiveCallOverlay
+            call={activeCall}
+            friends={mutualFriends}
+            onInviteFriend={async (fid) => {
+              const { error } = await supabase.rpc('invite_to_call', { p_call_id: activeCall.id, p_invitee_id: fid });
+              if (error) showToast(error.message || 'Could not invite');
+              else {
+                showToast('Invite sent');
+                await refreshCallsAndFriends();
+              }
+            }}
+            onEnd={async () => {
+              const action = activeCall.host_id === authUserId ? 'end' : 'leave';
+              await supabase.rpc('respond_to_call', { p_call_id: activeCall.id, p_action: action });
+              setActiveCall(null);
+              void refreshCallsAndFriends();
+            }}
+          />
+        )}
+        {incomingCall && !activeCall && (
+          <IncomingCallOverlay
+            call={incomingCall}
+            onAccept={async () => {
+              await supabase.rpc('respond_to_call', { p_call_id: incomingCall.id, p_action: 'join' });
+              setActiveCall(incomingCall);
+              setIncomingCall(null);
+            }}
+            onDecline={async () => {
+              await supabase.rpc('respond_to_call', { p_call_id: incomingCall.id, p_action: 'decline' });
+              setIncomingCall(null);
+              void refreshCallsAndFriends();
+            }}
+          />
+        )}
+        {showAccountSwitcher && (
+          <div className="sheet-backdrop" style={{ zIndex: 170, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }} onClick={() => setShowAccountSwitcher(false)}>
+            <div style={{ width: '100%', maxWidth: 390, borderRadius: 22, background: 'var(--bg-subtle)', padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 18 }}>Accounts</strong>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-muted)' }}>{savedAccounts.length}/{MAX_SAVED_ACCOUNTS}</span>
+              </div>
+              {savedAccounts.map((acc) => {
+                const isCur = acc.userId === authUserId;
+                return (
+                  <button
+                    key={acc.userId}
+                    type="button"
+                    onClick={async () => {
+                      if (!isCur) {
+                        const { error } = await supabase.auth.setSession({
+                          access_token: acc.accessToken,
+                          refresh_token: acc.refreshToken,
+                        });
+                        if (error) {
+                          showToast('Session expired — please sign in again');
+                          setAuthStage('login');
+                        } else {
+                          setAuthUserId(acc.userId);
+                          void hydrateLiveData(acc.userId);
+                          showToast(`Switched to @${acc.handle}`);
+                        }
+                      }
+                      setShowAccountSwitcher(false);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 12px',
+                      borderRadius: 14,
+                      background: isCur ? 'var(--bg-input)' : 'transparent',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>
+                      <strong style={{ display: 'block', fontSize: 14, color: 'var(--ink-primary)' }}>{acc.displayName}</strong>
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{acc.handle}</span>
+                    </span>
+                    {isCur && <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--brand)' }}>Active</span>}
+                  </button>
+                );
+              })}
+              {savedAccounts.length < MAX_SAVED_ACCOUNTS ? (
+                <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+                  <button type="button" className="r-chip" style={{ flex: 1, height: 40 }} onClick={() => { setShowAccountSwitcher(false); setAuthStage('login'); }}>
+                    Add existing
+                  </button>
+                  <button type="button" className="btn-primary" style={{ flex: 1, height: 40 }} onClick={() => { setShowAccountSwitcher(false); setAuthStage('signup_1'); }}>
+                    Create account
+                  </button>
+                </div>
+              ) : (
+                <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>Maximum 10 accounts reached.</div>
+              )}
+            </div>
+          </div>
         )}
         {showResetPassword && (
           <div className="sheet-backdrop" style={{ zIndex: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>

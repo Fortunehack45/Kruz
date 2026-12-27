@@ -29,6 +29,18 @@ object KruzSupabaseClient {
     private const val KEY_USER_ID = "user_id"
     private const val KEY_EMAIL = "email"
     private const val KEY_CACHED_PROFILE = "cached_profile_json"
+    private const val KEY_SAVED_ACCOUNTS = "saved_accounts_v1"
+    const val MAX_SAVED_ACCOUNTS = 10
+
+    data class SavedAccountSession(
+        val userId: String,
+        val email: String,
+        val displayName: String,
+        val handle: String,
+        val avatarUrl: String?,
+        val accessToken: String,
+        val refreshToken: String,
+    )
 
     @Volatile var accessToken: String? = null
     @Volatile var refreshToken: String? = null
@@ -36,6 +48,111 @@ object KruzSupabaseClient {
     @Volatile var currentEmail: String? = null
 
     val isSignedIn: Boolean get() = !accessToken.isNullOrBlank() && !currentUserId.isNullOrBlank()
+
+    fun listSavedAccounts(context: Context): List<SavedAccountSession> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_ACCOUNTS, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uid = o.optString("user_id")
+                val at = o.optString("access_token")
+                if (uid.isBlank() || at.isBlank()) continue
+                add(
+                    SavedAccountSession(
+                        userId = uid,
+                        email = o.optString("email"),
+                        displayName = o.optString("display_name", "Kruz User"),
+                        handle = o.optString("handle", "kruz_user"),
+                        avatarUrl = optClean(o, "avatar_url"),
+                        accessToken = at,
+                        refreshToken = o.optString("refresh_token"),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun upsertSavedAccount(
+        context: Context,
+        displayName: String? = null,
+        handle: String? = null,
+        avatarUrl: String? = null,
+    ) {
+        val uid = currentUserId ?: return
+        val at = accessToken ?: return
+        val existing = listSavedAccounts(context).toMutableList()
+        val prev = existing.find { it.userId == uid }
+        existing.removeAll { it.userId == uid }
+        if (existing.size >= MAX_SAVED_ACCOUNTS) return
+        existing.add(
+            0,
+            SavedAccountSession(
+                userId = uid,
+                email = currentEmail ?: prev?.email ?: "",
+                displayName = displayName?.takeIf { it.isNotBlank() } ?: prev?.displayName ?: "Kruz User",
+                handle = handle?.takeIf { it.isNotBlank() } ?: prev?.handle ?: "kruz_user",
+                avatarUrl = avatarUrl ?: prev?.avatarUrl,
+                accessToken = at,
+                refreshToken = refreshToken ?: prev?.refreshToken ?: "",
+            ),
+        )
+        val arr = JSONArray()
+        existing.take(MAX_SAVED_ACCOUNTS).forEach { acc ->
+            arr.put(
+                JSONObject()
+                    .put("user_id", acc.userId)
+                    .put("email", acc.email)
+                    .put("display_name", acc.displayName)
+                    .put("handle", acc.handle)
+                    .put("avatar_url", acc.avatarUrl ?: JSONObject.NULL)
+                    .put("access_token", acc.accessToken)
+                    .put("refresh_token", acc.refreshToken),
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_ACCOUNTS, arr.toString())
+            .apply()
+    }
+
+    fun switchAccount(context: Context, userId: String): Boolean {
+        val target = listSavedAccounts(context).find { it.userId == userId } ?: return false
+        accessToken = target.accessToken
+        refreshToken = target.refreshToken.ifBlank { null }
+        currentUserId = target.userId
+        currentEmail = target.email.ifBlank { null }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_ACCESS, target.accessToken)
+            .putString(KEY_REFRESH, target.refreshToken)
+            .putString(KEY_USER_ID, target.userId)
+            .putString(KEY_EMAIL, target.email)
+            .remove(KEY_CACHED_PROFILE)
+            .apply()
+        return true
+    }
+
+    fun removeSavedAccount(context: Context, userId: String) {
+        val remaining = listSavedAccounts(context).filterNot { it.userId == userId }
+        val arr = JSONArray()
+        remaining.forEach { acc ->
+            arr.put(
+                JSONObject()
+                    .put("user_id", acc.userId)
+                    .put("email", acc.email)
+                    .put("display_name", acc.displayName)
+                    .put("handle", acc.handle)
+                    .put("avatar_url", acc.avatarUrl ?: JSONObject.NULL)
+                    .put("access_token", acc.accessToken)
+                    .put("refresh_token", acc.refreshToken),
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_ACCOUNTS, arr.toString())
+            .apply()
+    }
 
     fun saveCachedProfile(context: Context, profile: JSONObject) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -554,6 +671,80 @@ object KruzSupabaseClient {
     suspend fun fetchMyAnalytics(range: String = "28D"): Result<JSONObject> = rpc(
         "fetch_my_analytics",
         JSONObject().put("p_range", range),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun registerPushToken(token: String, deviceLabel: String = android.os.Build.MODEL ?: "Android"): Boolean =
+        withContext(Dispatchers.IO) {
+            val uid = currentUserId ?: return@withContext false
+            val access = accessToken ?: return@withContext false
+            runCatching {
+                val body = JSONObject()
+                    .put("user_id", uid)
+                    .put("token", token)
+                    .put("platform", "android")
+                    .put("device_label", deviceLabel)
+                val res = request(
+                    "POST",
+                    "$SUPABASE_URL/rest/v1/device_push_tokens?on_conflict=user_id,token",
+                    body.toString(),
+                    access,
+                    extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal"),
+                )
+                res.first in 200..299
+            }.getOrDefault(false)
+        }
+
+    suspend fun setPinnedPost(postId: String?): Boolean {
+        val patch = JSONObject().put("pinned_post_id", postId ?: JSONObject.NULL)
+        return updateProfile(patch)
+    }
+
+    suspend fun setPostReplyPolicy(postId: String, policy: String): Boolean = withContext(Dispatchers.IO) {
+        val access = accessToken ?: return@withContext false
+        runCatching {
+            val body = JSONObject().put("reply_policy", policy).toString()
+            val res = request("PATCH", "$SUPABASE_URL/rest/v1/posts?id=eq.$postId", body, access)
+            res.first in 200..299
+        }.getOrDefault(false)
+    }
+
+    suspend fun listMutualFriends(): JSONArray =
+        rpc("list_mutual_friends", JSONObject()).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun listMyCalls(): JSONArray =
+        rpc("list_my_calls", JSONObject()).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun createCall(
+        callType: String,
+        title: String,
+        inviteeIds: List<String>,
+        scheduledForIso: String? = null,
+    ): Result<JSONObject> {
+        val arr = JSONArray()
+        inviteeIds.forEach { arr.put(it) }
+        return rpc(
+            "create_call",
+            JSONObject()
+                .put("p_call_type", callType)
+                .put("p_title", title)
+                .put("p_invitee_ids", arr)
+                .put("p_scheduled_for", scheduledForIso ?: JSONObject.NULL),
+        ).mapCatching { JSONObject(it) }
+    }
+
+    suspend fun inviteToCall(callId: String, inviteeId: String): Result<JSONObject> = rpc(
+        "invite_to_call",
+        JSONObject().put("p_call_id", callId).put("p_invitee_id", inviteeId),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun respondToCall(callId: String, action: String): Result<JSONObject> = rpc(
+        "respond_to_call",
+        JSONObject().put("p_call_id", callId).put("p_action", action),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun joinCallByCode(code: String): Result<JSONObject> = rpc(
+        "join_call_by_code",
+        JSONObject().put("p_invite_code", code),
     ).mapCatching { JSONObject(it) }
 
     suspend fun uploadMediaUri(

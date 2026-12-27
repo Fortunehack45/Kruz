@@ -59,8 +59,10 @@ import com.kruz.app.model.QuotedPostSnapshot
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzLiveCameraView
 import com.kruz.app.ui.components.KruzMediaGrid
 import com.kruz.app.ui.components.KruzMediaImage
+import com.kruz.app.ui.components.KruzVideoPlayer
 import com.kruz.app.ui.components.KruzMentionSuggestions
 import com.kruz.app.ui.components.KruzSwitch
 import com.kruz.app.ui.components.VerifiedBadge
@@ -365,37 +367,30 @@ fun ComposeScreen(
         if (mode == "Reel") {
             Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0B0E))) {
                 if (reelVideoUri != null) {
-                    KruzMediaImage(
-                        resId = null,
-                        url = reelVideoUri.toString(),
-                        contentDescription = "Selected reel video",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = if (frontCamera) -1f else 1f),
+                    KruzVideoPlayer(
+                        videoUrl = reelVideoUri.toString(),
+                        isPlaying = true,
+                        isMuted = false,
+                        looping = true,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    KruzLiveCameraView(
+                        frontCamera = frontCamera,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 22.dp, bottom = 128.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xB8141418))
+                            .clickable {
+                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
-                        Box(
-                            modifier = Modifier.size(60.dp).clip(CircleShape).background(Color(0xFF1A1B20)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(KruzIcons.VideoCameraFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(26.dp))
-                        }
-                        Text("Pick a video from your device", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .clickable {
-                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                                }
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
-                        ) {
-                            Text("Open Gallery", color = Color.Black, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text("Gallery", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(

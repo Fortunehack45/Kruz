@@ -30,6 +30,7 @@ import {
   renderPostOgPng,
   renderProfileOgPng,
 } from './ogRenderer.mjs';
+import { startPushOutboxWorker } from './fcmPush.mjs';
 
 const PORT = Number(process.env.PORT || 8080);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
@@ -360,11 +361,14 @@ const server = http.createServer(async (req, res) => {
       const aName = author.display_name || author.handle || 'Kruz User';
       const aHandle = author.handle || 'kruz_user';
       const desc = String(post.title ? `${post.title}: ${post.body || ''}` : post.body || 'Shared on Kruz').slice(0, 200);
+      const firstImg = Array.isArray(post.media_json)
+        ? post.media_json.find((m) => m?.url && m.type !== 'video')?.url
+        : null;
       return sendShareHtml(res, {
         title: `${aName} (@${aHandle}) on Kruz`,
         description: desc,
         canonicalUrl: `${PUBLIC_APP_URL}/post/${encodeURIComponent(post.id)}`,
-        imageUrl: `${PUBLIC_API_URL}/og/post/${encodeURIComponent(post.id)}.png`,
+        imageUrl: firstImg || author.avatar_url || `${PUBLIC_APP_URL}/og-preview.png`,
         ogType: 'article',
       });
     }
@@ -386,7 +390,7 @@ const server = http.createServer(async (req, res) => {
         title: `${pName} (@${profile.handle}) on Kruz`,
         description: String(profile.bio || `${pName} on Kruz · ${profile.followers_count || 0} followers`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/u/${encodeURIComponent(profile.handle)}`,
-        imageUrl: `${PUBLIC_API_URL}/og/u/${encodeURIComponent(profile.handle)}.png`,
+        imageUrl: profile.avatar_url || profile.banner_url || `${PUBLIC_APP_URL}/og-preview.png`,
         ogType: 'profile',
       });
     }
@@ -407,7 +411,7 @@ const server = http.createServer(async (req, res) => {
         title: `${comm.name} (${comm.slug}) on Kruz`,
         description: String(comm.description || `Join ${comm.slug} · ${comm.members_count || 0} members`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/k/${encodeURIComponent(cleanSlug)}`,
-        imageUrl: `${PUBLIC_API_URL}/og/k/${encodeURIComponent(cleanSlug)}.png`,
+        imageUrl: comm.banner_url || comm.icon_url || `${PUBLIC_APP_URL}/og-preview.png`,
       });
     }
 
@@ -427,7 +431,7 @@ const server = http.createServer(async (req, res) => {
         title: `${group.title} on Kruz`,
         description: String(group.description || `Join this group chat · ${group.members_count || 0} members`).slice(0, 200),
         canonicalUrl: `${PUBLIC_APP_URL}/g/${encodeURIComponent(ref)}`,
-        imageUrl: `${PUBLIC_API_URL}/og/g/${encodeURIComponent(ref)}.png`,
+        imageUrl: group.banner_url || group.avatar_url || `${PUBLIC_APP_URL}/og-preview.png`,
       });
     }
 
@@ -1025,11 +1029,80 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, synced.ok ? 200 : synced.status || 400, synced);
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/friends/mutual') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('list_mutual_friends', {}, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/calls') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('list_my_calls', {}, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/calls') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'create_call',
+        {
+          p_call_type: body.callType === 'video' ? 'video' : 'voice',
+          p_title: body.title || '',
+          p_invitee_ids: Array.isArray(body.inviteeIds) ? body.inviteeIds : [],
+          p_scheduled_for: body.scheduledFor || null,
+        },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/calls/invite') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'invite_to_call',
+        { p_call_id: body.callId, p_invitee_id: body.inviteeId },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/calls/respond') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'respond_to_call',
+        { p_call_id: body.callId, p_action: body.action },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/calls/join-code') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'join_call_by_code',
+        { p_invite_code: body.inviteCode || '' },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
     return sendJson(req, res, 404, { ok: false, error: 'Not found' });
   } catch (err) {
     return sendJson(req, res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' });
   }
 });
+
+startPushOutboxWorker();
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`kruz-backend listening on http://0.0.0.0:${PORT} (wasm v${getEngineVersion()}, app=${PUBLIC_APP_URL}, supabase=${isSupabaseConfigured()})`);

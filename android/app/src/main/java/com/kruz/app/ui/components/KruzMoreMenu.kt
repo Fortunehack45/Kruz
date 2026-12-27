@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,10 +61,10 @@ fun KruzMoreMenu(
             onDismissRequest = { open = false },
             containerColor = p.bgSubtle,
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, p.borderStrong),
+            border = null,
             tonalElevation = 0.dp,
             shadowElevation = 10.dp,
-            modifier = Modifier.width(212.dp),
+            modifier = Modifier.widthIn(min = 236.dp),
         ) {
             items.forEachIndexed { idx, action ->
                 val color = if (action.destructive) p.crimson else p.inkPrimary
@@ -89,6 +90,9 @@ fun KruzMoreMenu(
                         color = color,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (idx < items.lastIndex) {

@@ -1,0 +1,2 @@
+-- v32: Realtime replication, FCM Push Tokens & Outbox, All Kruz Notification Triggers, Mutual Friends & WhatsApp-style Voice/Video/Group/Scheduled Calls
+-- Applied live to Supabase project zdtajtdueppkadhjqvgb

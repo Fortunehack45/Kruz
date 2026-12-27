@@ -270,6 +270,15 @@ fun KruzAppRoot(
         )
     }
     var showSplashOverlay by remember { mutableStateOf(false) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
+    var savedAccounts by remember { mutableStateOf(if (!isRobolectric) KruzSupabaseClient.listSavedAccounts(ctx) else emptyList()) }
+    var accountSwitchNonce by remember { mutableIntStateOf(0) }
+    var showCallsHub by remember { mutableStateOf(false) }
+    var myCalls by remember { mutableStateOf<List<KruzCallRecord>>(emptyList()) }
+    var mutualFriends by remember { mutableStateOf<List<MutualFriendItem>>(emptyList()) }
+    var activeCall by remember { mutableStateOf<KruzCallRecord?>(null) }
+    var incomingCall by remember { mutableStateOf<KruzCallRecord?>(null) }
+    var lastNotifId by remember { mutableStateOf<String?>(null) }
     var showSearch by remember { mutableStateOf(initialPreviewRoute == "search_explore" || initialPreviewRoute == "search_results") }
     var searchInitialTab by remember { mutableIntStateOf(0) }
     var chats by remember { mutableStateOf(previewData?.chats ?: emptyList()) }
@@ -415,9 +424,10 @@ fun KruzAppRoot(
         }
     }
 
-    // Live Supabase hydration on production launches (never runs inside Robolectric tests)
-    LaunchedEffect(authStage) {
+    // Live Supabase hydration + automatic 8-second realtime sync (no closing/reopening app!)
+    LaunchedEffect(authStage, accountSwitchNonce) {
         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
+        com.kruz.app.push.KruzNotificationHelper.ensureChannels(ctx)
         val valid = KruzSupabaseClient.validateSession(ctx)
         if (!valid) {
             authStage = "welcome"
@@ -440,6 +450,7 @@ fun KruzAppRoot(
                 userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
                 userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
                 userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
                 val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
                 subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
                 isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
@@ -449,7 +460,11 @@ fun KruzAppRoot(
                 kzBalance = row.optDouble("kz_balance", 0.0)
                 lifetimeEarnedKz = row.optDouble("lifetime_earned_kz", 0.0)
                 streakCount = row.optInt("streak_count", 0)
+                KruzSupabaseClient.upsertSavedAccount(ctx, userName, selfHandle, userAvatarUrl)
+                savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
             }
+            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+            mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
         }
         val postArr = KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*)&order=created_at.desc&limit=40")
         val loadedPulse = mutableListOf<PulsePostItem>()
@@ -1168,6 +1183,19 @@ fun KruzAppRoot(
                                             isSquare = isSquareAvatar,
                                         )
                                     }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(palette.bgCard)
+                                            .clickable {
+                                                savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+                                                showAccountSwitcher = true
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(KruzIcons.PlusBold, contentDescription = "Switch or add account", tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                                 Spacer(Modifier.height(12.dp))
                                 Column(
@@ -1255,6 +1283,16 @@ fun KruzAppRoot(
                                     showProfile = false
                                     openPulsePostId = null
                                     activeTab = KruzTab.SQUADS
+                                }
+                                DrawerMenuRow(KruzIcons.Phone, "Calls") {
+                                    scope.launch {
+                                        drawerState.close()
+                                        if (KruzSupabaseClient.isSignedIn) {
+                                            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                            mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                                        }
+                                    }
+                                    showCallsHub = true
                                 }
                                 DrawerMenuRow(KruzIcons.Broadcast, "Live Spaces") {
                                     scope.launch { drawerState.close() }
@@ -1358,7 +1396,13 @@ fun KruzAppRoot(
                             },
                             onDeletePost = deletePostEverywhere,
                             pinnedPostId = pinnedPostId,
-                            onTogglePinPost = { id -> pinnedPostId = if (pinnedPostId == id) null else id },
+                            onTogglePinPost = { id ->
+                                val nextPin = if (pinnedPostId == id) null else id
+                                pinnedPostId = nextPin
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.setPinnedPost(nextPin) }
+                                }
+                            },
                             onSharePost = { post -> shareSheetPulseId = post.id },
                             onOpenShareSheet = { post -> shareSheetPulseId = post.id },
                             onToggleLike = { id ->
@@ -3294,6 +3338,244 @@ fun KruzAppRoot(
                                 showToast("Welcome to Kruz, ${userName.substringBefore(" ")}")
                             },
                         )
+                    }
+
+                    // Live background sync loop every 8s while signed in (instant verification, badges, notifications & incoming calls!)
+                    LaunchedEffect(authStage, accountSwitchNonce) {
+                        if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
+                        while (true) {
+                            kotlinx.coroutines.delay(8000)
+                            val uid = KruzSupabaseClient.currentUserId ?: continue
+                            val pArr = KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1")
+                            pArr.optJSONObject(0)?.let { row ->
+                                KruzSupabaseClient.saveCachedProfile(ctx, row)
+                                userName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
+                                selfHandle = KruzSupabaseClient.optClean(row, "handle") ?: selfHandle
+                                userAvatarUrl = KruzSupabaseClient.optClean(row, "avatar_url") ?: userAvatarUrl
+                                userBannerUrl = KruzSupabaseClient.optClean(row, "banner_url") ?: userBannerUrl
+                                userAffiliatedOrg = KruzSupabaseClient.optClean(row, "affiliated_org")
+                                pinnedPostId = KruzSupabaseClient.optClean(row, "pinned_post_id") ?: pinnedPostId
+                                val tierRaw = KruzSupabaseClient.optClean(row, "account_tier") ?: "free"
+                                subscriptionTier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                                isSquareAvatar = subscriptionTier.isOrg && KruzSupabaseClient.optClean(row, "avatar_shape") == "square"
+                                followersCount = row.optInt("followers_count", followersCount)
+                                followingCount = row.optInt("following_count", followingCount)
+                                kzBalance = row.optDouble("kz_balance", kzBalance)
+                            }
+                            val nArr = KruzSupabaseClient.fetchTable("notifications", "user_id=eq.$uid&order=created_at.desc&limit=10")
+                            val latest = nArr.optJSONObject(0)
+                            val latestId = latest?.optString("id")?.takeIf { it.isNotBlank() }
+                            if (latestId != null && latestId != lastNotifId) {
+                                if (lastNotifId != null && latest != null) {
+                                    val nTitle = KruzSupabaseClient.optClean(latest, "title") ?: "Kruz"
+                                    val nBody = KruzSupabaseClient.optClean(latest, "body").orEmpty()
+                                    val nKind = latest.optString("kind", "social")
+                                    val ch = when (nKind) {
+                                        "call" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_CALLS
+                                        "message" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_MESSAGES
+                                        "verification", "affiliate" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_ACCOUNT
+                                        else -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_SOCIAL
+                                    }
+                                    com.kruz.app.push.KruzNotificationHelper.showNotification(ctx, nTitle, nBody, ch)
+                                }
+                                lastNotifId = latestId
+                            }
+                            val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                            myCalls = liveCalls
+                            val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
+                            if (ringing != null && activeCall == null) {
+                                incomingCall = ringing
+                            }
+                        }
+                    }
+
+                    if (showCallsHub) {
+                        KruzCallsHubScreen(
+                            calls = myCalls,
+                            friends = mutualFriends,
+                            onRefresh = {
+                                scope.launch {
+                                    myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                    mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                                }
+                            },
+                            onStartCall = { cType, cTitle, fIds, schedIso ->
+                                scope.launch {
+                                    KruzSupabaseClient.createCall(cType, cTitle, fIds, schedIso)
+                                        .onSuccess { res ->
+                                            val updated = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                            myCalls = updated
+                                            if (schedIso != null) {
+                                                showToast("Call scheduled · Code ${res.optString("invite_code")}")
+                                            } else {
+                                                activeCall = updated.firstOrNull { it.id == res.optString("id") }
+                                            }
+                                        }
+                                        .onFailure { err -> showToast(err.message ?: "Could not start call") }
+                                }
+                            },
+                            onJoinByCode = { code ->
+                                scope.launch {
+                                    KruzSupabaseClient.joinCallByCode(code)
+                                        .onSuccess { res ->
+                                            val updated = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                            myCalls = updated
+                                            activeCall = updated.firstOrNull { it.id == res.optString("id") }
+                                        }
+                                        .onFailure { err -> showToast(err.message ?: "Invalid call code") }
+                                }
+                            },
+                            onRejoinCall = { call ->
+                                scope.launch {
+                                    KruzSupabaseClient.respondToCall(call.id, "join")
+                                    activeCall = call
+                                }
+                            },
+                            onBack = { showCallsHub = false },
+                            onToast = ::showToast,
+                        )
+                    }
+
+                    val curActiveCall = activeCall
+                    if (curActiveCall != null) {
+                        KruzActiveCallOverlay(
+                            call = curActiveCall,
+                            friends = mutualFriends,
+                            onInviteFriend = { fid ->
+                                scope.launch {
+                                    KruzSupabaseClient.inviteToCall(curActiveCall.id, fid)
+                                        .onSuccess {
+                                            showToast("Invite sent")
+                                            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                            myCalls.find { it.id == curActiveCall.id }?.let { activeCall = it }
+                                        }
+                                        .onFailure { err -> showToast(err.message ?: "Could not invite") }
+                                }
+                            },
+                            onEndOrLeave = {
+                                scope.launch {
+                                    val action = if (curActiveCall.hostId == KruzSupabaseClient.currentUserId) "end" else "leave"
+                                    KruzSupabaseClient.respondToCall(curActiveCall.id, action)
+                                    activeCall = null
+                                    myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                }
+                            },
+                            onToast = ::showToast,
+                        )
+                    }
+
+                    val curIncomingCall = incomingCall
+                    if (curIncomingCall != null && activeCall == null) {
+                        KruzIncomingCallOverlay(
+                            call = curIncomingCall,
+                            onAccept = {
+                                scope.launch {
+                                    KruzSupabaseClient.respondToCall(curIncomingCall.id, "join")
+                                    activeCall = curIncomingCall
+                                    incomingCall = null
+                                }
+                            },
+                            onDecline = {
+                                scope.launch {
+                                    KruzSupabaseClient.respondToCall(curIncomingCall.id, "decline")
+                                    incomingCall = null
+                                    myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                }
+                            },
+                        )
+                    }
+
+                    // X-style Multi-Account Switcher Bottom Sheet (max 10 accounts)
+                    if (showAccountSwitcher) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(Color(0xA6000000)).clickable { showAccountSwitcher = false },
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                                    .background(palette.sheetBg)
+                                    .clickable(enabled = false) {}
+                                    .navigationBarsPadding()
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Accounts", color = palette.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text("${savedAccounts.size}/${KruzSupabaseClient.MAX_SAVED_ACCOUNTS}", color = palette.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                savedAccounts.forEach { acc ->
+                                    val isCurrent = acc.userId == KruzSupabaseClient.currentUserId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(if (isCurrent) palette.bgCard else palette.bgSubtle)
+                                            .clickable {
+                                                if (!isCurrent && KruzSupabaseClient.switchAccount(ctx, acc.userId)) {
+                                                    showAccountSwitcher = false
+                                                    scope.launch { drawerState.close() }
+                                                    accountSwitchNonce += 1
+                                                    showToast("Switched to @${acc.handle}")
+                                                } else {
+                                                    showAccountSwitcher = false
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            KruzAvatar(acc.displayName.take(2).uppercase(), 0xFF2E323B, null, avatarUrl = acc.avatarUrl, size = 38.dp)
+                                            Column {
+                                                Text(acc.displayName, color = palette.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                                Text("@${acc.handle}", color = palette.inkMuted, fontSize = 12.sp)
+                                            }
+                                        }
+                                        if (isCurrent) {
+                                            Icon(KruzIcons.CheckBold, contentDescription = "Active", tint = palette.brand, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                                if (savedAccounts.size < KruzSupabaseClient.MAX_SAVED_ACCOUNTS) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.bgCard)
+                                                .clickable {
+                                                    showAccountSwitcher = false
+                                                    scope.launch { drawerState.close() }
+                                                    authStage = "login"
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("Add existing", color = palette.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.btnSolidBg)
+                                                .clickable {
+                                                    showAccountSwitcher = false
+                                                    scope.launch { drawerState.close() }
+                                                    authStage = "signup_1"
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("Create account", color = palette.btnSolidInk, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                } else {
+                                    Text("Maximum 10 accounts reached.", color = palette.inkMuted, fontSize = 12.5.sp)
+                                }
+                            }
+                        }
                     }
 
                     val curMedia = openMediaPayload
