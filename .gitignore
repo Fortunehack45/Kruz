@@ -15,6 +15,7 @@ android/local.properties
 *.aab
 *.jks
 *.keystore
+!android/app/kruz-debug.keystore
 
 # Rust build artifacts
 rust/**/target/

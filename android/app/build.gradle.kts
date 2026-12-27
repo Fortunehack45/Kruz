@@ -8,12 +8,26 @@ android {
     namespace = "com.kruz.app"
     compileSdk = 36
 
+    val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
     defaultConfig {
         applicationId = "com.kruz.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 100 + ciRunNumber
+        versionName = "1.0.$ciRunNumber"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            val stableKs = file("kruz-debug.keystore")
+            if (stableKs.exists()) {
+                storeFile = stableKs
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {

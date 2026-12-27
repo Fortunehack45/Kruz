@@ -230,6 +230,10 @@ fun ProfileScreen(
             }
             liveConnections = parsed
             followedHandles = parsed.filter { it.isFollowing }.map { it.handle }.toSet()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Keep current list on transient failure
         } finally {
             connectionsLoading = false
         }

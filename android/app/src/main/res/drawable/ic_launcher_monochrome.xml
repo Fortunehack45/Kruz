@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <!-- Android 13+ Material You monochrome layer with evenOdd eye cutouts -->
+    <group
+        android:pivotX="50"
+        android:pivotY="50"
+        android:scaleX="0.58"
+        android:scaleY="0.58">
+        <path
+            android:fillColor="#FFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M 44.8 18.8 Q 50 10 55.2 18.8 L 89.2 78.6 Q 94.2 87.3 84.2 87.3 L 15.8 87.3 Q 5.8 87.3 10.8 78.6 Z M 45.50,37.57 A 2.1,2.1 0 0 1 46.61,40.32 L 44.66,44.92 A 2.1,2.1 0 0 1 40.79,43.28 L 42.74,38.68 A 2.1,2.1 0 0 1 45.50,37.57 Z M 54.50,37.57 A 2.1,2.1 0 0 1 57.26,38.68 L 59.21,43.28 A 2.1,2.1 0 0 1 55.34,44.92 L 53.39,40.32 A 2.1,2.1 0 0 1 54.50,37.57 Z" />
+    </group>
+</vector>

@@ -72,7 +72,11 @@ val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
 /** Lightweight memory cache for remote HTTPS and content:// media images. */
 private object KruzRemoteImageCache {
-    val bitmaps = LruCache<String, ImageBitmap>(128)
+    // Byte-bounded 32 MB memory cache (measured in KB) so 1080px bitmaps cannot OOM.
+    val bitmaps = object : LruCache<String, ImageBitmap>(32 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
 }
 
 private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io.File {
@@ -83,15 +87,31 @@ private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io
     return java.io.File(dir, "$hex.img")
 }
 
-private fun decodeSampledBytes(bytes: ByteArray, maxDim: Int = 1080): android.graphics.Bitmap? {
+private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int = 10 * 1024 * 1024): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val n = stream.read(buf)
+        if (n <= 0) break
+        total += n
+        if (total > maxBytes) return null
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
+private fun decodeSampledBytes(bytes: ByteArray, maxDim: Int = 1080): android.graphics.Bitmap? = runCatching {
+    if (bytes.isEmpty()) return@runCatching null
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
     var sample = 1
     while (opts.outWidth / sample > maxDim * 2 || opts.outHeight / sample > maxDim * 2) {
         sample *= 2
     }
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-}
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
 
 @Composable
 fun KruzMediaImage(
@@ -157,18 +177,26 @@ fun KruzMediaImage(
                                 readTimeout = 10_000
                                 instanceFollowRedirects = true
                             }
-                            val bytes = conn.inputStream.use { it.readBytes() }
-                            if (bytes.isNotEmpty() && diskFile != null) {
-                                runCatching { diskFile.writeBytes(bytes) }
+                            try {
+                                val cType = conn.contentType.orEmpty()
+                                if (cType.startsWith("video/", ignoreCase = true)) {
+                                    return@runCatching null
+                                }
+                                val bytes = conn.inputStream.use { readBoundedBytes(it) } ?: return@runCatching null
+                                if (bytes.isNotEmpty() && diskFile != null) {
+                                    runCatching { diskFile.writeBytes(bytes) }
+                                }
+                                decodeSampledBytes(bytes)?.asImageBitmap()
+                            } finally {
+                                runCatching { conn.disconnect() }
                             }
-                            decodeSampledBytes(bytes)?.asImageBitmap()
                         }
                     }
                     url.startsWith("content://") -> {
                         val uri = Uri.parse(url)
                         val decoded = runCatching {
                             ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                                decodeSampledBytes(stream.readBytes())?.asImageBitmap()
+                                readBoundedBytes(stream)?.let { decodeSampledBytes(it)?.asImageBitmap() }
                             }
                         }.getOrNull()
                         if (decoded != null) {

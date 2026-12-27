@@ -104,6 +104,23 @@ private object KruzNoIndication : IndicationNodeFactory {
     override fun equals(other: Any?): Boolean = other === this
 }
 
+private data class HydrationWave1(
+    val profJson: org.json.JSONArray,
+    val txJson: org.json.JSONArray,
+    val callsJson: org.json.JSONArray,
+    val mutualsJson: org.json.JSONArray,
+    val postsJson: org.json.JSONArray,
+    val myEngJson: org.json.JSONArray,
+    val svJson: org.json.JSONArray,
+    val pvJson: org.json.JSONArray,
+    val myCEngJson: org.json.JSONArray,
+    val bcJson: org.json.JSONArray,
+    val stJson: org.json.JSONArray,
+    val myStoryViewsJson: org.json.JSONArray,
+    val commJson: org.json.JSONArray,
+    val joinedSlugSet: Set<String>,
+)
+
 private fun updateReplyTree(
     list: List<PulseReplyItem>,
     replyId: String,
@@ -758,6 +775,7 @@ fun KruzAppRoot(
     // Live Supabase hydration + automatic 8-second realtime sync (no closing/reopening app!)
     LaunchedEffect(authStage, accountSwitchNonce) {
         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
+        try {
         com.kruz.app.push.KruzNotificationHelper.ensureChannels(ctx)
         val valid = KruzSupabaseClient.validateSession(ctx)
         if (!valid) {
@@ -767,50 +785,36 @@ fun KruzAppRoot(
         val uid = KruzSupabaseClient.currentUserId
         val myUid = uid
         val wave1 = coroutineScope {
-            val dProf = async { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1") else org.json.JSONArray() }
-            val dTx = async { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchWalletTransactions(40) else org.json.JSONArray() }
-            val dCalls = async { if (!uid.isNullOrBlank()) KruzSupabaseClient.listMyCalls() else org.json.JSONArray() }
-            val dMutuals = async { if (!uid.isNullOrBlank()) KruzSupabaseClient.listMutualFriends() else org.json.JSONArray() }
-            val dPosts = async { KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*)&order=created_at.desc&limit=40") }
-            val dEng = async { KruzSupabaseClient.fetchMyPostEngagements() }
-            val dSv = async { KruzSupabaseClient.fetchMySquadVotes() }
-            val dPv = async { KruzSupabaseClient.fetchMyPollVotes() }
-            val dCEng = async { KruzSupabaseClient.fetchMyCommentEngagements() }
-            val dBc = async { KruzSupabaseClient.listBookmarkedComments(60) }
-            val dSt = async { KruzSupabaseClient.fetchActiveStories() }
-            val dStViews = async { KruzSupabaseClient.fetchMyStoryViews() }
-            val dComms = async { KruzSupabaseClient.fetchCommunities(60) }
-            val dJoined = async { KruzSupabaseClient.fetchJoinedCommunitySlugs() }
-            val pRes = dProf.await()
-            val txRes = dTx.await()
-            val callsRes = dCalls.await()
-            val mutualsRes = dMutuals.await()
-            val postsRes = dPosts.await()
-            val engRes = dEng.await()
-            val svRes = dSv.await()
-            val pvRes = dPv.await()
-            val cEngRes = dCEng.await()
-            val bcRes = dBc.await()
-            val stRes = dSt.await()
-            val stViewsRes = dStViews.await()
-            val commsRes = dComms.await()
-            val joinedRes = dJoined.await()
-            object {
-                val profJson = pRes
-                val txJson = txRes
-                val callsJson = callsRes
-                val mutualsJson = mutualsRes
-                val postsJson = postsRes
-                val myEngJson = engRes
-                val svJson = svRes
-                val pvJson = pvRes
-                val myCEngJson = cEngRes
-                val bcJson = bcRes
-                val stJson = stRes
-                val myStoryViewsJson = stViewsRes
-                val commJson = commsRes
-                val joinedSlugSet = joinedRes
-            }
+            val dProf = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1") else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+            val dTx = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchWalletTransactions(40) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+            val dCalls = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.listMyCalls() else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+            val dMutuals = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.listMutualFriends() else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+            val dPosts = async { runCatching { KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*)&order=created_at.desc&limit=40") }.getOrDefault(org.json.JSONArray()) }
+            val dEng = async { runCatching { KruzSupabaseClient.fetchMyPostEngagements() }.getOrDefault(org.json.JSONArray()) }
+            val dSv = async { runCatching { KruzSupabaseClient.fetchMySquadVotes() }.getOrDefault(org.json.JSONArray()) }
+            val dPv = async { runCatching { KruzSupabaseClient.fetchMyPollVotes() }.getOrDefault(org.json.JSONArray()) }
+            val dCEng = async { runCatching { KruzSupabaseClient.fetchMyCommentEngagements() }.getOrDefault(org.json.JSONArray()) }
+            val dBc = async { runCatching { KruzSupabaseClient.listBookmarkedComments(60) }.getOrDefault(org.json.JSONArray()) }
+            val dSt = async { runCatching { KruzSupabaseClient.fetchActiveStories() }.getOrDefault(org.json.JSONArray()) }
+            val dStViews = async { runCatching { KruzSupabaseClient.fetchMyStoryViews() }.getOrDefault(org.json.JSONArray()) }
+            val dComms = async { runCatching { KruzSupabaseClient.fetchCommunities(60) }.getOrDefault(org.json.JSONArray()) }
+            val dJoined = async { runCatching { KruzSupabaseClient.fetchJoinedCommunitySlugs() }.getOrDefault(emptySet()) }
+            HydrationWave1(
+                profJson = dProf.await(),
+                txJson = dTx.await(),
+                callsJson = dCalls.await(),
+                mutualsJson = dMutuals.await(),
+                postsJson = dPosts.await(),
+                myEngJson = dEng.await(),
+                svJson = dSv.await(),
+                pvJson = dPv.await(),
+                myCEngJson = dCEng.await(),
+                bcJson = dBc.await(),
+                stJson = dSt.await(),
+                myStoryViewsJson = dStViews.await(),
+                commJson = dComms.await(),
+                joinedSlugSet = dJoined.await(),
+            )
         }
         val profJson = wave1.profJson
         val txJson = wave1.txJson
@@ -985,9 +989,9 @@ fun KruzAppRoot(
 
         // Wave 2 parallel fetches: comments, missing quoted posts, missing quoted comments
         val (cArrWave2, qpArrWave2, qcArrWave2) = coroutineScope {
-            val dComments = async { if (allPostIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsForPosts(allPostIds) else org.json.JSONArray() }
-            val dQp = async { if (missingQuotedPostIds.isNotEmpty()) KruzSupabaseClient.fetchPostsByIds(missingQuotedPostIds.toList()) else org.json.JSONArray() }
-            val dQc = async { if (missingQuotedCommentIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsByIds(missingQuotedCommentIds.toList()) else org.json.JSONArray() }
+            val dComments = async { runCatching { if (allPostIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsForPosts(allPostIds) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+            val dQp = async { runCatching { if (missingQuotedPostIds.isNotEmpty()) KruzSupabaseClient.fetchPostsByIds(missingQuotedPostIds.toList()) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+            val dQc = async { runCatching { if (missingQuotedCommentIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsByIds(missingQuotedCommentIds.toList()) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
             Triple(dComments.await(), dQp.await(), dQc.await())
         }
         for (qi in 0 until qpArrWave2.length()) {
@@ -1543,6 +1547,11 @@ fun KruzAppRoot(
             )
         }
         chats = loadedChats
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            isHydratingFeed = false
+        }
     }
     val rawPalette = DesignTokens.paletteFor(themeMode)
     val themeAnimSpec = tween<Color>(durationMillis = 260)
@@ -5525,13 +5534,19 @@ fun KruzAppRoot(
                     // X-style Multi-Account Switcher Bottom Sheet (max 10 accounts)
                     LaunchedEffect(showAccountSwitcher) {
                         if (showAccountSwitcher && !isRobolectric) {
-                            val ids = savedAccounts.map { it.userId }.filter { it.isNotBlank() }
-                            if (ids.isNotEmpty()) {
-                                val rows = KruzSupabaseClient.fetchProfilesByIds(ids)
-                                if (rows.length() > 0) {
-                                    KruzSupabaseClient.refreshSavedAccountProfiles(ctx, rows)
-                                    savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+                            try {
+                                val ids = savedAccounts.map { it.userId }.filter { it.isNotBlank() }
+                                if (ids.isNotEmpty()) {
+                                    val rows = KruzSupabaseClient.fetchProfilesByIds(ids)
+                                    if (rows.length() > 0) {
+                                        KruzSupabaseClient.refreshSavedAccountProfiles(ctx, rows)
+                                        savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+                                    }
                                 }
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                // Keep existing saved accounts on transient failure
                             }
                         }
                     }
