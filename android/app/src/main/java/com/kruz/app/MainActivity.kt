@@ -560,7 +560,7 @@ fun KruzAppRoot(
             }
 
             fun patchSquadComments(list: List<SquadCommentItem>): List<SquadCommentItem> = list.map { c ->
-                val nested = patchSquadComments(c.replies)
+                val nested = patchSquadComments(c.children)
                 if (!c.anonymousMask && isMine(c.author)) {
                     c.copy(
                         author = nextHandle.ifBlank { c.author },
@@ -570,9 +570,9 @@ fun KruzAppRoot(
                         authorIsGov = nextGov,
                         affiliatedOrg = nextAffil,
                         affiliatedOrgAvatarUrl = nextAffilAvatar,
-                        replies = nested,
+                        children = nested,
                     )
-                } else if (nested != c.replies) c.copy(replies = nested) else c
+                } else if (nested != c.children) c.copy(children = nested) else c
             }
 
             threads = threads.map { t ->
@@ -781,21 +781,35 @@ fun KruzAppRoot(
             val dStViews = async { KruzSupabaseClient.fetchMyStoryViews() }
             val dComms = async { KruzSupabaseClient.fetchCommunities(60) }
             val dJoined = async { KruzSupabaseClient.fetchJoinedCommunitySlugs() }
+            val pRes = dProf.await()
+            val txRes = dTx.await()
+            val callsRes = dCalls.await()
+            val mutualsRes = dMutuals.await()
+            val postsRes = dPosts.await()
+            val engRes = dEng.await()
+            val svRes = dSv.await()
+            val pvRes = dPv.await()
+            val cEngRes = dCEng.await()
+            val bcRes = dBc.await()
+            val stRes = dSt.await()
+            val stViewsRes = dStViews.await()
+            val commsRes = dComms.await()
+            val joinedRes = dJoined.await()
             object {
-                val profJson = dProf.await()
-                val txJson = dTx.await()
-                val callsJson = dCalls.await()
-                val mutualsJson = dMutuals.await()
-                val postsJson = dPosts.await()
-                val myEngJson = dEng.await()
-                val svJson = dSv.await()
-                val pvJson = dPv.await()
-                val myCEngJson = dCEng.await()
-                val bcJson = dBc.await()
-                val stJson = dSt.await()
-                val myStoryViewsJson = dStViews.await()
-                val commJson = dComms.await()
-                val joinedSlugSet = dJoined.await()
+                val profJson = pRes
+                val txJson = txRes
+                val callsJson = callsRes
+                val mutualsJson = mutualsRes
+                val postsJson = postsRes
+                val myEngJson = engRes
+                val svJson = svRes
+                val pvJson = pvRes
+                val myCEngJson = cEngRes
+                val bcJson = bcRes
+                val stJson = stRes
+                val myStoryViewsJson = stViewsRes
+                val commJson = commsRes
+                val joinedSlugSet = joinedRes
             }
         }
         val profJson = wave1.profJson
