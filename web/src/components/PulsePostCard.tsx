@@ -1,4 +1,4 @@
-import { CheckCircle, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
 import type { AudioSpace, PostMediaItem, PostReply, PulsePost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
@@ -130,6 +130,8 @@ export interface PulsePostCardProps {
   onOpenRepostMenu?: (post: PulsePost) => void;
   onToggleBookmark?: (postId: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
+  onTipCreator?: (post: PulsePost) => void;
+  onUnlockSubscriberPost?: (post: PulsePost) => void;
   onOpenShareSheet?: (post: PulsePost) => void;
   onVotePoll?: (postId: string, optionId: string) => void;
   onTogglePinPost?: (postId: string) => void;
@@ -146,6 +148,13 @@ export interface PulsePostCardProps {
       postId?: string;
       authorName: string;
       authorHandle: string;
+      authorAvatarUrl?: string;
+      authorAvatarShape?: 'circle' | 'square';
+      authorVerified?: boolean;
+      authorIsOrg?: boolean;
+      authorIsGov?: boolean;
+      affiliatedOrg?: string;
+      affiliatedOrgAvatarUrl?: string;
       caption: string;
       likes?: number;
       reposts?: number;
@@ -175,6 +184,8 @@ export function PulsePostCard({
   onOpenRepostMenu,
   onToggleBookmark,
   onOpenPostMarket,
+  onTipCreator,
+  onUnlockSubscriberPost,
   onOpenShareSheet,
   onVotePoll,
   onTogglePinPost,
@@ -376,7 +387,20 @@ export function PulsePostCard({
               postId: post.id,
               authorName: post.author.name,
               authorHandle: post.author.handle,
+              authorAvatarUrl: post.author.avatarUrl,
+              authorAvatarShape: post.author.avatarShape,
+              authorVerified: post.author.verified,
+              authorIsOrg: Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square'),
+              authorIsGov: post.author.isGov,
+              affiliatedOrg: post.author.affiliatedOrg,
+              affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
               caption: post.body,
+              likes: post.likes,
+              reposts: post.reposts,
+              replies: post.replies.length,
+              liked: post.liked,
+              reposted: post.reposted,
+              bookmarked: post.bookmarked,
             });
           }}
         >
@@ -493,6 +517,30 @@ export function PulsePostCard({
           </button>
         </div>
         <div className="k-footer-right">
+          {post.subscriberOnly && !isOwn && onUnlockSubscriberPost && (
+            <button
+              type="button"
+              className="k-kz-pill"
+              onClick={() => onUnlockSubscriberPost(post)}
+              style={{ color: 'var(--brand)' }}
+              aria-label="Subscribe to unlock"
+            >
+              <Crown size={11} weight="fill" />
+              Sub
+            </button>
+          )}
+          {onTipCreator && !isOwn && (
+            <button
+              type="button"
+              className="k-kz-pill"
+              onClick={() => onTipCreator(post)}
+              aria-label="Tip creator Naira"
+              style={{ color: 'var(--emerald)' }}
+            >
+              <Coins size={11} weight="fill" />
+              ₦
+            </button>
+          )}
           {onOpenPostMarket && (
             <button
               type="button"

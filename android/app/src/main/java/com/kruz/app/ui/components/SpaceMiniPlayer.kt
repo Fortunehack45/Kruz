@@ -1,5 +1,14 @@
 package com.kruz.app.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaRecorder
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import java.io.File
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -99,9 +108,115 @@ fun SpaceMiniPlayer(
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentUid = KruzSupabaseClient.currentUserId.orEmpty()
     val isUuidSpace = remember(space.id) { Regex("^[0-9a-fA-F-]{36}$").matches(space.id) }
+
+    // Real host microphone audio recording (saved & uploaded on End Space for replay)
+    val recorderRef = remember(space.id) { mutableStateOf<MediaRecorder?>(null) }
+    val recFileRef = remember(space.id) { mutableStateOf<File?>(null) }
+    val recStartMsRef = remember(space.id) { mutableLongStateOf(0L) }
+    var isRecordingAudio by remember(space.id) { mutableStateOf(false) }
+    var isUploadingReplay by remember(space.id) { mutableStateOf(false) }
+    var hasMicPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    fun startHostRecording() {
+        if (!hasMicPerm || recorderRef.value != null) return
+        runCatching {
+            val outFile = File(ctx.cacheDir, "space_${space.id}_${System.currentTimeMillis()}.m4a")
+            @Suppress("DEPRECATION")
+            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(ctx) else MediaRecorder()
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setAudioEncodingBitRate(32_000)
+            mr.setAudioSamplingRate(22_050)
+            mr.setOutputFile(outFile.absolutePath)
+            mr.prepare()
+            mr.start()
+            recorderRef.value = mr
+            recFileRef.value = outFile
+            recStartMsRef.value = System.currentTimeMillis()
+            isRecordingAudio = true
+        }.onFailure {
+            recorderRef.value = null
+            recFileRef.value = null
+            isRecordingAudio = false
+        }
+    }
+
+    fun stopAndUploadRecording(onDone: () -> Unit) {
+        val mr = recorderRef.value
+        val file = recFileRef.value
+        val startedAt = recStartMsRef.value
+        recorderRef.value = null
+        recFileRef.value = null
+        isRecordingAudio = false
+        if (mr == null || file == null) {
+            onDone()
+            return
+        }
+        runCatching {
+            mr.stop()
+        }
+        runCatching { mr.release() }
+        val durSec = if (startedAt > 0L) ((System.currentTimeMillis() - startedAt) / 1000L).toInt().coerceAtLeast(1) else null
+        if (!file.exists() || file.length() < 512L || !isUuidSpace || !KruzSupabaseClient.isSignedIn) {
+            runCatching { file.delete() }
+            onDone()
+            return
+        }
+        isUploadingReplay = true
+        scope.launch {
+            runCatching {
+                val bytes = file.readBytes()
+                val url = KruzSupabaseClient.uploadMedia("spaces", "replay_${space.id}.m4a", bytes, "audio/mp4")
+                if (!url.isNullOrBlank()) {
+                    KruzSupabaseClient.saveSpaceRecording(space.id, url, durSec)
+                    onToast("Space replay saved")
+                }
+            }
+            runCatching { file.delete() }
+            isUploadingReplay = false
+            onDone()
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasMicPerm = granted
+        if (granted && isHost) {
+            startHostRecording()
+        } else if (!granted) {
+            onToast("Allow microphone access to record Space audio")
+        }
+    }
+
+    LaunchedEffect(space.id, isHost, space.recordSpace, hasMicPerm) {
+        if (isHost && isUuidSpace && space.recordSpace) {
+            if (!hasMicPerm) {
+                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } else if (recorderRef.value == null) {
+                startHostRecording()
+            }
+        }
+    }
+
+    DisposableEffect(space.id) {
+        onDispose {
+            recorderRef.value?.let { mr ->
+                runCatching { mr.stop() }
+                runCatching { mr.release() }
+            }
+            recorderRef.value = null
+            recFileRef.value?.let { runCatching { it.delete() } }
+            recFileRef.value = null
+        }
+    }
 
     var handRaised by remember(space.id) { mutableStateOf(false) }
     var selfMuted by remember(space.id) { mutableStateOf(!isHost) }
@@ -308,6 +423,11 @@ fun SpaceMiniPlayer(
     fun toggleMic() {
         val next = !selfMuted
         selfMuted = next
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            recorderRef.value?.let { mr ->
+                runCatching { if (next) mr.pause() else mr.resume() }
+            }
+        }
         participants = participants.map {
             if (it.userId == currentUid) it.copy(isMuted = next, speaking = !next) else it
         }
@@ -400,7 +520,11 @@ fun SpaceMiniPlayer(
                     ) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(p.brand))
                         Text(
-                            "LIVE · $totalListening listening",
+                            buildString {
+                                append("LIVE · $totalListening listening")
+                                if (isRecordingAudio) append(" · REC")
+                                else if (isUploadingReplay) append(" · Saving")
+                            },
                             color = p.brand,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -434,7 +558,24 @@ fun SpaceMiniPlayer(
                         Text("End this Space for everyone?", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Cancel", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { confirmEnd = false }.padding(horizontal = 6.dp, vertical = 4.dp))
-                            Text("End", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(p.crimson).clickable { confirmEnd = false; onEndSpace() }.padding(horizontal = 14.dp, vertical = 5.dp))
+                            Text(
+                                "End",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(p.crimson)
+                                    .clickable(enabled = !isUploadingReplay) {
+                                        confirmEnd = false
+                                        if (recorderRef.value != null) {
+                                            stopAndUploadRecording { onEndSpace() }
+                                        } else {
+                                            onEndSpace()
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 5.dp),
+                            )
                         }
                     }
                 }

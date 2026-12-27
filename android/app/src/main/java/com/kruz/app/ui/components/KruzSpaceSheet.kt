@@ -652,17 +652,119 @@ fun KruzEmbeddedSpaceCard(
                 }
             }
             else -> {
-                val dur = formatSpaceDuration(space.startedAtIso, space.endedAtIso)
+                val dur = space.durationSec?.takeIf { it > 0 }?.let { s ->
+                    if (s >= 60) "${s / 60}m ${s % 60}s" else "${s}s"
+                } ?: formatSpaceDuration(space.startedAtIso, space.endedAtIso)
+                val replayUrl = space.audioUrl?.takeIf { it.isNotBlank() }
+                var isPlayingReplay by remember(replayUrl) { mutableStateOf(false) }
+                var replayProgress by remember(replayUrl) { mutableFloatStateOf(0f) }
+                val playerRef = remember(replayUrl) { mutableStateOf<android.media.MediaPlayer?>(null) }
+
+                DisposableEffect(replayUrl) {
+                    onDispose {
+                        playerRef.value?.let { mp ->
+                            runCatching {
+                                if (mp.isPlaying) mp.stop()
+                                mp.release()
+                            }
+                        }
+                        playerRef.value = null
+                    }
+                }
+
+                LaunchedEffect(isPlayingReplay, replayUrl) {
+                    while (isPlayingReplay) {
+                        val mp = playerRef.value
+                        if (mp != null) {
+                            runCatching {
+                                val d = mp.duration.coerceAtLeast(1)
+                                replayProgress = (mp.currentPosition.toFloat() / d.toFloat()).coerceIn(0f, 1f)
+                            }
+                        }
+                        kotlinx.coroutines.delay(250)
+                    }
+                }
+
                 Text(
                     buildString {
                         append("Space ended")
                         if (dur != null) append(" · $dur")
-                        if (space.recordSpace) append(" · Replay saved")
+                        if (replayUrl != null) append(" · Replay ready")
                     },
                     color = p.inkMuted,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                 )
+
+                if (replayUrl != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable {
+                                val existing = playerRef.value
+                                if (isPlayingReplay && existing != null) {
+                                    runCatching { existing.pause() }
+                                    isPlayingReplay = false
+                                } else if (existing != null) {
+                                    runCatching { existing.start() }
+                                    isPlayingReplay = true
+                                } else {
+                                    val mp = android.media.MediaPlayer()
+                                    playerRef.value = mp
+                                    runCatching {
+                                        mp.setDataSource(replayUrl)
+                                        mp.setOnPreparedListener { ready ->
+                                            ready.start()
+                                            isPlayingReplay = true
+                                        }
+                                        mp.setOnCompletionListener {
+                                            isPlayingReplay = false
+                                            replayProgress = 0f
+                                        }
+                                        mp.setOnErrorListener { _, _, _ ->
+                                            isPlayingReplay = false
+                                            true
+                                        }
+                                        mp.prepareAsync()
+                                    }.onFailure { isPlayingReplay = false }
+                                }
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            if (isPlayingReplay) KruzIcons.PauseFill else KruzIcons.PlayFill,
+                            contentDescription = if (isPlayingReplay) "Pause replay" else "Play replay",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.22f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(replayProgress.coerceIn(0f, 1f))
+                                    .clip(CircleShape)
+                                    .background(p.brand),
+                            )
+                        }
+                        Text(
+                            if (isPlayingReplay) "Playing" else "Play replay",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         }
     }

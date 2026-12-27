@@ -74,6 +74,8 @@ import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.*
 import com.kruz.app.ui.components.EntityFormResult
 import com.kruz.app.ui.components.KruzAffiliateBadge
+import com.kruz.app.ui.components.LocalUserAvatarUrl
+import com.kruz.app.ui.components.LocalUserIsSquareAvatar
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzEntityEditorScreen
@@ -123,6 +125,71 @@ private data class GroupMemberRow(
  * Kruz Breathe Chat & Messaging UI — primarily Kruz's warm, rounded, card-based design language
  * with subtle Discord touches (hub pill switcher, collapsible #channels, reply quotes, reactions).
  */
+private fun chatReplyPreviewText(m: ChatMessageItem): String = when {
+    m.text.isNotBlank() -> m.text
+    m.isVoiceNote || m.mediaType == "audio" -> "Voice note"
+    m.mediaType == "video" -> "Video"
+    m.mediaType == "image" -> "Photo"
+    m.attachment?.kind == "location" -> m.attachment.label?.ifBlank { "Location" } ?: "Location"
+    m.attachment?.kind == "post" -> "Shared post"
+    else -> "Message"
+}
+
+@Composable
+private fun ChatStagedMediaPreviewBar(
+    mediaUri: android.net.Uri,
+    isVideo: Boolean,
+    onRemove: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(p.bgSubtle)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            KruzMediaImage(
+                resId = null,
+                url = mediaUri.toString(),
+                contentDescription = "Selected media",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isVideo) {
+                Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                if (isVideo) "Video ready" else "Photo ready",
+                color = p.inkPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text("Add a caption below or tap send", color = p.inkMuted, fontSize = 11.5.sp)
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(p.bgCard)
+                .clickable(onClick = onRemove),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(KruzIcons.XBold, contentDescription = "Remove media", tint = p.inkPrimary, modifier = Modifier.size(12.dp))
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatHubScreen(
@@ -130,6 +197,7 @@ fun ChatHubScreen(
     servers: List<DiscordServerItem> = emptyList(),
     isLoading: Boolean = false,
     currentUserName: String = "You",
+    currentUserHandle: String = "",
     initialThreadId: String? = null,
     initialScrollTop: Boolean = false,
     initialShowInfo: Boolean = false,
@@ -161,6 +229,8 @@ fun ChatHubScreen(
         channelId: String?,
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onOpenSharedPost: (postId: String, postKind: String) -> Unit = { _, _ -> },
+    onSendMoneyInChat: (ChatThreadItem) -> Unit = {},
+    onOpenWallet: () -> Unit = {},
     onJoinServer: (DiscordServerItem) -> Unit = {},
     onCreateGroup: (EntityFormResult) -> Unit = {},
     onUpdateGroup: (String, EntityFormResult) -> Unit = { _, _ -> },
@@ -175,6 +245,8 @@ fun ChatHubScreen(
     val p = LocalKruzPalette.current
     val ctx = LocalContext.current
     val openMediaViewer = LocalOpenMediaViewer.current
+    val selfAvatarUrl = LocalUserAvatarUrl.current
+    val selfIsSquare = LocalUserIsSquareAvatar.current
     val openBrowser = LocalOpenInAppBrowser.current
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
@@ -509,6 +581,7 @@ fun ChatHubScreen(
                                 letterSpacing = (-0.5).sp,
                             )
                             if (openThread?.verified == true) VerifiedBadge(size = 15.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
+                            if (!openThread?.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 14.dp)
                             if (!openThread?.affiliatedOrg.isNullOrBlank()) {
                                 KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 15.dp)
                             }
@@ -1171,38 +1244,20 @@ fun ChatHubScreen(
         val roomKey = openThread?.id ?: openChannel!!.id
         val listState = rememberLazyListState()
         val roomScope = rememberCoroutineScope()
+        var stagedMediaUri by remember(roomKey) { mutableStateOf<android.net.Uri?>(null) }
+        var stagedMediaIsVideo by remember(roomKey) { mutableStateOf(false) }
 
         val photoAttachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            roomScope.launch {
-                isUploadingMedia = true
-                val uploadedUrl = if (KruzSupabaseClient.isSignedIn) {
-                    KruzSupabaseClient.uploadMediaUri(ctx, "chat", uri.toString(), isVideo = false) ?: uri.toString()
-                } else uri.toString()
-                isUploadingMedia = false
-                onSendAttachment(roomKey, "", uploadedUrl, "image", false, null, null, !isDmRoom, activeServer?.id, openChannel?.id)
-            }
+            stagedMediaUri = uri
+            stagedMediaIsVideo = false
+            showAttachStrip = false
         }
         val videoAttachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
-            roomScope.launch {
-                isUploadingMedia = true
-                val durLabel = KruzDeviceGallery.resolveVideoDurationLabel(ctx, uri)
-                val uploadedUrl = if (KruzSupabaseClient.isSignedIn) {
-                    KruzSupabaseClient.uploadMediaUri(ctx, "chat", uri.toString(), isVideo = true) ?: uri.toString()
-                } else uri.toString()
-                val thumbUrl = if (KruzSupabaseClient.isSignedIn) {
-                    KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, uri.toString())?.let { jpg ->
-                        KruzSupabaseClient.uploadMedia("chat", "thumb.jpg", jpg, "image/jpeg")
-                    }
-                } else null
-                isUploadingMedia = false
-                onSendAttachment(
-                    roomKey, "", uploadedUrl, "video", false, null,
-                    ChatAttachment(kind = "video", thumbnailUrl = thumbUrl, durationLabel = durLabel),
-                    !isDmRoom, activeServer?.id, openChannel?.id,
-                )
-            }
+            stagedMediaUri = uri
+            stagedMediaIsVideo = true
+            showAttachStrip = false
         }
         val micAttachLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted && !isRecordingVoice) {
@@ -1361,6 +1416,7 @@ fun ChatHubScreen(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (openThread?.verified == true) VerifiedBadge(size = 13.dp, isOrg = openThread.isSquareAvatar, isGov = openThread.isGov)
+                                        if (!openThread?.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 13.dp)
                                         if (!openThread?.affiliatedOrg.isNullOrBlank()) {
                                             KruzAffiliateBadge(orgName = openThread!!.affiliatedOrg!!, avatarUrl = openThread.affiliatedOrgAvatarUrl, size = 13.5.dp)
                                         }
@@ -1572,7 +1628,7 @@ fun ChatHubScreen(
                                                 }
                                                 if (shouldReply) {
                                                     editingMsg = null
-                                                    replyTarget = ReplyRef(authorName, m.text.ifBlank { "Voice note" })
+                                                replyTarget = ReplyRef(authorName, chatReplyPreviewText(m))
                                                 }
                                             },
                                             onDragCancel = {
@@ -1688,6 +1744,7 @@ fun ChatHubScreen(
                                                                             authorName = sr.authorName.ifBlank { authorName },
                                                                             authorHandle = sr.authorHandle,
                                                                             caption = sr.textOverlay.ifBlank { sr.caption },
+                                                                            isChatMedia = true,
                                                                         ),
                                                                     )
                                                                 }
@@ -1847,7 +1904,13 @@ fun ChatHubScreen(
                                                                     KruzMediaViewerPayload(
                                                                         items = listOf(PostMediaItem(url = m.mediaUrl, isVideo = false)),
                                                                         authorName = authorName,
+                                                                        authorAvatarUrl = if (isMine) selfAvatarUrl else openThread?.avatarUrl,
+                                                                        authorIsSquare = if (isMine) selfIsSquare else (openThread?.isSquareAvatar == true),
+                                                                        authorVerified = if (isMine) false else (openThread?.verified == true),
+                                                                        authorIsOrg = if (isMine) selfIsSquare else (openThread?.isSquareAvatar == true),
+                                                                        authorAffiliatedOrg = if (isMine) null else openThread?.affiliatedOrg,
                                                                         caption = m.text,
+                                                                        isChatMedia = true,
                                                                     ),
                                                                 )
                                                             },
@@ -1876,7 +1939,13 @@ fun ChatHubScreen(
                                                                             ),
                                                                         ),
                                                                         authorName = authorName,
+                                                                        authorAvatarUrl = if (isMine) selfAvatarUrl else openThread?.avatarUrl,
+                                                                        authorIsSquare = if (isMine) selfIsSquare else (openThread?.isSquareAvatar == true),
+                                                                        authorVerified = if (isMine) false else (openThread?.verified == true),
+                                                                        authorIsOrg = if (isMine) selfIsSquare else (openThread?.isSquareAvatar == true),
+                                                                        authorAffiliatedOrg = if (isMine) null else openThread?.affiliatedOrg,
                                                                         caption = m.text,
+                                                                        isChatMedia = true,
                                                                     ),
                                                                 )
                                                             },
@@ -1947,6 +2016,26 @@ fun ChatHubScreen(
                                                         Text(loc.address ?: "Tap to open map", color = subtleInk, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                                     }
                                                 }
+                                            } else if (m.attachment?.kind == "wallet_transfer") {
+                                                val wa = m.attachment
+                                                Column(
+                                                    modifier = Modifier
+                                                        .widthIn(min = 195.dp, max = 240.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(if (isMine) Color.White.copy(alpha = 0.16f) else Color(0x1F10B981))
+                                                        .border(1.dp, if (isMine) Color.White.copy(alpha = 0.28f) else Color(0x5510B981), RoundedCornerShape(12.dp))
+                                                        .clickable { onOpenWallet() }
+                                                        .padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        Icon(KruzIcons.Coins, contentDescription = null, tint = if (isMine) Color.White else p.emerald, modifier = Modifier.size(14.dp))
+                                                        Text("Kruz Wallet Transfer", color = textInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    Text("₦${String.format("%,.2f", wa.amountKobo / 100.0)}", color = textInk, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                                                    if (!wa.note.isNullOrBlank()) Text(wa.note, color = textInk, fontSize = 12.sp)
+                                                    Text("Instant · Tap to view wallet →", color = subtleInk, fontSize = 10.5.sp)
+                                                }
                                             } else if (m.attachment?.kind == "post") {
                                                 val pa = m.attachment
                                                 Column(
@@ -1973,6 +2062,7 @@ fun ChatHubScreen(
                                                         )
                                                         Text(pa.authorName ?: "Post", color = textInk, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                         if (pa.authorVerified) VerifiedBadge(size = 11.dp, isOrg = pa.authorIsSquare, isGov = pa.authorIsGov)
+                                                        if (!pa.authorAffiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = pa.authorAffiliatedOrg, avatarUrl = pa.authorAffiliatedOrgAvatarUrl, size = 11.5.dp)
                                                     }
                                                     if (!pa.body.isNullOrBlank()) {
                                                         Text(pa.body, color = textInk, fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -2061,7 +2151,10 @@ fun ChatHubScreen(
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(p.bgSubtle)
                                         .combinedClickable(
-                                            onClick = { editingMsg = null; replyTarget = ReplyRef(authorName, m.text.ifBlank { "Voice note" }) },
+                                            onClick = {
+                                                editingMsg = null
+                                                replyTarget = ReplyRef(authorName, chatReplyPreviewText(m))
+                                            },
                                             onLongClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 actionMenuMsgId = m.id
@@ -2187,10 +2280,11 @@ fun ChatHubScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(
+                        listOfNotNull(
                             "Photo" to KruzIcons.Image,
                             "Video" to KruzIcons.VideoCamera,
                             "Voice" to KruzIcons.MicrophoneFill,
+                            if (openThread?.type == "dm") ("Send ₦" to KruzIcons.Coins) else null,
                             "Location" to KruzIcons.MapPin,
                             "Post" to KruzIcons.ShareFat,
                         ).forEach { (label, icon) ->
@@ -2210,6 +2304,7 @@ fun ChatHubScreen(
                                                 else if (voiceRecorder.start()) isRecordingVoice = true
                                                 else onToast("Could not access microphone")
                                             }
+                                            "Send ₦" -> openThread?.let(onSendMoneyInChat)
                                             "Location" -> showLocationSheet = true
                                             "Post" -> showPostPickerSheet = true
                                         }
@@ -2384,6 +2479,14 @@ fun ChatHubScreen(
                         }
                     }
                 } else {
+                // Staged media preview bar so users can type a caption before sending
+                stagedMediaUri?.let { mediaUri ->
+                    ChatStagedMediaPreviewBar(
+                        mediaUri = mediaUri,
+                        isVideo = stagedMediaIsVideo,
+                        onRemove = { stagedMediaUri = null; stagedMediaIsVideo = false },
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2426,7 +2529,11 @@ fun ChatHubScreen(
                             decorationBox = { inner ->
                                 if (draft.isEmpty()) {
                                     Text(
-                                        if (openThread != null) "Message ${openThread.name.substringBefore(" ")}" else "Message #${openChannel!!.name}",
+                                        when {
+                                            stagedMediaUri != null -> "Add a caption..."
+                                            openThread != null -> "Message ${openThread.name.substringBefore(" ")}"
+                                            else -> "Message #${openChannel!!.name}"
+                                        },
                                         color = p.inkMuted,
                                         fontSize = 14.5.sp,
                                     )
@@ -2441,14 +2548,47 @@ fun ChatHubScreen(
                             modifier = Modifier.size(20.dp).clickable { showEmojiStrip = !showEmojiStrip; showAttachStrip = false },
                         )
                     }
-                    val canSend = draft.isNotBlank()
+                    val canSend = draft.isNotBlank() || stagedMediaUri != null
                     Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(if (canSend) p.brand else p.bgCard)
-                            .clickable {
-                                if (canSend) {
+                            .clickable(enabled = !isUploadingMedia) {
+                                val pendingUri = stagedMediaUri
+                                val pendingIsVid = stagedMediaIsVideo
+                                if (pendingUri != null) {
+                                    val cap = draft.trim()
+                                    stagedMediaUri = null
+                                    stagedMediaIsVideo = false
+                                    draftField = androidx.compose.ui.text.input.TextFieldValue("")
+                                    replyTarget = null
+                                    roomScope.launch {
+                                        isUploadingMedia = true
+                                        val durLabel = if (pendingIsVid) KruzDeviceGallery.resolveVideoDurationLabel(ctx, pendingUri) else ""
+                                        val uploadedUrl = if (KruzSupabaseClient.isSignedIn) {
+                                            KruzSupabaseClient.uploadMediaUri(ctx, "chat", pendingUri.toString(), isVideo = pendingIsVid) ?: pendingUri.toString()
+                                        } else pendingUri.toString()
+                                        val thumbUrl = if (pendingIsVid && KruzSupabaseClient.isSignedIn) {
+                                            KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, pendingUri.toString())?.let { jpg ->
+                                                KruzSupabaseClient.uploadMedia("chat", "thumb.jpg", jpg, "image/jpeg")
+                                            }
+                                        } else null
+                                        isUploadingMedia = false
+                                        onSendAttachment(
+                                            roomKey,
+                                            cap,
+                                            uploadedUrl,
+                                            if (pendingIsVid) "video" else "image",
+                                            false,
+                                            null,
+                                            if (pendingIsVid) ChatAttachment(kind = "video", thumbnailUrl = thumbUrl, durationLabel = durLabel) else null,
+                                            !isDmRoom,
+                                            activeServer?.id,
+                                            openChannel?.id,
+                                        )
+                                    }
+                                } else if (draft.isNotBlank()) {
                                     val txt = draft.trim()
                                     val ed = editingMsg
                                     if (ed != null) {
@@ -2498,6 +2638,8 @@ fun ChatHubScreen(
                 KruzChatPostPickerSheet(
                     posts = feedPosts,
                     squads = feedSquads,
+                    currentUserHandle = currentUserHandle,
+                    currentUserName = currentUserName,
                     onPick = { postAtt ->
                         showPostPickerSheet = false
                         onSendAttachment(roomKey, "", null, null, false, null, postAtt, !isDmRoom, activeServer?.id, openChannel?.id)
@@ -2583,7 +2725,7 @@ fun ChatHubScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         editingMsg = null
-                                        replyTarget = ReplyRef(menuAuthor, menuMsg.text.ifBlank { "Voice note" })
+                                        replyTarget = ReplyRef(menuAuthor, chatReplyPreviewText(menuMsg))
                                         actionMenuMsgId = null
                                     }
                                     .padding(horizontal = 18.dp, vertical = 13.dp),
@@ -3054,6 +3196,7 @@ fun ChatHubScreen(
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
                                     if (t.verified) VerifiedBadge(size = 13.dp, isOrg = t.isSquareAvatar, isGov = t.isGov)
+                                    if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, avatarUrl = t.affiliatedOrgAvatarUrl, size = 13.dp)
                                     if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, avatarUrl = t.affiliatedOrgAvatarUrl, size = 13.dp)
                                     if (t.encrypted) Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(11.dp))
                                 }

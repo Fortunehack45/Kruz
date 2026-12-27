@@ -4,6 +4,7 @@ import {
   BookmarkSimple,
   ChartLineUp,
   ChatCircle,
+  Coins,
   FilmSlate,
   GearSix,
   House,
@@ -26,7 +27,8 @@ import {
 } from './data/constants';
 import { supabase } from './services/supabase';
 import { fetchMonetizationStatus, verifyPaystackPayment } from './services/monetizationApi';
-import type { MonetizationStatus } from './types';
+import { CreatorSubscribeModal, SendMoneyModal, SetWalletPinModal, TipCreatorModal } from './components/MonetizationModals';
+import type { CreatorSubscriptionPlan, MonetizationStatus } from './types';
 import {
   createSpace,
   deleteOwnCommentAny,
@@ -49,6 +51,7 @@ import {
   recordStoryView,
   sendMessage,
   sendPasswordResetEmailWeb,
+  setSquadVote,
   startScheduledSpace,
   toggleCommentEngagement,
   toggleFollow,
@@ -225,6 +228,10 @@ export function App() {
   const [claimedToday, setClaimedToday] = useState<boolean>(false);
   const [walletTxs, setWalletTxs] = useState<WalletTransaction[]>([]);
   const [monetizationStatus, setMonetizationStatus] = useState<MonetizationStatus | null>(null);
+  const [tipTarget, setTipTarget] = useState<{ creatorId: string; handle: string; postId?: string } | null>(null);
+  const [subTarget, setSubTarget] = useState<{ creatorId: string; handle: string; plan: CreatorSubscriptionPlan } | null>(null);
+  const [chatSendTarget, setChatSendTarget] = useState<{ handle: string; conversationId?: string } | null>(null);
+  const [rootShowPinModal, setRootShowPinModal] = useState(false);
   const [bookmarkedComments, setBookmarkedComments] = useState<BookmarkedCommentItem[]>([]);
   const [aiSwitches, setAiSwitches] = useState<AiAgentSwitch[]>(DEFAULT_AI_SWITCHES);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -1482,8 +1489,9 @@ export function App() {
               { id: 'notifs', label: 'Notifications', icon: Bell, badge: unreadNotifs, active: sheet === 'notifications', onClick: () => { setShowCallsHub(false); setSheet('notifications'); } },
               { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkSimple, active: sheet === 'bookmarks', onClick: () => { setShowCallsHub(false); setSheet('bookmarks'); } },
               { id: 'market', label: 'Post Market', icon: TrendUp, active: sheet === 'post-market', onClick: () => { setShowCallsHub(false); setSheet('post-market'); } },
+              { id: 'monetization', label: 'Monetization', icon: Coins, active: sheet === 'creator-studio', onClick: () => { setShowCallsHub(false); setSheet('creator-studio'); } },
               { id: 'studio', label: 'Creator Studio', icon: ChartLineUp, active: sheet === 'creator-studio', onClick: () => { setShowCallsHub(false); setSheet('creator-studio'); } },
-              { id: 'wallet', label: 'KZ Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowCallsHub(false); setSheet('wallet'); } },
+              { id: 'wallet', label: 'Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowCallsHub(false); setSheet('wallet'); } },
               { id: 'profile', label: 'Profile', icon: User, active: Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowCallsHub(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
               { id: 'settings', label: 'Settings', icon: GearSix, active: sheet === 'settings', onClick: () => { setShowCallsHub(false); setSheet('settings'); } },
             ].map((item) => {
@@ -1774,23 +1782,21 @@ export function App() {
                 setOpenSquadPostId(sqId);
               }}
               onVoteSquad={(id, dir) => {
-                if (authUserId && isUuid(id)) {
-                  const target = squadPosts.find((p) => p.id === id);
-                  const next = (target?.userVote || 0) === dir ? 0 : dir;
-                  if (next === 0) {
-                    void supabase.from('squad_votes').delete().eq('post_id', id).eq('user_id', authUserId);
-                  } else {
-                    void supabase.from('squad_votes').upsert({ post_id: id, user_id: authUserId, direction: next });
-                  }
-                }
+                const target = squadPosts.find((p) => p.id === id);
+                const cur = target?.userVote || 0;
+                const next = (cur === dir ? 0 : dir) as -1 | 0 | 1;
                 setSquadPosts((prev) =>
-                  prev.map((p) => {
-                    if (p.id !== id) return p;
-                    const cur = p.userVote || 0;
-                    const next = cur === dir ? 0 : dir;
-                    return { ...p, userVote: next, score: p.score + (next - cur) };
-                  }),
+                  prev.map((p) => (p.id === id ? { ...p, userVote: next, score: p.score + (next - (p.userVote || 0)) } : p)),
                 );
+                if (authUserId && isUuid(id)) {
+                  void setSquadVote(id, next).then((res) => {
+                    if (res && res.ok) {
+                      setSquadPosts((prev) =>
+                        prev.map((p) => (p.id === id ? { ...p, userVote: res.vote, score: res.score } : p)),
+                      );
+                    }
+                  });
+                }
               }}
               onToggleJoinSquad={(id) => {
                 const target = squadPosts.find((p) => p.id === id);
@@ -1940,6 +1946,15 @@ export function App() {
                 setProfileInitialVerifiedSheet(false);
                 setProfileViewUser(null);
                 setSheet('premium');
+              }}
+              onOpenMonetization={() => { setProfileViewUser(null); setSheet('creator-studio'); }}
+              onOpenTip={(target) => {
+                if (!target.id || !isUuid(target.id)) { showToast('Sign in to tip creators'); return; }
+                setTipTarget({ creatorId: target.id, handle: target.handle });
+              }}
+              onOpenSubscribe={(target, plan) => {
+                if (!target.id || !isUuid(target.id)) { showToast('Sign in to subscribe'); return; }
+                setSubTarget({ creatorId: target.id, handle: target.handle, plan });
               }}
               onOpenMarketAsset={(id) => setOpenMarketAssetId(id)}
               onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
@@ -2252,23 +2267,21 @@ export function App() {
                   }}
                   onToggleJoinCommunity={toggleJoinCommunityBySlug}
                   onVote={(id, dir) => {
-                    if (authUserId && isUuid(id)) {
-                      const target = squadPosts.find((p) => p.id === id);
-                      const next = (target?.userVote || 0) === dir ? 0 : dir;
-                      if (next === 0) {
-                        void supabase.from('squad_votes').delete().eq('post_id', id).eq('user_id', authUserId);
-                      } else {
-                        void supabase.from('squad_votes').upsert({ post_id: id, user_id: authUserId, direction: next });
-                      }
-                    }
+                    const target = squadPosts.find((p) => p.id === id);
+                    const cur = target?.userVote || 0;
+                    const next = (cur === dir ? 0 : dir) as -1 | 0 | 1;
                     setSquadPosts((prev) =>
-                      prev.map((p) => {
-                        if (p.id !== id) return p;
-                        const cur = p.userVote || 0;
-                        const next = cur === dir ? 0 : dir;
-                        return { ...p, userVote: next, score: p.score + (next - cur) };
-                      }),
+                      prev.map((p) => (p.id === id ? { ...p, userVote: next, score: p.score + (next - (p.userVote || 0)) } : p)),
                     );
+                    if (authUserId && isUuid(id)) {
+                      void setSquadVote(id, next).then((res) => {
+                        if (res && res.ok) {
+                          setSquadPosts((prev) =>
+                            prev.map((p) => (p.id === id ? { ...p, userVote: res.vote, score: res.score } : p)),
+                          );
+                        }
+                      });
+                    }
                   }}
                   onToggleJoin={(id) => {
                     const target = squadPosts.find((p) => p.id === id);
@@ -2683,6 +2696,10 @@ export function App() {
                     showToast('Comment deleted');
                   }}
                   onOpenPostMarket={openMarketForReel}
+                  onTipCreator={(reel) => {
+                    if (!reel.creator.id || !isUuid(reel.creator.id)) { showToast('Sign in to tip creators'); return; }
+                    setTipTarget({ creatorId: reel.creator.id, handle: reel.creator.handle, postId: isUuid(reel.id) ? reel.id : undefined });
+                  }}
                   onOpenShareSheet={(r) => setShareSheetReelId(r.id)}
                   onOpenRepostNote={(r) => setRepostNoteReelId(r.id)}
                   onDeleteReel={deletePostEverywhere}
@@ -2696,10 +2713,13 @@ export function App() {
                   servers={servers}
                   isLoading={isHydratingFeed}
                   initialThreadId={chatInitialThreadId}
+                  currentUserHandle={user.handle}
                   feedPosts={posts}
                   feedSquads={squadPosts}
                   campus={campus}
-                  onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
+                  onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta, isChatMedia: true })}
+                  onSendMoneyInChat={(thread) => setChatSendTarget({ handle: thread.peerHandle || thread.name, conversationId: isUuid(thread.id) ? thread.id : undefined })}
+                  onOpenWallet={() => setSheet('wallet')}
                   onOpenSharedPost={(pid, kind) => {
                     setChatRoomOpen(false);
                     if (kind === 'squad') {
@@ -3097,11 +3117,62 @@ export function App() {
           />
         )}
 
+        {tipTarget && (
+          <TipCreatorModal
+            creatorId={tipTarget.creatorId}
+            creatorHandle={tipTarget.handle}
+            postId={tipTarget.postId}
+            availableKobo={monetizationStatus?.balances.available_kobo ?? 0}
+            hasPin={Boolean(monetizationStatus?.has_pin)}
+            onNeedPin={() => setRootShowPinModal(true)}
+            onSuccess={() => void refreshMonetization()}
+            onClose={() => setTipTarget(null)}
+            onToast={showToast}
+          />
+        )}
+        {subTarget && (
+          <CreatorSubscribeModal
+            creatorId={subTarget.creatorId}
+            creatorHandle={subTarget.handle}
+            plan={subTarget.plan}
+            availableKobo={monetizationStatus?.balances.available_kobo ?? 0}
+            hasPin={Boolean(monetizationStatus?.has_pin)}
+            onNeedPin={() => setRootShowPinModal(true)}
+            onSuccess={() => void refreshMonetization()}
+            onClose={() => setSubTarget(null)}
+            onToast={showToast}
+          />
+        )}
+        {chatSendTarget && (
+          <SendMoneyModal
+            initialHandle={chatSendTarget.handle}
+            conversationId={chatSendTarget.conversationId}
+            availableKobo={monetizationStatus?.balances.available_kobo ?? 0}
+            hasPin={Boolean(monetizationStatus?.has_pin)}
+            onNeedPin={() => setRootShowPinModal(true)}
+            onSuccess={() => {
+              void refreshMonetization();
+              if (authUserId) void hydrateLiveData(authUserId);
+            }}
+            onClose={() => setChatSendTarget(null)}
+            onToast={showToast}
+          />
+        )}
+        {rootShowPinModal && (
+          <SetWalletPinModal
+            hasPin={Boolean(monetizationStatus?.has_pin)}
+            onSuccess={() => void refreshMonetization()}
+            onClose={() => setRootShowPinModal(false)}
+            onToast={showToast}
+          />
+        )}
         {drawerOpen && (
           <SideDrawer
             user={user}
             campus={campus}
             bookmarkedCount={bookmarkedCount}
+            availableNgnKobo={monetizationStatus?.balances.available_kobo ?? 0}
+            rewardsActive={Boolean(monetizationStatus?.enrollment.rewards_enabled)}
             theme={theme}
             dataSaver={dataSaver}
             onClose={() => setDrawerOpen(false)}
@@ -3111,6 +3182,7 @@ export function App() {
             onOpenSpaces={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); }}
             onOpenPremium={() => setSheet('premium')}
             onOpenCreatorStudio={() => setSheet('creator-studio')}
+            onOpenMonetization={() => setSheet('creator-studio')}
             onOpenPostMarket={() => setSheet('post-market')}
             onOpenWallet={() => setSheet('wallet')}
             onOpenSettings={() => setSheet('settings')}
@@ -3124,6 +3196,9 @@ export function App() {
           <PremiumPage
             currentTier={user.subscriptionTier || 'free'}
             initialTab={sheet === 'premium-org' ? 'organizations' : 'individual'}
+            availableWalletKobo={monetizationStatus?.balances.available_kobo ?? 0}
+            hasWalletPin={Boolean(monetizationStatus?.has_pin)}
+            onNeedPin={() => setRootShowPinModal(true)}
             onSelectTier={(tier: SubscriptionTier) =>
               setUser((u) => ({
                 ...u,

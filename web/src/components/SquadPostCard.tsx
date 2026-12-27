@@ -58,7 +58,19 @@ export interface SquadPostCardProps {
   onOpenMedia?: (
     items: PostMediaItem[],
     initialIndex: number,
-    meta: { authorName: string; authorHandle: string; caption: string },
+    meta: {
+      postId?: string;
+      authorName: string;
+      authorHandle: string;
+      authorAvatarUrl?: string;
+      authorAvatarShape?: 'circle' | 'square';
+      authorVerified?: boolean;
+      authorIsOrg?: boolean;
+      authorIsGov?: boolean;
+      affiliatedOrg?: string;
+      affiliatedOrgAvatarUrl?: string;
+      caption: string;
+    },
   ) => void;
   onToast?: (msg: string) => void;
 }
@@ -336,8 +348,16 @@ export function SquadPostCard({
             if (!onOpenMedia) return;
             e.stopPropagation();
             onOpenMedia([{ url: post.imageUrl!, type: 'image' }], 0, {
-              authorName: post.community,
-              authorHandle: post.author,
+              postId: post.id,
+              authorName: post.anonymousMask ? 'Anonymous' : post.community,
+              authorHandle: post.anonymousMask ? '' : post.author,
+              authorAvatarUrl: post.anonymousMask ? undefined : (post.authorAvatarUrl || post.communityAvatarUrl),
+              authorAvatarShape: !post.anonymousMask && post.authorAvatarShape === 'square' ? 'square' : 'circle',
+              authorVerified: !post.anonymousMask && Boolean(post.authorVerified),
+              authorIsOrg: !post.anonymousMask && Boolean(post.authorIsOrg),
+              authorIsGov: !post.anonymousMask && Boolean(post.authorIsGov),
+              affiliatedOrg: post.anonymousMask ? undefined : post.affiliatedOrg,
+              affiliatedOrgAvatarUrl: post.anonymousMask ? undefined : post.affiliatedOrgAvatarUrl,
               caption: post.title,
             });
           }}

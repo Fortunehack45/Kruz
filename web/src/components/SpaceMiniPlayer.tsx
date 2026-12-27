@@ -12,10 +12,12 @@ import {
 import {
   getSpaceRoomState,
   moderateSpaceParticipant,
+  saveSpaceRecording,
   sendSpaceMessage,
   sendSpaceReaction,
   setSpaceMute,
   toggleSpaceHand,
+  uploadKruzMedia,
   type SpaceRoomMessage,
   type SpaceRoomParticipant,
 } from '../services/kruzApi';
@@ -65,7 +67,99 @@ export function SpaceMiniPlayer({
   const [avatarReactions, setAvatarReactions] = useState<Record<string, string>>({});
   const seenRxRef = useRef<Set<string>>(new Set());
   const firstPollRef = useRef(true);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const recStartRef = useRef<number>(0);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isUploadingReplay, setIsUploadingReplay] = useState(false);
   const isUuidSpace = UUID_RE.test(space.id);
+
+  // Real browser microphone recording for Host when Record Space is enabled
+  useEffect(() => {
+    if (!isHost || !isUuidSpace || !space.recordSpace || !expanded) return;
+    if (recorderRef.current || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      return;
+    }
+    let cancelled = false;
+    void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+      if (cancelled) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const mr = mime ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 }) : new MediaRecorder(stream);
+      chunksRef.current = [];
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      mr.start(1000);
+      recorderRef.current = mr;
+      recStartRef.current = Date.now();
+      setIsRecordingAudio(true);
+    }).catch(() => {
+      setIsRecordingAudio(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [space.id, isHost, isUuidSpace, space.recordSpace, expanded]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+      } catch { /* ignore */ }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      recorderRef.current = null;
+      streamRef.current = null;
+    };
+  }, []);
+
+  const stopAndUploadRecording = async (): Promise<void> => {
+    const mr = recorderRef.current;
+    const stream = streamRef.current;
+    const started = recStartRef.current;
+    recorderRef.current = null;
+    streamRef.current = null;
+    setIsRecordingAudio(false);
+    if (!mr) {
+      stream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const blob: Blob = await new Promise((resolve) => {
+      mr.onstop = () => {
+        const mime = mr.mimeType || 'audio/webm';
+        resolve(new Blob(chunksRef.current, { type: mime }));
+      };
+      try {
+        if (mr.state !== 'inactive') mr.stop();
+        else resolve(new Blob(chunksRef.current, { type: mr.mimeType || 'audio/webm' }));
+      } catch {
+        resolve(new Blob([]));
+      }
+    });
+    stream?.getTracks().forEach((t) => t.stop());
+    if (blob.size < 512 || !currentUserId || !isUuidSpace) return;
+    setIsUploadingReplay(true);
+    try {
+      const ext = blob.type.includes('mp4') ? 'm4a' : 'webm';
+      const file = new File([blob], `replay_${space.id}.${ext}`, { type: blob.type || 'audio/webm' });
+      const url = await uploadKruzMedia(currentUserId, file, 'spaces');
+      if (url) {
+        const durSec = started > 0 ? Math.max(1, Math.round((Date.now() - started) / 1000)) : undefined;
+        await saveSpaceRecording(space.id, url, durSec);
+        onToast('Space replay saved');
+      }
+    } finally {
+      setIsUploadingReplay(false);
+    }
+  };
 
   const spawnFloatingEmoji = (emoji: string, userId?: string) => {
     const localId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -160,6 +254,13 @@ export function SpaceMiniPlayer({
   const handleToggleMic = async () => {
     const next = !selfMuted;
     setSelfMuted(next);
+    const mr = recorderRef.current;
+    if (mr) {
+      try {
+        if (next && mr.state === 'recording') mr.pause();
+        else if (!next && mr.state === 'paused') mr.resume();
+      } catch { /* ignore */ }
+    }
     setParticipants((prev) => prev.map((pt) => (pt.userId === currentUserId ? { ...pt, isMuted: next, speaking: !next } : pt)));
     if (isUuidSpace) {
       const ok = await setSpaceMute(space.id, next);
@@ -247,7 +348,7 @@ export function SpaceMiniPlayer({
 
           <span className="space-live-pill">
             <span className="live-dot" />
-            LIVE · {totalListening} listening
+            LIVE · {totalListening} listening{isRecordingAudio ? ' · REC' : isUploadingReplay ? ' · Saving' : ''}
           </span>
 
           <button className="space-leave-pill" onClick={() => (iAmHost ? setConfirmEnd(true) : onLeave())}>
@@ -260,7 +361,20 @@ export function SpaceMiniPlayer({
             <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink-primary)' }}>End this Space for everyone?</span>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
               <button type="button" onClick={() => setConfirmEnd(false)} style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-secondary)' }}>Cancel</button>
-              <button type="button" onClick={() => { setConfirmEnd(false); (onEndSpace || onLeave)(); }} style={{ fontSize: 12.5, fontWeight: 700, color: '#FFFFFF', background: 'var(--crimson, #EF4444)', borderRadius: 99, padding: '5px 14px' }}>End</button>
+              <button
+                type="button"
+                disabled={isUploadingReplay}
+                onClick={() => {
+                  setConfirmEnd(false);
+                  void (async () => {
+                    if (recorderRef.current) await stopAndUploadRecording();
+                    (onEndSpace || onLeave)();
+                  })();
+                }}
+                style={{ fontSize: 12.5, fontWeight: 700, color: '#FFFFFF', background: 'var(--crimson, #EF4444)', borderRadius: 99, padding: '5px 14px' }}
+              >
+                {isUploadingReplay ? 'Saving...' : 'End'}
+              </button>
             </div>
           </div>
         )}

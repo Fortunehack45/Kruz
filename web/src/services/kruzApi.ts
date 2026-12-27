@@ -383,6 +383,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         poll: pollObj,
         quotedPost: quoted,
         space: embeddedSpace,
+        subscriberOnly: Boolean(r.subscriber_only),
       });
     } else if (r.kind === 'squad') {
       const pid = String(r.id);
@@ -731,7 +732,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         const attRaw = m.attachment && typeof m.attachment === 'object' ? m.attachment : null;
         const attachment: import('../types').ChatAttachment | undefined = attRaw
           ? {
-              kind: (attRaw.kind || 'post') as 'video' | 'location' | 'post',
+              kind: (attRaw.kind || 'post') as 'video' | 'location' | 'post' | 'wallet_transfer',
               thumbnailUrl: attRaw.thumbnail_url || attRaw.thumbnailUrl || undefined,
               durationLabel: attRaw.duration_label || attRaw.durationLabel || undefined,
               label: attRaw.label || undefined,
@@ -749,6 +750,13 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               body: attRaw.body || undefined,
               mediaUrl: attRaw.media_url || attRaw.mediaUrl || undefined,
               isVideo: Boolean(attRaw.is_video ?? attRaw.isVideo),
+              amountKobo: typeof attRaw.amount_kobo === 'number' ? attRaw.amount_kobo : (typeof attRaw.amountKobo === 'number' ? attRaw.amountKobo : undefined),
+              reference: attRaw.reference || undefined,
+              note: attRaw.note || undefined,
+              senderHandle: attRaw.sender_handle || attRaw.senderHandle || undefined,
+              senderName: attRaw.sender_name || attRaw.senderName || undefined,
+              recipientHandle: attRaw.recipient_handle || attRaw.recipientHandle || undefined,
+              recipientName: attRaw.recipient_name || attRaw.recipientName || undefined,
             }
           : undefined;
         const rawBody = m.unsent_at ? '' : (m.body || '');
@@ -1216,9 +1224,19 @@ export async function togglePostEngagement(postId: string, kind: 'like' | 'repos
   return !error;
 }
 
-export async function setSquadVote(postId: string, direction: -1 | 0 | 1): Promise<boolean> {
-  const { error } = await supabase.rpc('set_squad_vote', { p_post_id: postId, p_direction: direction });
-  return !error;
+export async function setSquadVote(
+  postId: string,
+  direction: -1 | 0 | 1,
+): Promise<{ ok: boolean; vote: -1 | 0 | 1; score: number } | null> {
+  const { data, error } = await supabase.rpc('set_squad_vote', { p_post_id: postId, p_direction: direction });
+  if (error || !data) return null;
+  const r: any = data;
+  const v = Number(r.vote ?? direction);
+  return {
+    ok: Boolean(r.ok),
+    vote: v === 1 ? 1 : v === -1 ? -1 : 0,
+    score: Number(r.score ?? 0),
+  };
 }
 
 export async function togglePollVote(postId: string, optionId: string): Promise<boolean> {
@@ -1408,6 +1426,8 @@ export function mapSpaceRow(sp: any, myReminderIds: Set<string> = new Set()): Au
     startedAt: sp.started_at || undefined,
     endedAt: sp.ended_at || undefined,
     postId: sp.post_id || undefined,
+    audioUrl: sp.audio_url || undefined,
+    durationSec: typeof sp.duration_sec === 'number' ? sp.duration_sec : undefined,
     topic: String(sp.topic || 'General'),
     isLive: status === 'live',
     speakers: [
@@ -1706,6 +1726,19 @@ export async function sendSpaceReaction(spaceId: string, emoji: string): Promise
   const { data, error } = await supabase.rpc('send_space_reaction', { p_space_id: spaceId, p_emoji: emoji });
   if (error) return { ok: false };
   return { ok: true, id: (data as any)?.id };
+}
+
+export async function saveSpaceRecording(
+  spaceId: string,
+  audioUrl: string,
+  durationSec?: number,
+): Promise<boolean> {
+  const { error } = await supabase.rpc('save_space_recording', {
+    p_space_id: spaceId,
+    p_audio_url: audioUrl,
+    p_duration_sec: typeof durationSec === 'number' ? Math.round(durationSec) : null,
+  });
+  return !error;
 }
 
 export { uploadKruzMedia };

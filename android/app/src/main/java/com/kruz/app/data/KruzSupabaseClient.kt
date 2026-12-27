@@ -1068,23 +1068,20 @@ object KruzSupabaseClient {
         }.getOrDefault(false)
     }
 
-    suspend fun setSquadVote(postId: String, vote: Int): Boolean = withContext(Dispatchers.IO) {
-        val uid = currentUserId ?: return@withContext false
-        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) return@withContext false
-        runCatching {
-            if (vote == 0) {
-                deleteRow("squad_votes", "post_id=eq.$postId&user_id=eq.$uid")
-            } else {
-                val payload = JSONObject()
-                    .put("post_id", postId)
-                    .put("user_id", uid)
-                    .put("vote", vote.coerceIn(-1, 1))
-                val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
-                val res = request("POST", "$SUPABASE_URL/rest/v1/squad_votes?on_conflict=post_id,user_id", payload.toString(), accessToken, headers)
-                res.first in 200..299
-            }
-        }.getOrDefault(false)
-    }
+    suspend fun setSquadVoteRpc(postId: String, vote: Int): Result<JSONObject> =
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
+            Result.failure(IllegalArgumentException("Invalid post id"))
+        } else {
+            rpc(
+                "set_squad_vote",
+                JSONObject()
+                    .put("p_post_id", postId)
+                    .put("p_direction", vote.coerceIn(-1, 1)),
+            ).mapCatching { JSONObject(it) }
+        }
+
+    suspend fun setSquadVote(postId: String, vote: Int): Boolean =
+        setSquadVoteRpc(postId, vote).isSuccess
 
     suspend fun togglePollVote(postId: String, optionId: String): Result<JSONObject> =
         rpc("toggle_poll_vote", JSONObject().put("p_post_id", postId).put("p_option_id", optionId))
@@ -1521,6 +1518,15 @@ object KruzSupabaseClient {
     suspend fun sendSpaceReaction(spaceId: String, emoji: String): Result<JSONObject> =
         rpc("send_space_reaction", JSONObject().put("p_space_id", spaceId).put("p_emoji", emoji)).mapCatching { JSONObject(it) }
 
+    suspend fun saveSpaceRecording(spaceId: String, audioUrl: String, durationSec: Int?): Result<JSONObject> =
+        rpc(
+            "save_space_recording",
+            JSONObject()
+                .put("p_space_id", spaceId)
+                .put("p_audio_url", audioUrl)
+                .apply { if (durationSec != null && durationSec >= 0) put("p_duration_sec", durationSec) },
+        ).mapCatching { JSONObject(it) }
+
     suspend fun getPostMarketActivity(postId: String): Result<JSONObject> =
         rpc("get_post_market_activity", JSONObject().put("p_post_id", postId)).mapCatching { JSONObject(it) }
 
@@ -1610,6 +1616,71 @@ object KruzSupabaseClient {
             "/v1/payouts/withdraw",
             JSONObject().put("payoutAccountId", payoutAccountId).put("amountKobo", amountKobo),
         )
+
+    suspend fun initializeWalletDeposit(amountKobo: Long): Result<JSONObject> =
+        railwayRequest(
+            "POST",
+            "/v1/wallet/deposit/initialize",
+            JSONObject().put("amountKobo", amountKobo).put("source", "android").put("callbackUrl", "kruz://payment/callback"),
+        )
+
+    suspend fun requestVirtualAccount(firstName: String, lastName: String, phone: String): Result<JSONObject> =
+        railwayRequest(
+            "POST",
+            "/v1/wallet/virtual-account/request",
+            JSONObject().put("firstName", firstName).put("lastName", lastName).put("phone", phone),
+        )
+
+    suspend fun setWalletPin(pin: String, currentPin: String? = null): Result<JSONObject> =
+        rpc("set_wallet_pin", JSONObject().put("p_pin", pin).put("p_current_pin", currentPin ?: JSONObject.NULL)).mapCatching { JSONObject(it) }
+
+    suspend fun sendWalletP2P(recipientHandle: String, amountKobo: Long, note: String, pin: String, conversationId: String? = null): Result<JSONObject> =
+        rpc(
+            "send_wallet_p2p",
+            JSONObject()
+                .put("p_recipient_handle", recipientHandle)
+                .put("p_amount_kobo", amountKobo)
+                .put("p_note", note)
+                .put("p_pin", pin)
+                .put("p_conversation_id", conversationId ?: JSONObject.NULL),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun tipCreatorFromWallet(creatorId: String, amountKobo: Long, note: String, postId: String? = null, pin: String): Result<JSONObject> =
+        rpc(
+            "tip_creator_from_wallet",
+            JSONObject()
+                .put("p_creator_id", creatorId)
+                .put("p_amount_kobo", amountKobo)
+                .put("p_note", note)
+                .put("p_post_id", postId ?: JSONObject.NULL)
+                .put("p_pin", pin),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun getCreatorMonetizationPublic(handle: String): Result<JSONObject> =
+        rpc("get_creator_monetization_public", JSONObject().put("p_handle", handle)).mapCatching { JSONObject(it) }
+
+    suspend fun upsertMyCreatorSubPlan(enabled: Boolean, title: String, description: String, monthlyPriceKobo: Long, perks: List<String>): Result<JSONObject> =
+        rpc(
+            "upsert_my_creator_subscription_plan",
+            JSONObject()
+                .put("p_enabled", enabled)
+                .put("p_title", title)
+                .put("p_description", description)
+                .put("p_monthly_price_kobo", monthlyPriceKobo)
+                .put("p_perks", org.json.JSONArray(perks)),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun subscribeToCreatorFromWallet(creatorId: String, pin: String): Result<JSONObject> =
+        rpc("subscribe_to_creator_from_wallet", JSONObject().put("p_creator_id", creatorId).put("p_pin", pin)).mapCatching { JSONObject(it) }
+
+    suspend fun listMyCreatorSubscribers(): Result<org.json.JSONArray> =
+        rpc("list_my_creator_subscribers", JSONObject()).mapCatching { org.json.JSONArray(it) }
+
+    suspend fun payKruzPremiumFromWallet(planId: String, billingCycle: String, pin: String): Result<JSONObject> =
+        rpc(
+            "pay_kruz_premium_from_wallet",
+            JSONObject().put("p_plan_id", planId).put("p_billing_cycle", billingCycle).put("p_pin", pin),
+        ).mapCatching { JSONObject(it) }
 
     private fun parseErrorMessage(raw: String, fallback: String): String =
         runCatching {

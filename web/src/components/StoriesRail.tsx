@@ -15,13 +15,50 @@ import {
 } from '@phosphor-icons/react';
 
 const STORY_LOCATIONS = [
+  'FUTA, Akure',
   'UNILAG, Akoka',
-  'Victoria Island, Lagos',
-  'Lekki Phase 1',
-  'Yaba Tech Hub',
-  'Wuse II, Abuja',
   'OAU, Ile-Ife',
+  'UI, Ibadan',
+  'UNIBEN, Benin City',
+  'UNN, Nsukka',
+  'ABU, Zaria',
+  'Victoria Island, Lagos',
+  'Lekki Phase 1, Lagos',
+  'Yaba Tech Hub, Lagos',
+  'Wuse II, Abuja',
+  'Gwarinpa, Abuja',
+  'Port Harcourt, Rivers',
+  'Kano City',
 ];
+
+const STORY_FONTS: { id: number; label: string; family: string; weight: number }[] = [
+  { id: 0, label: 'Modern', family: 'inherit', weight: 800 },
+  { id: 1, label: 'Classic', family: 'Georgia, serif', weight: 700 },
+  { id: 2, label: 'Mono', family: 'ui-monospace, SFMono-Regular, Menlo, monospace', weight: 700 },
+  { id: 3, label: 'Script', family: '"Brush Script MT", "Segoe Script", cursive', weight: 700 },
+  { id: 4, label: 'Strong', family: 'Impact, "Arial Black", sans-serif', weight: 900 },
+];
+
+async function searchGlobalPlaces(query: string): Promise<string[]> {
+  const clean = query.trim();
+  if (clean.length < 2) return [];
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&q=${encodeURIComponent(clean)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+    const out: string[] = [];
+    for (const row of data) {
+      const dn = String(row?.display_name || '').trim();
+      if (!dn) continue;
+      const label = dn.split(',').map((s: string) => s.trim()).filter(Boolean).slice(0, 3).join(', ');
+      if (label && !out.includes(label)) out.push(label);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
 
 const STORY_MUSIC_TRACKS = [
   'Original audio',
@@ -254,9 +291,17 @@ export function StoryViewerModal({
 
   if (!activeGroup || !slide) return null;
 
+  // Warm browser cache for next story slide so advancing feels instant
+  const nextSlide = activeGroup.slides[slideIdx + 1] ?? groups[groupIdx + 1]?.slides[0];
+  if (nextSlide?.mediaUrl && nextSlide.type !== 'video' && typeof Image !== 'undefined') {
+    const pre = new Image();
+    pre.src = nextSlide.mediaUrl;
+  }
+
   return (
     <div
       style={{ position: 'absolute', inset: 0, zIndex: 90, background: '#000', color: '#fff', display: 'flex', flexDirection: 'column' }}
+      onClick={(e) => e.stopPropagation()}
       onPointerDown={() => setPaused(true)}
       onPointerUp={() => setPaused(false)}
     >
@@ -275,7 +320,15 @@ export function StoryViewerModal({
             textAlign: 'center',
           }}
         >
-          <div style={{ fontSize: 24, lineHeight: 1.32, fontWeight: 800 }}>{slide.caption}</div>
+          {(() => {
+            const packed = slide.textStyle || 0;
+            const fSpec = STORY_FONTS[Math.floor(packed / 3) % STORY_FONTS.length];
+            return (
+              <div style={{ fontSize: 25, lineHeight: 1.32, fontFamily: fSpec.family, fontWeight: fSpec.weight, letterSpacing: fSpec.id === 4 ? '0.03em' : undefined, textTransform: fSpec.id === 4 ? 'uppercase' : undefined }}>
+                {slide.caption}
+              </div>
+            );
+          })()}
           {slide.campusSticker && (
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#fff', color: '#121216', borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}>
               <MapPin size={13} color="#FF5A36" weight="fill" /> {slide.campusSticker}
@@ -284,34 +337,52 @@ export function StoryViewerModal({
         </div>
       ) : (
         <>
-          <img src={slide.mediaUrl} alt={slide.caption} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 140, background: 'linear-gradient(180deg, rgba(0,0,0,0.72), transparent)' }} />
+          {(slide.type === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(slide.mediaUrl || '')) ? (
+            <video
+              src={slide.mediaUrl}
+              autoPlay
+              loop
+              playsInline
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+            />
+          ) : (
+            <img src={slide.mediaUrl} alt={slide.caption} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+          )}
+          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 156, background: 'linear-gradient(180deg, rgba(0,0,0,0.78), rgba(0,0,0,0.28) 55%, transparent)' }} />
           <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 220, background: 'linear-gradient(0deg, rgba(0,0,0,0.82), transparent)' }} />
           {slide.caption && (
             <div style={{ position: 'absolute', left: 18, right: 18, bottom: 84, fontSize: 15.5, fontWeight: 600, lineHeight: 1.35 }}>
               {slide.caption}
             </div>
           )}
-          {slide.textOverlay && (
-            <div
-              style={{
-                position: 'absolute',
-                left: '50%',
-                top: '42%',
-                transform: 'translate(-50%, -50%)',
-                fontSize: 21,
-                fontWeight: 800,
-                textAlign: 'center',
-                padding: slide.textStyle ? '7px 14px' : '0 20px',
-                borderRadius: 12,
-                background: slide.textStyle === 1 ? '#FFFFFF' : slide.textStyle === 2 ? '#FF4F04' : 'transparent',
-                color: slide.textStyle === 1 ? '#121216' : '#FFFFFF',
-                zIndex: 3,
-              }}
+          {slide.textOverlay && (() => {
+            const packed = slide.textStyle || 0;
+            const pill = packed % 3;
+            const fontSpec = STORY_FONTS[Math.floor(packed / 3) % STORY_FONTS.length];
+            return (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: '50%',
+                  top: '42%',
+                  transform: 'translate(-50%, -50%)',
+                  fontSize: 22,
+                  fontFamily: fontSpec.family,
+                  fontWeight: fontSpec.weight,
+                  letterSpacing: fontSpec.id === 4 ? '0.03em' : undefined,
+                  textTransform: fontSpec.id === 4 ? 'uppercase' : undefined,
+                  textAlign: 'center',
+                  padding: pill ? '7px 14px' : '0 20px',
+                  borderRadius: 12,
+                  background: pill === 1 ? '#FFFFFF' : pill === 2 ? '#FF4F04' : 'transparent',
+                  color: pill === 1 ? '#121216' : '#FFFFFF',
+                  zIndex: 3,
+                }}
             >
               {slide.textOverlay}
             </div>
-          )}
+            );
+          })()}
           {slide.campusSticker && (
             <span
               style={{
@@ -541,6 +612,32 @@ export function StoryComposerModal({
   const [editingOverlay, setEditingOverlay] = useState(false);
   const [showLocationSheet, setShowLocationSheet] = useState(false);
   const [locationQuery, setLocationQuery] = useState('');
+  const [remotePlaces, setRemotePlaces] = useState<string[]>([]);
+  const [searchingPlaces, setSearchingPlaces] = useState(false);
+
+  useEffect(() => {
+    if (!showLocationSheet) return;
+    const q = locationQuery.trim();
+    if (q.length < 2) {
+      setRemotePlaces([]);
+      setSearchingPlaces(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchingPlaces(true);
+    const t = window.setTimeout(() => {
+      void searchGlobalPlaces(q).then((res) => {
+        if (!cancelled) {
+          setRemotePlaces(res);
+          setSearchingPlaces(false);
+        }
+      });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [locationQuery, showLocationSheet]);
   const [showMusicSheet, setShowMusicSheet] = useState(false);
   const [closeFriends, setCloseFriends] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -668,22 +765,25 @@ export function StoryComposerModal({
 
   const handleFile = (file?: File | null) => {
     if (!file) return;
-    const isVid = file.type.startsWith('video/');
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setMediaIsVideo(isVid);
-        setMediaUrl(reader.result);
-        setMode('photo');
-      }
-    };
-    reader.readAsDataURL(file);
+    const isVid = file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v)$/i.test(file.name);
+    setMediaIsVideo(isVid);
+    setMode(isVid ? 'video' : 'photo');
+    if (isVid) {
+      setMediaUrl(URL.createObjectURL(file));
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') setMediaUrl(reader.result);
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   return (
     <div
       ref={stageRef}
       style={{ position: 'absolute', inset: 0, zIndex: 92, background: '#000', color: '#fff', display: 'flex', flexDirection: 'column', touchAction: 'none' }}
+      onClick={(e) => e.stopPropagation()}
       onPointerMove={(e) => {
         if (!dragging || !dragStartRef.current || !stageRef.current) return;
         const rect = stageRef.current.getBoundingClientRect();
@@ -839,15 +939,29 @@ export function StoryComposerModal({
             placeholder="Type overlay text..."
             style={{ borderRadius: 12, background: 'rgba(10,11,14,0.72)', border: 'none', outline: 'none', color: '#fff', fontSize: 20, fontWeight: 800, textAlign: 'center', padding: '8px 14px', caretColor: '#FF4F04' }}
           />
-        ) : textOverlay ? (
-          <button
-            type="button"
-            onClick={() => setTextStyle((s) => (s + 1) % 3)}
-            style={{ borderRadius: 12, padding: '7px 14px', fontSize: 21, fontWeight: 800, background: textStyle === 1 ? '#FFFFFF' : textStyle === 2 ? '#FF4F04' : 'transparent', color: textStyle === 1 ? '#121216' : '#FFFFFF' }}
-          >
-            {textOverlay}
-          </button>
-        ) : null}
+        ) : textOverlay ? (() => {
+          const pill = textStyle % 3;
+          const fSpec = STORY_FONTS[Math.floor(textStyle / 3) % STORY_FONTS.length];
+          return (
+            <button
+              type="button"
+              onClick={() => setTextStyle(fSpec.id * 3 + ((pill + 1) % 3))}
+              style={{
+                borderRadius: 12,
+                padding: '7px 14px',
+                fontSize: 22,
+                fontFamily: fSpec.family,
+                fontWeight: fSpec.weight,
+                letterSpacing: fSpec.id === 4 ? '0.03em' : undefined,
+                textTransform: fSpec.id === 4 ? 'uppercase' : undefined,
+                background: pill === 1 ? '#FFFFFF' : pill === 2 ? '#FF4F04' : 'transparent',
+                color: pill === 1 ? '#121216' : '#FFFFFF',
+              }}
+            >
+              {textOverlay}
+            </button>
+          );
+        })() : null}
         {selectedMusic && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(21,24,33,0.82)', border: '1px solid rgba(255,255,255,0.16)', color: '#fff', borderRadius: 99, padding: '6px 8px 6px 12px', fontSize: 12, fontWeight: 600 }}>
             <button type="button" onClick={() => setShowMusicSheet(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: '#fff' }}>
@@ -1052,17 +1166,43 @@ export function StoryComposerModal({
             </div>
           </>
         ) : (
-          <div style={{ display: 'flex', gap: 10 }}>
-            {STORY_BG_PRESETS.map((p, idx) => (
-              <button
-                key={p.label}
-                type="button"
-                onClick={() => setPresetIdx(idx)}
-                style={{ width: 38, height: 38, borderRadius: '50%', background: `linear-gradient(180deg, ${p.start}, ${p.end})`, border: presetIdx === idx ? '2.5px solid #fff' : '1px solid rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}
-              >
-                {presetIdx === idx && <Check size={14} weight="bold" />}
-              </button>
-            ))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 7, overflowX: 'auto' }}>
+              {STORY_FONTS.map((f) => {
+                const activeF = Math.floor(textStyle / 3) % STORY_FONTS.length === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setTextStyle(f.id * 3 + (textStyle % 3))}
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: 99,
+                      fontSize: 12,
+                      fontFamily: f.family,
+                      fontWeight: f.weight,
+                      background: activeF ? '#FFFFFF' : 'rgba(18,20,26,0.75)',
+                      color: activeF ? '#0A0B0E' : '#FFFFFF',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              {STORY_BG_PRESETS.map((p, idx) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => setPresetIdx(idx)}
+                  style={{ width: 38, height: 38, borderRadius: '50%', background: `linear-gradient(180deg, ${p.start}, ${p.end})`, border: presetIdx === idx ? '2.5px solid #fff' : '1px solid rgba(255,255,255,0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}
+                >
+                  {presetIdx === idx && <Check size={14} weight="bold" />}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -1129,7 +1269,7 @@ export function StoryComposerModal({
             </div>
             <div className="kchat-search" style={{ height: 42 }}>
               <MagnifyingGlass size={15} weight="bold" color="var(--ink-muted)" />
-              <input value={locationQuery} onChange={(e) => setLocationQuery(e.target.value)} placeholder="Search or type a place..." />
+              <input value={locationQuery} onChange={(e) => setLocationQuery(e.target.value)} placeholder="Search any city, campus, or place..." />
             </div>
             {locationQuery.trim() && (
               <button
@@ -1140,16 +1280,24 @@ export function StoryComposerModal({
                 <MapPin size={15} color="#FF4F04" weight="fill" /> Use "{locationQuery.trim()}"
               </button>
             )}
-            {STORY_LOCATIONS.filter((l) => !locationQuery.trim() || l.toLowerCase().includes(locationQuery.toLowerCase())).map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                onClick={() => { setLocationLabel(loc); setShowLocationSheet(false); }}
-                style={{ padding: '11px 14px', borderRadius: 12, background: locationLabel === loc ? 'rgba(255,79,4,0.12)' : 'var(--bg-subtle)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 14, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}
-              >
-                <MapPin size={15} color="#FF4F04" weight="fill" /> {loc}
-              </button>
-            ))}
+            {searchingPlaces && (
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '0 4px' }}>Searching places...</div>
+            )}
+            <div style={{ overflowY: 'auto', maxHeight: 300, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {Array.from(new Set([
+                ...(locationQuery.trim().length >= 2 ? remotePlaces : []),
+                ...STORY_LOCATIONS.filter((l) => !locationQuery.trim() || l.toLowerCase().includes(locationQuery.toLowerCase())),
+              ])).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  onClick={() => { setLocationLabel(loc); setShowLocationSheet(false); }}
+                  style={{ padding: '11px 14px', borderRadius: 12, background: locationLabel === loc ? 'rgba(255,79,4,0.12)' : 'var(--bg-subtle)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}
+                >
+                  <MapPin size={15} color="#FF4F04" weight="fill" /> {loc}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}

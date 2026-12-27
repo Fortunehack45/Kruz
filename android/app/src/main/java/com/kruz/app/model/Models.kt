@@ -145,6 +145,8 @@ data class SpaceItem(
     val remindersCount: Int = 0,
     val reminded: Boolean = false,
     val postId: String? = null,
+    val audioUrl: String? = null,
+    val durationSec: Int? = null,
     val speakers: List<SpaceSpeakerItem> = emptyList(),
 )
 
@@ -471,9 +473,16 @@ data class ChatAttachment(
     val authorIsSquare: Boolean = false,
     val authorVerified: Boolean = false,
     val authorIsGov: Boolean = false,
+    val authorAffiliatedOrg: String? = null,
+    val authorAffiliatedOrgAvatarUrl: String? = null,
     val body: String? = null,
     val mediaUrl: String? = null,
     val isVideo: Boolean = false,
+    val amountKobo: Long = 0L,
+    val reference: String? = null,
+    val note: String? = null,
+    val senderHandle: String? = null,
+    val recipientHandle: String? = null,
 )
 
 data class ChatMessageItem(
@@ -829,7 +838,36 @@ data class NigerianBankItem(
 )
 
 @Immutable
+data class VirtualAccountModel(
+    val bankName: String = "",
+    val accountNumber: String = "",
+    val accountName: String = "",
+)
+
+@Immutable
+data class CreatorSubPlanModel(
+    val enabled: Boolean = false,
+    val title: String = "Supporter Tier",
+    val description: String = "Exclusive posts, early drops & subscriber badge.",
+    val monthlyPriceKobo: Long = 150_000L,
+    val perks: List<String> = listOf("Subscriber-only posts", "Supporter badge on replies", "Priority DM attention"),
+    val subscribersCount: Int = 0,
+)
+
+@Immutable
+data class CreatorPublicMonetization(
+    val creatorId: String = "",
+    val handle: String = "",
+    val tipsEnabled: Boolean = true,
+    val subscriptionPlan: CreatorSubPlanModel? = null,
+    val isSubscribed: Boolean = false,
+)
+
+@Immutable
 data class MonetizationStatusModel(
+    val hasPin: Boolean = false,
+    val virtualAccount: VirtualAccountModel? = null,
+    val subscriptionPlan: CreatorSubPlanModel? = null,
     val availableKobo: Long = 0L,
     val pendingKobo: Long = 0L,
     val lifetimeEarnedKobo: Long = 0L,

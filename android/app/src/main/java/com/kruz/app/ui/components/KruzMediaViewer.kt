@@ -71,6 +71,7 @@ data class KruzMediaViewerPayload(
     val liked: Boolean = false,
     val reposted: Boolean = false,
     val bookmarked: Boolean = false,
+    val isChatMedia: Boolean = false,
 )
 
 /** CompositionLocal trigger allowing any KruzMediaGrid / MediaFrame to open the X/Reddit fullscreen lightbox. */
@@ -578,63 +579,65 @@ fun KruzMediaLightbox(
                     }
                 }
 
-                val liveLikes = (payload.likes + (if (liked && !payload.liked) 1 else if (!liked && payload.liked) -1 else 0)).coerceAtLeast(0)
-                val liveReposts = (payload.reposts + (if (reposted && !payload.reposted) 1 else if (!reposted && payload.reposted) -1 else 0)).coerceAtLeast(0)
+                if (!payload.isChatMedia) {
+                    val liveLikes = (payload.likes + (if (liked && !payload.liked) 1 else if (!liked && payload.liked) -1 else 0)).coerceAtLeast(0)
+                    val liveReposts = (payload.reposts + (if (reposted && !payload.reposted) 1 else if (!reposted && payload.reposted) -1 else 0)).coerceAtLeast(0)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable { onDismiss() },
                     ) {
-                        Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = Color.White, modifier = Modifier.size(20.dp))
-                        Text("${payload.replies}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable {
-                            liked = !liked
-                            if (payload.postId.isNotBlank()) onToggleLike?.invoke(payload.postId)
-                        },
-                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.clickable { onDismiss() },
+                        ) {
+                            Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Text("${payload.replies}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.clickable {
+                                liked = !liked
+                                if (payload.postId.isNotBlank()) onToggleLike?.invoke(payload.postId)
+                            },
+                        ) {
+                            Icon(
+                                if (liked) KruzIcons.HeartFill else KruzIcons.Heart,
+                                contentDescription = "Like",
+                                tint = if (liked) Color(0xFFFF4F04) else Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text("$liveLikes", color = if (liked) Color(0xFFFF4F04) else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.clickable {
+                                reposted = !reposted
+                                if (payload.postId.isNotBlank()) onToggleRepost?.invoke(payload.postId)
+                            },
+                        ) {
+                            Icon(
+                                KruzIcons.RepeatBold,
+                                contentDescription = "Repost",
+                                tint = if (reposted) Color(0xFF10B981) else Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text("$liveReposts", color = if (reposted) Color(0xFF10B981) else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         Icon(
-                            if (liked) KruzIcons.HeartFill else KruzIcons.Heart,
-                            contentDescription = "Like",
-                            tint = if (liked) Color(0xFFFF4F04) else Color.White,
-                            modifier = Modifier.size(20.dp),
+                            if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                            contentDescription = "Bookmark",
+                            tint = if (bookmarked) Color(0xFFFF4F04) else Color.White,
+                            modifier = Modifier.size(20.dp).clickable {
+                                bookmarked = !bookmarked
+                                if (payload.postId.isNotBlank()) onToggleBookmark?.invoke(payload.postId)
+                            },
                         )
-                        Text("$liveLikes", color = if (liked) Color(0xFFFF4F04) else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.clickable {
-                            reposted = !reposted
-                            if (payload.postId.isNotBlank()) onToggleRepost?.invoke(payload.postId)
-                        },
-                    ) {
-                        Icon(
-                            KruzIcons.RepeatBold,
-                            contentDescription = "Repost",
-                            tint = if (reposted) Color(0xFF10B981) else Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Text("$liveReposts", color = if (reposted) Color(0xFF10B981) else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Icon(
-                        if (bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
-                        contentDescription = "Bookmark",
-                        tint = if (bookmarked) Color(0xFFFF4F04) else Color.White,
-                        modifier = Modifier.size(20.dp).clickable {
-                            bookmarked = !bookmarked
-                            if (payload.postId.isNotBlank()) onToggleBookmark?.invoke(payload.postId)
-                        },
-                    )
                 }
             }
         }

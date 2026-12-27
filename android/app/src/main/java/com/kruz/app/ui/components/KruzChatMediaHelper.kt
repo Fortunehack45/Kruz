@@ -340,21 +340,36 @@ fun KruzChatLocationSheet(
     }
 }
 
-/** Real Post picker sheet letting users share any Pulse or Squad post right into a DM/group chat. */
+/** Real Post picker sheet letting users share strictly their OWN Pulse or Squad posts into a DM/group chat. */
 @Composable
 fun KruzChatPostPickerSheet(
     posts: List<PulsePostItem>,
     squads: List<SquadThreadItem>,
+    currentUserHandle: String = "",
+    currentUserName: String = "",
     onPick: (ChatAttachment) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
     var query by remember { mutableStateOf("") }
     val q = query.trim().lowercase()
+    val meHandle = currentUserHandle.trim().lowercase().removePrefix("@").removePrefix("u/")
+    val meName = currentUserName.trim().lowercase()
 
-    val entries = remember(posts, squads, q) {
+    fun isMine(handle: String, authorName: String = ""): Boolean {
+        val cleanH = handle.trim().lowercase().removePrefix("@").removePrefix("u/")
+        val cleanN = authorName.trim().lowercase()
+        return when {
+            meHandle.isNotBlank() && cleanH.isNotBlank() -> cleanH == meHandle
+            meName.isNotBlank() && cleanN.isNotBlank() -> cleanN == meName
+            else -> true
+        }
+    }
+
+    val entries = remember(posts, squads, q, meHandle, meName) {
         val pulseItems = posts.filter {
-            q.isEmpty() || it.body.lowercase().contains(q) || it.authorName.lowercase().contains(q) || it.handle.lowercase().contains(q)
+            isMine(it.handle, it.authorName) &&
+                (q.isEmpty() || it.body.lowercase().contains(q) || it.authorName.lowercase().contains(q) || it.handle.lowercase().contains(q))
         }.take(25).map { post ->
             val firstMedia = post.effectiveMedia.firstOrNull()
             ChatAttachment(
@@ -367,13 +382,16 @@ fun KruzChatPostPickerSheet(
                 authorIsSquare = post.isSquareAvatar,
                 authorVerified = post.verified,
                 authorIsGov = post.isGov,
+                authorAffiliatedOrg = post.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = post.affiliatedOrgAvatarUrl,
                 body = post.body.ifBlank { post.space?.title ?: "Post" },
                 mediaUrl = firstMedia?.thumbnailUrl ?: firstMedia?.url,
                 isVideo = firstMedia?.isVideo == true,
             )
         }
         val squadItems = squads.filter {
-            q.isEmpty() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) || it.community.lowercase().contains(q)
+            !it.anonymousMask && isMine(it.author) &&
+                (q.isEmpty() || it.title.lowercase().contains(q) || it.body.lowercase().contains(q) || it.community.lowercase().contains(q))
         }.take(15).map { sq ->
             val firstMedia = sq.effectiveMedia.firstOrNull()
             ChatAttachment(
@@ -386,6 +404,8 @@ fun KruzChatPostPickerSheet(
                 authorIsSquare = sq.authorIsSquare,
                 authorVerified = sq.authorVerified,
                 authorIsGov = sq.authorIsGov,
+                authorAffiliatedOrg = sq.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = sq.affiliatedOrgAvatarUrl,
                 body = sq.title.ifBlank { sq.body },
                 mediaUrl = firstMedia?.thumbnailUrl ?: firstMedia?.url,
                 isVideo = firstMedia?.isVideo == true,
@@ -394,10 +414,33 @@ fun KruzChatPostPickerSheet(
         pulseItems + squadItems
     }
 
-    KruzDraggableSheet(onDismiss = onDismiss, defaultHeightFraction = 0.78f) {
-        Column(modifier = Modifier.fillMaxWidth().kruzImeNavPadding()) {
+    // Snug bottom sheet that wraps content cleanly with zero empty trailing whitespace
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x88000000))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(p.sheetBg)
+                .clickable(enabled = false) {}
+                .kruzImeNavPadding()
+                .padding(bottom = 10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 4.dp)
+                    .size(width = 38.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(p.inkMuted.copy(alpha = 0.35f))
+                    .align(Alignment.CenterHorizontally),
+            )
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -416,18 +459,18 @@ fun KruzChatPostPickerSheet(
                     .background(p.bgCard)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Search posts...", color = p.inkMuted, fontSize = 14.sp)
+                    if (query.isEmpty()) Text("Search your posts...", color = p.inkMuted, fontSize = 14.sp)
                     inner()
                 },
             )
             Spacer(Modifier.height(6.dp))
             HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
             if (entries.isEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text("No posts found", color = p.inkMuted, fontSize = 13.5.sp)
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 20.dp), contentAlignment = Alignment.Center) {
+                    Text("You haven't posted anything yet", color = p.inkMuted, fontSize = 13.5.sp)
                 }
             } else {
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                     items(entries, key = { "${it.postKind}-${it.postId}" }) { item ->
                         Row(
                             modifier = Modifier
@@ -448,7 +491,10 @@ fun KruzChatPostPickerSheet(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(item.authorName ?: "User", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (item.authorVerified) VerifiedBadge(size = 11.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
+                                    if (item.authorVerified) VerifiedBadge(size = 11.5.dp, isOrg = item.authorIsSquare, isGov = item.authorIsGov)
+                                    if (!item.authorAffiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(orgName = item.authorAffiliatedOrg, avatarUrl = item.authorAffiliatedOrgAvatarUrl, size = 12.dp)
+                                    }
                                     Text(
                                         if (item.postKind == "squad") "Squad" else "Post",
                                         color = p.brand,
@@ -459,13 +505,21 @@ fun KruzChatPostPickerSheet(
                                 Text(item.body.orEmpty(), color = p.inkSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             if (!item.mediaUrl.isNullOrBlank()) {
-                                KruzMediaImage(
-                                    resId = null,
-                                    url = item.mediaUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
-                                )
+                                Box(
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF14161C)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KruzMediaImage(
+                                        resId = null,
+                                        url = item.mediaUrl,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    if (item.isVideo) {
+                                        Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    }
+                                }
                             }
                         }
                         HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)

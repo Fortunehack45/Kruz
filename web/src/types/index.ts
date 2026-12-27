@@ -194,6 +194,7 @@ export interface PulsePost {
     badge: string;
   };
   space?: AudioSpace;
+  subscriberOnly?: boolean;
 }
 
 export interface SquadComment {
@@ -385,7 +386,7 @@ export interface StoryReplyAttachment {
 }
 
 export interface ChatAttachment {
-  kind: 'video' | 'location' | 'post';
+  kind: 'video' | 'location' | 'post' | 'wallet_transfer';
   thumbnailUrl?: string;
   durationLabel?: string;
   label?: string;
@@ -400,9 +401,18 @@ export interface ChatAttachment {
   authorIsSquare?: boolean;
   authorVerified?: boolean;
   authorIsGov?: boolean;
+  authorAffiliatedOrg?: string;
+  authorAffiliatedOrgAvatarUrl?: string;
   body?: string;
   mediaUrl?: string;
   isVideo?: boolean;
+  amountKobo?: number;
+  reference?: string;
+  note?: string;
+  senderHandle?: string;
+  senderName?: string;
+  recipientHandle?: string;
+  recipientName?: string;
 }
 
 export interface ChatMessage {
@@ -517,6 +527,8 @@ export interface AudioSpace {
   startedAt?: string;
   endedAt?: string;
   postId?: string;
+  audioUrl?: string;
+  durationSec?: number;
   topic: string;
   isLive: boolean;
   speakers: { name: string; role: string; initials: string; avatarUrl?: string; isSquare?: boolean; color: string; speaking?: boolean }[];
@@ -711,7 +723,48 @@ export interface CashLedgerEntry {
   created_at: string;
 }
 
+export interface VirtualAccount {
+  user_id?: string;
+  bank_name: string;
+  bank_slug?: string;
+  account_number: string;
+  account_name: string;
+  active?: boolean;
+}
+
+export interface CreatorSubscriptionPlan {
+  creator_id?: string;
+  enabled: boolean;
+  title: string;
+  description: string;
+  monthly_price_kobo: number;
+  perks: string[];
+  subscribers_count?: number;
+}
+
+export interface CreatorPublicMonetization {
+  ok?: boolean;
+  creator_id: string;
+  handle: string;
+  tips_enabled: boolean;
+  subscription_plan: CreatorSubscriptionPlan | null;
+  is_subscribed: boolean;
+  expires_at?: string | null;
+}
+
 export interface MonetizationStatus {
+  has_pin?: boolean;
+  virtual_account?: VirtualAccount | null;
+  subscription_plan?: CreatorSubscriptionPlan | null;
+  my_subscriptions?: Array<{
+    id: string;
+    creator_id: string;
+    handle: string;
+    display_name: string;
+    avatar_url?: string;
+    plan_price_kobo: number;
+    expires_at: string;
+  }>;
   balances: {
     available_kobo: number;
     pending_kobo: number;
@@ -746,6 +799,13 @@ export interface MonetizationStatus {
     min_withdrawal_kobo: number;
     daily_withdrawal_limit_kobo: number;
     hold_days: number;
+    wallet_deposits_enabled?: boolean;
+    p2p_transfers_enabled?: boolean;
+    creator_subscriptions_enabled?: boolean;
+    subscription_platform_fee_bps?: number;
+    p2p_min_kobo?: number;
+    p2p_max_tx_kobo?: number;
+    p2p_daily_limit_kobo?: number;
   };
   tier1_gates: MonetizationGate[];
   tier2_gates: MonetizationGate[];

@@ -431,8 +431,19 @@ export function EmbeddedSpaceCard({
       )}
 
       {status === 'ended' && (
-        <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>
-          Space ended{dur ? ` · ${dur}` : ''}{space.recordSpace ? ' · Replay saved' : ''}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontSize: 12, color: 'var(--ink-muted)', fontWeight: 500 }}>
+            Space ended{space.durationSec && space.durationSec > 0 ? ` · ${space.durationSec >= 60 ? `${Math.floor(space.durationSec / 60)}m ${space.durationSec % 60}s` : `${space.durationSec}s`}` : dur ? ` · ${dur}` : ''}{space.audioUrl ? ' · Replay ready' : ''}
+          </div>
+          {space.audioUrl && (
+            <audio
+              controls
+              preload="metadata"
+              src={space.audioUrl}
+              onClick={(e) => e.stopPropagation()}
+              style={{ width: '100%', height: 34, borderRadius: 99 }}
+            />
+          )}
         </div>
       )}
     </div>

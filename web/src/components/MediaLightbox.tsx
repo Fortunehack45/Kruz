@@ -48,6 +48,7 @@ export interface MediaLightboxPayload {
   liked?: boolean;
   reposted?: boolean;
   bookmarked?: boolean;
+  isChatMedia?: boolean;
 }
 
 export function MediaLightbox({
@@ -227,6 +228,7 @@ export function MediaLightbox({
               {idx + 1} / {total}
             </span>
           ) : <span />}
+          {!payload.isChatMedia && (
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               type="button"
@@ -256,6 +258,7 @@ export function MediaLightbox({
               <Export size={17} />
             </button>
           </div>
+          )}
         </div>
       )}
 
@@ -517,6 +520,7 @@ export function MediaLightbox({
               )}
             </div>
           )}
+          {!payload.isChatMedia && (
           <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'center', color: '#fff' }}>
             <button type="button" onClick={onClose} style={actStyle}>
               <ArrowBendUpLeft size={19} />
@@ -555,6 +559,7 @@ export function MediaLightbox({
               <BookmarkSimple size={19} weight={bookmarked ? 'fill' : 'regular'} />
             </button>
           </div>
+          )}
         </div>
       )}
     </div>

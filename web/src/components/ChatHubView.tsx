@@ -10,6 +10,7 @@ import {
   Check,
   Checks,
   Clock,
+  Coins,
   Copy,
   Flag,
   HandPalm,
@@ -47,6 +48,17 @@ import { groupShareUrl, nativeShareUrl } from '../services/shareLinks';
 const VOICE_BARS = [32, 60, 88, 52, 74, 96, 44, 68, 82, 38, 64, 48];
 const ROLE_COLORS: Record<string, string> = {};
 
+function chatReplyLabel(m: ChatMessage, fallbackText?: string): string {
+  const txt = (fallbackText ?? m.text ?? '').trim();
+  if (txt) return txt;
+  if (m.isVoiceNote || m.mediaType === 'audio') return 'Voice note';
+  if (m.mediaType === 'video') return 'Video';
+  if (m.mediaType === 'image') return 'Photo';
+  if (m.attachment?.kind === 'location') return m.attachment.label || 'Location';
+  if (m.attachment?.kind === 'post') return 'Shared post';
+  return 'Message';
+}
+
 function resolveThreadHandle(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'kruz_user';
 }
@@ -59,6 +71,7 @@ interface ChatHubViewProps {
   servers: DiscordServer[];
   isLoading?: boolean;
   initialThreadId?: string | null;
+  currentUserHandle?: string;
   onSendMessage: (threadId: string, text: string, replyTo?: { author: string; text: string }) => void;
   onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: { author: string; text: string }) => void;
   onMarkRead: (threadId: string) => void;
@@ -91,6 +104,8 @@ interface ChatHubViewProps {
   ) => void;
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: any) => void;
   onOpenSharedPost?: (postId: string, postKind: string) => void;
+  onSendMoneyInChat?: (thread: ChatThread) => void;
+  onOpenWallet?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -103,6 +118,7 @@ export function ChatHubView({
   servers,
   isLoading = false,
   initialThreadId = null,
+  currentUserHandle = '',
   onSendMessage,
   onSendServerMessage,
   onMarkRead,
@@ -125,6 +141,8 @@ export function ChatHubView({
   onSendRichMessage,
   onOpenMedia,
   onOpenSharedPost,
+  onSendMoneyInChat,
+  onOpenWallet,
   onToast,
 }: ChatHubViewProps) {
   const [selectedServerId, setSelectedServerId] = useState<string>('dm');
@@ -148,6 +166,7 @@ export function ChatHubView({
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [stagedMedia, setStagedMedia] = useState<{ file: File; previewUrl: string; kind: 'image' | 'video' } | null>(null);
   const [showLocationModal, setShowLocationModal] = useState(false);
   const [locLabel, setLocLabel] = useState('');
   const [locAddress, setLocAddress] = useState('');
@@ -213,16 +232,28 @@ export function ChatHubView({
     onSendRichMessage(openThread.id, { text: '', mediaUrl: url, mediaType: 'audio', isVoiceNote: true, voiceDuration: durLabel });
   };
 
-  const handleChatFilePick = async (file: File | undefined, kind: 'image' | 'video') => {
+  const handleChatFilePick = (file: File | undefined, kind: 'image' | 'video') => {
     if (!file || !openThread || !onSendRichMessage) return;
+    if (stagedMedia) URL.revokeObjectURL(stagedMedia.previewUrl);
+    setStagedMedia({ file, previewUrl: URL.createObjectURL(file), kind });
+    setShowAttach(false);
+  };
+
+  const sendStagedMedia = async () => {
+    if (!stagedMedia || !openThread || !onSendRichMessage) return;
+    const pending = stagedMedia;
+    const cap = draft.trim();
+    setStagedMedia(null);
+    setDraft('');
+    setReplyTarget(null);
     setUploadingMedia(true);
-    const url = (myAuthUid ? await uploadKruzMedia(myAuthUid, file, 'chat') : null) || URL.createObjectURL(file);
+    const url = (myAuthUid ? await uploadKruzMedia(myAuthUid, pending.file, 'chat') : null) || pending.previewUrl;
     setUploadingMedia(false);
     onSendRichMessage(openThread.id, {
-      text: '',
+      text: cap,
       mediaUrl: url,
-      mediaType: kind,
-      attachment: kind === 'video' ? { kind: 'video' } : undefined,
+      mediaType: pending.kind,
+      attachment: pending.kind === 'video' ? { kind: 'video' } : undefined,
     });
   };
   const [reactedMap, setReactedMap] = useState<Record<string, boolean>>({});
@@ -918,7 +949,7 @@ export function ChatHubView({
                         if (dragState?.id === m.id && dragState.dx >= 48) {
                           navigator.vibrate?.(12);
                           setEditingMsg(null);
-                          setReplyTarget({ author: authorName, text: m.text || 'Voice note' });
+                          setReplyTarget({ author: authorName, text: chatReplyLabel(m) });
                         }
                         setDragState(null);
                       }}
@@ -1078,7 +1109,7 @@ export function ChatHubView({
                                       return;
                                     }
                                     setEditingMsg(null);
-                                    setReplyTarget({ author: authorName, text: displayText || 'Voice note' });
+                                    setReplyTarget({ author: authorName, text: chatReplyLabel(m, displayText) });
                                   }}
                                 >
                                   {m.replyTo && (
@@ -1169,6 +1200,35 @@ export function ChatHubView({
                                         <span style={{ fontSize: 11.5, opacity: 0.78 }}>{m.attachment.address || 'Tap to open map'}</span>
                                       </span>
                                     </a>
+                                  ) : m.attachment?.kind === 'wallet_transfer' ? (
+                                    <div
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenWallet?.();
+                                      }}
+                                      style={{
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 6,
+                                        minWidth: 195,
+                                        padding: '10px 12px',
+                                        borderRadius: 12,
+                                        background: isMine ? 'rgba(255,255,255,0.16)' : 'rgba(16,185,129,0.12)',
+                                        border: `1px solid ${isMine ? 'rgba(255,255,255,0.28)' : 'rgba(16,185,129,0.35)'}`,
+                                        textAlign: 'left',
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, opacity: 0.9 }}>
+                                        <Coins size={14} weight="fill" color={isMine ? '#FFFFFF' : '#10B981'} />
+                                        <span>Kruz Wallet Transfer</span>
+                                      </div>
+                                      <strong style={{ fontSize: 20, letterSpacing: '-0.02em', fontVariantNumeric: 'tabular-nums' }}>
+                                        ₦{((Number(m.attachment.amountKobo || 0)) / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      </strong>
+                                      {m.attachment.note && <span style={{ fontSize: 12, opacity: 0.9 }}>{m.attachment.note}</span>}
+                                      <span style={{ fontSize: 10.5, opacity: 0.78 }}>Instant · Tap to view wallet →</span>
+                                    </div>
                                   ) : m.attachment?.kind === 'post' ? (
                                     <div
                                       onClick={(e) => {
@@ -1241,7 +1301,7 @@ export function ChatHubView({
                   key={m.id}
                   className="kchat-channel-card"
                   style={{ marginTop: groupedPrev ? 0 : 4 }}
-                  onClick={() => setReplyTarget({ author: authorName, text: m.text || 'Voice note' })}
+                  onClick={() => setReplyTarget({ author: authorName, text: chatReplyLabel(m) })}
                 >
                   {m.replyTo && (
                     <div className="kchat-ch-reply">
@@ -1315,6 +1375,7 @@ export function ChatHubView({
               { label: 'Photo', icon: <ImageIcon size={14} color="var(--brand)" />, act: () => photoInputRef.current?.click() },
               { label: 'Video', icon: <VideoCamera size={14} color="var(--brand)" />, act: () => videoInputRef.current?.click() },
               { label: 'Voice', icon: <Microphone size={14} color="var(--brand)" />, act: () => { void startVoiceRecording(); } },
+              ...(openThread?.type === 'dm' && onSendMoneyInChat ? [{ label: 'Send ₦', icon: <Coins size={14} weight="fill" color="var(--emerald)" />, act: () => onSendMoneyInChat(openThread) }] : []),
               { label: 'Location', icon: <MapPin size={14} color="var(--brand)" />, act: () => { setShowLocationModal(true); navigator.geolocation?.getCurrentPosition((pos) => setLocCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }), () => {}); } },
               { label: 'Post', icon: <ShareFat size={14} color="var(--brand)" />, act: () => setShowPostModal(true) },
             ].map((item) => (
@@ -1357,29 +1418,59 @@ export function ChatHubView({
           </div>
         )}
 
-        {showPostModal && openThread && (
-          <div className="sheet-backdrop" onClick={() => setShowPostModal(false)}>
-            <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh' }}>
-              <strong style={{ fontSize: 16 }}>Share a post</strong>
-              <input className="input-field" placeholder="Search posts..." value={postQuery} onChange={(e) => setPostQuery(e.target.value)} />
-              <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {[
-                  ...feedPosts.map((fp) => ({
-                    id: fp.id, kind: 'pulse', authorName: fp.author.name, authorHandle: fp.author.handle,
-                    avatarUrl: fp.author.avatarUrl, isSquare: fp.author.avatarShape === 'square',
-                    verified: fp.author.verified, isGov: fp.author.isGov,
-                    body: fp.body || fp.space?.title || 'Post', mediaUrl: fp.imageUrl || fp.mediaItems?.[0]?.url,
-                  })),
-                  ...feedSquads.map((sq) => ({
-                    id: sq.id, kind: 'squad', authorName: sq.community, authorHandle: sq.author,
-                    avatarUrl: sq.communityAvatarUrl || sq.authorAvatarUrl, isSquare: Boolean(sq.authorIsOrg),
-                    verified: Boolean(sq.authorVerified), isGov: Boolean(sq.authorIsGov),
-                    body: sq.title || sq.body, mediaUrl: sq.imageUrl || sq.mediaItems?.[0]?.url,
-                  })),
-                ]
-                  .filter((x) => !postQuery.trim() || `${x.authorName} ${x.body}`.toLowerCase().includes(postQuery.toLowerCase()))
-                  .slice(0, 25)
-                  .map((item) => (
+        {showPostModal && openThread && (() => {
+          const meH = currentUserHandle.trim().toLowerCase().replace(/^@/, '').replace(/^u\//, '');
+          const isMine = (h: string) => {
+            const ch = (h || '').trim().toLowerCase().replace(/^@/, '').replace(/^u\//, '');
+            return meH ? ch === meH : true;
+          };
+          const items = [
+            ...feedPosts
+              .filter((fp) => isMine(fp.author.handle))
+              .map((fp) => {
+                const firstM = fp.mediaItems?.[0];
+                return {
+                  id: fp.id, kind: 'pulse' as const, authorName: fp.author.name, authorHandle: fp.author.handle,
+                  avatarUrl: fp.author.avatarUrl, isSquare: fp.author.avatarShape === 'square',
+                  verified: fp.author.verified, isGov: fp.author.isGov,
+                  affiliatedOrg: fp.author.affiliatedOrg, affiliatedOrgAvatarUrl: fp.author.affiliatedOrgAvatarUrl,
+                  body: fp.body || fp.space?.title || 'Post',
+                  mediaUrl: firstM?.thumbnailUrl || fp.imageUrl || firstM?.url,
+                  isVideo: firstM?.type === 'video',
+                };
+              }),
+            ...feedSquads
+              .filter((sq) => !sq.anonymousMask && isMine(sq.author))
+              .map((sq) => {
+                const firstM = sq.mediaItems?.[0];
+                return {
+                  id: sq.id, kind: 'squad' as const, authorName: sq.community, authorHandle: sq.author,
+                  avatarUrl: sq.communityAvatarUrl || sq.authorAvatarUrl, isSquare: Boolean(sq.authorIsOrg),
+                  verified: Boolean(sq.authorVerified), isGov: Boolean(sq.authorIsGov),
+                  affiliatedOrg: sq.affiliatedOrg, affiliatedOrgAvatarUrl: sq.affiliatedOrgAvatarUrl,
+                  body: sq.title || sq.body,
+                  mediaUrl: firstM?.thumbnailUrl || sq.imageUrl || firstM?.url,
+                  isVideo: firstM?.type === 'video',
+                };
+              }),
+          ].filter((x) => !postQuery.trim() || `${x.authorName} ${x.body}`.toLowerCase().includes(postQuery.toLowerCase())).slice(0, 25);
+
+          return (
+            <div className="sheet-backdrop" onClick={() => setShowPostModal(false)}>
+              <div className="sheet-panel" onClick={(e) => e.stopPropagation()} style={{ padding: '16px 16px calc(14px + var(--safe-bottom))', display: 'flex', flexDirection: 'column', gap: 10, maxHeight: '72vh' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <strong style={{ fontSize: 16 }}>Share a post</strong>
+                  <button type="button" onClick={() => setShowPostModal(false)} aria-label="Close">
+                    <X size={18} weight="bold" color="var(--ink-muted)" />
+                  </button>
+                </div>
+                <input className="input-field" placeholder="Search your posts..." value={postQuery} onChange={(e) => setPostQuery(e.target.value)} />
+                <div style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {items.length === 0 ? (
+                    <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: 13.5, color: 'var(--ink-muted)' }}>
+                      You haven&apos;t posted anything yet
+                    </div>
+                  ) : items.map((item) => (
                     <button
                       key={`${item.kind}-${item.id}`}
                       type="button"
@@ -1391,24 +1482,45 @@ export function ChatHubView({
                             authorName: item.authorName, authorHandle: item.authorHandle,
                             authorAvatarUrl: item.avatarUrl, authorIsSquare: item.isSquare,
                             authorVerified: item.verified, authorIsGov: item.isGov,
-                            body: item.body, mediaUrl: item.mediaUrl,
+                            authorAffiliatedOrg: item.affiliatedOrg, authorAffiliatedOrgAvatarUrl: item.affiliatedOrgAvatarUrl,
+                            body: item.body, mediaUrl: item.mediaUrl, isVideo: item.isVideo,
                           },
                         });
                         setShowPostModal(false);
                       }}
-                      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 12, background: 'var(--bg-card)', textAlign: 'left' }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 12, background: 'var(--bg-card)', textAlign: 'left' }}
                     >
-                      <Avatar initials={item.authorName.slice(0, 2).toUpperCase()} color="#2E323B" src={item.avatarUrl} shape={item.isSquare ? 'square' : 'circle'} size={30} />
+                      <Avatar initials={item.authorName.slice(0, 2).toUpperCase()} color="#2E323B" src={item.avatarUrl} shape={item.isSquare ? 'square' : 'circle'} size={34} />
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <strong style={{ fontSize: 13 }}>{item.authorName}</strong>
-                        <div style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.body}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <strong style={{ fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.authorName}</strong>
+                          {item.verified && <VerifiedSeal size={11.5} variant={item.isGov ? 'gov' : item.isSquare ? 'org' : 'premium'} />}
+                          {item.affiliatedOrg && <AffiliateBadge orgName={item.affiliatedOrg} avatarUrl={item.affiliatedOrgAvatarUrl} size={12} />}
+                          <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--brand)' }}>{item.kind === 'squad' ? 'Squad' : 'Post'}</span>
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.body}</div>
                       </div>
+                      {item.mediaUrl && (
+                        <div style={{ position: 'relative', width: 42, height: 42, borderRadius: 8, overflow: 'hidden', background: '#14161C', flexShrink: 0 }}>
+                          {item.isVideo ? (
+                            <video src={`${item.mediaUrl}#t=0.5`} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          ) : (
+                            <img src={item.mediaUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          )}
+                          {item.isVideo && (
+                            <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.35)' }}>
+                              <Play size={13} weight="fill" color="#fff" />
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </button>
                   ))}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {showEmoji && (
           <div className="kchat-strip">
@@ -1485,7 +1597,7 @@ export function ChatHubView({
                   className="kchat-action-row"
                   onClick={() => {
                     setEditingMsg(null);
-                    setReplyTarget({ author: targetAuthor, text: target.text || 'Voice note' });
+                    setReplyTarget({ author: targetAuthor, text: chatReplyLabel(target) });
                     setActionMsgId(null);
                   }}
                 >
@@ -1551,6 +1663,35 @@ export function ChatHubView({
             </button>
           </div>
         ) : (
+        <>
+        {stagedMedia && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-hairline)' }}>
+            <div style={{ position: 'relative', width: 46, height: 46, borderRadius: 10, overflow: 'hidden', background: '#000', flexShrink: 0 }}>
+              {stagedMedia.kind === 'video' ? (
+                <video src={`${stagedMedia.previewUrl}#t=0.3`} muted playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ) : (
+                <img src={stagedMedia.previewUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              )}
+              {stagedMedia.kind === 'video' && (
+                <span style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.35)' }}>
+                  <Play size={14} weight="fill" color="#fff" />
+                </span>
+              )}
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <strong style={{ display: 'block', fontSize: 13 }}>{stagedMedia.kind === 'video' ? 'Video ready' : 'Photo ready'}</strong>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>Add a caption below or tap send</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => { URL.revokeObjectURL(stagedMedia.previewUrl); setStagedMedia(null); }}
+              aria-label="Remove media"
+              style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--bg-card)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <X size={12} weight="bold" />
+            </button>
+          </div>
+        )}
         <div className="kchat-composer">
           <button
             type="button"
@@ -1564,10 +1705,15 @@ export function ChatHubView({
             <input
               type="text"
               className="kchat-comp-input"
-              placeholder={openThread ? `Message ${openThread.name.split(' ')[0]}` : `Message #${openChannel!.name}`}
+              placeholder={stagedMedia ? 'Add a caption...' : openThread ? `Message ${openThread.name.split(' ')[0]}` : `Message #${openChannel!.name}`}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (stagedMedia) void sendStagedMedia();
+                  else handleSend();
+                }
+              }}
             />
             <button
               type="button"
@@ -1580,16 +1726,18 @@ export function ChatHubView({
           </div>
           <button
             type="button"
-            className={`kchat-comp-circle ${draft.trim() ? 'send' : ''}`}
+            className={`kchat-comp-circle ${draft.trim() || stagedMedia ? 'send' : ''}`}
             onClick={() => {
-              if (draft.trim()) handleSend();
+              if (stagedMedia) void sendStagedMedia();
+              else if (draft.trim()) handleSend();
               else void startVoiceRecording();
             }}
-            aria-label={draft.trim() ? 'Send message' : 'Record voice note'}
+            aria-label={draft.trim() || stagedMedia ? 'Send message' : 'Record voice note'}
           >
-            {draft.trim() ? <PaperPlaneRight size={17} weight="fill" /> : <Microphone size={17} weight="fill" />}
+            {draft.trim() || stagedMedia ? <PaperPlaneRight size={17} weight="fill" /> : <Microphone size={17} weight="fill" />}
           </button>
         </div>
+        </>
         )}
 
         {activeCall && (

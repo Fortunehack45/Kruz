@@ -16,7 +16,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -302,6 +304,11 @@ fun StoryViewerOverlay(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = (1f - (dragOffsetY.value / 700f)).coerceIn(0.45f, 1f)))
             .graphicsLayer { translationY = dragOffsetY.value.coerceAtLeast(0f) }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .pointerInput(groupIdx, safeSlideIdx) {
                 detectVerticalDragGestures(
                     onDragEnd = {
@@ -346,24 +353,42 @@ fun StoryViewerOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    val textFont = storyFontFromStyle(slide.textStyle)
                     Text(
                         text = slide.caption,
                         color = Color.White,
-                        fontSize = 24.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 25.sp,
+                        lineHeight = 33.sp,
+                        fontFamily = textFont.family,
+                        fontWeight = textFont.weight,
+                        letterSpacing = if (textFont.id == 4) 0.8.sp else 0.sp,
                         textAlign = TextAlign.Center,
                     )
                 }
             }
         } else {
-            KruzMediaImage(
-                resId = slide.mediaRes,
-                url = slide.mediaUri,
-                contentDescription = slide.caption,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            val isVideoSlide = slide.type == "video" ||
+                slide.mediaUri?.substringBefore('?')?.substringBefore('#')?.lowercase()?.let {
+                    it.endsWith(".mp4") || it.endsWith(".mov") || it.endsWith(".webm") || it.endsWith(".mkv") || it.endsWith(".m4v")
+                } == true
+            if (isVideoSlide && !slide.mediaUri.isNullOrBlank()) {
+                KruzVideoPlayer(
+                    videoUrl = slide.mediaUri,
+                    fallbackResId = slide.mediaRes,
+                    isPlaying = !isHolding && !showViewersSheet && !replyFocused,
+                    isMuted = false,
+                    looping = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                KruzMediaImage(
+                    resId = slide.mediaRes,
+                    url = slide.mediaUri,
+                    contentDescription = slide.caption,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             // Legibility top & bottom scrims (zero blur)
             Box(
                 modifier = Modifier
@@ -397,16 +422,20 @@ fun StoryViewerOverlay(
 
         // Persisted Instagram-style Text Overlay & Positioned Location Sticker
         if (slide.textOverlay.isNotBlank()) {
-            val txtMod = when (slide.textStyle) {
+            val pill = storyPillFromStyle(slide.textStyle)
+            val fontSpec = storyFontFromStyle(slide.textStyle)
+            val txtMod = when (pill) {
                 1 -> Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).padding(horizontal = 14.dp, vertical = 7.dp)
                 2 -> Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFFF4F04)).padding(horizontal = 14.dp, vertical = 7.dp)
                 else -> Modifier.padding(horizontal = 24.dp)
             }
             Text(
-                text = slide.textOverlay,
-                color = if (slide.textStyle == 1) Color(0xFF121216) else Color.White,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.ExtraBold,
+                text = if (fontSpec.id == 4) slide.textOverlay.uppercase() else slide.textOverlay,
+                color = if (pill == 1) Color(0xFF121216) else Color.White,
+                fontSize = 22.sp,
+                fontFamily = fontSpec.family,
+                fontWeight = fontSpec.weight,
+                letterSpacing = if (fontSpec.id == 4) 0.8.sp else 0.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.Center).offset(y = (-54).dp).then(txtMod),
             )
@@ -477,6 +506,19 @@ fun StoryViewerOverlay(
             )
         }
 
+        // Protective top gradient scrim so author name, badges & timeAgo stay sharp on bright photos
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color(0xC2000000), Color(0x4D000000), Color.Transparent),
+                    ),
+                ),
+        )
+
         // Top chrome (segmented progress + author header)
         Column(
             modifier = Modifier
@@ -533,15 +575,34 @@ fun StoryViewerOverlay(
                         size = 34.dp,
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(activeGroup.authorName, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        val headerShadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color(0xB8000000),
+                            offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                            blurRadius = 6f,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                activeGroup.authorName,
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = androidx.compose.ui.text.TextStyle(shadow = headerShadow),
+                            )
                             if (activeGroup.verified) {
                                 VerifiedBadge(size = 12.5.dp, isOrg = activeGroup.isSquareAvatar, isGov = activeGroup.isGov)
                             }
                             if (!activeGroup.affiliatedOrg.isNullOrBlank()) {
                                 KruzAffiliateBadge(orgName = activeGroup.affiliatedOrg, avatarUrl = activeGroup.affiliatedOrgAvatarUrl, size = 13.dp)
                             }
-                            Text(slide.timeAgo, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                            Text(
+                                slide.timeAgo,
+                                color = Color.White.copy(alpha = 0.90f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = androidx.compose.ui.text.TextStyle(shadow = headerShadow),
+                            )
                             if (activeGroup.isCloseFriends) {
                                 Text(
                                     "Close",
@@ -821,14 +882,75 @@ fun StoryViewerOverlay(
     }
 }
 
-private val STORY_LOCATIONS = listOf(
-    "UNILAG, Akoka",
-    "Victoria Island, Lagos",
-    "Lekki Phase 1",
-    "Yaba Tech Hub",
-    "Wuse II, Abuja",
-    "OAU, Ile-Ife",
+private data class StoryFontSpec(
+    val id: Int,
+    val label: String,
+    val family: androidx.compose.ui.text.font.FontFamily,
+    val weight: FontWeight,
 )
+
+private val STORY_FONTS = listOf(
+    StoryFontSpec(0, "Modern", androidx.compose.ui.text.font.FontFamily.SansSerif, FontWeight.ExtraBold),
+    StoryFontSpec(1, "Classic", androidx.compose.ui.text.font.FontFamily.Serif, FontWeight.Bold),
+    StoryFontSpec(2, "Mono", androidx.compose.ui.text.font.FontFamily.Monospace, FontWeight.Bold),
+    StoryFontSpec(3, "Script", androidx.compose.ui.text.font.FontFamily.Cursive, FontWeight.Bold),
+    StoryFontSpec(4, "Strong", androidx.compose.ui.text.font.FontFamily.SansSerif, FontWeight.Black),
+)
+
+private fun storyFontFromStyle(packed: Int): StoryFontSpec =
+    STORY_FONTS[(packed / 3).coerceAtLeast(0) % STORY_FONTS.size]
+
+private fun storyPillFromStyle(packed: Int): Int =
+    packed.coerceAtLeast(0) % 3
+
+private val STORY_LOCATIONS = listOf(
+    "FUTA, Akure",
+    "UNILAG, Akoka",
+    "OAU, Ile-Ife",
+    "UI, Ibadan",
+    "UNIBEN, Benin City",
+    "UNN, Nsukka",
+    "ABU, Zaria",
+    "Victoria Island, Lagos",
+    "Lekki Phase 1, Lagos",
+    "Yaba Tech Hub, Lagos",
+    "Wuse II, Abuja",
+    "Gwarinpa, Abuja",
+    "Port Harcourt, Rivers",
+    "Kano City",
+)
+
+private suspend fun searchGlobalPlaces(query: String): List<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val clean = query.trim()
+    if (clean.length < 2) return@withContext emptyList()
+    runCatching {
+        val enc = java.net.URLEncoder.encode(clean, "UTF-8")
+        val url = java.net.URL("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=10&q=$enc")
+        val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 6_000
+            setRequestProperty("User-Agent", "KruzSocialApp/1.0 (https://app.kruzsocial.xyz)")
+        }
+        try {
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val arr = org.json.JSONArray(body)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val dn = o.optString("display_name").trim()
+                    if (dn.isNotBlank()) {
+                        val parts = dn.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                        val shortLabel = parts.take(3).joinToString(", ")
+                        if (shortLabel.isNotBlank() && !contains(shortLabel)) add(shortLabel)
+                    }
+                }
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrDefault(emptyList())
+}
 
 private val STORY_MUSIC_TRACKS = listOf(
     "Original audio",
@@ -944,7 +1066,14 @@ fun StoryComposerOverlay(
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             selectedMediaUri = uri
-            selectedIsVideo = ctx.contentResolver.getType(uri)?.startsWith("video/") == true
+            val mime = ctx.contentResolver.getType(uri).orEmpty()
+            val pathLower = uri.toString().substringBefore('?').lowercase()
+            selectedIsVideo = mime.startsWith("video/") ||
+                pathLower.endsWith(".mp4") ||
+                pathLower.endsWith(".mov") ||
+                pathLower.endsWith(".webm") ||
+                pathLower.endsWith(".mkv") ||
+                pathLower.endsWith(".m4v")
             mode = if (selectedIsVideo) "video" else "photo"
             trimStartFrac = 0f
             trimEndFrac = 1f
@@ -954,7 +1083,16 @@ fun StoryComposerOverlay(
     }
     val (bgStart, bgEnd) = STORY_BG_PRESETS[presetIdx].second
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+    ) {
         val canvasW = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
         val canvasH = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
 
@@ -1209,27 +1347,31 @@ fun StoryComposerOverlay(
                 Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
             }
 
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0x9912141A))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .padding(3.dp),
-            ) {
-                listOf("photo" to "Photo", "video" to "Video", "text" to "Text").forEach { (key, label) ->
-                    val active = mode == key
-                    Text(
-                        label,
-                        color = if (active) Color(0xFF0A0B0E) else Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (active) Color.White else Color.Transparent)
-                            .clickable(enabled = !isRecordingVideo) { mode = key }
-                            .padding(horizontal = 13.dp, vertical = 6.dp),
-                    )
+            if (selectedMediaUri == null) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0x9912141A))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .padding(3.dp),
+                ) {
+                    listOf("photo" to "Photo", "video" to "Video", "text" to "Text").forEach { (key, label) ->
+                        val active = mode == key
+                        Text(
+                            label,
+                            color = if (active) Color(0xFF0A0B0E) else Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) Color.White else Color.Transparent)
+                                .clickable(enabled = !isRecordingVideo) { mode = key }
+                                .padding(horizontal = 13.dp, vertical = 6.dp),
+                        )
+                    }
                 }
+            } else {
+                Spacer(Modifier.weight(1f))
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1303,43 +1445,82 @@ fun StoryComposerOverlay(
                     },
                 )
             } else if (editingTextOverlay) {
-                BasicTextField(
-                    value = textOverlay,
-                    onValueChange = { if (it.length <= 80) textOverlay = it },
-                    textStyle = TextStyle(
-                        color = Color.White,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center,
-                    ),
-                    cursorBrush = SolidColor(Color(0xFFFF4F04)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xB30A0B0E))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    decorationBox = { inner ->
-                        if (textOverlay.isEmpty()) {
-                            Text("Type overlay text...", color = Color.White.copy(alpha = 0.6f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                val activeFont = storyFontFromStyle(textStyle)
+                val activePill = storyPillFromStyle(textStyle)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BasicTextField(
+                        value = textOverlay,
+                        onValueChange = { if (it.length <= 80) textOverlay = it },
+                        textStyle = TextStyle(
+                            color = if (activePill == 1) Color(0xFF121216) else Color.White,
+                            fontSize = 22.sp,
+                            fontFamily = activeFont.family,
+                            fontWeight = activeFont.weight,
+                            letterSpacing = if (activeFont.id == 4) 0.8.sp else 0.sp,
+                            textAlign = TextAlign.Center,
+                        ),
+                        cursorBrush = SolidColor(Color(0xFFFF4F04)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                when (activePill) {
+                                    1 -> Color.White
+                                    2 -> Color(0xFFFF4F04)
+                                    else -> Color(0xB30A0B0E)
+                                },
+                            )
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        decorationBox = { inner ->
+                            if (textOverlay.isEmpty()) {
+                                Text("Type overlay text...", color = if (activePill == 1) Color(0x99121216) else Color.White.copy(alpha = 0.6f), fontSize = 20.sp, fontFamily = activeFont.family, fontWeight = activeFont.weight)
+                            }
+                            inner()
+                        },
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        STORY_FONTS.forEach { f ->
+                            val selected = activeFont.id == f.id
+                            Text(
+                                f.label,
+                                color = if (selected) Color(0xFF0A0B0E) else Color.White,
+                                fontSize = 12.sp,
+                                fontFamily = f.family,
+                                fontWeight = f.weight,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color.White else Color(0xB312141A))
+                                    .clickable { textStyle = f.id * 3 + activePill }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
                         }
-                        inner()
-                    },
-                )
+                    }
+                }
             } else if (textOverlay.isNotBlank()) {
-                val txtBg = when (textStyle) {
+                val pill = storyPillFromStyle(textStyle)
+                val fontSpec = storyFontFromStyle(textStyle)
+                val txtBg = when (pill) {
                     1 -> Color.White
                     2 -> Color(0xFFFF4F04)
                     else -> Color.Transparent
                 }
                 Text(
-                    textOverlay,
-                    color = if (textStyle == 1) Color(0xFF121216) else Color.White,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    if (fontSpec.id == 4) textOverlay.uppercase() else textOverlay,
+                    color = if (pill == 1) Color(0xFF121216) else Color.White,
+                    fontSize = 22.sp,
+                    fontFamily = fontSpec.family,
+                    fontWeight = fontSpec.weight,
+                    letterSpacing = if (fontSpec.id == 4) 0.8.sp else 0.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .background(txtBg)
-                        .clickable { textStyle = (textStyle + 1) % 3 }
+                        .clickable { textStyle = fontSpec.id * 3 + ((pill + 1) % 3) }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
@@ -1557,6 +1738,11 @@ fun StoryComposerOverlay(
                                     .clickable {
                                         selectedMediaUri = entry.uri
                                         selectedIsVideo = entry.isVideo
+                                        mode = if (entry.isVideo) "video" else "photo"
+                                        trimStartFrac = 0f
+                                        trimEndFrac = 1f
+                                        selectedFilter = "Original"
+                                        videoDurationMs = 0L
                                     },
                             ) {
                                 DeviceMediaThumb(entry = entry, modifier = Modifier.fillMaxSize())
@@ -1577,6 +1763,28 @@ fun StoryComposerOverlay(
                     }
                 }
             } else {
+                val activeFont = storyFontFromStyle(textStyle)
+                val activePill = storyPillFromStyle(textStyle)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    STORY_FONTS.forEach { f ->
+                        val selected = activeFont.id == f.id
+                        Text(
+                            f.label,
+                            color = if (selected) Color(0xFF0A0B0E) else Color.White,
+                            fontSize = 12.sp,
+                            fontFamily = f.family,
+                            fontWeight = f.weight,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) Color.White else Color(0xB312141A))
+                                .clickable { textStyle = f.id * 3 + activePill }
+                                .padding(horizontal = 13.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1722,18 +1930,41 @@ fun StoryComposerOverlay(
             }
         }
 
-        // Searchable Location Picker Sheet (with Remove location!)
+        // Unlimited Global Location Picker Sheet (Live OpenStreetMap search + custom + campus suggestions)
         if (showLocationSheet) {
-            val matches = STORY_LOCATIONS.filter { locationQuery.isBlank() || it.contains(locationQuery, ignoreCase = true) }
+            var remotePlaces by remember { mutableStateOf<List<String>>(emptyList()) }
+            var searchingPlaces by remember { mutableStateOf(false) }
+
+            LaunchedEffect(locationQuery) {
+                val q = locationQuery.trim()
+                if (q.length < 2) {
+                    remotePlaces = emptyList()
+                    searchingPlaces = false
+                    return@LaunchedEffect
+                }
+                searchingPlaces = true
+                delay(300)
+                remotePlaces = searchGlobalPlaces(q)
+                searchingPlaces = false
+            }
+
+            val localMatches = STORY_LOCATIONS.filter {
+                locationQuery.isBlank() || it.contains(locationQuery, ignoreCase = true)
+            }
+            val combinedPlaces = remember(remotePlaces, localMatches, locationQuery) {
+                if (locationQuery.trim().length >= 2) (remotePlaces + localMatches).distinct()
+                else localMatches
+            }
+
             KruzDraggableSheet(
-                defaultHeightFraction = null,
-                allowExpand = false,
+                defaultHeightFraction = 0.62f,
+                allowExpand = true,
                 scrimMaxAlpha = 0.56f,
                 sheetBg = p.sheetBg,
                 onDismiss = { showLocationSheet = false },
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1772,7 +2003,7 @@ fun StoryComposerOverlay(
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                             decorationBox = { inner ->
-                                if (locationQuery.isEmpty()) Text("Search or type a place...", color = p.inkMuted, fontSize = 14.sp)
+                                if (locationQuery.isEmpty()) Text("Search any city, campus, or place...", color = p.inkMuted, fontSize = 14.sp)
                                 inner()
                             },
                         )
@@ -1796,22 +2027,30 @@ fun StoryComposerOverlay(
                             Text("Use \"${locationQuery.trim()}\"", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    matches.forEach { loc ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (locationLabel == loc) p.brand.copy(alpha = 0.12f) else p.bgSubtle)
-                                .clickable {
-                                    locationLabel = loc
-                                    showLocationSheet = false
-                                }
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(KruzIcons.MapPin, contentDescription = null, tint = p.brand, modifier = Modifier.size(15.dp))
-                            Text(loc, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (searchingPlaces) {
+                        Text("Searching places...", color = p.inkMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(combinedPlaces, key = { it }) { loc ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (locationLabel == loc) p.brand.copy(alpha = 0.12f) else p.bgSubtle)
+                                    .clickable {
+                                        locationLabel = loc
+                                        showLocationSheet = false
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(KruzIcons.MapPin, contentDescription = null, tint = p.brand, modifier = Modifier.size(15.dp))
+                                Text(loc, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }

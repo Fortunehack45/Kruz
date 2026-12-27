@@ -187,6 +187,8 @@ private fun parseSpaceItem(sp: org.json.JSONObject, myReminderIds: Set<String> =
         remindersCount = sp.optInt("reminders_count", 0),
         reminded = sid in myReminderIds,
         postId = KruzSupabaseClient.optClean(sp, "post_id"),
+        audioUrl = KruzSupabaseClient.optClean(sp, "audio_url"),
+        durationSec = if (sp.has("duration_sec") && !sp.isNull("duration_sec")) sp.optInt("duration_sec") else null,
         speakers = listOf(
             SpaceSpeakerItem(
                 name = hName,
@@ -255,6 +257,11 @@ private fun parseChatAttachment(obj: org.json.JSONObject?): ChatAttachment? {
         body = KruzSupabaseClient.optClean(obj, "body"),
         mediaUrl = KruzSupabaseClient.optClean(obj, "media_url") ?: KruzSupabaseClient.optClean(obj, "mediaUrl"),
         isVideo = obj.optBoolean("is_video", false),
+        amountKobo = obj.optLong("amount_kobo", obj.optLong("amountKobo", 0L)),
+        reference = KruzSupabaseClient.optClean(obj, "reference"),
+        note = KruzSupabaseClient.optClean(obj, "note"),
+        senderHandle = KruzSupabaseClient.optClean(obj, "sender_handle") ?: KruzSupabaseClient.optClean(obj, "senderHandle"),
+        recipientHandle = KruzSupabaseClient.optClean(obj, "recipient_handle") ?: KruzSupabaseClient.optClean(obj, "recipientHandle"),
     )
 }
 
@@ -601,7 +608,39 @@ private fun parseMonetizationStatusJson(obj: org.json.JSONObject): MonetizationS
             }
         }
     }
+    val vaObj = obj.optJSONObject("virtual_account")
+    val virtualAccount = vaObj?.let {
+        val accNum = it.optString("account_number")
+        if (accNum.isNotBlank()) VirtualAccountModel(
+            bankName = it.optString("bank_name"),
+            accountNumber = accNum,
+            accountName = it.optString("account_name"),
+        ) else null
+    }
+    val spObj = obj.optJSONObject("subscription_plan")
+    val subscriptionPlan = spObj?.let {
+        val perksList = buildList {
+            val arr = it.optJSONArray("perks")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank()) add(v)
+                }
+            }
+        }
+        CreatorSubPlanModel(
+            enabled = it.optBoolean("enabled", false),
+            title = it.optString("title", "Supporter Tier"),
+            description = it.optString("description", ""),
+            monthlyPriceKobo = it.optLong("monthly_price_kobo", 150_000L),
+            perks = perksList.ifEmpty { listOf("Subscriber-only posts", "Supporter badge on replies", "Priority DM attention") },
+            subscribersCount = it.optInt("subscribers_count", 0),
+        )
+    }
     return MonetizationStatusModel(
+        hasPin = obj.optBoolean("has_pin", false),
+        virtualAccount = virtualAccount,
+        subscriptionPlan = subscriptionPlan,
         availableKobo = bal?.optLong("available_kobo", 0L) ?: 0L,
         pendingKobo = bal?.optLong("pending_kobo", 0L) ?: 0L,
         lifetimeEarnedKobo = bal?.optLong("lifetime_earned_kobo", 0L) ?: 0L,
@@ -743,6 +782,10 @@ fun KruzAppRoot(
     var streakCount by remember { mutableStateOf(previewData?.streakCount ?: 0) }
     var claimedToday by remember { mutableStateOf(false) }
     var monetizationStatus by remember { mutableStateOf<MonetizationStatusModel?>(null) }
+    var tipTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var subTarget by remember { mutableStateOf<Triple<String, String, CreatorSubPlanModel>?>(null) }
+    var chatSendTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var rootShowPinSheet by remember { mutableStateOf(false) }
     var lastVerifiedPaymentRef by remember { mutableStateOf<String?>(null) }
     var showCampusPicker by remember { mutableStateOf(initialPreviewRoute == "campus_picker") }
     var openMarketAssetId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "post_market_sheet") marketAssets.firstOrNull()?.id else null) }
@@ -885,6 +928,10 @@ fun KruzAppRoot(
         userVerifiedSince = ""
         userEmail = ""
         monetizationStatus = null
+        tipTarget = null
+        subTarget = null
+        chatSendTarget = null
+        rootShowPinSheet = false
         notifPrefs = NotificationPrefs()
         lastNotifId = null
         pinnedPostId = null
@@ -2769,6 +2816,15 @@ fun KruzAppRoot(
                                     scope.launch { drawerState.close() }
                                     activeSheet = "premium"
                                 }
+                                DrawerMenuRow(
+                                    KruzIcons.Coins,
+                                    "Monetization",
+                                    meta = if (monetizationStatus?.rewardsEnabled == true) "Active" else "Earn",
+                                    pillMeta = true,
+                                ) {
+                                    scope.launch { drawerState.close() }
+                                    activeSheet = "creator_studio"
+                                }
                                 DrawerMenuRow(KruzIcons.ChartLineUp, "Creator Studio") {
                                     scope.launch { drawerState.close() }
                                     activeSheet = "creator_studio"
@@ -2777,7 +2833,11 @@ fun KruzAppRoot(
                                     scope.launch { drawerState.close() }
                                     activeSheet = "post_market"
                                 }
-                                DrawerMenuRow(KruzIcons.Wallet, "Wallet") {
+                                DrawerMenuRow(
+                                    KruzIcons.Wallet,
+                                    "Wallet",
+                                    meta = "₦${String.format("%,d", (monetizationStatus?.availableKobo ?: 0L) / 100L)}",
+                                ) {
                                     scope.launch { drawerState.close() }
                                     activeSheet = "wallet"
                                 }
@@ -2927,16 +2987,30 @@ fun KruzAppRoot(
                             scope.launch { KruzSupabaseClient.togglePollVote(postId, optionId) }
                         }
                     }
+                    val voteSeqByPost = remember { mutableMapOf<String, Int>() }
                     val voteSquad: (String, Int) -> Unit = { id, dir ->
                         val current = threads.find { it.id == id }
-                        val next = if (current?.userVote == dir) 0 else dir
+                        val prevVote = current?.userVote ?: 0
+                        val next = if (prevVote == dir) 0 else dir
+                        val seq = (voteSeqByPost[id] ?: 0) + 1
+                        voteSeqByPost[id] = seq
                         threads = threads.map {
                             if (it.id == id) {
                                 it.copy(userVote = next, score = it.score + (next - it.userVote))
                             } else it
                         }
                         if (KruzSupabaseClient.isSignedIn) {
-                            scope.launch { KruzSupabaseClient.setSquadVote(id, next) }
+                            scope.launch {
+                                KruzSupabaseClient.setSquadVoteRpc(id, next).onSuccess { res ->
+                                    if (voteSeqByPost[id] == seq) {
+                                        val authVote = res.optInt("vote", next)
+                                        val authScore = res.optInt("score", threads.find { it.id == id }?.score ?: 0)
+                                        threads = threads.map {
+                                            if (it.id == id) it.copy(userVote = authVote, score = authScore) else it
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     val toggleJoinCommunityBySlug: (String) -> Unit = { rawSlug ->
@@ -3545,18 +3619,7 @@ fun KruzAppRoot(
                                 }
                             },
                             onToggleJoinCommunity = { slug -> toggleJoinCommunityBySlug(slug) },
-                            onVote = { id, dir ->
-                                val current = threads.find { it.id == id }
-                                val next = if (current?.userVote == dir) 0 else dir
-                                threads = threads.map {
-                                    if (it.id == id) {
-                                        it.copy(userVote = next, score = it.score + (next - it.userVote))
-                                    } else it
-                                }
-                                if (KruzSupabaseClient.isSignedIn) {
-                                    scope.launch { KruzSupabaseClient.setSquadVote(id, next) }
-                                }
-                            },
+                            onVote = voteSquad,
                             onToggleJoin = toggleJoinSquad,
                             onAddComment = { id, body, mask, parentCommentId ->
                                 val tempId = "sc-${System.currentTimeMillis()}"
@@ -3905,6 +3968,21 @@ fun KruzAppRoot(
                                             activeTab = KruzTab.SQUADS
                                         },
                                         onDeleteReel = deletePostEverywhere,
+                                        onTipCreator = { reel ->
+                                            val h = reel.creatorHandle.trim().removePrefix("@")
+                                            if (h.isBlank() || h.equals(selfHandle, ignoreCase = true)) {
+                                                showToast("You cannot tip your own reel")
+                                            } else if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                                scope.launch {
+                                                    val prof = KruzSupabaseClient.fetchProfileByHandle(h)
+                                                    val cid = prof?.optString("id").orEmpty()
+                                                    if (cid.isNotBlank()) tipTarget = cid to h
+                                                    else showToast("Tipping unavailable for this creator")
+                                                }
+                                            } else {
+                                                showToast("Sign in to tip @$h")
+                                            }
+                                        },
                                         onAddComment = { reelId, text, parentId ->
                                             val tempId = "rc-${System.currentTimeMillis()}"
                                             val entry = ReelCommentItem(
@@ -4116,6 +4194,7 @@ fun KruzAppRoot(
                                         servers = discordServers,
                                         isLoading = isHydratingFeed,
                                         currentUserName = userName.ifBlank { "You" },
+                                        currentUserHandle = selfHandle,
                                         initialThreadId = initialOpenChatThreadId ?: if (initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) chats.firstOrNull()?.id else null,
                                         initialScrollTop = initialPreviewRoute == "chat_room_scrolled",
                                         initialShowInfo = initialPreviewRoute == "chat_dm_info",
@@ -4138,6 +4217,18 @@ fun KruzAppRoot(
                                                 activeTab = KruzTab.PULSE
                                                 openPulsePostId = pid
                                             }
+                                        },
+                                        onSendMoneyInChat = { thread ->
+                                            val h = (thread.peerHandle ?: "").trim().removePrefix("@")
+                                            if (h.isBlank()) {
+                                                showToast("Open a direct message to send money")
+                                            } else {
+                                                chatSendTarget = h to thread.id
+                                            }
+                                        },
+                                        onOpenWallet = {
+                                            chatRoomOpen = false
+                                            activeSheet = "wallet"
                                         },
                                         onSendAttachment = { threadId, text, mediaUrl, mediaType, isVoiceNote, voiceDuration, attachment, isServer, serverId, channelId ->
                                             val newMsgId = "m-${System.currentTimeMillis()}"
@@ -4660,6 +4751,9 @@ fun KruzAppRoot(
                             initialAboutOpen = initialPreviewRoute == "about_account",
                             initialConnectionsTab = profileInitialConnectionsTab ?: if (initialPreviewRoute == "connections") "Followers" else null,
                             onOpenPremium = { profileInitialVerifiedSheet = false; showProfile = false; activeSheet = "premium" },
+                            onOpenMonetization = { showProfile = false; activeSheet = "creator_studio" },
+                            onOpenTip = { cid, h -> tipTarget = cid to h },
+                            onOpenSubscribe = { cid, h, plan -> subTarget = Triple(cid, h, plan) },
                             onOpenMarketAsset = { id -> openMarketAssetId = id },
                             bottomNavBar = if (!imeOpen) {
                                 {
@@ -5518,6 +5612,9 @@ fun KruzAppRoot(
                         "premium", "premium_org" -> PremiumScreen(
                             currentTier = subscriptionTier,
                             initialTab = if (activeSheet == "premium_org") "organizations" else "individual",
+                            availableWalletKobo = monetizationStatus?.availableKobo ?: 0L,
+                            hasWalletPin = monetizationStatus?.hasPin ?: false,
+                            onNeedPin = { rootShowPinSheet = true },
                             onSelectTier = { next ->
                                 subscriptionTier = next
                                 isSquareAvatar = next.isOrg
@@ -6005,6 +6102,29 @@ fun KruzAppRoot(
                     }
                     }
                     renderActiveSheets()
+                    com.kruz.app.ui.components.KruzMonetizationOverlays(
+                        tipTarget = tipTarget,
+                        subTarget = subTarget,
+                        chatSendTarget = chatSendTarget,
+                        showPinSheet = rootShowPinSheet,
+                        availableKobo = monetizationStatus?.availableKobo ?: 0L,
+                        hasPin = monetizationStatus?.hasPin ?: false,
+                        onDismissTip = { tipTarget = null },
+                        onDismissSub = { subTarget = null },
+                        onDismissChatSend = { chatSendTarget = null },
+                        onDismissPin = { rootShowPinSheet = false },
+                        onNeedPin = { rootShowPinSheet = true },
+                        onRefreshMonetization = {
+                            if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                scope.launch {
+                                    KruzSupabaseClient.fetchMonetizationStatus().onSuccess {
+                                        monetizationStatus = parseMonetizationStatusJson(it)
+                                    }
+                                }
+                            }
+                        },
+                        onToast = ::showToast,
+                    )
 
                     val renderModalsAndSync: @Composable BoxScope.() -> Unit = {
                     if (showCampusPicker) {
