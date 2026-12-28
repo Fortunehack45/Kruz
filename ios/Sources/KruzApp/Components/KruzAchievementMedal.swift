@@ -369,7 +369,7 @@ public struct KruzAchievementMedalBack: View {
         let pal = KruzRimPalette.forRim(rim)
         let logoTop = unlocked ? Color(hex: enamelTopHex) : blendHex(enamelTopHex, 0x6B7280, ratioB: 0.52)
         let stampColor = unlocked ? blendHex(enamelTopHex, 0xFFFFFF, ratioB: 0.25) : blendHex(enamelTopHex, 0x9CA3AF, ratioB: 0.45)
-        let titleFontSize: CGFloat = name.count <= 12 ? size * 0.074 : (name.count <= 18 ? size * 0.066 : size * 0.059)
+        let titleFontSize: CGFloat = name.count <= 12 ? size * 0.062 : (name.count <= 18 ? size * 0.056 : size * 0.050)
 
         ZStack {
             Circle()
@@ -390,34 +390,35 @@ public struct KruzAchievementMedalBack: View {
                 .frame(width: size * 0.72, height: size * 0.72)
 
             VStack(spacing: 0) {
-                // Top Zone: Official color-matched Kruz logo mark (32%)
-                KruzLogoMark(size: size * 0.22, color: logoTop, eyeColor: .white)
+                // Top Zone: Official color-matched Kruz logo mark
+                KruzLogoMark(size: size * 0.175, color: logoTop, eyeColor: .white)
                     .shadow(color: .black.opacity(0.45), radius: 2, y: 1.5)
-                    .frame(height: size * 0.28, alignment: .center)
+                    .frame(height: size * 0.20, alignment: .center)
 
-                // Middle Zone: Full multi-line title (25%, zero ellipsis)
+                // Middle Zone: Full multi-line title (strictly inside inner thin ring)
                 Text(name.uppercased())
-                    .font(.system(size: max(8.5, titleFontSize), weight: .heavy))
+                    .font(.system(size: max(8.0, titleFontSize), weight: .heavy))
                     .foregroundColor(Color(hex: 0xF4F5F8))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
-                    .frame(width: size * 0.64, height: size * 0.24, alignment: .center)
+                    .frame(width: size * 0.52, height: size * 0.18, alignment: .center)
 
-                // Bottom Zone: Date / Status + KRUZ hallmark (18%)
-                VStack(spacing: 2) {
+                // Bottom Zone: Date / Status + KRUZ hallmark
+                VStack(spacing: 1.5) {
                     Text((earnedDate.isEmpty ? "Locked" : earnedDate).uppercased())
-                        .font(.system(size: max(7.5, size * 0.055), weight: .semibold))
+                        .font(.system(size: max(7.0, size * 0.048), weight: .semibold))
                         .foregroundColor(Color(hex: 0xB1B6C2))
                         .lineLimit(1)
                     Text("KRUZ")
-                        .font(.system(size: max(7.0, size * 0.052), weight: .heavy))
-                        .tracking(1.8)
+                        .font(.system(size: max(6.5, size * 0.045), weight: .heavy))
+                        .tracking(1.4)
                         .foregroundColor(stampColor)
                 }
-                .frame(height: size * 0.18, alignment: .top)
+                .frame(width: size * 0.44, height: size * 0.15, alignment: .top)
             }
-            .offset(y: -size * 0.02)
+            .frame(width: size * 0.52, height: size * 0.53)
+            .offset(y: -size * 0.01)
         }
         .frame(width: size, height: size)
     }

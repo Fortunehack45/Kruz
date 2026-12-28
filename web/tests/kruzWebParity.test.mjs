@@ -599,8 +599,10 @@ test('v70 3D achievement coin, Kruz logo backplate, zero-shift hero, and pointer
   const medalSrc = fs.readFileSync(path.join(webRoot, 'src/components/AchievementMedal.tsx'), 'utf8');
   const pageSrc = fs.readFileSync(path.join(webRoot, 'src/components/AchievementsPage.tsx'), 'utf8');
 
-  // Official color-matched KruzLogoMark on reverse plate & zero dashed rings
+  // Official color-matched KruzLogoMark on reverse plate, strict inner-ring safe bounds, & zero dashed rings
   assert.match(medalSrc, /<KruzLogoMark\b[^>]*color=\{logoColor\}/);
+  assert.match(medalSrc, /width:\s*size\s*\*\s*0\.52/);
+  assert.match(medalSrc, /height:\s*size\s*\*\s*0\.53/);
   assert.doesNotMatch(medalSrc, /strokeDasharray/);
   assert.doesNotMatch(medalSrc, /name\.slice\(0,\s*15\)/);
 

@@ -16,6 +16,7 @@ struct KruzSpaceReplaySheet: View {
     @State private var currentSec: Double = 0
     @State private var durationSec: Double = 1
     @State private var timer: Timer? = nil
+    @State private var errorMessage: String? = nil
 
     var body: some View {
         VStack(spacing: 20) {
@@ -44,6 +45,24 @@ struct KruzSpaceReplaySheet: View {
                     .foregroundColor(palette.inkMuted)
             }
             .padding(.top, 12)
+
+            if let errorMessage {
+                VStack(spacing: 10) {
+                    Text(errorMessage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(palette.brand)
+                        .multilineTextAlignment(.center)
+                    Button("Retry") {
+                        cleanupAudio()
+                        setupAudio()
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(palette.brand))
+                }
+            }
 
             VStack(spacing: 6) {
                 Slider(value: $currentSec, in: 0...max(1, durationSec)) { editing in
@@ -99,8 +118,12 @@ struct KruzSpaceReplaySheet: View {
     }
 
     private func setupAudio() {
+        errorMessage = nil
         durationSec = Double(max(1, space.durationSec ?? 180))
-        guard let raw = space.audioUrl, let url = URL(string: raw) else { return }
+        guard let raw = space.audioUrl, let url = URL(string: raw) else {
+            errorMessage = "No recording available for this Space"
+            return
+        }
         KruzCallSessionCoordinator.shared.configureAudioSession(speakerOn: true)
         let p = AVPlayer(url: url)
         player = p
@@ -118,10 +141,17 @@ struct KruzSpaceReplaySheet: View {
             speakerLabel: "Replay"
         )
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            if p.currentItem?.status == .failed {
+                isPlaying = false
+                errorMessage = "Could not play Space recording"
+                timer?.invalidate()
+                timer = nil
+                return
+            }
             guard let cur = p.currentItem?.currentTime().seconds, cur.isFinite else { return }
             currentSec = cur
             if let total = p.currentItem?.duration.seconds, total.isFinite && total > 0 {
-                durationSec = total
+                durationSec = max(durationSec, total)
             }
             KruzLiveActivityManager.shared.startOrUpdateSpace(
                 spaceId: space.id,
@@ -159,6 +189,7 @@ struct KruzSpaceReplaySheet: View {
         timer?.invalidate()
         timer = nil
         player?.pause()
+        player?.replaceCurrentItem(with: nil)
         player = nil
         KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
     }

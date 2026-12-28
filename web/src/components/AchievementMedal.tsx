@@ -264,7 +264,7 @@ export function AchievementMedalBack({
   const wellBot = mixHex('#0E1015', enamelBottom, unlocked ? 0.18 : 0.08);
   const logoColor = unlocked ? enamelTop : mixHex(enamelTop, '#6B7280', 0.52);
   const stampColor = unlocked ? mixHex(enamelTop, '#FFFFFF', 0.26) : mixHex(enamelTop, '#9CA3AF', 0.45);
-  const titleFontSize = name.length <= 12 ? size * 0.072 : name.length <= 18 ? size * 0.064 : size * 0.058;
+  const titleFontSize = name.length <= 12 ? size * 0.060 : name.length <= 18 ? size * 0.054 : size * 0.048;
 
   return (
     <div style={{ position: 'relative', width: size, height: size, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -288,32 +288,32 @@ export function AchievementMedalBack({
         <circle cx="60" cy="60" r="41" fill="none" stroke={pal.edgeLight} strokeOpacity={unlocked ? 0.22 : 0.10} strokeWidth="0.8" />
       </svg>
 
-      {/* Non-overlapping 3-zone reverse plate layout */}
+      {/* Non-overlapping 3-zone reverse plate layout strictly inside inner ring */}
       <div
         style={{
           position: 'absolute',
-          width: size * 0.68,
-          height: size * 0.72,
+          width: size * 0.52,
+          height: size * 0.53,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          transform: `translateY(${-size * 0.02}px)`,
+          transform: 'translateY(-1px)',
           pointerEvents: 'none',
         }}
       >
-        <div style={{ height: size * 0.28, display: 'flex', alignItems: 'center', justifyContent: 'center', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.48))' }}>
-          <KruzLogoMark size={Math.round(size * 0.22)} color={logoColor} />
+        <div style={{ height: size * 0.20, display: 'flex', alignItems: 'center', justifyContent: 'center', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.48))' }}>
+          <KruzLogoMark size={Math.round(size * 0.175)} color={logoColor} />
         </div>
         <div
           style={{
-            height: size * 0.24,
+            height: size * 0.18,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             width: '100%',
-            fontSize: Math.max(8.5, titleFontSize),
+            fontSize: Math.max(8, titleFontSize),
             fontWeight: 800,
-            lineHeight: 1.15,
+            lineHeight: 1.14,
             letterSpacing: '0.02em',
             textTransform: 'uppercase',
             color: '#F4F5F8',
@@ -328,17 +328,17 @@ export function AchievementMedalBack({
         </div>
         <div
           style={{
-            height: size * 0.18,
+            height: size * 0.15,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'flex-start',
-            gap: 2,
+            gap: 1.5,
           }}
         >
           <span
             style={{
-              fontSize: Math.max(7.5, size * 0.055),
+              fontSize: Math.max(7, size * 0.047),
               fontWeight: 600,
               textTransform: 'uppercase',
               color: '#B1B6C2',
@@ -349,9 +349,9 @@ export function AchievementMedalBack({
           </span>
           <span
             style={{
-              fontSize: Math.max(7, size * 0.052),
+              fontSize: Math.max(6.5, size * 0.044),
               fontWeight: 800,
-              letterSpacing: '0.18em',
+              letterSpacing: '0.14em',
               color: stampColor,
             }}
           >

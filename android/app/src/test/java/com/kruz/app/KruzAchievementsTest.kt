@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.kruz.app.ui.components.computeCanonicalSnapAngle
+import com.kruz.app.ui.components.computeReverseCoinBounds
 import com.kruz.app.ui.components.normalizeNavTargetAngle
 import kotlin.math.abs
 import com.kruz.app.model.AchievementBadgeSummaryItem
@@ -375,5 +376,14 @@ class KruzAchievementsTest {
         composeRule.onNodeWithText("Flip").performClick()
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithText("COMMUNITY EXPLORER", ignoreCase = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun reverseCoinTypographyBoundsStayStrictlyInsideInnerRing() {
+        val bounds = computeReverseCoinBounds(164f)
+        assertTrue(
+            "Expected reverse text box corners (${bounds.maxCornerRadiusPx}) well inside inner ring (${bounds.innerRingRadiusPx * 0.88f})",
+            bounds.maxCornerRadiusPx < bounds.innerRingRadiusPx * 0.88f,
+        )
     }
 }

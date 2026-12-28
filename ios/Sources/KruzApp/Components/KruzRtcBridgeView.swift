@@ -328,7 +328,7 @@ struct KruzRtcBridgeView: UIViewRepresentable {
         }
         if (!state.recorder) {
           var pickMime = function () {
-            var cands = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+            var cands = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
             for (var i = 0; i < cands.length; i++) {
               try {
                 if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(cands[i])) return cands[i];

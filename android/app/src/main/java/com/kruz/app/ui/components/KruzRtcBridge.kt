@@ -592,7 +592,7 @@ private fun buildRtcHtml(configJson: String): String = """
 
   function pickRecorderMime() {
     if (typeof MediaRecorder === 'undefined') return '';
-    var cands = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+    var cands = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4;codecs=aac', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
     for (var i = 0; i < cands.length; i++) {
       try {
         if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(cands[i])) return cands[i];
@@ -1076,9 +1076,28 @@ private fun buildRtcHtml(configJson: String): String = """
       state.recorder = null;
       var durSec = state.recStartMs > 0 ? Math.max(1, Math.round((Date.now() - state.recStartMs) / 1000)) : 1;
       var finishUpload = function () {
-        var rawMime = ((mr.mimeType || 'audio/mp4').split(';')[0] || 'audio/mp4').trim();
-        var cleanMime = (rawMime === 'audio/mp4' || rawMime === 'audio/webm' || rawMime === 'audio/ogg' || rawMime === 'audio/mpeg') ? rawMime : 'audio/mp4';
-        var ext = cleanMime.indexOf('mp4') >= 0 ? 'm4a' : (cleanMime.indexOf('ogg') >= 0 ? 'ogg' : 'webm');
+        if (state.recStartMs > 0) {
+          durSec = Math.max(durSec, Math.round((Date.now() - state.recStartMs) / 1000));
+        }
+        var fullMime = String(mr.mimeType || '').toLowerCase();
+        var cleanMime = 'audio/mp4';
+        var ext = 'm4a';
+        if (fullMime.indexOf('webm') >= 0) {
+          cleanMime = 'audio/webm';
+          ext = 'webm';
+        } else if (fullMime.indexOf('ogg') >= 0) {
+          cleanMime = 'audio/ogg';
+          ext = 'ogg';
+        } else if (fullMime.indexOf('mpeg') >= 0 || fullMime.indexOf('mp3') >= 0) {
+          cleanMime = 'audio/mpeg';
+          ext = 'mp3';
+        } else if (fullMime.indexOf('mp4a') >= 0 || fullMime.indexOf('aac') >= 0 || (fullMime.indexOf('mp4') >= 0 && fullMime.indexOf('opus') < 0)) {
+          cleanMime = 'audio/mp4';
+          ext = 'm4a';
+        } else {
+          cleanMime = 'audio/mp4';
+          ext = 'm4a';
+        }
         var blob = new Blob(state.recChunks || [], { type: cleanMime });
         if (blob.size < 64) {
           done('', 0);

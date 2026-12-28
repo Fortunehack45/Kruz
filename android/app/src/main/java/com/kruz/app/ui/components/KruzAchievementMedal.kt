@@ -153,6 +153,33 @@ private class ReusableMedalPaths {
  * - 3-pass embossed 3D emblems on front
  * - Official color-matched Kruz mascot logo + guaranteed non-overlapping multi-line title on back
  */
+internal data class ReverseCoinBounds(
+    val innerRingRadiusPx: Float,
+    val maxCornerRadiusPx: Float,
+)
+
+/**
+ * Computes the machined inner thin ring radius and the worst-case corner radius of all
+ * reverse-face typography boxes relative to the coin face center (cx, cy).
+ */
+internal fun computeReverseCoinBounds(sizePx: Float): ReverseCoinBounds {
+    val radius = sizePx * 0.46f
+    val wellRadius = radius * 0.805f
+    val innerRingR = wellRadius * 0.90f
+    // Reverse column spans -0.27..+0.27 of sizePx centered at (cx, cy):
+    //   Logo spacer: -0.27 .. -0.06
+    //   Title box:   width 0.50 (+/-0.25), y -0.06 .. +0.11
+    //   Date box:    width 0.40 (+/-0.20), y +0.11 .. +0.185
+    //   KRUZ box:    width 0.24 (+/-0.12), y +0.185 .. +0.25
+    val titleCorner = kotlin.math.hypot(0.25f * sizePx, 0.11f * sizePx)
+    val dateCorner = kotlin.math.hypot(0.20f * sizePx, 0.185f * sizePx)
+    val stampCorner = kotlin.math.hypot(0.12f * sizePx, 0.25f * sizePx)
+    return ReverseCoinBounds(
+        innerRingRadiusPx = innerRingR,
+        maxCornerRadiusPx = maxOf(titleCorner, dateCorner, stampCorner),
+    )
+}
+
 @Composable
 fun KruzAchievementMedal3D(
     emblemKey: String,
@@ -379,8 +406,8 @@ fun KruzAchievementMedal3D(
                     drawOfficialKruzLogoMark(
                         paths = paths,
                         centerX = 0f,
-                        centerY = -radius * 0.34f,
-                        markSize = radius * 0.44f,
+                        centerY = -radius * 0.36f,
+                        markSize = radius * 0.34f,
                         topColor = logoTop,
                         bottomColor = logoBot,
                         eyeColor = eyeColor,
@@ -470,26 +497,28 @@ fun KruzAchievementMedal3D(
             }
         }
 
-        // Backplate engraved typography (guaranteed non-overlapping zones + full multi-line title)
+        // Backplate engraved typography strictly confined inside the fine inner ring
         if (showBack && absCos > 0.16f) {
             val coinPxDp = size.value
             val titleScale = coinPxDp / 160f
             val titleSp = when {
-                backTitle.length <= 12 -> 11.4f
-                backTitle.length <= 18 -> 10.2f
-                else -> 9.2f
+                backTitle.length <= 12 -> 9.6f
+                backTitle.length <= 18 -> 8.6f
+                else -> 7.8f
             } * titleScale
-            val subSp = 8.4f * titleScale
-            val stampSp = 8.0f * titleScale
+            val subSp = 7.4f * titleScale
+            val stampSp = 6.8f * titleScale
             val textAlpha = ((absCos - 0.14f) / 0.24f).coerceIn(0f, 1f)
             val stampColor = if (unlocked) blendColor(enamelTop, rimPal.edgeLight, 0.32f) else blendColor(enamelTop, rimPal.edgeLight, 0.52f)
             val halfOffsetDp = (size * 0.46f * 0.175f * 0.5f * sinA * faceSign)
+            // Exact vertical delta from Box center (size*0.50 + 9.dp) to Canvas coin center (size*0.46 + 4.dp)
+            val coinCenterOffsetY = -(size * 0.04f + 5.dp)
 
             Column(
                 modifier = Modifier
-                    .width(size * 0.68f)
-                    .height(size * 0.72f)
-                    .offset(y = (-5).dp)
+                    .width(size * 0.52f)
+                    .height(size * 0.54f)
+                    .offset(y = coinCenterOffsetY)
                     .graphicsLayer {
                         translationX = halfOffsetDp.toPx()
                         scaleX = absCos
@@ -497,13 +526,13 @@ fun KruzAchievementMedal3D(
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Reserved Logo Zone (top 34%) — guarantees zero overlap with the Kruz mascot mark
-                Spacer(Modifier.height(size * 0.33f))
-                // Full Multi-Line Title Zone (never truncated with ellipsis)
+                // Reserved Logo Zone (top: -0.27.. -0.06 of size)
+                Spacer(Modifier.height(size * 0.21f))
+                // Full Multi-Line Title Zone (-0.06..+0.11 of size, width 0.50)
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(size * 0.22f),
+                        .width(size * 0.50f)
+                        .height(size * 0.17f),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -511,20 +540,19 @@ fun KruzAchievementMedal3D(
                         color = Color(0xFFF4F5F8),
                         fontSize = titleSp.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.4.sp,
-                        lineHeight = (titleSp * 1.16f).sp,
+                        letterSpacing = 0.25.sp,
+                        lineHeight = (titleSp * 1.14f).sp,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         softWrap = true,
                     )
                 }
-                // Date / Status + KRUZ hallmark zone (bottom 17%)
-                Column(
+                // Date / Status (+0.11..+0.185 of size, width 0.40) + KRUZ hallmark (+0.185..+0.25, width 0.24)
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(size * 0.17f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Top),
+                        .width(size * 0.40f)
+                        .height(size * 0.075f),
+                    contentAlignment = Alignment.Center,
                 ) {
                     if (backSubtitle.isNotBlank()) {
                         Text(
@@ -536,12 +564,20 @@ fun KruzAchievementMedal3D(
                             maxLines = 1,
                         )
                     }
+                }
+                Box(
+                    modifier = Modifier
+                        .width(size * 0.24f)
+                        .height(size * 0.065f),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
                     Text(
                         text = "KRUZ",
                         color = stampColor,
                         fontSize = stampSp.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.0.sp,
+                        letterSpacing = 1.4.sp,
+                        maxLines = 1,
                     )
                 }
             }
