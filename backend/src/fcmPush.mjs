@@ -161,6 +161,8 @@ export async function sendFcmPush({ token, title, body, channel = 'kruz_social_v
         channel_id: resolvedChannel,
         sound: 'default',
         default_sound: true,
+        default_vibrate_timings: true,
+        visibility: 'PUBLIC',
         notification_priority: resolvedChannel === 'kruz_calls' ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
       },
     },

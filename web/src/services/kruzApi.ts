@@ -643,61 +643,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       status: t.status || 'completed',
     }));
 
-    notifications = (notifRows || []).map((n: any) => {
-      const actor = n.actor ? mapProfileRow(n.actor) : null;
-      const rawKind = String(n.kind || 'system').toLowerCase();
-      const allowedKinds: NotificationItem['type'][] = [
-        'like', 'reply', 'comment', 'comment_reply', 'comment_like', 'mention', 'quote',
-        'follow', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
-        'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
-        'call', 'vibe', 'space', 'live', 'repost', 'post', 'campus', 'verification', 'affiliate', 'system',
-      ];
-      const kind = (allowedKinds.includes(rawKind as NotificationItem['type']) ? rawKind : 'system') as NotificationItem['type'];
-      const cat: NotificationItem['category'] =
-        kind === 'profile_visit'
-          ? 'visit'
-          : kind === 'mention' || kind === 'quote'
-            ? 'mention'
-            : kind === 'reply' || kind === 'comment' || kind === 'comment_reply'
-              ? 'reply'
-              : kind === 'follow'
-                ? 'follow'
-                : kind === 'space' || kind === 'live'
-                  ? 'space'
-                  : kind === 'post' || kind === 'campus' || kind === 'community_join'
-                    ? 'campus'
-                    : kind === 'tip' || kind === 'transfer' || kind === 'subscribe' || kind === 'market_trade'
-                      ? 'wallet'
-                      : kind === 'verification' || kind === 'affiliate' || kind === 'system'
-                        ? 'account'
-                        : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
-                          ? 'chat'
-                          : 'like';
-      return {
-        id: n.id,
-        type: kind,
-        category: cat,
-        actorName: actor?.name || 'Kruz',
-        actorHandle: actor?.handle || 'kruz',
-        actorInitials: actor?.initials || 'K',
-        actorAvatarUrl: actor?.avatarUrl,
-        actorIsSquare: actor?.avatarShape === 'square',
-        actorVerified: Boolean(actor?.verified),
-        actorIsGov: Boolean(actor?.isGov),
-        affiliatedOrg: actor?.affiliatedOrg,
-        affiliatedOrgAvatarUrl: actor?.affiliatedOrgAvatarUrl,
-        actorColor: actor?.accentColor || (cat === 'account' ? '#FF4F04' : '#2E323B'),
-        title: n.title || '',
-        body: n.body || '',
-        timeAgo: relativeTime(n.created_at),
-        read: Boolean(n.read_at),
-        actorId: n.actor_id || actor?.id || undefined,
-        targetTab: (n.target_tab || (kind === 'message' || kind === 'call' ? 'chat' : 'pulse')) as NotificationItem['targetTab'],
-        targetPostId: n.target_post_id || undefined,
-        targetConversationId: n.target_conversation_id || undefined,
-        targetCommunitySlug: n.target_community_slug || undefined,
-      };
-    });
+    notifications = mapNotificationRows(notifRows || []);
 
     const convIds = (memberRows || []).map((m: any) => m.conversation_id);
     if (convIds.length) {
@@ -1193,6 +1139,64 @@ export async function setGroupMemberRole(
     p_role: role,
   });
   return { ok: !error, error: error?.message };
+}
+
+export function mapNotificationRows(rows: any[]): NotificationItem[] {
+  const allowedKinds: NotificationItem['type'][] = [
+    'like', 'reply', 'comment', 'comment_reply', 'comment_like', 'mention', 'quote',
+    'follow', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
+    'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
+    'call', 'vibe', 'space', 'live', 'repost', 'post', 'campus', 'verification', 'affiliate', 'system',
+  ];
+  return (rows || []).map((n: any) => {
+    const actor = n.actor ? mapProfileRow(n.actor) : null;
+    const rawKind = String(n.kind || 'system').toLowerCase();
+    const kind = (allowedKinds.includes(rawKind as NotificationItem['type']) ? rawKind : 'system') as NotificationItem['type'];
+    const cat: NotificationItem['category'] =
+      kind === 'profile_visit'
+        ? 'visit'
+        : kind === 'mention' || kind === 'quote'
+          ? 'mention'
+          : kind === 'reply' || kind === 'comment' || kind === 'comment_reply'
+            ? 'reply'
+            : kind === 'follow'
+              ? 'follow'
+              : kind === 'space' || kind === 'live'
+                ? 'space'
+                : kind === 'post' || kind === 'campus' || kind === 'community_join'
+                  ? 'campus'
+                  : kind === 'tip' || kind === 'transfer' || kind === 'subscribe' || kind === 'market_trade'
+                    ? 'wallet'
+                    : kind === 'verification' || kind === 'affiliate' || kind === 'system'
+                      ? 'account'
+                      : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
+                        ? 'chat'
+                        : 'like';
+    return {
+      id: n.id,
+      type: kind,
+      category: cat,
+      actorName: actor?.name || 'Kruz',
+      actorHandle: actor?.handle || 'kruz',
+      actorInitials: actor?.initials || 'K',
+      actorAvatarUrl: actor?.avatarUrl,
+      actorIsSquare: actor?.avatarShape === 'square',
+      actorVerified: Boolean(actor?.verified),
+      actorIsGov: Boolean(actor?.isGov),
+      affiliatedOrg: actor?.affiliatedOrg,
+      affiliatedOrgAvatarUrl: actor?.affiliatedOrgAvatarUrl,
+      actorColor: actor?.accentColor || (cat === 'account' ? '#FF4F04' : '#2E323B'),
+      title: n.title || '',
+      body: n.body || '',
+      timeAgo: relativeTime(n.created_at),
+      read: Boolean(n.read_at),
+      actorId: n.actor_id || actor?.id || undefined,
+      targetTab: (n.target_tab || (kind === 'message' || kind === 'call' ? 'chat' : 'pulse')) as NotificationItem['targetTab'],
+      targetPostId: n.target_post_id || undefined,
+      targetConversationId: n.target_conversation_id || undefined,
+      targetCommunitySlug: n.target_community_slug || undefined,
+    };
+  });
 }
 
 export async function fetchNotificationsWeb(userId: string, limit = 60): Promise<any[]> {

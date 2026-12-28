@@ -3213,12 +3213,14 @@ fun KruzAppRoot(
                 repostSheetPulse == null && repostSheetSquad == null && !anyShareSheetOpen &&
                 !(activeSpace != null && spaceExpanded) &&
                 (activeTab == KruzTab.PULSE || activeTab == KruzTab.SQUADS || (activeTab == KruzTab.CHAT && !chatRoomOpen))
-            LaunchedEffect(drawerGestureAllowed) {
-                if (!drawerGestureAllowed && drawerState.isOpen) drawerState.close()
+            LaunchedEffect(drawerGestureAllowed, drawerState.currentValue, drawerState.targetValue) {
+                if (!drawerGestureAllowed && (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open)) {
+                    drawerState.close()
+                }
             }
             ModalNavigationDrawer(
                 drawerState = drawerState,
-                gesturesEnabled = drawerGestureAllowed,
+                gesturesEnabled = drawerGestureAllowed || drawerState.isOpen,
                 drawerContent = {
                     ModalDrawerSheet(
                         drawerContainerColor = palette.bgCanvas,
@@ -5283,9 +5285,16 @@ fun KruzAppRoot(
                                                 } else t
                                             }
                                             if (KruzSupabaseClient.isSignedIn) {
+                                                val peerUid = chats.find { it.id == id }?.peerUserId
                                                 scope.launch {
+                                                    val targetConvId = if (id.length == 36) id
+                                                    else peerUid?.takeIf { it.length == 36 }?.let { KruzSupabaseClient.startOrGetDm(it).getOrNull()?.takeIf { r -> r.length == 36 } }
+                                                    if (targetConvId == null) {
+                                                        showToast("Message could not be sent. Please try again.")
+                                                        return@launch
+                                                    }
                                                     val inserted = KruzSupabaseClient.sendMessage(
-                                                        conversationId = id,
+                                                        conversationId = targetConvId,
                                                         body = text,
                                                         replyToId = replyTo?.messageId?.takeIf { it.isNotBlank() },
                                                     )
@@ -5293,8 +5302,13 @@ fun KruzAppRoot(
                                                     if (realId != null) {
                                                         chats = chats.map { t ->
                                                             if (t.id != id) t
-                                                            else t.copy(messages = t.messages.map { m -> if (m.id == newMsgId) m.copy(id = realId) else m })
+                                                            else t.copy(
+                                                                id = targetConvId,
+                                                                messages = t.messages.map { m -> if (m.id == newMsgId) m.copy(id = realId) else m },
+                                                            )
                                                         }
+                                                    } else {
+                                                        showToast("Message could not be sent. Please try again.")
                                                     }
                                                 }
                                             } else if (isOnline) {
@@ -7645,10 +7659,20 @@ fun KruzAppRoot(
                     }
 
                     // Fast 3s incoming-call poll while signed in so calls ring immediately on the callee's device
+                    LaunchedEffect(activeSheet) {
+                        if (activeSheet == "notifications" && !isRobolectric && KruzSupabaseClient.isSignedIn) {
+                            runCatching {
+                                val nArr = KruzSupabaseClient.fetchNotifications(60)
+                                val parsed = parseNotificationRows(nArr)
+                                if (parsed.isNotEmpty() || nArr.length() == 0) notifications = parsed
+                            }
+                        }
+                    }
+
                     LaunchedEffect(authStage, accountSwitchNonce) {
                         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
                         while (true) {
-                            kotlinx.coroutines.delay(3000)
+                            kotlinx.coroutines.delay(20000)
                             if (!KruzSupabaseClient.isSignedIn) continue
                             try {
                                 val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
@@ -7669,14 +7693,51 @@ fun KruzAppRoot(
                         }
                     }
 
-                    // Live background sync loop every 8s while signed in (crash-proof on background/resume!)
+                    // Throttled parallel background sync loop (22s; lightweight while watching Reels so video stays fast!)
                     LaunchedEffect(authStage, accountSwitchNonce) {
                         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
                         while (true) {
-                            kotlinx.coroutines.delay(8000)
+                            kotlinx.coroutines.delay(22000)
                             try {
                                 val uid = KruzSupabaseClient.currentUserId ?: continue
-                                val pArr = KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1")
+                                val nextOsNotif = checkOsNotifEnabled(ctx)
+                                if (nextOsNotif != osNotifEnabled) osNotifEnabled = nextOsNotif
+                                if (activeTab == KruzTab.REELS) {
+                                    val nArrLight = KruzSupabaseClient.fetchNotifications(40)
+                                    val parsedLight = parseNotificationRows(nArrLight)
+                                    if ((parsedLight.isNotEmpty() || nArrLight.length() == 0) && parsedLight != notifications) {
+                                        notifications = parsedLight
+                                    }
+                                    continue
+                                }
+                                val syncBundle = coroutineScope {
+                                    val dProf = async { runCatching { KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1") }.getOrDefault(org.json.JSONArray()) }
+                                    val dSt = async { runCatching { KruzSupabaseClient.fetchActiveStories() }.getOrDefault(org.json.JSONArray()) }
+                                    val dViews = async { runCatching { KruzSupabaseClient.fetchMyStoryViews() }.getOrDefault(org.json.JSONArray()) }
+                                    val dComm = async { runCatching { KruzSupabaseClient.fetchCommunities(60) }.getOrDefault(org.json.JSONArray()) }
+                                    val dJoin = async { runCatching { KruzSupabaseClient.fetchJoinedCommunitySlugs() }.getOrDefault(emptySet()) }
+                                    val dRoles = async { runCatching { KruzSupabaseClient.fetchJoinedCommunityRoles() }.getOrDefault(emptyMap()) }
+                                    val dSpaces = async { runCatching { KruzSupabaseClient.fetchSpaces(40) }.getOrDefault(org.json.JSONArray()) }
+                                    val dRems = async { runCatching { KruzSupabaseClient.fetchMySpaceReminderIds() }.getOrDefault(emptySet()) }
+                                    val dNotifs = async { runCatching { KruzSupabaseClient.fetchNotifications(60) }.getOrDefault(org.json.JSONArray()) }
+                                    listOf<Any>(
+                                        dProf.await(), dSt.await(), dViews.await(),
+                                        dComm.await(), dJoin.await(), dRoles.await(),
+                                        dSpaces.await(), dRems.await(), dNotifs.await(),
+                                    )
+                                }
+                                val pArr = syncBundle[0] as org.json.JSONArray
+                                val syncStArr = syncBundle[1] as org.json.JSONArray
+                                val syncViewsArr = syncBundle[2] as org.json.JSONArray
+                                val syncCommArr = syncBundle[3] as org.json.JSONArray
+                                @Suppress("UNCHECKED_CAST")
+                                val syncJoined = syncBundle[4] as Set<String>
+                                @Suppress("UNCHECKED_CAST")
+                                val syncRoles = syncBundle[5] as Map<String, String>
+                                val syncSpacesArr = syncBundle[6] as org.json.JSONArray
+                                @Suppress("UNCHECKED_CAST")
+                                val syncSpaceRems = syncBundle[7] as Set<String>
+                                val nArr = syncBundle[8] as org.json.JSONArray
                                 pArr.optJSONObject(0)?.let { row ->
                                     KruzSupabaseClient.saveCachedProfile(ctx, row)
                                     val nextName = (KruzSupabaseClient.optClean(row, "display_name") ?: userName).take(16)
@@ -7724,9 +7785,7 @@ fun KruzAppRoot(
                                         affiliatedOrgAvatarUrl = nextAffUrl ?: "",
                                     )
                                 }
-                                val syncStArr = KruzSupabaseClient.fetchActiveStories()
                                 if (syncStArr.length() > 0 || selfStory != null || stories.isNotEmpty()) {
-                                    val syncViewsArr = KruzSupabaseClient.fetchMyStoryViews()
                                     val vIds = mutableSetOf<String>()
                                     val lIds = mutableSetOf<String>()
                                     for (vi in 0 until syncViewsArr.length()) {
@@ -7801,10 +7860,7 @@ fun KruzAppRoot(
                                     if (nextSelf != selfStory) selfStory = nextSelf
                                     if (nextOthers != stories) stories = nextOthers
                                 }
-                                val syncCommArr = KruzSupabaseClient.fetchCommunities(60)
-                                val syncJoined = KruzSupabaseClient.fetchJoinedCommunitySlugs()
                                 val syncJoinedLower = syncJoined.map { it.lowercase() }.toSet()
-                                val syncRoles = KruzSupabaseClient.fetchJoinedCommunityRoles()
                                 if (syncCommArr.length() > 0) {
                                     val refreshed = mutableListOf<CommunityItem>()
                                     for (ci in 0 until syncCommArr.length()) {
@@ -7847,8 +7903,6 @@ fun KruzAppRoot(
                                     }
                                 }
                                 if (threadsChanged) threads = syncedThreads
-                                val syncSpacesArr = KruzSupabaseClient.fetchSpaces(40)
-                                val syncSpaceRems = KruzSupabaseClient.fetchMySpaceReminderIds()
                                 val refreshedSpaces = buildList {
                                     for (si in 0 until syncSpacesArr.length()) {
                                         syncSpacesArr.optJSONObject(si)?.let { add(parseSpaceItem(it, syncSpaceRems)) }
@@ -7869,9 +7923,6 @@ fun KruzAppRoot(
                                     if (postsChanged) posts = syncedPosts
                                     activeSpace?.let { cur -> spById[cur.id]?.let { latestSp -> if (latestSp != cur) activeSpace = latestSp } }
                                 }
-                                val nextOsNotif = checkOsNotifEnabled(ctx)
-                                if (nextOsNotif != osNotifEnabled) osNotifEnabled = nextOsNotif
-                                val nArr = KruzSupabaseClient.fetchNotifications(60)
                                 val parsedSyncNotifs = parseNotificationRows(nArr)
                                 if ((parsedSyncNotifs.isNotEmpty() || nArr.length() == 0) && parsedSyncNotifs != notifications) {
                                     notifications = parsedSyncNotifs

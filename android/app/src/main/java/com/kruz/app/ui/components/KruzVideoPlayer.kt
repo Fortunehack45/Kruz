@@ -1,5 +1,6 @@
 package com.kruz.app.ui.components
 
+import android.content.Context
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
@@ -16,7 +17,122 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Bounded LRU disk cache for Kruz Reels and feed videos so replay loops, scrubbing,
+ * and revisiting clips start immediately without re-downloading over mobile networks.
+ */
+object KruzVideoDiskCache {
+    private const val MAX_CACHE_BYTES = 180L * 1024L * 1024L
+    private const val MAX_SINGLE_FILE_BYTES = 65L * 1024L * 1024L
+    private val inFlight = ConcurrentHashMap<String, Boolean>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun cacheDir(ctx: Context): File {
+        val dir = File(ctx.cacheDir, "kruz_vid_cache")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun keyHash(url: String): String {
+        val md = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+        return md.take(16).joinToString("") { "%02x".format(it) }
+    }
+
+    fun getCachedFile(ctx: Context, url: String): File? = runCatching {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return@runCatching null
+        val f = File(cacheDir(ctx), "${keyHash(url)}.mp4")
+        if (f.exists() && f.length() > 1024L) {
+            runCatching { f.setLastModified(System.currentTimeMillis()) }
+            f
+        } else null
+    }.getOrNull()
+
+    fun prefetch(ctx: Context, url: String?) {
+        if (url.isNullOrBlank()) return
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val appCtx = ctx.applicationContext
+        if (getCachedFile(appCtx, url) != null) return
+        if (inFlight.putIfAbsent(url, true) != null) return
+        scope.launch {
+            try {
+                val dir = cacheDir(appCtx)
+                val hash = keyHash(url)
+                val target = File(dir, "$hash.mp4")
+                if (target.exists() && target.length() > 1024L) return@launch
+                val tmp = File(dir, "$hash.tmp")
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 45_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) return@launch
+                    val declaredLen = conn.contentLengthLong
+                    if (declaredLen > MAX_SINGLE_FILE_BYTES) return@launch
+                    var total = 0L
+                    var aborted = false
+                    conn.inputStream.use { input ->
+                        FileOutputStream(tmp).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > MAX_SINGLE_FILE_BYTES) {
+                                    aborted = true
+                                    break
+                                }
+                                out.write(buf, 0, n)
+                            }
+                            out.flush()
+                        }
+                    }
+                    if (!aborted && total > 1024L) {
+                        if (target.exists()) target.delete()
+                        if (!tmp.renameTo(target)) tmp.delete()
+                        evictIfNeeded(dir)
+                    } else {
+                        tmp.delete()
+                    }
+                } finally {
+                    conn.disconnect()
+                    if (tmp.exists()) runCatching { tmp.delete() }
+                }
+            } catch (_: Throwable) {
+                // Best-effort prefetch
+            } finally {
+                inFlight.remove(url)
+            }
+        }
+    }
+
+    private fun evictIfNeeded(dir: File) {
+        runCatching {
+            val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") } ?: return
+            var total = files.sumOf { it.length() }
+            if (total <= MAX_CACHE_BYTES) return
+            files.sortedBy { it.lastModified() }.forEach { f ->
+                if (total <= MAX_CACHE_BYTES) return
+                val len = f.length()
+                if (f.delete()) total -= len
+            }
+        }
+    }
+}
 
 /**
  * Native TextureView + MediaPlayer video renderer that preserves ANY aspect ratio
@@ -189,10 +305,22 @@ fun KruzVideoPlayer(
                             mediaPlayerRef.value = mp
                             runCatching {
                                 latestBuffering?.invoke(true)
-                                if (videoUrl.startsWith("content://") || videoUrl.startsWith("file://")) {
-                                    mp.setDataSource(ctx, Uri.parse(videoUrl))
-                                } else {
-                                    mp.setDataSource(videoUrl)
+                                val cachedLocal = if (videoUrl.startsWith("http://") || videoUrl.startsWith("https://")) {
+                                    KruzVideoDiskCache.getCachedFile(ctx, videoUrl)
+                                } else null
+                                when {
+                                    cachedLocal != null -> {
+                                        FileInputStream(cachedLocal).use { fis ->
+                                            mp.setDataSource(fis.fd)
+                                        }
+                                    }
+                                    videoUrl.startsWith("content://") || videoUrl.startsWith("file://") -> {
+                                        mp.setDataSource(ctx, Uri.parse(videoUrl))
+                                    }
+                                    else -> {
+                                        mp.setDataSource(videoUrl)
+                                        KruzVideoDiskCache.prefetch(ctx, videoUrl)
+                                    }
                                 }
                                 mp.setSurface(surface)
                                 mp.isLooping = latestLooping

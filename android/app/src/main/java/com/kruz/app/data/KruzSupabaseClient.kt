@@ -50,6 +50,13 @@ object KruzSupabaseClient {
     @Volatile var refreshToken: String? = null
     @Volatile var currentUserId: String? = null
     @Volatile var currentEmail: String? = null
+    @Volatile private var appContextRef: Context? = null
+    private val refreshLock = Any()
+
+    private fun isoNowUtc(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
 
     val isSignedIn: Boolean get() = !accessToken.isNullOrBlank() && !currentUserId.isNullOrBlank()
 
@@ -165,6 +172,7 @@ object KruzSupabaseClient {
     }
 
     fun switchAccount(context: Context, userId: String): Boolean {
+        appContextRef = context.applicationContext
         val target = listSavedAccounts(context).find { it.userId == userId } ?: return false
         accessToken = target.accessToken
         refreshToken = target.refreshToken.ifBlank { null }
@@ -206,6 +214,7 @@ object KruzSupabaseClient {
     }
 
     fun restoreSession(context: Context): Boolean {
+        appContextRef = context.applicationContext
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         accessToken = prefs.getString(KEY_ACCESS, null)
         refreshToken = prefs.getString(KEY_REFRESH, null)
@@ -215,6 +224,7 @@ object KruzSupabaseClient {
     }
 
     private fun saveSession(context: Context, json: JSONObject) {
+        appContextRef = context.applicationContext
         val access = json.optString("access_token").ifBlank { null }
         val refresh = json.optString("refresh_token").ifBlank { null }
         val userObj = json.optJSONObject("user")
@@ -394,6 +404,7 @@ object KruzSupabaseClient {
     }
 
     suspend fun validateSession(context: Context): Boolean = withContext(Dispatchers.IO) {
+        appContextRef = context.applicationContext
         val token = accessToken
         if (token.isNullOrBlank()) return@withContext false
         runCatching {
@@ -1539,6 +1550,7 @@ object KruzSupabaseClient {
                     .put("token", token)
                     .put("platform", "android")
                     .put("device_label", deviceLabel)
+                    .put("updated_at", isoNowUtc())
                 val res = request(
                     "POST",
                     "$SUPABASE_URL/rest/v1/device_push_tokens?on_conflict=user_id,token",
@@ -1980,6 +1992,36 @@ object KruzSupabaseClient {
         }
     }
 
+    private fun tryRefreshSessionBlocking(): Boolean = synchronized(refreshLock) {
+        val ctx = appContextRef ?: return@synchronized false
+        val rt = refreshToken ?: return@synchronized false
+        val conn = runCatching {
+            (URL("$SUPABASE_URL/auth/v1/token?grant_type=refresh_token").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                doOutput = true
+                setRequestProperty("apikey", PUBLISHABLE_KEY)
+                setRequestProperty("Content-Type", "application/json")
+            }
+        }.getOrNull() ?: return@synchronized false
+        return@synchronized try {
+            val payload = JSONObject().put("refresh_token", rt).toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode in 200..299) {
+                val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+                val json = JSONObject(text)
+                saveSession(ctx, json)
+                upsertSavedAccount(ctx)
+                isSignedIn
+            } else false
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { conn.disconnect() }
+        }
+    }
+
     private fun request(
         method: String,
         urlString: String,
@@ -1988,6 +2030,7 @@ object KruzSupabaseClient {
         extraHeaders: Map<String, String> = emptyMap(),
     ): Pair<Int, String> {
         var lastError: Exception? = null
+        var activeBearer = bearerToken
         val maxAttempts = 2
         for (attempt in 1..maxAttempts) {
             val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -1995,7 +2038,7 @@ object KruzSupabaseClient {
                 connectTimeout = 10_000
                 readTimeout = 14_000
                 setRequestProperty("apikey", PUBLISHABLE_KEY)
-                setRequestProperty("Authorization", "Bearer ${bearerToken ?: PUBLISHABLE_KEY}")
+                setRequestProperty("Authorization", "Bearer ${activeBearer ?: PUBLISHABLE_KEY}")
                 setRequestProperty("Content-Type", "application/json")
                 extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                 if (jsonBody != null) doOutput = true
@@ -2007,6 +2050,19 @@ object KruzSupabaseClient {
                 val code = conn.responseCode
                 val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val rawBytes = runCatching { rawStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
+                if (
+                    code == 401 &&
+                    attempt == 1 &&
+                    !activeBearer.isNullOrBlank() &&
+                    activeBearer != PUBLISHABLE_KEY &&
+                    !urlString.contains("/auth/v1/")
+                ) {
+                    conn.disconnect()
+                    if (tryRefreshSessionBlocking()) {
+                        activeBearer = accessToken
+                        continue
+                    }
+                }
                 val isGzip = rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()
                 val text = if (isGzip) {
                     runCatching {

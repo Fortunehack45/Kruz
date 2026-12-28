@@ -36,6 +36,7 @@ import {
   endSpace,
   fetchAllLiveData,
   fetchCommunities,
+  fetchNotificationsWeb,
   fetchProfileByHandle,
   insertComment,
   joinCommunity,
@@ -45,6 +46,7 @@ import {
   listBookmarkedComments,
   listMessageReaders,
   listStoryViewers,
+  mapNotificationRows,
   mapProfileRow,
   mapSpaceRow,
   markConversationRead,
@@ -656,6 +658,17 @@ export function App() {
   }, [showAccountSwitcher]);
 
   // Supabase Realtime: instant updates for profile verification/affiliate, notifications, and incoming calls (no reload needed!)
+  useEffect(() => {
+    if (sheet !== 'notifications' || !authUserId) return;
+    let active = true;
+    void fetchNotificationsWeb(authUserId, 60).then((rows) => {
+      if (active) setNotifications(mapNotificationRows(rows));
+    });
+    return () => {
+      active = false;
+    };
+  }, [sheet, authUserId]);
+
   useEffect(() => {
     if (!authUserId) return;
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
@@ -3201,18 +3214,32 @@ export function App() {
                   }}
                   onSendMessage={(threadId, text, replyTo) => {
                     const msgId = `m-${Date.now()}`;
-                    if (authUserId && isUuid(threadId)) {
-                      void sendMessage(threadId, authUserId, text, null, { replyToId: replyTo?.messageId || null }).then((res) => {
+                    const targetThread = threads.find((t) => t.id === threadId);
+                    if (authUserId) {
+                      void (async () => {
+                        let targetConvId = isUuid(threadId) ? threadId : '';
+                        if (!targetConvId && targetThread?.peerUserId && isUuid(targetThread.peerUserId)) {
+                          const { data } = await supabase.rpc('start_or_get_dm', { p_other_user_id: targetThread.peerUserId });
+                          if (data && isUuid(String(data))) targetConvId = String(data);
+                        }
+                        if (!targetConvId) {
+                          showToast('Message could not be sent. Please try again.');
+                          return;
+                        }
+                        const res = await sendMessage(targetConvId, authUserId, text, null, { replyToId: replyTo?.messageId || null });
                         if (res?.id) {
                           setThreads((prev) =>
                             prev.map((t) =>
-                              t.id !== threadId ? t : { ...t, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) },
+                              t.id !== threadId
+                                ? t
+                                : { ...t, id: targetConvId, messages: t.messages.map((m) => (m.id === msgId ? { ...m, id: res.id } : m)) },
                             ),
                           );
+                        } else {
+                          showToast('Message could not be sent. Please try again.');
                         }
-                      });
+                      })();
                     }
-                    const targetThread = threads.find((t) => t.id === threadId);
                     setThreads((prev) =>
                       prev.map((t) =>
                         t.id === threadId

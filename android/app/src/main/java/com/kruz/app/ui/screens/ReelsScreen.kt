@@ -10,9 +10,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +68,13 @@ private fun fmtReel(n: Int): String = if (n >= 1000) {
     val s = String.format(Locale.US, "%.1f", v)
     if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
 } else "$n"
+
+private fun fmtReelMs(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return String.format(Locale.US, "%d:%02d", m, s)
+}
 
 /** Kruz Breathe Reels: containerless top tabs, clean 5-slot rail, sound pill, 24dp comment sheet. */
 @Composable
@@ -161,6 +170,17 @@ fun ReelsScreen(
             val pagerState = rememberPagerState(pageCount = { visibleReels.size })
             val currentReel = visibleReels.getOrNull(pagerState.currentPage)
             val currentReelPaused = currentReel != null && pausedReels.contains(currentReel.id)
+            var activeReelPositionMs by remember { mutableLongStateOf(0L) }
+            var activeReelDurationMs by remember { mutableLongStateOf(0L) }
+            val activeSeekHandlerRef = remember { mutableStateOf<((Long) -> Unit)?>(null) }
+
+            LaunchedEffect(pagerState.currentPage, visibleReels.size) {
+                activeReelPositionMs = 0L
+                activeReelDurationMs = 0L
+                val nextUrl = visibleReels.getOrNull(pagerState.currentPage + 1)?.videoUrl
+                com.kruz.app.ui.components.KruzVideoDiskCache.prefetch(ctx, nextUrl)
+            }
+
             LaunchedEffect(currentReel?.id, currentReelPaused, commentReelIdx != null) {
                 if (currentReel != null && commentReelIdx == null) {
                     val title = currentReel.caption.ifBlank { "@${currentReel.creatorHandle}" }
@@ -185,12 +205,21 @@ fun ReelsScreen(
                             subtitle = "$sub · Reel",
                             artworkUrl = currentReel.thumbnailUrl ?: currentReel.posterUrl ?: currentReel.creatorAvatarUrl,
                             isPlaying = !currentReelPaused,
-                            positionMs = 0L,
-                            durationMs = 0L,
-                            canSeek = false,
+                            positionMs = activeReelPositionMs,
+                            durationMs = activeReelDurationMs,
+                            canSeek = true,
                         ),
                         onPlayPause = {
                             pausedReels = if (pausedReels.contains(currentReel.id)) pausedReels - currentReel.id else pausedReels + currentReel.id
+                        },
+                        onSeekTo = { target ->
+                            activeSeekHandlerRef.value?.invoke(target)
+                        },
+                        onSkipBy = { delta ->
+                            val dur = activeReelDurationMs.coerceAtLeast(0L)
+                            val raw = activeReelPositionMs + delta
+                            val target = if (dur > 0L) raw.coerceIn(0L, dur) else raw.coerceAtLeast(0L)
+                            activeSeekHandlerRef.value?.invoke(target)
                         },
                     )
                 }
@@ -233,10 +262,76 @@ fun ReelsScreen(
                 }
                 val canTipReel = !isSelfReel && tipsEnabledByHandle[creatorKey] == true
                 var reelProgress by remember(reel.id) { mutableFloatStateOf(0f) }
+                var reelPositionMs by remember(reel.id) { mutableLongStateOf(0L) }
+                var reelDurationMs by remember(reel.id) { mutableLongStateOf(0L) }
+                var reelSeekTargetMs by remember(reel.id) { mutableStateOf<Long?>(null) }
+                var reelSeekNonce by remember(reel.id) { mutableIntStateOf(0) }
+                var isScrubbing by remember(reel.id) { mutableStateOf(false) }
+                var scrubPreviewMs by remember(reel.id) { mutableLongStateOf(0L) }
+                var lastSyncedPosMs by remember(reel.id) { mutableLongStateOf(-1L) }
+                var lastSyncedDurMs by remember(reel.id) { mutableLongStateOf(-1L) }
+                var lastSyncClockMs by remember(reel.id) { mutableLongStateOf(0L) }
+                var lastDragSeekClockMs by remember(reel.id) { mutableLongStateOf(0L) }
+                var boxWidthPx by remember(reel.id) { mutableFloatStateOf(1f) }
+                var barWidthPx by remember(reel.id) { mutableFloatStateOf(1f) }
+
+                val performSeek: (Long) -> Unit = { rawTarget ->
+                    val dur = reelDurationMs.coerceAtLeast(0L)
+                    val target = if (dur > 0L) rawTarget.coerceIn(0L, dur) else rawTarget.coerceAtLeast(0L)
+                    reelPositionMs = target
+                    if (dur > 0L) reelProgress = (target.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    reelSeekTargetMs = target
+                    reelSeekNonce += 1
+                    if (pagerState.currentPage == page) {
+                        activeReelPositionMs = target
+                        lastSyncedPosMs = target
+                        lastSyncClockMs = android.os.SystemClock.elapsedRealtime()
+                        com.kruz.app.media.KruzMediaSessionBridge.syncPosition(
+                            mediaId = "reel:${reel.id}",
+                            positionMs = target,
+                            durationMs = dur,
+                            isPlaying = !rPaused,
+                            speed = 1f,
+                        )
+                    }
+                }
+                if (pagerState.currentPage == page) {
+                    SideEffect {
+                        activeSeekHandlerRef.value = performSeek
+                    }
+                }
+
+                val handleTimeUpdate: (Long, Long) -> Unit = { pos, dur ->
+                    if (dur > 0L) reelDurationMs = dur
+                    if (!isScrubbing) {
+                        reelPositionMs = pos
+                        if (dur > 0L) reelProgress = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                    }
+                    if (pagerState.currentPage == page) {
+                        activeReelPositionMs = pos
+                        if (dur > 0L) activeReelDurationMs = dur
+                        val nowClock = android.os.SystemClock.elapsedRealtime()
+                        val durAppeared = lastSyncedDurMs <= 0L && dur > 0L
+                        val wrapped = lastSyncedPosMs > 0L && pos + 1200L < lastSyncedPosMs
+                        if (durAppeared || wrapped || nowClock - lastSyncClockMs >= 1200L) {
+                            lastSyncedPosMs = pos
+                            lastSyncedDurMs = dur
+                            lastSyncClockMs = nowClock
+                            com.kruz.app.media.KruzMediaSessionBridge.syncPosition(
+                                mediaId = "reel:${reel.id}",
+                                positionMs = pos,
+                                durationMs = dur,
+                                isPlaying = !rPaused,
+                                speed = 1f,
+                            )
+                        }
+                    }
+                }
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .onSizeChanged { if (it.width > 0) boxWidthPx = it.width.toFloat() }
                         .pointerInput(reel.id, rLiked, rPaused) {
                             detectTapGestures(
                                 onTap = {
@@ -254,6 +349,37 @@ fun ReelsScreen(
                                     }
                                 },
                             )
+                        }
+                        .pointerInput(reel.id, reelDurationMs) {
+                            if (reelDurationMs <= 0L) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    isScrubbing = true
+                                    scrubPreviewMs = reelPositionMs.coerceIn(0L, reelDurationMs)
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val spanMs = reelDurationMs.coerceAtMost(60_000L).toFloat()
+                                    val deltaMs = (dragAmount / boxWidthPx.coerceAtLeast(1f)) * spanMs
+                                    val nextMs = (scrubPreviewMs + deltaMs.toLong()).coerceIn(0L, reelDurationMs)
+                                    scrubPreviewMs = nextMs
+                                    reelProgress = (nextMs.toFloat() / reelDurationMs.toFloat()).coerceIn(0f, 1f)
+                                    val nowClock = android.os.SystemClock.elapsedRealtime()
+                                    if (nowClock - lastDragSeekClockMs >= 140L) {
+                                        lastDragSeekClockMs = nowClock
+                                        reelSeekTargetMs = nextMs
+                                        reelSeekNonce += 1
+                                    }
+                                },
+                                onDragEnd = {
+                                    val target = scrubPreviewMs
+                                    isScrubbing = false
+                                    performSeek(target)
+                                },
+                                onDragCancel = {
+                                    isScrubbing = false
+                                },
+                            )
                         },
                 ) {
                 if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
@@ -264,7 +390,9 @@ fun ReelsScreen(
                             isPlaying = !rPaused && pagerState.currentPage == page,
                             isMuted = false,
                             looping = true,
-                            onProgress = { reelProgress = it },
+                            seekToMs = reelSeekTargetMs,
+                            seekNonce = reelSeekNonce,
+                            onTimeUpdate = handleTimeUpdate,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         com.kruz.app.ui.components.KruzMediaImage(
@@ -282,7 +410,9 @@ fun ReelsScreen(
                         isPlaying = !rPaused && pagerState.currentPage == page,
                         isMuted = false,
                         looping = true,
-                        onProgress = { reelProgress = it },
+                        seekToMs = reelSeekTargetMs,
+                        seekNonce = reelSeekNonce,
+                        onTimeUpdate = handleTimeUpdate,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -622,9 +752,111 @@ fun ReelsScreen(
                     )
                 }
 
-                // Thin bottom progress track
-                Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(Color(0x3DFFFFFF))) {
-                    Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(reelProgress).background(Color.White))
+                // Floating TikTok-style scrub time pill while dragging horizontally
+                if (isScrubbing && reelDurationMs > 0L) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xD4101217))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            fmtReelMs(scrubPreviewMs),
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                        Text("/", color = Color(0x88FFFFFF), fontSize = 12.sp)
+                        Text(
+                            fmtReelMs(reelDurationMs),
+                            color = Color(0xB8FFFFFF),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+
+                // Interactive TikTok-style bottom progress & scrub bar
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .onSizeChanged { if (it.width > 0) barWidthPx = it.width.toFloat() }
+                        .pointerInput(reel.id, reelDurationMs) {
+                            if (reelDurationMs <= 0L) return@pointerInput
+                            detectTapGestures { offset ->
+                                val frac = (offset.x / barWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                performSeek((frac * reelDurationMs).toLong())
+                            }
+                        }
+                        .pointerInput(reel.id, reelDurationMs) {
+                            if (reelDurationMs <= 0L) return@pointerInput
+                            detectHorizontalDragGestures(
+                                onDragStart = { startOffset ->
+                                    isScrubbing = true
+                                    val frac = (startOffset.x / barWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    val target = (frac * reelDurationMs).toLong()
+                                    scrubPreviewMs = target
+                                    reelProgress = frac
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    val frac = (change.position.x / barWidthPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                    val target = (frac * reelDurationMs).toLong()
+                                    scrubPreviewMs = target
+                                    reelProgress = frac
+                                    val nowClock = android.os.SystemClock.elapsedRealtime()
+                                    if (nowClock - lastDragSeekClockMs >= 140L) {
+                                        lastDragSeekClockMs = nowClock
+                                        reelSeekTargetMs = target
+                                        reelSeekNonce += 1
+                                    }
+                                },
+                                onDragEnd = {
+                                    val target = scrubPreviewMs
+                                    isScrubbing = false
+                                    performSeek(target)
+                                },
+                                onDragCancel = {
+                                    isScrubbing = false
+                                },
+                            )
+                        },
+                    contentAlignment = Alignment.BottomStart,
+                ) {
+                    val trackHeight = if (isScrubbing) 6.dp else 2.5.dp
+                    val clampedProg = reelProgress.coerceIn(0f, 1f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(trackHeight)
+                            .background(Color(0x47FFFFFF)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(clampedProg)
+                                .background(if (isScrubbing) p.brand else Color.White),
+                        )
+                    }
+                    if (isScrubbing) {
+                        val dens = androidx.compose.ui.platform.LocalDensity.current
+                        val thumbOffsetDp = with(dens) { (clampedProg * barWidthPx).toDp() } - 6.5.dp
+                        Box(
+                            modifier = Modifier
+                                .offset(x = thumbOffsetDp.coerceAtLeast(0.dp), y = 3.5.dp)
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                        )
+                    }
                 }
                 } // end !inPip
             }

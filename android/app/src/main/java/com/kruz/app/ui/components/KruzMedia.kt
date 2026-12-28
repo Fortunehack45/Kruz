@@ -178,9 +178,14 @@ fun KruzMediaImage(
                             if (cached != null) return@runCatching cached
                         }
                         if (isVideoUrl) {
+                            val localVid = KruzVideoDiskCache.getCachedFile(ctx, url)
                             val mmr = android.media.MediaMetadataRetriever()
                             try {
-                                mmr.setDataSource(url, HashMap())
+                                if (localVid != null) {
+                                    mmr.setDataSource(localVid.absolutePath)
+                                } else {
+                                    mmr.setDataSource(url, HashMap())
+                                }
                                 val frame = mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                                     ?: mmr.getFrameAtTime(0L)
                                 if (frame != null && diskFile != null) {

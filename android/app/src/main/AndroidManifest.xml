@@ -17,6 +17,7 @@
         android:maxSdkVersion="32" />
 
     <application
+        android:name=".KruzApplication"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"

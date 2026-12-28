@@ -94,6 +94,27 @@ object KruzMediaSessionBridge {
         }
     }
 
+    fun syncPosition(
+        mediaId: String,
+        positionMs: Long,
+        durationMs: Long,
+        isPlaying: Boolean,
+        speed: Float = 1f,
+    ) {
+        val current = activeState.value ?: return
+        if (current.mediaId != mediaId) return
+        val next = current.copy(
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = durationMs.coerceAtLeast(0L),
+            isPlaying = isPlaying,
+            speed = speed,
+            canSeek = true,
+        )
+        activeState.value = next
+        if (isRobolectric) return
+        KruzMediaPlaybackService.activeInstance?.updatePlaybackStateInPlace(next)
+    }
+
     fun clear(context: Context, mediaId: String? = null) {
         val current = activeState.value
         if (mediaId != null && current != null && current.mediaId != mediaId) return
@@ -114,6 +135,7 @@ class KruzMediaPlaybackService : Service() {
         private const val CHANNEL_ID = "kruz_media_playback"
         private const val NOTIF_ID = 4401
         private val artCache = ConcurrentHashMap<String, Bitmap>()
+        @Volatile internal var activeInstance: KruzMediaPlaybackService? = null
     }
 
     private var mediaSession: MediaSession? = null
@@ -121,6 +143,8 @@ class KruzMediaPlaybackService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var noisyRegistered = false
     private var loadingArtUrl: String? = null
+    private var lastMetadataDurationMs: Long = -2L
+    private var lastMetadataMediaId: String? = null
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -135,6 +159,7 @@ class KruzMediaPlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         notifMgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         ensureChannel()
 
@@ -241,12 +266,44 @@ class KruzMediaPlaybackService : Service() {
         renderNotificationAndSession(state, cachedArt)
     }
 
+    internal fun updatePlaybackStateInPlace(state: KruzNowPlayingState) {
+        val session = mediaSession ?: return
+        val targetDur = if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L
+        if (lastMetadataMediaId != state.mediaId || lastMetadataDurationMs != targetDur) {
+            val artUrl = state.artworkUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val art = artUrl?.let { artCache[it] }
+            val metadata = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, state.title.ifBlank { "Kruz Media" })
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, state.subtitle.ifBlank { "Kruz" })
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, targetDur)
+                .apply {
+                    if (art != null) putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
+                }
+                .build()
+            session.setMetadata(metadata)
+            lastMetadataMediaId = state.mediaId
+            lastMetadataDurationMs = targetDur
+        }
+        val pbState = PlaybackState.Builder()
+            .setActions(buildLongActions(state))
+            .setState(
+                if (state.isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                state.positionMs.coerceAtLeast(0L),
+                if (state.isPlaying) state.speed else 0f,
+            )
+            .build()
+        session.setPlaybackState(pbState)
+    }
+
     private fun renderNotificationAndSession(state: KruzNowPlayingState, art: Bitmap?) {
         val session = mediaSession ?: return
+        val targetDur = if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L
+        lastMetadataMediaId = state.mediaId
+        lastMetadataDurationMs = targetDur
         val metadata = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, state.title.ifBlank { "Kruz Media" })
             .putString(MediaMetadata.METADATA_KEY_ARTIST, state.subtitle.ifBlank { "Kruz" })
-            .putLong(MediaMetadata.METADATA_KEY_DURATION, if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L)
+            .putLong(MediaMetadata.METADATA_KEY_DURATION, targetDur)
             .apply {
                 if (art != null) putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art)
             }
@@ -446,6 +503,7 @@ class KruzMediaPlaybackService : Service() {
     }.getOrNull()
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         if (noisyRegistered) {
             runCatching { unregisterReceiver(noisyReceiver) }
             noisyRegistered = false

@@ -92,6 +92,10 @@ import com.kruz.app.ui.theme.DesignTokens
 import com.kruz.app.ui.theme.LocalKruzPalette
 import java.util.Locale
 
+private object KruzProfileVisitClientCache {
+    val lastRecordedMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+}
+
 private val LEVEL_OPTIONS = listOf("100L", "200L", "300L", "400L", "500L")
 
 /** Kruz Breathe Profile Screen + Full-Screen X-Style Edit Profile Page (exact Phosphor icons). */
@@ -239,7 +243,13 @@ fun ProfileScreen(
                 remoteProf = KruzSupabaseClient.fetchProfileByHandle(handle)
             }
             remoteLoading = false
-            runCatching { KruzSupabaseClient.recordProfileVisit(handle) }
+            val visitKey = handle.trim().removePrefix("@").lowercase()
+            val lastVisit = KruzProfileVisitClientCache.lastRecordedMs[visitKey] ?: 0L
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastVisit > 5 * 60 * 1000L) {
+                KruzProfileVisitClientCache.lastRecordedMs[visitKey] = nowMs
+                runCatching { KruzSupabaseClient.recordProfileVisit(handle) }
+            }
         }
         runCatching {
             KruzSupabaseClient.getProfileRelationship(handle).onSuccess { rel ->
