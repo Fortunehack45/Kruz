@@ -40,6 +40,7 @@ fun TopHeaderBar(
 ) {
     val p = LocalKruzPalette.current
 
+    KruzChromeTouchShield(modifier = Modifier.fillMaxWidth()) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -224,5 +225,6 @@ fun TopHeaderBar(
             }
         }
         }
+    }
     }
 }

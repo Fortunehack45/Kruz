@@ -460,6 +460,7 @@ test('groupNotifications stacks post, comment_like, follow, and leaves replies i
     { ...base, id: 'r1', type: 'reply', category: 'reply', actorName: 'Chidi', actorHandle: 'chidi', targetPostId: 'pa' },
     { ...base, id: 'r2', type: 'reply', category: 'reply', actorName: 'Zainab', actorHandle: 'zainab', targetPostId: 'pa' },
     { ...base, id: 'f1', type: 'follow', category: 'follow', actorName: 'Bola', actorHandle: 'bola' },
+    { ...base, id: 'f1b', type: 'follow', category: 'follow', actorName: 'Bola', actorHandle: 'bola' },
     { ...base, id: 'f2', type: 'follow', category: 'follow', actorName: 'Kola', actorHandle: 'kola' },
   ];
   const groups = groupNotifications(items);
@@ -471,6 +472,7 @@ test('groupNotifications stacks post, comment_like, follow, and leaves replies i
   assert.equal(groups[2].items.length, 1);
   assert.equal(groups[3].items.length, 1);
   assert.equal(groups[4].headline, 'Bola and Kola followed you');
+  assert.equal(groups[4].items.length, 2);
 });
 
 test('resolveEffectiveAccountStatus & kruzCache provide <10ms hits and accurate moderation states', () => {

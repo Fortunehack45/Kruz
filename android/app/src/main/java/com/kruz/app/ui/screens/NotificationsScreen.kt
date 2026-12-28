@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -17,8 +19,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -139,18 +144,19 @@ internal fun groupNotifications(items: List<NotificationItem>): List<GroupedNoti
             }
         }
         val t = latest.type.lowercase()
+        val dedupItems = if (t == "follow" || t == "profile_visit") uniqueActors else list
         val isSingleTarget = t in setOf("like", "comment_like", "story_like", "repost") &&
             !latest.targetPostId.isNullOrBlank()
         val preview = when {
-            list.size >= 2 && t in setOf("like", "comment_like", "story_like", "repost") -> latest.body
-            list.size >= 2 && t == "community_post" -> latest.body
+            dedupItems.size >= 2 && t in setOf("like", "comment_like", "story_like", "repost") -> latest.body
+            dedupItems.size >= 2 && t == "community_post" -> latest.body
             else -> latest.body
         }
-        val headline = if (list.size >= 2) buildGroupHeadline(t, list, uniqueActors) else latest.title
+        val headline = if (dedupItems.size >= 2) buildGroupHeadline(t, dedupItems, uniqueActors) else latest.title
         GroupedNotification(
             key = key,
             type = t,
-            items = list,
+            items = dedupItems,
             uniqueActors = uniqueActors,
             latest = latest,
             headline = headline,
@@ -356,21 +362,54 @@ private fun notificationCategoryStyle(type: String): Pair<Color, ImageVector> {
         "reply", "comment", "comment_reply" -> p.brand to KruzIcons.ChatCircleFill
         "repost" -> p.emerald to KruzIcons.RepeatBold
         "quote" -> p.emerald to KruzIcons.PencilSimpleLine
-        "follow" -> Color(0xFF3B82F6) to KruzIcons.User
-        "profile_visit" -> Color(0xFF8B5CF6) to KruzIcons.User
+        "follow" -> Color(0xFF1D9BF0) to KruzIcons.UserFill
+        "profile_visit" -> Color(0xFF8B5CF6) to KruzIcons.UserFill
         "mention" -> p.brand to KruzIcons.At
         "message", "message_reaction", "group_join" -> Color(0xFF0EA5E9) to KruzIcons.ChatCircleDotsFill
         "pinned_message" -> p.brand to KruzIcons.PushPinFill
         "vibe", "call" -> p.downvote to KruzIcons.VideoCameraFill
         "space", "live" -> p.brand to KruzIcons.Broadcast
-        "post" -> p.brand to KruzIcons.Bell
+        "post" -> p.brand to KruzIcons.BellFill
         "suggested_post", "suggested" -> p.amber to KruzIcons.SparkleFill
-        "community_post" -> p.brand to KruzIcons.UsersThree
-        "tip", "transfer", "subscribe", "market_trade", "withdrawal" -> p.emerald to KruzIcons.Coins
+        "community_post" -> p.brand to KruzIcons.UsersThreeFill
+        "tip", "transfer", "subscribe", "market_trade", "withdrawal" -> p.emerald to KruzIcons.CoinsFill
         "kz_reward" -> p.emerald to KruzIcons.GiftFill
-        "community_join" -> p.amber to KruzIcons.UsersThree
+        "community_join" -> p.amber to KruzIcons.UsersThreeFill
         "verification", "affiliate", "account" -> p.emerald to KruzIcons.ShieldCheckFill
         else -> p.amber to KruzIcons.MapPin
+    }
+}
+
+private fun buildBadgeInlineContent(
+    showVerified: Boolean,
+    isOrg: Boolean,
+    isGov: Boolean,
+    affiliatedOrg: String?,
+    affiliatedOrgAvatarUrl: String?,
+): Map<String, InlineTextContent> = buildMap {
+    if (showVerified) {
+        put(
+            "v_badge",
+            InlineTextContent(
+                Placeholder(width = 14.sp, height = 14.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    VerifiedBadge(size = 12.5.dp, isOrg = isOrg, isGov = isGov)
+                }
+            },
+        )
+    }
+    if (!affiliatedOrg.isNullOrBlank()) {
+        put(
+            "a_badge",
+            InlineTextContent(
+                Placeholder(width = 14.sp, height = 14.sp, placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter),
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    KruzAffiliateBadge(orgName = affiliatedOrg, avatarUrl = affiliatedOrgAvatarUrl, size = 12.5.dp)
+                }
+            },
+        )
     }
 }
 
@@ -386,11 +425,22 @@ private fun GroupedNotificationRow(
     val primary = group.uniqueActors.firstOrNull() ?: group.latest
     val shownActors = group.uniqueActors.take(6)
     val overflowCount = (group.uniqueActors.size - shownActors.size).coerceAtLeast(0)
+    val overlapStack = shownActors.size > 4
+    val rowBg = if (group.unread) p.brand.copy(alpha = 0.06f).compositeOver(p.bgCanvas) else p.bgCanvas
+    val showVerified = primary.actorVerified
+    val showAffiliate = !primary.affiliatedOrg.isNullOrBlank()
+    val inlineBadges = remember(showVerified, primary.actorIsSquare, primary.actorIsGov, primary.affiliatedOrg, primary.affiliatedOrgAvatarUrl) {
+        buildBadgeInlineContent(showVerified, primary.actorIsSquare, primary.actorIsGov, primary.affiliatedOrg, primary.affiliatedOrgAvatarUrl)
+    }
+    val primaryLabel = cleanActorLabel(primary)
+    val showExpandLink = !group.isSingleTarget && (
+        group.type !in setOf("follow", "profile_visit") || group.uniqueActors.size > 2
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (group.unread) p.brand.copy(alpha = 0.06f) else p.bgCanvas)
+            .background(rowBg)
             .testTag("notif_group_${group.key}"),
     ) {
         Row(
@@ -401,7 +451,7 @@ private fun GroupedNotificationRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            // Left gutter icon (X-style)
+            // Left gutter icon (X-style solid glyph)
             Box(
                 modifier = Modifier
                     .width(34.dp)
@@ -412,25 +462,38 @@ private fun GroupedNotificationRow(
                     glyph,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(21.dp),
                 )
             }
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Horizontal avatar stack row (up to 6 unique actors + overflow pill)
+                // Horizontal avatar stack row — borderless when spaced, concentric cutout only when overlapping
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (shownActors.size > 4) (-6).dp else 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (overlapStack) (-6).dp else 5.dp),
                 ) {
                     shownActors.forEach { actor ->
-                        Box(
-                            modifier = Modifier
-                                .border(
-                                    width = 1.5.dp,
-                                    color = p.bgCanvas,
-                                    shape = if (actor.actorIsSquare) RoundedCornerShape(9.dp) else CircleShape,
-                                ),
-                        ) {
+                        if (overlapStack) {
+                            val cutoutShape = if (actor.actorIsSquare) {
+                                RoundedCornerShape(32.dp * 0.24f + 1.5.dp)
+                            } else {
+                                CircleShape
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .background(rowBg, cutoutShape)
+                                    .padding(1.5.dp),
+                            ) {
+                                KruzAvatar(
+                                    initials = actor.actorInitials.ifBlank { "K" },
+                                    colorHex = actor.accentHex,
+                                    drawableRes = actor.avatarRes,
+                                    avatarUrl = actor.actorAvatarUrl,
+                                    size = 32.dp,
+                                    isSquare = actor.actorIsSquare,
+                                )
+                            }
+                        } else {
                             KruzAvatar(
                                 initials = actor.actorInitials.ifBlank { "K" },
                                 colorHex = actor.accentHex,
@@ -461,34 +524,51 @@ private fun GroupedNotificationRow(
                     }
                 }
 
-                // Headline + primary verification/affiliate badge + timestamp
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        buildAnnotatedString {
+                // Headline with inline verified/affiliate badges right next to primary name and non-breaking timestamp
+                val headlineText = remember(group.headline, primaryLabel, showVerified, showAffiliate, group.latest.timeAgo, p.inkPrimary, p.inkMuted) {
+                    buildAnnotatedString {
+                        val idx = if (showVerified || showAffiliate) group.headline.indexOf(primaryLabel) else -1
+                        if (idx >= 0) {
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(group.headline.substring(0, idx + primaryLabel.length))
+                            }
+                            if (showVerified) {
+                                append("\u00A0")
+                                appendInlineContent("v_badge", " ")
+                            }
+                            if (showAffiliate) {
+                                append("\u00A0")
+                                appendInlineContent("a_badge", " ")
+                            }
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(group.headline.substring(idx + primaryLabel.length))
+                            }
+                        } else {
                             withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
                                 append(group.headline)
                             }
-                            append(" ")
-                            withStyle(SpanStyle(color = p.inkMuted, fontWeight = FontWeight.Normal)) {
-                                append("· ${group.latest.timeAgo}")
+                            if (showVerified) {
+                                append("\u00A0")
+                                appendInlineContent("v_badge", " ")
                             }
-                        },
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (primary.actorVerified) {
-                        VerifiedBadge(size = 12.5.dp, isOrg = primary.actorIsSquare, isGov = primary.actorIsGov)
-                    }
-                    if (!primary.affiliatedOrg.isNullOrBlank()) {
-                        KruzAffiliateBadge(orgName = primary.affiliatedOrg, avatarUrl = primary.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                            if (showAffiliate) {
+                                append("\u00A0")
+                                appendInlineContent("a_badge", " ")
+                            }
+                        }
+                        withStyle(SpanStyle(color = p.inkMuted, fontWeight = FontWeight.Normal)) {
+                            append(" \u00B7\u00A0${group.latest.timeAgo}")
+                        }
                     }
                 }
+                Text(
+                    text = headlineText,
+                    inlineContent = inlineBadges,
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
 
                 if (group.preview.isNotBlank() && group.type in setOf("like", "comment_like", "story_like", "repost", "community_post")) {
                     Text(
@@ -501,7 +581,7 @@ private fun GroupedNotificationRow(
                     )
                 }
 
-                if (!group.isSingleTarget) {
+                if (showExpandLink) {
                     Text(
                         if (expanded) "Hide details" else "Show all ${group.items.size}",
                         color = p.brand,
@@ -522,7 +602,7 @@ private fun GroupedNotificationRow(
             }
         }
 
-        if (expanded && !group.isSingleTarget) {
+        if (expanded && showExpandLink) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -551,6 +631,11 @@ private fun NotificationRow(
     val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && n.title.equals("New follower", ignoreCase = true)
     val titleHasActor = n.actorName.isNotBlank() && n.title.startsWith(n.actorName, ignoreCase = true)
     val useGutterStyle = !compact && n.type.lowercase() in setOf("suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow")
+    val showVerified = !isSystemAlert && n.actorVerified
+    val showAffiliate = !isSystemAlert && !n.affiliatedOrg.isNullOrBlank()
+    val inlineBadges = remember(showVerified, n.actorIsSquare, n.actorIsGov, n.affiliatedOrg, n.affiliatedOrgAvatarUrl) {
+        buildBadgeInlineContent(showVerified, n.actorIsSquare, n.actorIsGov, n.affiliatedOrg, n.affiliatedOrgAvatarUrl)
+    }
 
     Column(
         modifier = Modifier
@@ -568,7 +653,7 @@ private fun NotificationRow(
                     modifier = Modifier.width(34.dp).padding(top = 6.dp),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    Icon(badgeIcon, contentDescription = null, tint = badgeBg, modifier = Modifier.size(19.dp))
+                    Icon(badgeIcon, contentDescription = null, tint = badgeBg, modifier = Modifier.size(21.dp))
                 }
             }
 
@@ -598,53 +683,75 @@ private fun NotificationRow(
             }
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        buildAnnotatedString {
-                            when {
-                                isSystemAlert || titleHasActor -> {
-                                    withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
-                                        append(n.title.ifBlank { n.actorName })
-                                    }
-                                }
-                                isFollowWithGenericTitle -> {
-                                    withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
-                                        append(n.actorName)
-                                    }
-                                }
-                                else -> {
-                                    withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
-                                        append(n.actorName)
-                                    }
-                                    if (n.title.isNotBlank()) {
-                                        append(" ")
-                                        withStyle(SpanStyle(color = p.inkSecondary)) { append(n.title) }
-                                    }
-                                }
+                val rowText = buildAnnotatedString {
+                    when {
+                        isSystemAlert -> {
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(n.title.ifBlank { n.actorName })
                             }
-                            if (useGutterStyle) {
+                        }
+                        titleHasActor -> {
+                            val actorEnd = n.actorName.length
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(n.title.substring(0, actorEnd))
+                            }
+                            if (showVerified) {
+                                append("\u00A0")
+                                appendInlineContent("v_badge", " ")
+                            }
+                            if (showAffiliate) {
+                                append("\u00A0")
+                                appendInlineContent("a_badge", " ")
+                            }
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(n.title.substring(actorEnd))
+                            }
+                        }
+                        isFollowWithGenericTitle -> {
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(n.actorName)
+                            }
+                            if (showVerified) {
+                                append("\u00A0")
+                                appendInlineContent("v_badge", " ")
+                            }
+                            if (showAffiliate) {
+                                append("\u00A0")
+                                appendInlineContent("a_badge", " ")
+                            }
+                        }
+                        else -> {
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(n.actorName)
+                            }
+                            if (showVerified) {
+                                append("\u00A0")
+                                appendInlineContent("v_badge", " ")
+                            }
+                            if (showAffiliate) {
+                                append("\u00A0")
+                                appendInlineContent("a_badge", " ")
+                            }
+                            if (n.title.isNotBlank()) {
                                 append(" ")
-                                withStyle(SpanStyle(color = p.inkMuted, fontWeight = FontWeight.Normal)) {
-                                    append("· ${n.timeAgo}")
-                                }
+                                withStyle(SpanStyle(color = p.inkSecondary)) { append(n.title) }
                             }
-                        },
-                        fontSize = if (compact) 13.5.sp else 14.sp,
-                        lineHeight = 19.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (!isSystemAlert && n.actorVerified) {
-                        VerifiedBadge(size = 12.5.dp, isOrg = n.actorIsSquare, isGov = n.actorIsGov)
+                        }
                     }
-                    if (!isSystemAlert && !n.affiliatedOrg.isNullOrBlank()) {
-                        KruzAffiliateBadge(orgName = n.affiliatedOrg, avatarUrl = n.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                    if (useGutterStyle) {
+                        withStyle(SpanStyle(color = p.inkMuted, fontWeight = FontWeight.Normal)) {
+                            append(" \u00B7\u00A0${n.timeAgo}")
+                        }
                     }
                 }
+                Text(
+                    text = rowText,
+                    inlineContent = inlineBadges,
+                    fontSize = if (compact) 13.5.sp else 14.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (n.body.isNotBlank()) {
                     Text(
                         n.body,

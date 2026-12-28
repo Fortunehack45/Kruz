@@ -336,7 +336,8 @@ fun KruzSpaceReplayMiniBar() {
     val durMs = KruzSpaceReplayEngine.durationMs
     val frac = if (durMs > 0L) (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f) else 0f
 
-    Column(modifier = Modifier.fillMaxWidth().background(p.bgSubtle)) {
+    KruzChromeTouchShield(modifier = Modifier.fillMaxWidth().background(p.bgSubtle)) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(p.borderHairline)) {
             Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(frac).background(p.brand))
         }
@@ -389,5 +390,6 @@ fun KruzSpaceReplayMiniBar() {
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+    }
     }
 }

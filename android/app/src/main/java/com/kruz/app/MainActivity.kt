@@ -1,5 +1,8 @@
 package com.kruz.app
 
+import com.kruz.app.ui.components.KruzChromeTouchShield
+import com.kruz.app.ui.components.KruzOverlayContainer
+
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -3537,7 +3540,7 @@ fun KruzAppRoot(
                 !showStoryComposer && openStoryIdx == null && activeSheet == null &&
                 openMarketAssetId == null && !showCampusPicker &&
                 repostSheetPulse == null && repostSheetSquad == null && !anyShareSheetOpen &&
-                !(activeSpace != null && spaceExpanded) &&
+                !(activeSpace != null && spaceExpanded) && !showCallsHub && activeCall == null && incomingCall == null && openMediaPayload == null && browserUrl == null && !showCreateSpace && rootCommunityEditorMode == null && !showAppealSheet &&
                 (activeTab == KruzTab.PULSE || activeTab == KruzTab.SQUADS || (activeTab == KruzTab.CHAT && !chatRoomOpen))
             LaunchedEffect(drawerGestureAllowed, drawerState.currentValue, drawerState.targetValue) {
                 if (!drawerGestureAllowed && (drawerState.isOpen || drawerState.targetValue == DrawerValue.Open)) {
@@ -5669,6 +5672,7 @@ fun KruzAppRoot(
                     }
 
                     if (activeSpace != null && spaceExpanded) {
+                        KruzOverlayContainer {
                         SpaceMiniPlayer(
                             space = activeSpace!!,
                             expanded = true,
@@ -5691,6 +5695,7 @@ fun KruzAppRoot(
                             manageRtcExternally = true,
                             onToast = ::showToast,
                         )
+                        }
                     }
 
                     KruzSpaceReplaySheet(
@@ -5712,6 +5717,7 @@ fun KruzAppRoot(
                     )
 
                     if (showProfile) {
+                        KruzOverlayContainer {
                         val viewingSelf = profileHandle.isBlank() || (selfHandle.isNotBlank() && profileHandle.equals(selfHandle, ignoreCase = true))
                         val authorSample = posts.firstOrNull { it.handle.equals(profileHandle, ignoreCase = true) }
                         val chatPeerSample = chats.firstOrNull {
@@ -6006,10 +6012,12 @@ fun KruzAppRoot(
                             onToast = ::showToast,
                             onBack = { profileInitialEdit = false; profileInitialConnectionsTab = null; profileInitialVerifiedSheet = false; profileHandle = selfHandle; showProfile = false },
                         )
+                        }
                     }
 
                     val renderComposerAndStory: @Composable BoxScope.() -> Unit = {
                     if (showCompose) {
+                        KruzOverlayContainer {
                         ComposeScreen(
                             campus = campus,
                             initialMode = composeInitialMode,
@@ -6314,9 +6322,11 @@ fun KruzAppRoot(
                             onToast = ::showToast,
                             onClose = { quotedPostForCompose = null; showCompose = false },
                         )
+                        }
                     }
 
                     if (showSearch) {
+                        KruzOverlayContainer {
                         SearchScreen(
                             posts = posts,
                             reels = reels,
@@ -6379,10 +6389,12 @@ fun KruzAppRoot(
                             onClose = { showSearch = false },
                             onToast = ::showToast,
                         )
+                        }
                     }
 
                     val activeStoryIdx = openStoryIdx
                     if (activeStoryIdx != null) {
+                        KruzOverlayContainer {
                         val allGroups = buildList {
                             selfStory?.takeIf { it.slides.isNotEmpty() }?.let { add(it) }
                             addAll(stories)
@@ -6541,9 +6553,11 @@ fun KruzAppRoot(
                             onToast = ::showToast,
                             onClose = { openStoryIdx = null; openStorySlideIdx = 0 },
                         )
+                        }
                     }
 
                     if (showStoryComposer) {
+                        KruzOverlayContainer {
                         StoryComposerOverlay(
                             campus = campus,
                             initialSharedPost = storySharedPostForComposer,
@@ -6706,21 +6720,14 @@ fun KruzAppRoot(
                                 showStoryComposer = false
                             },
                         )
+                        }
                     }
                     }
                     renderComposerAndStory()
 
                     val renderActiveSheets: @Composable BoxScope.() -> Unit = {
                         if (activeSheet != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clickable(
-                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {},
-                                    ),
-                            ) {
+                            KruzOverlayContainer {
                     when (activeSheet) {
                         "premium", "premium_org" -> PremiumScreen(
                             currentTier = subscriptionTier,
@@ -7916,6 +7923,7 @@ fun KruzAppRoot(
                     }
 
                     if (rootCommunityEditorMode != null) {
+                        KruzOverlayContainer {
                         val editing = rootEditingCommunity
                         Box(modifier = Modifier.fillMaxSize().background(palette.bgCanvas)) {
                             KruzEntityEditorScreen(
@@ -8021,15 +8029,18 @@ fun KruzAppRoot(
                                 )
                             }
                         }
+                        }
                     }
 
                     if (showSplashOverlay) {
+                        KruzOverlayContainer {
                         KruzSplashOverlay(
                             onFinished = {
                                 showSplashOverlay = false
                                 showToast("Welcome to Kruz, ${userName.substringBefore(" ")}")
                             },
                         )
+                        }
                     }
 
                     // Fast 3s incoming-call poll while signed in so calls ring immediately on the callee's device
@@ -8375,6 +8386,7 @@ fun KruzAppRoot(
                     }
 
                     if (showCallsHub) {
+                        KruzOverlayContainer {
                         KruzCallsHubScreen(
                             calls = myCalls,
                             friends = mutualFriends,
@@ -8430,10 +8442,12 @@ fun KruzAppRoot(
                             onBack = { showCallsHub = false },
                             onToast = ::showToast,
                         )
+                        }
                     }
 
                     val curActiveCall = activeCall
                     if (curActiveCall != null) {
+                        KruzOverlayContainer {
                         KruzActiveCallOverlay(
                             call = curActiveCall,
                             friends = mutualFriends,
@@ -8458,6 +8472,7 @@ fun KruzAppRoot(
                             },
                             onToast = ::showToast,
                         )
+                        }
                     }
 
                     LaunchedEffect(incomingCall?.id, activeCall?.id) {
@@ -8503,6 +8518,7 @@ fun KruzAppRoot(
 
                     val curIncomingCall = incomingCall
                     if (curIncomingCall != null && activeCall == null) {
+                        KruzOverlayContainer {
                         KruzIncomingCallOverlay(
                             call = curIncomingCall,
                             onAccept = {
@@ -8522,6 +8538,7 @@ fun KruzAppRoot(
                                 }
                             },
                         )
+                        }
                     }
 
                     // X-style Multi-Account Switcher Bottom Sheet (max 10 accounts)
@@ -8655,6 +8672,7 @@ fun KruzAppRoot(
 
                     val curMedia = openMediaPayload
                     if (curMedia != null) {
+                        KruzOverlayContainer {
                         val syncedPost = curMedia.postId.takeIf { it.isNotBlank() }?.let { pid -> posts.find { it.id == pid } }
                         val syncedSquad = if (syncedPost == null) curMedia.postId.takeIf { it.isNotBlank() }?.let { pid -> threads.find { it.id == pid } } else null
                         val livePayload = when {
@@ -8756,23 +8774,28 @@ fun KruzAppRoot(
                             },
                             onToast = ::showToast,
                         )
+                        }
                     }
 
                     val curBrowser = browserUrl
                     if (curBrowser != null) {
+                        KruzOverlayContainer {
                         KruzInAppBrowserSheet(
                             rawUrl = curBrowser,
                             onDismiss = { browserUrl = null },
                             onToast = ::showToast,
                         )
+                        }
                     }
 
                     if (showCreateSpace) {
+                        KruzOverlayContainer {
                         KruzCreateSpaceSheet(
                             campus = campus,
                             onCreate = handleCreateSpace,
                             onDismiss = { showCreateSpace = false },
                         )
+                        }
                     }
 
                     if (initialPreviewRoute == "image_cropper") {
@@ -9244,6 +9267,7 @@ fun KruzAppRoot(
                 }
             }
             if (KruzSupabaseClient.isSignedIn && ownerModeration?.isSuspended == true && authStage == null) {
+                KruzOverlayContainer {
                 KruzSuspendedAccountGate(
                     handle = selfHandle.ifBlank { "kruz_user" },
                     moderation = ownerModeration!!,
@@ -9284,8 +9308,10 @@ fun KruzAppRoot(
                         authStage = "welcome"
                     },
                 )
+                }
             }
             if (showAppealSheet && ownerModeration != null) {
+                KruzOverlayContainer {
                 KruzAccountAppealSheet(
                     moderation = ownerModeration!!,
                     onSubmitAppeal = { message, cb ->
@@ -9312,6 +9338,7 @@ fun KruzAppRoot(
                     },
                     onDismiss = { showAppealSheet = false },
                 )
+                }
             }
             liveNotifBanner?.let { bn ->
                 Row(
@@ -9356,7 +9383,9 @@ fun KruzAppRoot(
                 }
             }
             if (showColdLaunchSplash) {
+                KruzOverlayContainer {
                 KruzSplashOverlay(onFinished = { showColdLaunchSplash = false })
+                }
             }
             }
         }

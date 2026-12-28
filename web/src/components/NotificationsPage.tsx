@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   Sparkle,
   User,
-  UserPlus,
   UsersThree,
   VideoCamera,
 } from '@phosphor-icons/react';
@@ -128,14 +127,15 @@ export function groupNotifications(items: NotificationItem[]): GroupedNotificati
       }
     }
     const t = String(latest.type || '').toLowerCase();
+    const dedupItems = t === 'follow' || t === 'profile_visit' ? uniqueActors : list;
     const isSingleTarget = (t === 'like' || t === 'comment_like' || t === 'story_like' || t === 'repost') && Boolean(latest.targetPostId);
     result.push({
       key,
       type: t,
-      items: list,
+      items: dedupItems,
       uniqueActors,
       latest,
-      headline: list.length >= 2 ? buildGroupHeadline(t, list, uniqueActors) : latest.title,
+      headline: dedupItems.length >= 2 ? buildGroupHeadline(t, dedupItems, uniqueActors) : latest.title,
       preview: latest.body || '',
       unread: list.some((i) => !i.read),
       isSingleTarget,
@@ -163,7 +163,7 @@ function getTypeStyle(type: string, iconSize = 10): { bg: string; icon: ReactNod
     comment_reply: { bg: '#FF5A36', icon: <ChatCircle size={iconSize} weight="fill" color="currentColor" /> },
     mention: { bg: '#FF5A36', icon: <At size={iconSize} weight="bold" color="currentColor" /> },
     quote: { bg: '#22C55E', icon: <PencilSimpleLine size={iconSize} weight="bold" color="currentColor" /> },
-    follow: { bg: '#3B82F6', icon: <UserPlus size={iconSize} weight="fill" color="currentColor" /> },
+    follow: { bg: '#1D9BF0', icon: <User size={iconSize} weight="fill" color="currentColor" /> },
     profile_visit: { bg: '#8B5CF6', icon: <User size={iconSize} weight="fill" color="currentColor" /> },
     message: { bg: '#6366F1', icon: <ChatCircleDots size={iconSize} weight="fill" color="currentColor" /> },
     message_reaction: { bg: '#0EA5E9', icon: <ChatCircleDots size={iconSize} weight="fill" color="currentColor" /> },
@@ -299,8 +299,11 @@ export function NotificationsPage({
     const primary = g.uniqueActors[0] || g.latest;
     const shownActors = g.uniqueActors.slice(0, 6);
     const overflow = Math.max(0, g.uniqueActors.length - shownActors.length);
-    const cfg = getTypeStyle(g.type, 20);
+    const cfg = getTypeStyle(g.type, 21);
     const expanded = Boolean(expandedKeys[g.key]);
+    const showExpandLink = !g.isSingleTarget && (
+      !['follow', 'profile_visit'].includes(g.type) || g.uniqueActors.length > 2
+    );
 
     return (
       <div key={`${section}:${g.key}`} className={`notif-group-block ${g.unread ? 'unread' : ''}`}>
@@ -311,7 +314,7 @@ export function NotificationsPage({
           <div className="notif-copy" style={{ gap: 6 }}>
             <div className={`notif-avatar-stack ${shownActors.length > 4 ? 'tight' : ''}`}>
               {shownActors.map((actor) => (
-                <span key={actor.id} className="notif-stack-item" style={{ borderRadius: actor.actorIsSquare ? 9 : '50%' }}>
+                <span key={actor.id} className="notif-stack-item" style={{ borderRadius: actor.actorIsSquare ? '9.18px' : '50%' }}>
                   <Avatar
                     initials={actor.actorInitials}
                     color={actor.actorColor}
@@ -334,18 +337,18 @@ export function NotificationsPage({
               {primary.affiliatedOrg && (
                 <AffiliateBadge orgName={primary.affiliatedOrg} avatarUrl={primary.affiliatedOrgAvatarUrl} size={12.5} />
               )}
-              <span className="notif-time">· {g.latest.timeAgo}</span>
+              <span className="notif-time" style={{ whiteSpace: 'nowrap' }}>·&nbsp;{g.latest.timeAgo}</span>
             </div>
             {g.preview && ['like', 'comment_like', 'story_like', 'repost', 'community_post'].includes(g.type) && (
               <div className="notif-body" style={{ color: 'var(--ink-muted)' }}>{g.preview}</div>
             )}
-            {!g.isSingleTarget && (
+            {showExpandLink && (
               <span className="notif-expand-label">{expanded ? 'Hide details' : `Show all ${g.items.length}`}</span>
             )}
           </div>
           {g.unread && <span className="notif-unread-dot" />}
         </button>
-        {expanded && !g.isSingleTarget && (
+        {expanded && showExpandLink && (
           <div className="notif-group-expanded">
             {g.items.map((child) => renderSingleRow(child, true))}
           </div>

@@ -1368,7 +1368,7 @@ fun ProfileScreen(
                             .padding(horizontal = 16.dp),
                     ) {
                         val effectiveSquare = effSquare && effTier.isOrg
-                        val avatarShape = if (effectiveSquare) RoundedCornerShape(20.dp) else CircleShape
+                        val avatarShape = if (effectiveSquare) RoundedCornerShape(80.dp * 0.24f + 4.dp) else CircleShape
                         val avatarScale = 1f - 0.42f * collapseProgress
                         val avatarAlpha = (1f - ((collapseProgress - 0.72f) / 0.28f).coerceIn(0f, 1f))
                         Box(
@@ -1384,7 +1384,6 @@ fun ProfileScreen(
                                     alpha = avatarAlpha
                                 }
                                 .background(p.bgCanvas, avatarShape)
-                                .border(4.dp, p.bgCanvas, avatarShape)
                                 .padding(4.dp),
                             contentAlignment = Alignment.Center,
                         ) {

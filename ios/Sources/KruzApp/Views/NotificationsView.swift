@@ -55,12 +55,13 @@ func groupNotifications(_ items: [NotificationItem]) -> [GroupedNotification] {
             if seen.insert(idKey).inserted { uniqueActors.append(n) }
         }
         let t = latest.type.lowercased()
+        let dedupItems = (t == "follow" || t == "profile_visit") ? uniqueActors : list
         let isSingleTarget = ["like", "comment_like", "story_like", "repost"].contains(t) && (latest.targetPostId?.isEmpty == false)
-        let headline = list.count >= 2 ? buildNotificationGroupHeadline(type: t, items: list, uniqueActors: uniqueActors) : latest.title
+        let headline = dedupItems.count >= 2 ? buildNotificationGroupHeadline(type: t, items: dedupItems, uniqueActors: uniqueActors) : latest.title
         return GroupedNotification(
             key: key,
             type: t,
-            items: list,
+            items: dedupItems,
             uniqueActors: uniqueActors,
             latest: latest,
             headline: headline,
@@ -341,20 +342,33 @@ struct NotificationsView: View {
                         .padding(.top, 4)
 
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: shown.count > 4 ? -6 : 5) {
+                        let overlapStack = shown.count > 4
+                        let showExpandLink = !group.isSingleTarget && (!["follow", "profile_visit"].contains(group.type) || group.uniqueActors.count > 2)
+                        HStack(spacing: overlapStack ? -6 : 5) {
                             ForEach(shown) { actor in
-                                KruzAvatar(
-                                    initials: actor.actorInitials,
-                                    colorHex: actor.accentHex,
-                                    avatarUrl: actor.actorAvatarUrl,
-                                    size: 32,
-                                    isSquare: actor.actorIsSquare
-                                )
-                                .overlay(
-                                    actor.actorIsSquare
-                                        ? AnyView(RoundedRectangle(cornerRadius: 8).stroke(palette.bgCanvas, lineWidth: 1.5))
-                                        : AnyView(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
-                                )
+                                if overlapStack {
+                                    KruzAvatar(
+                                        initials: actor.actorInitials,
+                                        colorHex: actor.accentHex,
+                                        avatarUrl: actor.actorAvatarUrl,
+                                        size: 32,
+                                        isSquare: actor.actorIsSquare
+                                    )
+                                    .padding(1.5)
+                                    .background(
+                                        actor.actorIsSquare
+                                            ? AnyView(RoundedRectangle(cornerRadius: max(6, 32 * 0.24) + 1.5).fill(palette.bgCanvas))
+                                            : AnyView(Circle().fill(palette.bgCanvas))
+                                    )
+                                } else {
+                                    KruzAvatar(
+                                        initials: actor.actorInitials,
+                                        colorHex: actor.accentHex,
+                                        avatarUrl: actor.actorAvatarUrl,
+                                        size: 32,
+                                        isSquare: actor.actorIsSquare
+                                    )
+                                }
                             }
                             if overflow > 0 {
                                 Text("+\(overflow)")
@@ -368,7 +382,7 @@ struct NotificationsView: View {
                         }
 
                         HStack(spacing: 4) {
-                            Text("\(group.headline) · \(group.latest.timeAgo)")
+                            Text("\(group.headline) ·\u{00A0}\(group.latest.timeAgo)")
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(palette.inkPrimary)
                                 .lineLimit(2)
@@ -384,7 +398,7 @@ struct NotificationsView: View {
                                 .lineLimit(2)
                         }
 
-                        if !group.isSingleTarget {
+                        if showExpandLink {
                             Text(isExpanded ? "Hide details" : "Show all \(group.items.count)")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundColor(palette.brand)
@@ -514,7 +528,7 @@ struct NotificationsView: View {
         case "like", "story_like", "comment_like": return Color(hex: 0xF91880)
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward", "repost", "quote": return palette.emerald
         case "vibe", "call": return palette.downvote
-        case "follow": return Color(hex: 0x3B82F6)
+        case "follow": return Color(hex: 0x1D9BF0)
         case "profile_visit": return Color(hex: 0x8B5CF6)
         case "suggested_post", "suggested": return palette.amber
         default: return palette.brand

@@ -510,11 +510,11 @@ export function PulsePostCard({
         />
       )}
 
-      {selfParts > 0 && (
+      {selfParts >= 2 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
           <span style={{ width: 2, height: 14, borderRadius: 99, background: 'var(--brand)' }} />
           <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}>
-            Show this thread · {selfParts + 1} posts
+            Show this thread
           </span>
         </div>
       )}

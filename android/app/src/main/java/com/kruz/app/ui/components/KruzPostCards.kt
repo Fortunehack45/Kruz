@@ -394,7 +394,7 @@ fun KruzPulsePostCard(
         }
 
         val selfParts = post.replies.count { it.handle == post.handle }
-        if (selfParts > 0) {
+        if (selfParts >= 2) {
             Row(
                 modifier = Modifier.padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -402,7 +402,7 @@ fun KruzPulsePostCard(
             ) {
                 Box(Modifier.width(2.dp).height(14.dp).clip(CircleShape).background(p.brand))
                 Text(
-                    "Show this thread · ${selfParts + 1} posts",
+                    "Show this thread",
                     color = p.brand,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,

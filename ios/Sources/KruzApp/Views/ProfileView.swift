@@ -325,7 +325,7 @@ struct ProfileView: View {
                                 .background(
                                     Group {
                                         if prof.isSquareAvatar {
-                                            RoundedRectangle(cornerRadius: 20).fill(palette.bgCanvas)
+                                            RoundedRectangle(cornerRadius: 80 * 0.24 + 4).fill(palette.bgCanvas)
                                         } else {
                                             Circle().fill(palette.bgCanvas)
                                         }

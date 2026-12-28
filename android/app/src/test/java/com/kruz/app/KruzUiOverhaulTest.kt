@@ -5,15 +5,19 @@ import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
@@ -336,6 +340,101 @@ class KruzUiOverhaulTest {
     }
 
     @Test
+    fun pulsePostCard_doesNotInflateSingleReplyAsTwoPosts() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        val selfReply = com.kruz.app.model.PulseReplyItem(
+            id = "rep-1",
+            authorName = "Fortune",
+            handle = "fortune",
+            initials = "FT",
+            accentHex = 0xFFFF4F04,
+            verified = true,
+            timeAgo = "1d",
+            body = "cool reply",
+            likes = 0,
+        )
+        val singleReplyPost = PulsePostItem(
+            id = "single-reply-p1",
+            authorName = "Fortune",
+            handle = "fortune",
+            campus = "FUTA",
+            initials = "FT",
+            accentHex = 0xFFFF4F04,
+            isSquareAvatar = false,
+            verified = true,
+            affiliatedOrg = null,
+            timeAgo = "1d",
+            timestampFull = "Yesterday",
+            body = "cool isn't it",
+            views = 10,
+            likes = 1,
+            reposts = 0,
+            replies = listOf(selfReply),
+        )
+        val multiThreadPost = singleReplyPost.copy(
+            id = "multi-thread-p2",
+            replies = listOf(selfReply, selfReply.copy(id = "rep-2", body = "second thread part")),
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                Column {
+                    KruzPulsePostCard(post = singleReplyPost, onOpenPost = {})
+                    KruzPulsePostCard(post = multiThreadPost, onOpenPost = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithText("2 posts", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText("3 posts", substring = true).fetchSemanticsNodes().size)
+        assertEquals(1, composeRule.onAllNodesWithText("Show this thread").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun overlayContainer_blocksBehindTapsAndAllowsForegroundClicks() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        var behindClicks = 0
+        var foregroundClicks = 0
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Underlying feed card that used to receive phantom pass-through taps
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("behind_feed_card")
+                            .clickable { behindClicks += 1 },
+                    )
+                    // Shielded overlay on top
+                    com.kruz.app.ui.components.KruzOverlayContainer {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(120.dp)
+                                    .testTag("overlay_empty_space"),
+                            )
+                            Text(
+                                "Foreground Button",
+                                modifier = Modifier
+                                    .testTag("overlay_fg_button")
+                                    .clickable { foregroundClicks += 1 },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("overlay_empty_space").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Empty area inside overlay must NOT leak taps to underlying feed", 0, behindClicks)
+        composeRule.onNodeWithTag("overlay_fg_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Foreground button inside overlay must still work normally", 1, foregroundClicks)
+        assertEquals("Foreground tap must NOT leak to underlying feed", 0, behindClicks)
+    }
+
+    @Test
     fun squadPostCard_truncatesLongBodyWithReadMoreAndExpandsInline() {
         val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
         val longSquadBody = "Detailed breakdown of how students survived 3G campus Wi-Fi using lightweight caching, offline queues, compressed assets, and true dark mode across mid-range Android devices."
@@ -412,16 +511,18 @@ class KruzUiOverhaulTest {
             NotificationItem(id = "r1", type = "reply", category = "reply", actorName = "Chidi", actorHandle = "chidi", actorInitials = "CH", accentHex = 0xFF0284C7, title = "replied to you", body = "Nice point!", timeAgo = "2m", read = false, targetTab = "pulse", targetPostId = "post-a"),
             NotificationItem(id = "r2", type = "reply", category = "reply", actorName = "Zainab", actorHandle = "zee", actorInitials = "ZB", accentHex = 0xFFD97706, title = "replied to you", body = "Agreed!", timeAgo = "3m", read = false, targetTab = "pulse", targetPostId = "post-a"),
             NotificationItem(id = "f1", type = "follow", category = "follow", actorName = "Bola", actorHandle = "bola", actorInitials = "BL", accentHex = 0xFF3B82F6, title = "New follower", body = "", timeAgo = "5m", read = false, targetTab = "profile"),
+            NotificationItem(id = "f1b", type = "follow", category = "follow", actorName = "Bola", actorHandle = "bola", actorInitials = "BL", accentHex = 0xFF3B82F6, title = "New follower", body = "", timeAgo = "4m", read = false, targetTab = "profile"),
             NotificationItem(id = "f2", type = "follow", category = "follow", actorName = "Kola", actorHandle = "kola", actorInitials = "KL", accentHex = 0xFF0EA5E9, title = "New follower", body = "", timeAgo = "6m", read = false, targetTab = "profile"),
         )
         val grouped = com.kruz.app.ui.screens.groupNotifications(items)
-        // 3 posts -> 1, 3 comment_likes -> 1, 2 replies -> 2 individual, 2 follows -> 1
+        // 3 posts -> 1, 3 comment_likes -> 1, 2 replies -> 2 individual, 3 follows (2 unique) -> 1 deduplicated
         assertEquals(5, grouped.size)
         assertEquals("New post notifications for MoonPay and 2 others", grouped[0].headline)
         assertEquals(3, grouped[0].uniqueActors.size)
         assertEquals("Odds in vegas and 2 others liked your reply", grouped[1].headline)
         assertTrue(grouped[1].isSingleTarget)
         assertEquals("Bola and Kola followed you", grouped[4].headline)
+        assertEquals(2, grouped[4].items.size)
 
         composeRule.setContent {
             CompositionLocalProvider(LocalKruzPalette provides palette) {
@@ -434,7 +535,8 @@ class KruzUiOverhaulTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("New post notifications for MoonPay and 2 others", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("New post notifications for MoonPay", substring = true).assertIsDisplayed()
+        assertEquals(2, composeRule.onAllNodesWithText("and 2 others", substring = true).fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Odds in vegas and 2 others liked your reply", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Bola and Kola followed you", substring = true).assertIsDisplayed()
     }

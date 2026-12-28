@@ -31,10 +31,14 @@ fun BottomTabBar(
     val isFullBleed = activeTab == KruzTab.REELS || activeTab == KruzTab.VIBE
     val barBg = p.bgCanvas
 
+    KruzChromeTouchShield(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(barBg),
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(barBg)
             .navigationBarsPadding(),
     ) {
         if (isFullBleed) {
@@ -104,5 +108,6 @@ fun BottomTabBar(
                 }
             }
         }
+    }
     }
 }
