@@ -127,22 +127,29 @@ async function getFcmAccessToken(sa) {
   return cachedToken;
 }
 
+function normalizeAndroidChannel(channel) {
+  const clean = String(channel || '').trim();
+  if (!clean || clean === 'kruz_social') return 'kruz_social_v2';
+  return clean;
+}
+
 /**
  * Send a high-priority FCM HTTP v1 push notification to a single device token.
  * Delivers immediately even when the Android/iOS app is killed or swiped from recent apps.
  */
-export async function sendFcmPush({ token, title, body, channel = 'kruz_social', data = {} }) {
+export async function sendFcmPush({ token, title, body, channel = 'kruz_social_v2', data = {} }) {
   const sa = parseServiceAccount();
   if (!sa) return { ok: false, skipped: true, reason: 'FIREBASE_SERVICE_ACCOUNT_JSON not configured' };
 
   const accessToken = await getFcmAccessToken(sa);
+  const resolvedChannel = normalizeAndroidChannel(channel);
   const stringData = {};
   for (const [k, v] of Object.entries(data || {})) {
     if (v !== null && v !== undefined) stringData[k] = String(v);
   }
   stringData.title = title;
   stringData.body = body;
-  stringData.channel = channel;
+  stringData.channel = resolvedChannel;
 
   const message = {
     token,
@@ -151,10 +158,10 @@ export async function sendFcmPush({ token, title, body, channel = 'kruz_social',
     android: {
       priority: 'HIGH',
       notification: {
-        channel_id: channel,
+        channel_id: resolvedChannel,
         sound: 'default',
         default_sound: true,
-        notification_priority: channel === 'kruz_calls' ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
+        notification_priority: resolvedChannel === 'kruz_calls' ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
       },
     },
     apns: {
@@ -194,6 +201,55 @@ let pendingDrain = false;
 function isStaleTokenError(errText, status) {
   if (status === 404) return true;
   return /UNREGISTERED|NotRegistered|INVALID_ARGUMENT/i.test(String(errText || ''));
+}
+
+export async function sendTestPushForUser(userId) {
+  const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!supabaseUrl || !serviceKey || !userId) return { ok: false, sent: 0, tokensFound: 0 };
+  if (!parseServiceAccount()) return { ok: false, sent: 0, tokensFound: 0, lastError: 'fcm_not_configured' };
+
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    'Content-Type': 'application/json',
+  };
+  try {
+    const tokRes = await fetch(
+      `${supabaseUrl}/rest/v1/device_push_tokens?user_id=eq.${encodeURIComponent(userId)}&select=token,platform`,
+      { headers },
+    );
+    const tokens = tokRes.ok ? await tokRes.json() : [];
+    if (!Array.isArray(tokens) || tokens.length === 0) {
+      return { ok: true, sent: 0, tokensFound: 0 };
+    }
+    let sent = 0;
+    let lastError = null;
+    for (const t of tokens) {
+      if (!t.token) continue;
+      const r = await sendFcmPush({
+        token: t.token,
+        title: 'Kruz Notifications Active',
+        body: 'Real-time push alerts are connected on this device.',
+        channel: 'kruz_social_v2',
+        data: { kind: 'account', target_tab: 'notifications' },
+      });
+      if (r.ok) {
+        sent += 1;
+      } else {
+        lastError = r.error || r.reason || 'send failed';
+        if (isStaleTokenError(r.error, r.status)) {
+          await fetch(
+            `${supabaseUrl}/rest/v1/device_push_tokens?token=eq.${encodeURIComponent(t.token)}`,
+            { method: 'DELETE', headers },
+          ).catch(() => {});
+        }
+      }
+    }
+    return { ok: true, sent, tokensFound: tokens.length, lastError: sent > 0 ? null : lastError };
+  } catch {
+    return { ok: false, sent: 0, tokensFound: 0 };
+  }
 }
 
 export function getPushHealth() {

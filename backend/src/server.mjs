@@ -57,7 +57,7 @@ import {
   renderPostOgPng,
   renderProfileOgPng,
 } from './ogRenderer.mjs';
-import { drainPushOutboxNow, getPushHealth, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
+import { drainPushOutboxNow, getPushHealth, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
 
 const DEV_ERROR_RE = /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d)/i;
 function sanitizeUserError(raw, fallback = 'Something went wrong. Please try again.') {
@@ -1332,6 +1332,22 @@ const server = http.createServer(async (req, res) => {
       }
       void drainPushOutboxNow();
       return sendJson(req, res, 200, { ok: true, dispatched: true });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/push/test') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const result = await sendTestPushForUser(auth.user.id);
+      return sendJson(req, res, 200, {
+        ok: Boolean(result.ok),
+        sent: Number(result.sent || 0),
+        tokensFound: Number(result.tokensFound || 0),
+        error: result.sent > 0
+          ? undefined
+          : (result.tokensFound === 0
+              ? 'Syncing this device for push alerts. Try again in a few seconds.'
+              : 'Could not deliver push alert right now. Please try again.'),
+      });
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/payments/paystack/initialize') {

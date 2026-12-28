@@ -19,7 +19,7 @@ import com.kruz.app.R
 object KruzNotificationHelper {
     const val CHANNEL_CALLS = "kruz_calls"
     const val CHANNEL_MESSAGES = "kruz_messages"
-    const val CHANNEL_SOCIAL = "kruz_social"
+    const val CHANNEL_SOCIAL = "kruz_social_v2"
     const val CHANNEL_ACCOUNT = "kruz_account"
 
     const val EXTRA_NOTIF_KIND = "kruz_notif_kind"
@@ -49,8 +49,10 @@ object KruzNotificationHelper {
             description = "New chat messages, reactions, pinned messages, and group updates"
             enableVibration(true)
         }
-        val social = NotificationChannel(CHANNEL_SOCIAL, "Activity & Profile Visits", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        val social = NotificationChannel(CHANNEL_SOCIAL, "Activity & Profile Visits", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Likes, replies, comments, mentions, follows, profile visits, stories, and live spaces"
+            enableVibration(true)
+            setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), null)
         }
         val account = NotificationChannel(CHANNEL_ACCOUNT, "Wallet, Tips & Verification", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Transfers, tips, creator subscriptions, verification, and security alerts"
@@ -85,6 +87,7 @@ object KruzNotificationHelper {
                 if (!granted) return
             }
             ensureChannels(context)
+            val resolvedChannel = if (channelId.isBlank() || channelId == "kruz_social") CHANNEL_SOCIAL else channelId
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -101,18 +104,15 @@ object KruzNotificationHelper {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val priority = if (channelId == CHANNEL_CALLS || channelId == CHANNEL_MESSAGES || channelId == CHANNEL_ACCOUNT) {
-                NotificationCompat.PRIORITY_HIGH
-            } else {
-                NotificationCompat.PRIORITY_DEFAULT
-            }
-            val notif = NotificationCompat.Builder(context, channelId)
-                .setSmallIcon(R.drawable.ic_launcher)
+            val notif = NotificationCompat.Builder(context, resolvedChannel)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setColor(0xFFFF4F04.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
-                .setPriority(priority)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(pi)
                 .build()
             nm.notify(notifId, notif)

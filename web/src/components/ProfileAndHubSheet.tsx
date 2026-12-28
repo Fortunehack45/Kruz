@@ -73,6 +73,7 @@ interface ProfileAndHubSheetProps {
   aiSwitches: AiAgentSwitch[];
   notifPrefs?: NotificationPrefs;
   onUpdateNotifPrefs?: (next: NotificationPrefs) => void;
+  onSendTestNotification?: () => void;
   onEditProfile?: () => void;
   onSendPasswordReset?: () => void;
   onChangeTheme: (mode: ThemeMode) => void;
@@ -97,6 +98,7 @@ export function ProfileAndHubSheet({
   aiSwitches,
   notifPrefs = DEFAULT_NOTIFICATION_PREFS,
   onUpdateNotifPrefs,
+  onSendTestNotification,
   onEditProfile,
   onSendPasswordReset,
   onChangeTheme,
@@ -434,6 +436,17 @@ export function ProfileAndHubSheet({
                 </button>
               </div>
             ))}
+            {onSendTestNotification && (
+              <div style={{ padding: '14px 16px' }}>
+                <button
+                  type="button"
+                  className="k-pill-btn primary"
+                  onClick={onSendTestNotification}
+                >
+                  Send test notification
+                </button>
+              </div>
+            )}
           </div>
         )}
 

@@ -2627,32 +2627,72 @@ fun KruzAppRoot(
                     val nId = KruzSupabaseClient.optClean(rec, "id") ?: return@KruzRealtimeClient
                     if (nId == lastNotifId) return@KruzRealtimeClient
                     lastNotifId = nId
+                    val rawKind = (KruzSupabaseClient.optClean(rec, "kind") ?: "social").lowercase()
+                    val rawTitle = KruzSupabaseClient.optClean(rec, "title") ?: "Kruz"
+                    val rawBody = KruzSupabaseClient.optClean(rec, "body").orEmpty()
+                    val rawTab = KruzSupabaseClient.optClean(rec, "target_tab")
+                    val rawPostId = KruzSupabaseClient.optClean(rec, "target_post_id")
+                    val rawConvId = KruzSupabaseClient.optClean(rec, "target_conversation_id")
+                    val rawCommSlug = KruzSupabaseClient.optClean(rec, "target_community_slug")
+                    val rawMeta = rec.optJSONObject("metadata")
+                    val rawHandle = rawMeta?.let {
+                        KruzSupabaseClient.optClean(it, "visitor_handle")
+                            ?: KruzSupabaseClient.optClean(it, "follower_handle")
+                    }.orEmpty()
+                    if (notifPrefs.pushEnabled && notifPrefs.allowsKind(rawKind)) {
+                        val instantItem = NotificationItem(
+                            id = nId,
+                            type = rawKind,
+                            category = when (rawKind) {
+                                "profile_visit" -> "visit"
+                                "mention", "quote" -> "mention"
+                                "reply", "comment", "comment_reply" -> "reply"
+                                "follow" -> "follow"
+                                "space", "live" -> "space"
+                                "post", "campus", "community_join" -> "campus"
+                                "tip", "transfer", "subscribe", "market_trade" -> "wallet"
+                                "verification", "affiliate", "account", "system" -> "account"
+                                "message", "message_reaction", "pinned_message", "group_join", "call", "vibe" -> "chat"
+                                else -> "social"
+                            },
+                            actorName = rawTitle.ifBlank { "Kruz" },
+                            actorHandle = rawHandle,
+                            actorInitials = rawTitle.take(1).uppercase().ifBlank { "K" },
+                            accentHex = 0xFFFF4F04,
+                            title = rawTitle,
+                            body = rawBody,
+                            timeAgo = "now",
+                            read = false,
+                            targetTab = rawTab,
+                            targetPostId = rawPostId,
+                            targetConversationId = rawConvId,
+                            targetCommunitySlug = rawCommSlug,
+                        )
+                        liveNotifBanner = instantItem
+                        scope.launch {
+                            delay(4200)
+                            if (liveNotifBanner?.id == nId) liveNotifBanner = null
+                        }
+                        com.kruz.app.push.KruzNotificationHelper.showNotification(
+                            context = ctx,
+                            title = rawTitle,
+                            body = rawBody,
+                            channelId = com.kruz.app.push.KruzNotificationHelper.channelForKind(rawKind),
+                            kind = rawKind,
+                            targetTab = rawTab.orEmpty(),
+                            targetPostId = rawPostId.orEmpty(),
+                            targetConversationId = rawConvId.orEmpty(),
+                            targetCommunitySlug = rawCommSlug.orEmpty(),
+                            actorHandle = rawHandle,
+                        )
+                    }
                     scope.launch {
                         val nArr = KruzSupabaseClient.fetchNotifications(60)
                         val parsed = parseNotificationRows(nArr)
                         if (parsed.isNotEmpty()) notifications = parsed
-                        val newest = parsed.firstOrNull { it.id == nId } ?: parsed.firstOrNull()
-                        val nKind = (newest?.type ?: KruzSupabaseClient.optClean(rec, "kind") ?: "social").lowercase()
-                        if (notifPrefs.pushEnabled && notifPrefs.allowsKind(nKind)) {
-                            if (newest != null) {
-                                liveNotifBanner = newest
-                                scope.launch {
-                                    delay(4200)
-                                    if (liveNotifBanner?.id == newest.id) liveNotifBanner = null
-                                }
-                            }
-                            com.kruz.app.push.KruzNotificationHelper.showNotification(
-                                context = ctx,
-                                title = newest?.title ?: KruzSupabaseClient.optClean(rec, "title") ?: "Kruz",
-                                body = newest?.body ?: KruzSupabaseClient.optClean(rec, "body").orEmpty(),
-                                channelId = com.kruz.app.push.KruzNotificationHelper.channelForKind(nKind),
-                                kind = nKind,
-                                targetTab = newest?.targetTab.orEmpty(),
-                                targetPostId = newest?.targetPostId.orEmpty(),
-                                targetConversationId = newest?.targetConversationId.orEmpty(),
-                                targetCommunitySlug = newest?.targetCommunitySlug.orEmpty(),
-                                actorHandle = newest?.actorHandle.orEmpty(),
-                            )
+                        val enriched = parsed.firstOrNull { it.id == nId }
+                        if (enriched != null && liveNotifBanner?.id == nId) {
+                            liveNotifBanner = enriched
                         }
                     }
                 },
@@ -4381,7 +4421,7 @@ fun KruzAppRoot(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .align(Alignment.TopCenter)
-                                    .graphicsLayer { alpha = (chromeHideState.floatValue * 1.35f).coerceIn(0f, 1f) },
+                                    .graphicsLayer { alpha = ((chromeHideState.floatValue - 0.65f) / 0.35f).coerceIn(0f, 1f) },
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -4392,22 +4432,11 @@ fun KruzAppRoot(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(26.dp)
+                                        .height(8.dp)
                                         .background(
                                             androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                0.000f to palette.bgCanvas.copy(alpha = 1.000f),
-                                                0.190f to palette.bgCanvas.copy(alpha = 0.738f),
-                                                0.340f to palette.bgCanvas.copy(alpha = 0.541f),
-                                                0.470f to palette.bgCanvas.copy(alpha = 0.382f),
-                                                0.565f to palette.bgCanvas.copy(alpha = 0.278f),
-                                                0.650f to palette.bgCanvas.copy(alpha = 0.194f),
-                                                0.730f to palette.bgCanvas.copy(alpha = 0.126f),
-                                                0.802f to palette.bgCanvas.copy(alpha = 0.075f),
-                                                0.861f to palette.bgCanvas.copy(alpha = 0.042f),
-                                                0.910f to palette.bgCanvas.copy(alpha = 0.021f),
-                                                0.952f to palette.bgCanvas.copy(alpha = 0.008f),
-                                                0.982f to palette.bgCanvas.copy(alpha = 0.002f),
-                                                1.000f to Color.Transparent,
+                                                0.0f to palette.bgCanvas,
+                                                1.0f to Color.Transparent,
                                             ),
                                         ),
                                 )
@@ -6688,6 +6717,25 @@ fun KruzAppRoot(
                                 }
                             },
                             onSendTestNotification = {
+                                val testId = "test-${System.currentTimeMillis()}"
+                                liveNotifBanner = NotificationItem(
+                                    id = testId,
+                                    type = "account",
+                                    category = "account",
+                                    actorName = "Kruz",
+                                    actorHandle = "kruz",
+                                    actorInitials = "K",
+                                    accentHex = 0xFFFF4F04,
+                                    title = "Kruz Notifications Active",
+                                    body = "You're all set to receive live alerts.",
+                                    timeAgo = "now",
+                                    read = false,
+                                    targetTab = "notifications",
+                                )
+                                scope.launch {
+                                    delay(4200)
+                                    if (liveNotifBanner?.id == testId) liveNotifBanner = null
+                                }
                                 com.kruz.app.push.KruzNotificationHelper.ensureChannels(ctx)
                                 val enabled = checkOsNotifEnabled(ctx)
                                 osNotifEnabled = enabled
@@ -6697,10 +6745,25 @@ fun KruzAppRoot(
                                         "Kruz Notifications Active",
                                         "You're all set to receive live alerts.",
                                         com.kruz.app.push.KruzNotificationHelper.CHANNEL_SOCIAL,
+                                        kind = "account",
+                                        targetTab = "notifications",
                                     )
-                                    showToast("Test notification sent")
+                                }
+                                com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        val sent = KruzSupabaseClient.sendTestPushNotification()
+                                            .getOrNull()?.optInt("sent", 0) ?: 0
+                                        showToast(
+                                            when {
+                                                sent > 0 -> "Live push alert sent"
+                                                enabled -> "Test notification sent"
+                                                else -> "Enable device notifications in Settings"
+                                            },
+                                        )
+                                    }
                                 } else {
-                                    showToast("Enable OS notifications first")
+                                    showToast(if (enabled) "Test notification sent" else "Enable device notifications in Settings")
                                 }
                             },
                             onEditProfile = {
@@ -7819,15 +7882,28 @@ fun KruzAppRoot(
                                     if (lastNotifId != null && latest != null) {
                                         val nKind = (KruzSupabaseClient.optClean(latest, "kind") ?: "social").lowercase()
                                         if (notifPrefs.pushEnabled && notifPrefs.allowsKind(nKind)) {
-                                            val nTitle = KruzSupabaseClient.optClean(latest, "title") ?: "Kruz"
-                                            val nBody = KruzSupabaseClient.optClean(latest, "body").orEmpty()
-                                            val ch = when (nKind) {
-                                                "call" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_CALLS
-                                                "message" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_MESSAGES
-                                                "verification", "affiliate" -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_ACCOUNT
-                                                else -> com.kruz.app.push.KruzNotificationHelper.CHANNEL_SOCIAL
+                                            val parsedItem = parsedSyncNotifs.firstOrNull { it.id == latestId }
+                                            if (parsedItem != null) {
+                                                liveNotifBanner = parsedItem
+                                                scope.launch {
+                                                    delay(4200)
+                                                    if (liveNotifBanner?.id == latestId) liveNotifBanner = null
+                                                }
                                             }
-                                            com.kruz.app.push.KruzNotificationHelper.showNotification(ctx, nTitle, nBody, ch)
+                                            val nTitle = parsedItem?.title ?: KruzSupabaseClient.optClean(latest, "title") ?: "Kruz"
+                                            val nBody = parsedItem?.body ?: KruzSupabaseClient.optClean(latest, "body").orEmpty()
+                                            com.kruz.app.push.KruzNotificationHelper.showNotification(
+                                                context = ctx,
+                                                title = nTitle,
+                                                body = nBody,
+                                                channelId = com.kruz.app.push.KruzNotificationHelper.channelForKind(nKind),
+                                                kind = nKind,
+                                                targetTab = parsedItem?.targetTab.orEmpty(),
+                                                targetPostId = parsedItem?.targetPostId.orEmpty(),
+                                                targetConversationId = parsedItem?.targetConversationId.orEmpty(),
+                                                targetCommunitySlug = parsedItem?.targetCommunitySlug.orEmpty(),
+                                                actorHandle = parsedItem?.actorHandle.orEmpty(),
+                                            )
                                         }
                                     }
                                     lastNotifId = latestId

@@ -1808,6 +1808,9 @@ object KruzSupabaseClient {
     suspend fun verifyPaystackPayment(reference: String): Result<JSONObject> =
         railwayRequest("GET", "/v1/payments/paystack/verify?reference=${java.net.URLEncoder.encode(reference, "UTF-8")}")
 
+    suspend fun sendTestPushNotification(): Result<JSONObject> =
+        railwayRequest("POST", "/v1/push/test", JSONObject())
+
     suspend fun listNigerianBanks(): Result<org.json.JSONArray> =
         railwayRequest("GET", "/v1/payouts/banks").mapCatching { it.optJSONArray("data") ?: org.json.JSONArray() }
 

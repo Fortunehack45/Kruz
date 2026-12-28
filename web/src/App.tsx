@@ -4092,6 +4092,43 @@ export function App() {
                 void supabase.from('profiles').update({ notification_preferences: next }).eq('id', authUserId);
               }
             }}
+            onSendTestNotification={() => {
+              const testItem: NotificationItem = {
+                id: `test-${Date.now()}`,
+                type: 'system',
+                category: 'account',
+                actorName: 'Kruz',
+                actorHandle: 'kruz',
+                actorInitials: 'K',
+                actorColor: '#FF4F04',
+                title: 'Kruz Notifications Active',
+                body: "You're all set to receive live alerts.",
+                timeAgo: 'now',
+                read: false,
+              };
+              setLiveNotifBanner(testItem);
+              window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === testItem.id ? null : cur)), 4200);
+              if (typeof Notification !== 'undefined') {
+                if (Notification.permission === 'granted') {
+                  try {
+                    new Notification(testItem.title, { body: testItem.body, icon: '/og-preview.png' });
+                  } catch {
+                    // ignore browser restriction
+                  }
+                } else if (Notification.permission === 'default') {
+                  void Notification.requestPermission().then((perm) => {
+                    if (perm === 'granted') {
+                      try {
+                        new Notification(testItem.title, { body: testItem.body, icon: '/og-preview.png' });
+                      } catch {
+                        // ignore browser restriction
+                      }
+                    }
+                  }).catch(() => {});
+                }
+              }
+              showToast('Test notification sent');
+            }}
             onEditProfile={() => {
               setSettingsInitialSection(null);
               setSheet(null);

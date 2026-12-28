@@ -565,8 +565,11 @@ fun SettingsPrivacySheet(
                             "Send test notification",
                             "Verify alerts appear immediately on this device",
                             onClick = {
-                                if (!osNotificationsEnabled) onRequestOsNotifications()
-                                onSendTestNotification()
+                                if (!osNotificationsEnabled) {
+                                    onRequestOsNotifications()
+                                } else {
+                                    onSendTestNotification()
+                                }
                             },
                         )
                         Spacer(Modifier.height(24.dp))
