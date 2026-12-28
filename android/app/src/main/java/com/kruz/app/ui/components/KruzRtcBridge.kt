@@ -192,6 +192,10 @@ fun KruzRtcBridge(
             if (wv != null) {
                 runCatching {
                     wv.evaluateJavascript("window.kruzRtc && window.kruzRtc.destroy();", null)
+                    wv.stopLoading()
+                    wv.removeJavascriptInterface("KruzAndroidRtc")
+                    (wv.parent as? android.view.ViewGroup)?.removeView(wv)
+                    wv.clearHistory()
                     wv.loadUrl("about:blank")
                     wv.removeAllViews()
                     wv.destroy()

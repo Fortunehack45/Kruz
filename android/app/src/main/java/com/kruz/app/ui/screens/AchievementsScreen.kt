@@ -1,14 +1,8 @@
 package com.kruz.app.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -18,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -26,9 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -38,13 +30,16 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.model.AchievementItem
 import com.kruz.app.model.formatProfileDayMonthYear
 import com.kruz.app.ui.components.KruzAchievementMedal
+import com.kruz.app.ui.components.KruzAchievementMedal3D
 import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzOverlayContainer
 import com.kruz.app.ui.components.achievementRimPalette
+import com.kruz.app.ui.components.computeCanonicalSnapAngle
+import com.kruz.app.ui.components.normalizeNavTargetAngle
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val DIFFICULTY_TABS = listOf(
@@ -57,9 +52,10 @@ private val DIFFICULTY_TABS = listOf(
 )
 
 /**
- * Full-Screen Kruz Achievements Inspector — unified hard-enamel coin system,
- * difficulty categories (Starter -> Easy -> Medium -> Hard -> Legendary),
- * and GitHub-style 3D coin-turn & drag-to-flip navigation.
+ * Full-Screen Kruz Achievements Inspector — sculpted 3D milled-edge coins,
+ * official color-matched Kruz mascot logo on the reverse face, canonical
+ * non-stalling spin/drag physics, zero unnecessary borders, and fixed-height
+ * hero stage for 0dp layout shift.
  */
 @Composable
 fun AchievementsScreen(
@@ -73,7 +69,6 @@ fun AchievementsScreen(
 ) {
     val p = LocalKruzPalette.current
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
 
     var activeDiff by remember { mutableStateOf("all") }
     var selectedSlug by remember(items, initialSlug) {
@@ -83,9 +78,10 @@ fun AchievementsScreen(
                 ?: items.firstOrNull()?.slug.orEmpty(),
         )
     }
-    var isFlipped by remember { mutableStateOf(false) }
     var previewTierOverride by remember { mutableStateOf<Int?>(null) }
     val rotationY = remember { Animatable(0f) }
+    var canonicalTarget by remember { mutableFloatStateOf(0f) }
+    var spinJob by remember { mutableStateOf<Job?>(null) }
 
     val filtered = remember(items, activeDiff) {
         if (activeDiff == "all") items else items.filter { it.difficulty.equals(activeDiff, ignoreCase = true) }
@@ -97,47 +93,68 @@ fun AchievementsScreen(
     val active = filtered.getOrNull(activeIdx) ?: items.firstOrNull()
     val unlockedCount = remember(items) { items.count { it.unlocked } }
 
+    fun animateToExact(targetDeg: Float, durationMs: Int = 460) {
+        canonicalTarget = targetDeg
+        spinJob?.cancel()
+        spinJob = scope.launch {
+            rotationY.animateTo(
+                targetValue = targetDeg,
+                animationSpec = tween(durationMs, easing = FastOutSlowInEasing),
+            )
+        }
+    }
+
+    fun flipCoin() {
+        animateToExact(canonicalTarget + 180f, 460)
+    }
+
     fun navigateTo(target: AchievementItem, dir: Int) {
         if (target.slug == selectedSlug) return
         previewTierOverride = null
-        isFlipped = false
         selectedSlug = target.slug
-        scope.launch {
-            rotationY.animateTo(
-                targetValue = rotationY.value + (if (dir >= 0) 360f else -360f),
-                animationSpec = tween(520, easing = FastOutSlowInEasing),
-            )
-        }
+        animateToExact(normalizeNavTargetAngle(canonicalTarget, dir), 520)
     }
 
     KruzOverlayContainer(modifier = Modifier.background(p.bgCanvas)) {
         KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).navigationBarsPadding()) {
-                // Header
+                // Borderless matte header with weight-constrained title column
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .height(56.dp)
+                        .height(58.dp)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onBack),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
-                        }
-                        Column {
-                            Text("Achievements", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
-                            Text(
-                                "@${handle.removePrefix("@")} · $unlockedCount of ${items.size} unlocked",
-                                color = p.inkMuted,
-                                fontSize = 12.sp,
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Achievements",
+                            color = p.inkPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "@${handle.removePrefix("@")} · $unlockedCount of ${items.size} unlocked",
+                            color = p.inkMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     if (active != null) {
                         Text(
@@ -148,21 +165,11 @@ fun AchievementsScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(p.bgCard)
-                                .clickable {
-                                    isFlipped = !isFlipped
-                                    val base = (rotationY.value / 360f).roundToInt() * 360f
-                                    scope.launch {
-                                        rotationY.animateTo(
-                                            targetValue = base + if (isFlipped) 180f else 0f,
-                                            animationSpec = tween(420, easing = FastOutSlowInEasing),
-                                        )
-                                    }
-                                }
+                                .clickable { flipCoin() }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         )
                     }
                 }
-                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
 
                 LazyColumn(
                     modifier = Modifier.weight(1f),
@@ -175,18 +182,16 @@ fun AchievementsScreen(
                             val shownTierLabel = if (active.unlocked) (shownTierObj?.label ?: active.tierLabel) else null
                             val shownDate = active.unlockedAt?.let { formatProfileDayMonthYear(it) }.orEmpty()
                             val rimPal = achievementRimPalette(shownRim)
-                            val modAngle = ((rotationY.value % 360f) + 360f) % 360f
-                            val showBack = modAngle in 90f..270f
 
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 20.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                // Fixed Slot 1: 3D Coin Stage (192dp — zero height change)
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().height(192.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
@@ -201,71 +206,59 @@ fun AchievementsScreen(
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Previous", tint = p.inkPrimary, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            KruzIcons.ArrowLeftBold,
+                                            contentDescription = "Previous",
+                                            tint = if (filtered.size > 1) p.inkPrimary else p.inkMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
 
-                                    // 3D Coin Stage with drag-to-spin physics
+                                    // Sculpted 3D milled coin with non-stalling drag/cancel velocity snap
                                     Box(
                                         modifier = Modifier
-                                            .size(168.dp)
+                                            .size(width = 180.dp, height = 182.dp)
                                             .testTag("achievement_hero_medal")
-                                            .pointerInput(active.slug) {
-                                                var totalDx = 0f
+                                            .pointerInput(Unit) {
+                                                val vt = VelocityTracker()
                                                 detectHorizontalDragGestures(
-                                                    onDragStart = { totalDx = 0f },
-                                                    onHorizontalDrag = { _, dragAmount ->
-                                                        totalDx += dragAmount
+                                                    onDragStart = {
+                                                        vt.resetTracking()
+                                                        spinJob?.cancel()
+                                                    },
+                                                    onHorizontalDrag = { change, dragAmount ->
+                                                        vt.addPosition(change.uptimeMillis, change.position)
                                                         scope.launch {
-                                                            rotationY.snapTo(rotationY.value + dragAmount * 0.85f)
+                                                            rotationY.snapTo(rotationY.value + dragAmount * 0.9f)
                                                         }
                                                     },
                                                     onDragEnd = {
-                                                        val snapped = (rotationY.value / 180f).roundToInt() * 180f
-                                                        isFlipped = abs((snapped / 180f).roundToInt()) % 2 == 1
-                                                        scope.launch {
-                                                            rotationY.animateTo(snapped, tween(340, easing = FastOutSlowInEasing))
-                                                        }
+                                                        val vx = vt.calculateVelocity().x
+                                                        val target = computeCanonicalSnapAngle(rotationY.value, vx)
+                                                        animateToExact(target, 360)
+                                                    },
+                                                    onDragCancel = {
+                                                        val target = computeCanonicalSnapAngle(rotationY.value, 0f)
+                                                        animateToExact(target, 340)
                                                     },
                                                 )
                                             }
-                                            .clickable {
-                                                isFlipped = !isFlipped
-                                                val base = (rotationY.value / 360f).roundToInt() * 360f
-                                                scope.launch {
-                                                    rotationY.animateTo(base + if (isFlipped) 180f else 0f, tween(420, easing = FastOutSlowInEasing))
-                                                }
-                                            }
-                                            .graphicsLayer {
-                                                this.rotationY = rotationY.value
-                                                cameraDistance = 12f * density
-                                            },
+                                            .clickable { flipCoin() },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        if (showBack) {
-                                            KruzAchievementMedal(
-                                                emblemKey = active.emblemKey,
-                                                enamelTop = Color(active.enamelTopHex),
-                                                enamelBottom = Color(active.enamelBottomHex),
-                                                rim = shownRim,
-                                                size = 160.dp,
-                                                unlocked = active.unlocked,
-                                                showBackplate = true,
-                                                backTitle = active.name,
-                                                backSubtitle = if (active.unlocked) shownDate else "Locked",
-                                                modifier = Modifier.graphicsLayer { this.rotationY = 180f },
-                                            )
-                                        } else {
-                                            KruzAchievementMedal(
-                                                emblemKey = active.emblemKey,
-                                                enamelTop = Color(active.enamelTopHex),
-                                                enamelBottom = Color(active.enamelBottomHex),
-                                                rim = shownRim,
-                                                size = 160.dp,
-                                                unlocked = active.unlocked,
-                                                tierLabel = shownTierLabel,
-                                                ringBg = p.bgCanvas,
-                                            )
-                                        }
+                                        KruzAchievementMedal3D(
+                                            emblemKey = active.emblemKey,
+                                            enamelTop = Color(active.enamelTopHex),
+                                            enamelBottom = Color(active.enamelBottomHex),
+                                            rim = shownRim,
+                                            size = 164.dp,
+                                            rotationYDeg = rotationY.value,
+                                            unlocked = active.unlocked,
+                                            tierLabel = shownTierLabel,
+                                            ringBg = p.bgCanvas,
+                                            backTitle = active.name,
+                                            backSubtitle = if (active.unlocked) shownDate.ifBlank { "Unlocked" } else "Locked",
+                                        )
                                     }
 
                                     Box(
@@ -279,132 +272,188 @@ fun AchievementsScreen(
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        Icon(KruzIcons.CaretRightBold, contentDescription = "Next", tint = p.inkPrimary, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            KruzIcons.CaretRightBold,
+                                            contentDescription = "Next",
+                                            tint = if (filtered.size > 1) p.inkPrimary else p.inkMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
                                     }
                                 }
 
-                                AnimatedContent(
-                                    targetState = active,
-                                    transitionSpec = {
-                                        (fadeIn(tween(180)) + slideInHorizontally { it / 6 }) togetherWith
-                                            (fadeOut(tween(140)) + slideOutHorizontally { -it / 6 })
-                                    },
-                                    label = "achHeroCopy",
-                                ) { cur ->
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                // Fixed Slot 2: Eyebrow + Title + 2-Line Description (104dp — zero shift)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(104.dp)
+                                        .padding(horizontal = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Top),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.height(22.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text(cur.name, color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
-                                            Text(
-                                                if (cur.unlocked) "${rimPal.label}${if (!shownTierLabel.isNullOrBlank()) " · $shownTierLabel" else ""}" else cur.difficulty.replaceFirstChar { it.uppercase() },
-                                                color = p.inkSecondary,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(p.bgCard)
-                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                                            )
-                                        }
                                         Text(
-                                            cur.description,
+                                            text = if (active.unlocked) {
+                                                "${rimPal.label.uppercase()}${if (!shownTierLabel.isNullOrBlank()) " · $shownTierLabel" else ""}"
+                                            } else {
+                                                active.difficulty.uppercase()
+                                            },
+                                            color = if (active.unlocked) rimPal.pillBg else p.inkMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.6.sp,
+                                        )
+                                        Text("·", color = p.inkMuted, fontSize = 11.sp)
+                                        Text(
+                                            text = if (active.unlocked && shownDate.isNotBlank()) "Earned $shownDate"
+                                            else if (active.unlocked) "Unlocked"
+                                            else "Locked",
+                                            color = p.inkMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+
+                                    Text(
+                                        text = active.name,
+                                        color = p.inkPrimary,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = (-0.4).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                                        contentAlignment = Alignment.TopCenter,
+                                    ) {
+                                        Text(
+                                            text = active.description,
                                             color = p.inkSecondary,
                                             fontSize = 13.5.sp,
                                             textAlign = TextAlign.Center,
                                             lineHeight = 19.sp,
-                                        )
-                                        Text(
-                                            if (cur.unlocked && shownDate.isNotBlank()) "Earned $shownDate"
-                                            else if (cur.unlocked) "Unlocked"
-                                            else "Locked · ${cur.difficulty.replaceFirstChar { it.uppercase() }} tier",
-                                            color = p.inkMuted,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
 
-                                // Tier Switcher for multi-tier stacked medals
-                                if (active.isStacked && active.tiers.size > 1 && active.unlocked) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        active.tiers.forEach { t ->
-                                            val sel = (previewTierOverride ?: active.tierLevel) == t.tier
+                                // Fixed Slot 3: Unified Footer (76dp — progress bar OR tier pills + actions)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(76.dp)
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!active.unlocked && isOwner) {
+                                        val frac = (active.progress.toFloat() / active.target.toFloat()).coerceIn(0f, 1f)
+                                        Column(
+                                            modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(p.bgCard),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxHeight()
+                                                        .fillMaxWidth(frac)
+                                                        .clip(CircleShape)
+                                                        .background(p.brand),
+                                                )
+                                            }
                                             Text(
-                                                "${t.label} · ${t.threshold}",
-                                                color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                                "${active.progress} / ${active.target} (${(frac * 100).roundToInt()}%)",
+                                                color = p.inkMuted,
                                                 fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(if (sel) p.btnSolidBg else p.bgCard)
-                                                    .clickable {
-                                                        previewTierOverride = t.tier
-                                                        isFlipped = false
-                                                        scope.launch {
-                                                            rotationY.animateTo(rotationY.value + 180f, tween(360, easing = FastOutSlowInEasing))
-                                                        }
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                                fontWeight = FontWeight.SemiBold,
                                             )
                                         }
-                                    }
-                                }
-
-                                // Locked progress bar (owner view only)
-                                if (!active.unlocked && isOwner) {
-                                    val frac = (active.progress.toFloat() / active.target.toFloat()).coerceIn(0f, 1f)
-                                    Column(
-                                        modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        Box(modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(p.bgCard)) {
-                                            Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(frac).clip(CircleShape).background(p.brand))
-                                        }
-                                        Text("${active.progress} / ${active.target} (${(frac * 100).roundToInt()}%)", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                if (active.unlocked) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    } else if (!active.unlocked) {
                                         Text(
-                                            "Share badge",
-                                            color = p.btnSolidInk,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(p.btnSolidBg)
-                                                .clickable { onShareBadge(active) }
-                                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                                            "Locked · ${active.difficulty.replaceFirstChar { it.uppercase() }} tier",
+                                            color = p.inkMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                         )
-                                        if (isOwner) {
-                                            Text(
-                                                if (active.isPinned) "On profile" else "Show on profile",
-                                                color = p.inkPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(p.bgCard)
-                                                    .clickable { onTogglePin(active.slug) }
-                                                    .padding(horizontal = 16.dp, vertical = 9.dp),
-                                            )
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            if (active.isStacked && active.tiers.size > 1) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    active.tiers.forEach { t ->
+                                                        val sel = (previewTierOverride ?: active.tierLevel) == t.tier
+                                                        Text(
+                                                            "${t.label} · ${t.threshold}",
+                                                            color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .clip(CircleShape)
+                                                                .background(if (sel) p.btnSolidBg else p.bgCard)
+                                                                .clickable {
+                                                                    previewTierOverride = t.tier
+                                                                    animateToExact(normalizeNavTargetAngle(canonicalTarget, 1), 460)
+                                                                }
+                                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (isOwner) {
+                                                    Text(
+                                                        if (active.isPinned) "Pinned" else "Pin",
+                                                        color = if (active.isPinned) p.btnSolidInk else p.inkPrimary,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier
+                                                            .clip(CircleShape)
+                                                            .background(if (active.isPinned) p.btnSolidBg else p.bgCard)
+                                                            .clickable { onTogglePin(active.slug) }
+                                                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                                                    )
+                                                }
+                                                Text(
+                                                    "Share",
+                                                    color = if (isOwner && !active.isPinned) p.btnSolidInk else p.inkPrimary,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(if (isOwner && !active.isPinned) p.btnSolidBg else p.bgCard)
+                                                        .clickable { onShareBadge(active) }
+                                                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
                         }
                     }
 
-                    // Difficulty Category Filter Pills
+                    // Borderless Difficulty Category Filter Pills
                     item(key = "diff_filters") {
                         LazyRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 10.dp)
+                                .testTag("achievements_diff_filters"),
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -425,7 +474,7 @@ fun AchievementsScreen(
                         }
                     }
 
-                    // Difficulty-grouped medal shelves
+                    // Difficulty-grouped medal shelves (complete 2-line titles, zero truncation)
                     val grouped = filtered.groupBy { it.difficulty.lowercase() }
                     val order = listOf("starter", "easy", "medium", "hard", "legendary")
                     order.forEach { diffKey ->
@@ -472,7 +521,7 @@ fun AchievementsScreen(
                                                 val dir = if (itemIdxInFiltered >= activeIdx) 1 else -1
                                                 navigateTo(item, dir)
                                             }
-                                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                                            .padding(vertical = 10.dp, horizontal = 3.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
@@ -491,9 +540,11 @@ fun AchievementsScreen(
                                             color = if (item.unlocked) p.inkPrimary else p.inkMuted,
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            lineHeight = 13.sp,
                                             textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = 2,
+                                            softWrap = true,
+                                            modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
                                         )
                                     }
                                 }

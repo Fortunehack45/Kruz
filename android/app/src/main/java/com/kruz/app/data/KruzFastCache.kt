@@ -28,6 +28,32 @@ object KruzFastCache {
 
     private fun norm(handle: String): String = handle.trim().removePrefix("@").lowercase()
 
+    private fun evictOldestIfNeeded(map: ConcurrentHashMap<String, TimedEntry<JSONObject>>) {
+        val cap = com.kruz.app.util.KruzMemoryBudget.current.fastCacheMaxEntries.coerceAtLeast(16)
+        if (map.size < cap) return
+        val overflow = map.size - cap + 1
+        map.entries.sortedBy { it.value.tsMs }.take(overflow).forEach { map.remove(it.key) }
+    }
+
+    internal fun trimMemory(aggressive: Boolean) {
+        if (aggressive) {
+            profileByHandle.clear()
+            relationshipByHandle.clear()
+            monetizationByHandle.clear()
+            achievementsSummaryByHandle.clear()
+        } else {
+            val half = (com.kruz.app.util.KruzMemoryBudget.current.fastCacheMaxEntries / 2).coerceAtLeast(16)
+            listOf(profileByHandle, relationshipByHandle, monetizationByHandle, achievementsSummaryByHandle).forEach { map ->
+                if (map.size > half) {
+                    map.entries.sortedBy { it.value.tsMs }.take(map.size - half).forEach { map.remove(it.key) }
+                }
+            }
+        }
+    }
+
+    internal fun approxEntryCount(): Int =
+        profileByHandle.size + relationshipByHandle.size + monetizationByHandle.size + achievementsSummaryByHandle.size
+
     fun isFollowing(handle: String): Boolean {
         val key = norm(handle)
         return key.isNotEmpty() && _followingHandles.value.contains(key)
@@ -68,12 +94,14 @@ object KruzFastCache {
         val handle = KruzSupabaseClient.optClean(profile, "handle") ?: return
         val key = norm(handle)
         if (key.isEmpty()) return
+        evictOldestIfNeeded(profileByHandle)
         profileByHandle[key] = TimedEntry(JSONObject(profile.toString()), System.currentTimeMillis())
     }
 
     fun putProfileIfAbsent(handle: String, profile: JSONObject) {
         val key = norm(handle)
         if (key.isEmpty()) return
+        evictOldestIfNeeded(profileByHandle)
         profileByHandle.putIfAbsent(key, TimedEntry(JSONObject(profile.toString()), System.currentTimeMillis()))
     }
 
@@ -92,6 +120,7 @@ object KruzFastCache {
         if (rel == null) return
         val key = norm(handle)
         if (key.isEmpty()) return
+        evictOldestIfNeeded(relationshipByHandle)
         relationshipByHandle[key] = TimedEntry(JSONObject(rel.toString()), System.currentTimeMillis())
     }
 
@@ -110,6 +139,7 @@ object KruzFastCache {
         if (mon == null) return
         val key = norm(handle)
         if (key.isEmpty()) return
+        evictOldestIfNeeded(monetizationByHandle)
         monetizationByHandle[key] = TimedEntry(JSONObject(mon.toString()), System.currentTimeMillis())
     }
 
@@ -128,6 +158,7 @@ object KruzFastCache {
         if (summary == null) return
         val key = norm(handle)
         if (key.isEmpty()) return
+        evictOldestIfNeeded(achievementsSummaryByHandle)
         achievementsSummaryByHandle[key] = TimedEntry(JSONObject(summary.toString()), System.currentTimeMillis())
     }
 

@@ -71,13 +71,31 @@ val LocalUserIsSquareAvatar = staticCompositionLocalOf { false }
 /** Holds the user's real picked cover banner bitmap (when selected via Photo Picker). */
 val LocalUserBannerBitmap = staticCompositionLocalOf<ImageBitmap?> { null }
 
-/** Lightweight memory cache + in-flight deduplication for remote HTTPS and content:// media images. */
-private object KruzRemoteImageCache {
-    // Byte-bounded 56 MB memory cache (measured in KB) so HD bitmaps stay hot across fast 120Hz flings without OOM.
-    val bitmaps = object : LruCache<String, ImageBitmap>(56 * 1024) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int =
-            ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+/** Adaptive byte-bounded memory cache + in-flight deduplication for remote HTTPS and content:// media images. */
+internal object KruzRemoteImageCache {
+    @Volatile
+    var bitmaps = newCache(com.kruz.app.util.KruzMemoryBudget.current.imageCacheKb)
+        private set
+
+    private fun newCache(maxKb: Int): LruCache<String, ImageBitmap> =
+        object : LruCache<String, ImageBitmap>(maxKb.coerceAtLeast(1024)) {
+            override fun sizeOf(key: String, value: ImageBitmap): Int =
+                ((value.width.toLong() * value.height.toLong() * 2L) / 1024L).toInt().coerceAtLeast(1)
+        }
+
+    fun resize(maxKb: Int) {
+        bitmaps.resize(maxKb.coerceAtLeast(1024))
     }
+
+    fun trimToFraction(fraction: Float) {
+        bitmaps.trimToSize((bitmaps.maxSize() * fraction.coerceIn(0f, 1f)).toInt())
+    }
+
+    fun evictAll() {
+        bitmaps.evictAll()
+    }
+
+    fun currentSizeKb(): Int = bitmaps.size()
 
     private val inflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<ImageBitmap?>>()
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
@@ -99,39 +117,132 @@ private object KruzRemoteImageCache {
     }
 }
 
-private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io.File {
+private fun kruzImgCacheDir(ctx: android.content.Context): java.io.File {
     val dir = java.io.File(ctx.cacheDir, "kruz_img_cache")
     if (!dir.exists()) dir.mkdirs()
+    return dir
+}
+
+private fun kruzImgCacheFile(ctx: android.content.Context, url: String): java.io.File {
+    val dir = kruzImgCacheDir(ctx)
     val md = java.security.MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
     val hex = md.take(16).joinToString("") { "%02x".format(it) }
     return java.io.File(dir, "$hex.img")
 }
 
-private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int = 25 * 1024 * 1024): ByteArray? {
-    val out = java.io.ByteArrayOutputStream()
-    val buf = ByteArray(16 * 1024)
-    var total = 0
-    while (true) {
-        val n = stream.read(buf)
-        if (n <= 0) break
-        total += n
-        if (total > maxBytes) return null
-        out.write(buf, 0, n)
+private fun pruneImgDiskCacheIfNeeded(dir: java.io.File) {
+    runCatching {
+        val limit = com.kruz.app.util.KruzMemoryBudget.current.maxImageDiskCacheBytes
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".img") } ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= limit) return
+        files.sortedBy { it.lastModified() }.forEach { f ->
+            if (total <= limit) return
+            val len = f.length()
+            if (f.delete()) total -= len
+        }
     }
-    return out.toByteArray()
 }
 
-private fun decodeSampledBytes(bytes: ByteArray, maxDim: Int = 960): android.graphics.Bitmap? = runCatching {
-    if (bytes.isEmpty()) return@runCatching null
-    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-    if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
+private fun streamToFileBounded(
+    stream: java.io.InputStream,
+    target: java.io.File,
+    maxBytes: Long = 12L * 1024L * 1024L,
+): Boolean {
+    val tmp = java.io.File(target.parentFile, "${target.name}.tmp")
+    return try {
+        var total = 0L
+        var aborted = false
+        java.io.FileOutputStream(tmp).use { out ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    aborted = true
+                    break
+                }
+                out.write(buf, 0, n)
+            }
+            out.flush()
+        }
+        if (!aborted && total > 0L) {
+            if (target.exists()) target.delete()
+            tmp.renameTo(target)
+        } else {
+            tmp.delete()
+            false
+        }
+    } catch (_: Throwable) {
+        runCatching { tmp.delete() }
+        false
+    }
+}
+
+private fun decodeSampledFile(file: java.io.File, maxDim: Int = 960): android.graphics.Bitmap? = runCatching {
+    if (!file.exists() || file.length() <= 0L) return@runCatching null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
     var sample = 1
-    while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
+    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
         sample *= 2
     }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    val mime = bounds.outMimeType.orEmpty().lowercase()
+    val use565 = com.kruz.app.util.KruzMemoryBudget.current.preferRgb565 && (mime == "image/jpeg" || mime == "image/jpg")
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        if (use565) inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+    }
+    BitmapFactory.decodeFile(file.absolutePath, opts)
 }.getOrNull()
+
+private fun decodeSampledStream(
+    openStream: () -> java.io.InputStream?,
+    maxDim: Int = 960,
+): android.graphics.Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+        sample *= 2
+    }
+    val mime = bounds.outMimeType.orEmpty().lowercase()
+    val use565 = com.kruz.app.util.KruzMemoryBudget.current.preferRgb565 && (mime == "image/jpeg" || mime == "image/jpg")
+    val opts = BitmapFactory.Options().apply {
+        inSampleSize = sample
+        if (use565) inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+    }
+    openStream()?.use { BitmapFactory.decodeStream(it, null, opts) }
+}.getOrNull()
+
+private fun decodeScaledVideoFrame(mmr: android.media.MediaMetadataRetriever, capDim: Int): android.graphics.Bitmap? {
+    val safeDim = capDim.coerceIn(128, 1080)
+    if (android.os.Build.VERSION.SDK_INT >= 27) {
+        return runCatching {
+            mmr.getScaledFrameAtTime(
+                1_000_000L,
+                android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                safeDim,
+                safeDim,
+            ) ?: mmr.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, safeDim, safeDim)
+        }.getOrNull()
+    }
+    val raw = runCatching {
+        mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: mmr.getFrameAtTime(0L)
+    }.getOrNull() ?: return null
+    val maxSide = maxOf(raw.width, raw.height)
+    if (maxSide <= safeDim) return raw
+    val scale = safeDim.toFloat() / maxSide.toFloat()
+    val w = (raw.width * scale).toInt().coerceAtLeast(1)
+    val h = (raw.height * scale).toInt().coerceAtLeast(1)
+    val scaled = android.graphics.Bitmap.createScaledBitmap(raw, w, h, true)
+    if (scaled !== raw) raw.recycle()
+    return scaled
+}
 
 @Composable
 fun KruzMediaImage(
@@ -145,7 +256,11 @@ fun KruzMediaImage(
 ) {
     val p = LocalKruzPalette.current
     val ctx = LocalContext.current
-    val cacheKey = remember(url, maxDecodeDim) { if (url.isNullOrBlank()) "" else "$url#@$maxDecodeDim" }
+    val budget = com.kruz.app.util.KruzMemoryBudget.current
+    val effectiveMaxDim = remember(maxDecodeDim, budget.maxLightboxImageDim) {
+        maxDecodeDim.coerceAtMost(budget.maxLightboxImageDim)
+    }
+    val cacheKey = remember(url, effectiveMaxDim) { if (url.isNullOrBlank()) "" else "$url#@$effectiveMaxDim" }
     var remoteBmp by remember(cacheKey) {
         mutableStateOf(if (cacheKey.isNotEmpty()) KruzRemoteImageCache.bitmaps.get(cacheKey) else null)
     }
@@ -171,10 +286,8 @@ fun KruzMediaImage(
                             pathNoQuery.endsWith(".m4v")
                         val diskFile = runCatching { kruzImgCacheFile(ctx, url) }.getOrNull()
                         if (diskFile != null && diskFile.exists() && diskFile.length() > 0L) {
-                            val cached = runCatching {
-                                if (isVideoUrl) decodeSampledBytes(diskFile.readBytes(), maxDecodeDim)?.asImageBitmap()
-                                else decodeSampledBytes(diskFile.readBytes(), maxDecodeDim)?.asImageBitmap()
-                            }.getOrNull()
+                            runCatching { diskFile.setLastModified(System.currentTimeMillis()) }
+                            val cached = decodeSampledFile(diskFile, effectiveMaxDim)?.asImageBitmap()
                             if (cached != null) return@runCatching cached
                         }
                         if (isVideoUrl) {
@@ -186,13 +299,13 @@ fun KruzMediaImage(
                                 } else {
                                     mmr.setDataSource(url, HashMap())
                                 }
-                                val frame = mmr.getFrameAtTime(1_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                    ?: mmr.getFrameAtTime(0L)
+                                val frame = decodeScaledVideoFrame(mmr, effectiveMaxDim.coerceAtMost(budget.maxFeedImageDim))
                                 if (frame != null && diskFile != null) {
                                     runCatching {
                                         java.io.FileOutputStream(diskFile).use { fos ->
                                             frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, fos)
                                         }
+                                        pruneImgDiskCacheIfNeeded(kruzImgCacheDir(ctx))
                                     }
                                 }
                                 frame?.asImageBitmap()
@@ -211,11 +324,14 @@ fun KruzMediaImage(
                                 if (cType.startsWith("video/", ignoreCase = true)) {
                                     return@runCatching null
                                 }
-                                val bytes = conn.inputStream.use { readBoundedBytes(it) } ?: return@runCatching null
-                                if (bytes.isNotEmpty() && diskFile != null) {
-                                    runCatching { diskFile.writeBytes(bytes) }
+                                if (diskFile != null) {
+                                    val ok = conn.inputStream.use { streamToFileBounded(it, diskFile) }
+                                    if (!ok) return@runCatching null
+                                    pruneImgDiskCacheIfNeeded(kruzImgCacheDir(ctx))
+                                    decodeSampledFile(diskFile, effectiveMaxDim)?.asImageBitmap()
+                                } else {
+                                    null
                                 }
-                                decodeSampledBytes(bytes, maxDecodeDim)?.asImageBitmap()
                             } finally {
                                 runCatching { conn.disconnect() }
                             }
@@ -223,22 +339,22 @@ fun KruzMediaImage(
                     }
                     url.startsWith("content://") -> {
                         val uri = Uri.parse(url)
-                        val decoded = runCatching {
-                            ctx.contentResolver.openInputStream(uri)?.use { stream ->
-                                readBoundedBytes(stream)?.let { decodeSampledBytes(it, maxDecodeDim)?.asImageBitmap() }
-                            }
-                        }.getOrNull()
+                        val decoded = decodeSampledStream(
+                            openStream = { ctx.contentResolver.openInputStream(uri) },
+                            maxDim = effectiveMaxDim,
+                        )?.asImageBitmap()
                         if (decoded != null) {
                             decoded
                         } else if (android.os.Build.VERSION.SDK_INT >= 29) {
                             runCatching {
-                                ctx.contentResolver.loadThumbnail(uri, android.util.Size(maxDecodeDim.coerceAtMost(720), maxDecodeDim.coerceAtMost(720)), null).asImageBitmap()
+                                val cap = effectiveMaxDim.coerceAtMost(720)
+                                ctx.contentResolver.loadThumbnail(uri, android.util.Size(cap, cap), null).asImageBitmap()
                             }.getOrNull()
                         } else {
                             val mmr = android.media.MediaMetadataRetriever()
                             try {
                                 mmr.setDataSource(ctx, uri)
-                                mmr.getFrameAtTime(0)?.asImageBitmap()
+                                decodeScaledVideoFrame(mmr, effectiveMaxDim.coerceAtMost(720))?.asImageBitmap()
                             } finally {
                                 runCatching { mmr.release() }
                             }
@@ -247,9 +363,7 @@ fun KruzMediaImage(
                     url.startsWith("file://") || url.startsWith("/") -> {
                         val path = if (url.startsWith("file://")) Uri.parse(url).path else url
                         if (!path.isNullOrBlank()) {
-                            val f = java.io.File(path)
-                            if (f.exists()) runCatching { decodeSampledBytes(f.readBytes(), maxDecodeDim)?.asImageBitmap() }.getOrNull()
-                            else null
+                            decodeSampledFile(java.io.File(path), effectiveMaxDim)?.asImageBitmap()
                         } else null
                     }
                     else -> null

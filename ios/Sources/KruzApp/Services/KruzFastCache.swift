@@ -17,6 +17,52 @@ public final class KruzFastCache {
         handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
     }
 
+    private func evictOldestIfNeeded<T>(_ dict: inout [String: (T, ts: TimeInterval)]) {
+        let cap = max(16, KruzMemoryManager.shared.config.fastCacheMaxEntries)
+        guard dict.count >= cap else { return }
+        let sorted = dict.sorted { $0.value.ts < $1.value.ts }
+        let overflow = dict.count - cap + 1
+        for (k, _) in sorted.prefix(overflow) {
+            dict.removeValue(forKey: k)
+        }
+    }
+
+    public func trimMemory(aggressive: Bool = true) {
+        lock.lock()
+        defer { lock.unlock() }
+        if aggressive {
+            profiles.removeAll()
+            rels.removeAll()
+            achievementSummaries.removeAll()
+        } else {
+            let half = max(16, KruzMemoryManager.shared.config.fastCacheMaxEntries / 2)
+            if profiles.count > half {
+                let drop = profiles.count - half
+                for (k, _) in profiles.sorted(by: { $0.value.ts < $1.value.ts }).prefix(drop) {
+                    profiles.removeValue(forKey: k)
+                }
+            }
+            if rels.count > half {
+                let drop = rels.count - half
+                for (k, _) in rels.sorted(by: { $0.value.ts < $1.value.ts }).prefix(drop) {
+                    rels.removeValue(forKey: k)
+                }
+            }
+            if achievementSummaries.count > half {
+                let drop = achievementSummaries.count - half
+                for (k, _) in achievementSummaries.sorted(by: { $0.value.ts < $1.value.ts }).prefix(drop) {
+                    achievementSummaries.removeValue(forKey: k)
+                }
+            }
+        }
+    }
+
+    public func approxEntryCount() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return profiles.count + rels.count + achievementSummaries.count
+    }
+
     public func profile(for handle: String) -> KruzUserProfile? {
         let key = norm(handle)
         guard !key.isEmpty else { return nil }
@@ -34,6 +80,7 @@ public final class KruzFastCache {
         let key = norm(profile.handle)
         guard !key.isEmpty else { return }
         lock.lock()
+        evictOldestIfNeeded(&profiles)
         profiles[key] = (profile, Date().timeIntervalSince1970)
         lock.unlock()
     }
@@ -55,6 +102,7 @@ public final class KruzFastCache {
         let key = norm(handle)
         guard !key.isEmpty else { return }
         lock.lock()
+        evictOldestIfNeeded(&rels)
         rels[key] = (relationship, Date().timeIntervalSince1970)
         lock.unlock()
     }
@@ -76,6 +124,7 @@ public final class KruzFastCache {
         let key = norm(handle)
         guard !key.isEmpty else { return }
         lock.lock()
+        evictOldestIfNeeded(&achievementSummaries)
         achievementSummaries[key] = (achievementsSummary, Date().timeIntervalSince1970)
         lock.unlock()
     }

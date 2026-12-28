@@ -363,7 +363,7 @@ fun KruzMediaLightbox(
                         url = media.url,
                         contentDescription = media.altText.ifBlank { "Media ${page + 1} of ${items.size}" },
                         contentScale = ContentScale.Fit,
-                        maxDecodeDim = 2160,
+                        maxDecodeDim = com.kruz.app.util.KruzMemoryBudget.current.maxLightboxImageDim,
                         modifier = Modifier
                             .fillMaxWidth()
                             .fillMaxHeight()

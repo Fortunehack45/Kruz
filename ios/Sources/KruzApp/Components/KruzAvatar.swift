@@ -16,13 +16,9 @@ struct KruzAvatar: View {
     var body: some View {
         Group {
             if let raw = avatarUrl, !raw.isEmpty, let url = URL(string: raw) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().scaledToFill()
-                    default:
-                        fallbackView
-                    }
+                let targetPx = min(240, max(96, Int(ceil(size * 3))))
+                KruzCachedAsyncImage(url: url, maxPixelSize: targetPx, contentMode: .fill) {
+                    fallbackView
                 }
             } else if let name = imageName, !name.isEmpty, let img = loadBundleImage(named: name) {
                 img.resizable().scaledToFill()
@@ -60,13 +56,12 @@ struct KruzBannerImage: View {
 
     var body: some View {
         if let raw = urlString, !raw.isEmpty, let url = URL(string: raw) {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable().scaledToFill()
-                default:
-                    Color(hex: 0x161618)
-                }
+            KruzCachedAsyncImage(
+                url: url,
+                maxPixelSize: KruzMemoryManager.shared.config.maxFeedImagePx,
+                contentMode: .fill
+            ) {
+                Color(hex: 0x161618)
             }
         } else if let name, !name.isEmpty {
             #if canImport(UIKit)

@@ -594,3 +594,22 @@ test('v65 space friendly error scrub and reposted/quoted comment deep-link contr
   assert.ok(cardSrc.includes('RepostedCommentCard'));
   assert.ok(!cardSrc.includes('allPosts.some((x) => x.id === targetId)'));
 });
+
+test('v70 3D achievement coin, Kruz logo backplate, zero-shift hero, and pointer-cancel snap', () => {
+  const medalSrc = fs.readFileSync(path.join(webRoot, 'src/components/AchievementMedal.tsx'), 'utf8');
+  const pageSrc = fs.readFileSync(path.join(webRoot, 'src/components/AchievementsPage.tsx'), 'utf8');
+
+  // Official color-matched KruzLogoMark on reverse plate & zero dashed rings
+  assert.match(medalSrc, /<KruzLogoMark\b[^>]*color=\{logoColor\}/);
+  assert.doesNotMatch(medalSrc, /strokeDasharray/);
+  assert.doesNotMatch(medalSrc, /name\.slice\(0,\s*15\)/);
+
+  // 3D extruded coin edge stack, grounded shadow, pointer cancel snap, and zero hairline dividers
+  assert.match(pageSrc, /EDGE_SLICES_Z/);
+  assert.match(pageSrc, /onPointerCancel=/);
+  assert.match(pageSrc, /canonicalRotRef/);
+  assert.doesNotMatch(pageSrc, /borderBottom:\s*'1px solid var\(--border-hairline\)'/);
+  assert.match(pageSrc, /height:\s*196/);
+  assert.match(pageSrc, /height:\s*104/);
+  assert.match(pageSrc, /height:\s*76/);
+});

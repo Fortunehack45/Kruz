@@ -135,7 +135,16 @@ class KruzMediaPlaybackService : Service() {
     companion object {
         private const val CHANNEL_ID = "kruz_media_playback"
         private const val NOTIF_ID = 4401
-        private val artCache = ConcurrentHashMap<String, Bitmap>()
+        internal val artCache = object : android.util.LruCache<String, Bitmap>(com.kruz.app.util.KruzMemoryBudget.current.artworkCacheKb) {
+            override fun sizeOf(key: String, value: Bitmap): Int =
+                com.kruz.app.util.KruzMemoryBudget.bitmapSizeKb(value)
+        }
+        internal fun resizeArtCache(maxKb: Int) { artCache.resize(maxKb.coerceAtLeast(256)) }
+        internal fun trimArtCache(fraction: Float) {
+            if (fraction <= 0f) artCache.evictAll()
+            else artCache.trimToSize((artCache.maxSize() * fraction.coerceIn(0f, 1f)).toInt())
+        }
+        internal fun currentArtCacheKb(): Int = artCache.size()
         @Volatile internal var activeInstance: KruzMediaPlaybackService? = null
     }
 
@@ -249,14 +258,14 @@ class KruzMediaPlaybackService : Service() {
         }
         val session = mediaSession ?: return
         val artUrl = state.artworkUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-        val cachedArt = artUrl?.let { artCache[it] }
+        val cachedArt = artUrl?.let { artCache.get(it) }
 
         if (artUrl != null && cachedArt == null && loadingArtUrl != artUrl) {
             loadingArtUrl = artUrl
             serviceScope.launch {
                 val bmp = fetchArtworkBitmap(artUrl)
                 if (bmp != null) {
-                    artCache[artUrl] = bmp
+                    artCache.put(artUrl, bmp)
                     if (KruzMediaSessionBridge.activeState.value?.artworkUrl == artUrl) {
                         renderNotificationAndSession(KruzMediaSessionBridge.activeState.value ?: return@launch, bmp)
                     }
@@ -272,7 +281,7 @@ class KruzMediaPlaybackService : Service() {
         val targetDur = if (state.canSeek && state.durationMs > 0L) state.durationMs else -1L
         if (lastMetadataMediaId != state.mediaId || lastMetadataDurationMs != targetDur) {
             val artUrl = state.artworkUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            val art = artUrl?.let { artCache[it] }
+            val art = artUrl?.let { artCache.get(it) }
             val metadata = MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, state.title.ifBlank { "Kruz Media" })
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, state.subtitle.ifBlank { "Kruz" })
@@ -506,13 +515,32 @@ class KruzMediaPlaybackService : Service() {
             instanceFollowRedirects = true
         }
         try {
-            val bytes = conn.inputStream.use { it.readBytes() }
+            val bytes = conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                val maxBytes = 4 * 1024 * 1024
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) return@runCatching null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
             if (bytes.isEmpty()) return@runCatching null
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             var sample = 1
             while (opts.outWidth / sample > 256 || opts.outHeight / sample > 256) sample *= 2
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                if (com.kruz.app.util.KruzMemoryBudget.current.preferRgb565) {
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
         } finally {
             conn.disconnect()
         }

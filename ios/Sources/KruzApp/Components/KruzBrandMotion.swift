@@ -7,6 +7,8 @@ struct KruzLogoMark: View {
     var size: CGFloat = 24
     var eyeOffsetX: CGFloat = 0
     var eyeBlinkY: CGFloat = 1
+    var color: Color = Color(red: 1.0, green: 0.310, blue: 0.016)
+    var eyeColor: Color = .white
 
     var body: some View {
         GeometryReader { geo in
@@ -21,16 +23,16 @@ struct KruzLogoMark: View {
                     path.addQuadCurve(to: CGPoint(x: 10.8 * s, y: 78.6 * s), control: CGPoint(x: 5.8 * s, y: 87.3 * s))
                     path.closeSubpath()
                 }
-                .fill(Color(red: 1.0, green: 0.310, blue: 0.016))
+                .fill(color)
 
                 RoundedRectangle(cornerRadius: 2.8 * s)
-                    .fill(Color.white)
+                    .fill(eyeColor)
                     .frame(width: 5.6 * s, height: 12.8 * s * max(0.08, eyeBlinkY))
                     .rotationEffect(.degrees(23))
                     .position(x: (42.2 + eyeOffsetX) * s, y: 43.2 * s)
 
                 RoundedRectangle(cornerRadius: 2.8 * s)
-                    .fill(Color.white)
+                    .fill(eyeColor)
                     .frame(width: 5.6 * s, height: 12.8 * s * max(0.08, eyeBlinkY))
                     .rotationEffect(.degrees(-23))
                     .position(x: (57.8 + eyeOffsetX) * s, y: 43.2 * s)
@@ -157,6 +159,7 @@ struct KruzWelcomeView: View {
     @State private var bobY: CGFloat = 0
     @State private var tiltDeg: Double = 0
     @State private var noticeMessage: String? = nil
+    @State private var blinkTimer: Timer? = nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -244,7 +247,8 @@ struct KruzWelcomeView: View {
                     tiltDeg = 0.75
                     lookX = 3.8
                 }
-                Timer.scheduledTimer(withTimeInterval: 4.4, repeats: true) { _ in
+                blinkTimer?.invalidate()
+                blinkTimer = Timer.scheduledTimer(withTimeInterval: 4.4, repeats: true) { _ in
                     withAnimation(.easeInOut(duration: 0.09)) { blinkY = 0.08 }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
                         withAnimation(.easeInOut(duration: 0.09)) { blinkY = 1.0 }
@@ -256,6 +260,10 @@ struct KruzWelcomeView: View {
                         withAnimation(.easeInOut(duration: 0.09)) { blinkY = 1.0 }
                     }
                 }
+            }
+            .onDisappear {
+                blinkTimer?.invalidate()
+                blinkTimer = nil
             }
 
             VStack(spacing: 11) {

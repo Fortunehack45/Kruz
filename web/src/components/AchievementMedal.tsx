@@ -1,38 +1,72 @@
 import { useId } from 'react';
 import { CaretRight } from '@phosphor-icons/react';
 import type { ProfileAchievementsSummary } from '../types';
+import { KruzLogoMark } from './KruzBrandMotion';
 
 export interface RimPalette {
   stops: [string, string, string, string, string];
+  edgeDark: string;
+  edgeLight: string;
   label: string;
   accent: string;
 }
 
 export const RIM_PALETTES: Record<string, RimPalette> = {
-  locked: { stops: ['#2B2F38', '#434956', '#21252C', '#383E4A', '#1B1E24'], label: 'Locked', accent: '#64748B' },
-  steel: { stops: ['#6B7280', '#D1D5DB', '#4B5563', '#9CA3AF', '#374151'], label: 'Steel', accent: '#94A3B8' },
-  bronze: { stops: ['#8C5A32', '#E2B487', '#633C1D', '#C9925F', '#4A2C14'], label: 'Bronze', accent: '#D49A6A' },
-  silver: { stops: ['#8A94A6', '#F1F5F9', '#64748B', '#CBD5E1', '#475569'], label: 'Silver', accent: '#CBD5E1' },
-  gold: { stops: ['#B57E1A', '#FCE493', '#8C5B0B', '#F0C04E', '#6B4306'], label: 'Gold', accent: '#F2C14E' },
-  obsidian: { stops: ['#181B22', '#475569', '#0B0D12', '#FF6A2B', '#14171D'], label: 'Obsidian', accent: '#FF6A2B' },
+  locked: { stops: ['#434752', '#23262E', '#4F5461', '#181A20', '#343842'], edgeDark: '#15171C', edgeLight: '#5A606E', label: 'Locked', accent: '#64748B' },
+  steel: { stops: ['#C2CAD6', '#697282', '#E0E6F0', '#464E5B', '#8E97A8'], edgeDark: '#3D4552', edgeLight: '#E2E8F2', label: 'Common', accent: '#94A3B8' },
+  bronze: { stops: ['#F3CA9F', '#9E5B2D', '#FCE0C0', '#623414', '#C8834B'], edgeDark: '#5A2F13', edgeLight: '#F7D5B1', label: 'Bronze', accent: '#D49A6A' },
+  silver: { stops: ['#F6F9FC', '#8892A0', '#FFFFFF', '#535C69', '#C9D2DC'], edgeDark: '#47505C', edgeLight: '#FFFFFF', label: 'Silver', accent: '#CBD5E1' },
+  gold: { stops: ['#FFF3BC', '#C48617', '#FFF9DC', '#7A4B05', '#E7B644'], edgeDark: '#6D4204', edgeLight: '#FFF1B8', label: 'Gold', accent: '#F2C14E' },
+  obsidian: { stops: ['#FFE4A3', '#C87B2C', '#FFF2C8', '#5C360D', '#E5AC4E'], edgeDark: '#4B2B0A', edgeLight: '#FFE9B2', label: 'Legendary', accent: '#F5B82E' },
 };
+
+function mixHex(hexA: string, hexB: string, ratioB: number): string {
+  const parse = (h: string): [number, number, number] => {
+    const c = h.replace('#', '');
+    if (c.length !== 6) return [40, 44, 52];
+    return [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16)];
+  };
+  const [ar, ag, ab] = parse(hexA);
+  const [br, bg, bb] = parse(hexB);
+  const t = Math.max(0, Math.min(1, ratioB));
+  const inv = 1 - t;
+  const r = Math.round(ar * inv + br * t);
+  const g = Math.round(ag * inv + bg * t);
+  const b = Math.round(ab * inv + bb * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
 
 function renderUnifiedEmblem(emblemKey: string, stroke: string) {
   const k = emblemKey.toLowerCase();
   const s = { fill: 'none', stroke, strokeWidth: 4.4, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   switch (k) {
+    case 'og':
+      return (
+        <g transform="translate(33, 33) scale(0.54)">
+          <path
+            fill={stroke}
+            d="M 44.8 18.8 Q 50 10 55.2 18.8 L 89.2 78.6 Q 94.2 87.3 84.2 87.3 L 15.8 87.3 Q 5.8 87.3 10.8 78.6 Z"
+          />
+          <rect x="41.6" y="37.2" width="4.2" height="9.2" rx="2.1" fill="#16161A" transform="rotate(23 43.7 41.8)" />
+          <rect x="54.2" y="37.2" width="4.2" height="9.2" rx="2.1" fill="#16161A" transform="rotate(-23 56.3 41.8)" />
+        </g>
+      );
     case 'flame':
-      return <path {...s} d="M60 36c6 9 14 15 14 26a14 14 0 0 1-28 0c0-6 3-11 6-14 0 5 3 7 6 7-1-7 0-13 2-19z" fill={stroke} fillOpacity={0.22} />;
+    case 'streak':
+      return <path {...s} d="M60 36c6 9 14 15 14 26a14 14 0 0 1-28 0c0-6 3-11 6-14 0 5 3 7 6 7-1-7 0-13 2-19z" fill={stroke} fillOpacity={0.28} />;
     case 'spark':
     case 'star':
-      return <path {...s} d="M60 34l6.5 14.5L81 55l-14.5 6.5L60 76l-6.5-14.5L39 55l14.5-6.5L60 34z" fill={stroke} fillOpacity={0.22} />;
+    case 'viral':
+      return <path {...s} d="M60 34l6.5 14.5L81 55l-14.5 6.5L60 76l-6.5-14.5L39 55l14.5-6.5L60 34z" fill={stroke} fillOpacity={0.28} />;
     case 'crown':
-      return <path {...s} d="M38 69l3-24 12 10 7-15 7 15 12-10 3 24H38zM40 75h40" fill={stroke} fillOpacity={0.22} />;
+      return <path {...s} d="M38 69l3-24 12 10 7-15 7 15 12-10 3 24H38zM40 75h40" fill={stroke} fillOpacity={0.26} />;
     case 'pen':
       return <path {...s} d="M44 74l6-2 22-22a4 4 0 0 0-6-6L44 66l-2 8zm18-26l6 6M39 79h42" />;
     case 'chat':
       return <path {...s} d="M40 42h40a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H54l-10 8v-8h-4a4 4 0 0 1-4-4V46a4 4 0 0 1 4-4z" />;
     case 'users':
+    case 'squad':
+    case 'users_plus':
       return (
         <>
           <circle {...s} cx="52" cy="49" r="8" />
@@ -50,15 +84,15 @@ function renderUnifiedEmblem(emblemKey: string, stroke: string) {
     case 'mic':
       return (
         <>
-          <rect {...s} x="52" y="34" width="16" height="28" rx="8" fill={stroke} fillOpacity={0.2} />
+          <rect {...s} x="52" y="34" width="16" height="28" rx="8" fill={stroke} fillOpacity={0.24} />
           <path {...s} d="M43 56a17 17 0 0 0 34 0M60 73v9M51 82h18" />
         </>
       );
     case 'bolt':
     case 'rocket':
-      return <path {...s} d="M64 33L42 62h15l-4 22 25-31H62l2-20z" fill={stroke} fillOpacity={0.25} />;
+      return <path {...s} d="M64 33L42 62h15l-4 22 25-31H62l2-20z" fill={stroke} fillOpacity={0.28} />;
     case 'heart':
-      return <path {...s} d="M60 78S38 64 38 49a11 11 0 0 1 22-3 11 11 0 0 1 22 3c0 15-22 29-22 29z" fill={stroke} fillOpacity={0.22} />;
+      return <path {...s} d="M60 78S38 64 38 49a11 11 0 0 1 22-3 11 11 0 0 1 22 3c0 15-22 29-22 29z" fill={stroke} fillOpacity={0.28} />;
     case 'coin':
       return (
         <>
@@ -70,9 +104,11 @@ function renderUnifiedEmblem(emblemKey: string, stroke: string) {
       return <path {...s} d="M46 37h28v15a14 14 0 0 1-28 0V37zM46 43h-8a8 8 0 0 0 8 10M74 43h8a8 8 0 0 1-8 10M60 66v10M49 77h22" />;
     case 'shield':
     case 'check':
+    case 'verified':
+    case 'shield_check':
       return (
         <>
-          <path {...s} d="M60 33l20 8v15c0 13-9 21-20 26-11-5-20-13-20-26V41l20-8z" fill={stroke} fillOpacity={0.2} />
+          <path {...s} d="M60 33l20 8v15c0 13-9 21-20 26-11-5-20-13-20-26V41l20-8z" fill={stroke} fillOpacity={0.22} />
           <path {...s} d="M51 58l6 6 13-13" />
         </>
       );
@@ -84,7 +120,7 @@ function renderUnifiedEmblem(emblemKey: string, stroke: string) {
       return (
         <>
           <circle {...s} cx="60" cy="58" r="20" />
-          <polygon points="60,44 66,58 60,72 54,58" fill={stroke} fillOpacity={0.85} />
+          <polygon points="60,44 66,58 60,72 54,58" fill={stroke} fillOpacity={0.88} />
         </>
       );
     case 'repeat':
@@ -100,8 +136,8 @@ function renderUnifiedEmblem(emblemKey: string, stroke: string) {
     default:
       return (
         <>
-          <path {...s} d="M44 74V42M76 42L44 58l32 16" />
-          <circle cx="77" cy="40" r="4" fill={stroke} />
+          <circle {...s} cx="60" cy="48" r="9" fill={stroke} fillOpacity={0.24} />
+          <path {...s} d="M42 78c2-12 9-17 18-17s16 5 18 17z" fill={stroke} fillOpacity={0.24} />
         </>
       );
   }
@@ -126,17 +162,25 @@ export function AchievementMedal({
   size = 52,
   unlocked = true,
   tierLabel,
-  ringBg = 'var(--bg-canvas)',
 }: AchievementMedalProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const pal = unlocked ? (RIM_PALETTES[rim] || RIM_PALETTES.steel) : RIM_PALETTES.locked;
-  const faceTop = unlocked ? enamelTop : '#242830';
-  const faceBot = unlocked ? enamelBottom : '#14171D';
-  const emblemStroke = unlocked ? '#FFFFFF' : '#64748B';
+  const faceTop = unlocked ? enamelTop : mixHex('#282B34', enamelTop, 0.14);
+  const faceBot = unlocked ? enamelBottom : mixHex('#17191F', enamelBottom, 0.12);
+  const emblemStroke = unlocked ? '#FFFFFF' : '#7A8291';
 
   return (
     <div style={{ position: 'relative', width: size, height: size, flexShrink: 0, display: 'inline-flex' }}>
-      <svg width={size} height={size} viewBox="0 0 120 120" style={{ display: 'block', overflow: 'visible' }}>
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 120 120"
+        style={{
+          display: 'block',
+          overflow: 'visible',
+          filter: size >= 40 ? 'drop-shadow(0 4px 7px rgba(0,0,0,0.34))' : undefined,
+        }}
+      >
         <defs>
           <linearGradient id={`rim-${uid}`} x1="15%" y1="5%" x2="85%" y2="95%">
             <stop offset="0%" stopColor={pal.stops[0]} />
@@ -145,30 +189,32 @@ export function AchievementMedal({
             <stop offset="76%" stopColor={pal.stops[3]} />
             <stop offset="100%" stopColor={pal.stops[4]} />
           </linearGradient>
-          <radialGradient id={`face-${uid}`} cx="50%" cy="34%" r="72%">
+          <radialGradient id={`face-${uid}`} cx="40%" cy="30%" r="76%">
             <stop offset="0%" stopColor={faceTop} />
             <stop offset="100%" stopColor={faceBot} />
           </radialGradient>
+          <linearGradient id={`bevel-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity={unlocked ? 0.62 : 0.22} />
+            <stop offset="50%" stopColor="#FFFFFF" stopOpacity={0} />
+            <stop offset="100%" stopColor="#000000" stopOpacity={0.42} />
+          </linearGradient>
           <linearGradient id={`sheen-${uid}`} x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity={unlocked ? 0.24 : 0.08} />
+            <stop offset="0%" stopColor="#FFFFFF" stopOpacity={unlocked ? 0.28 : 0.08} />
             <stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
           </linearGradient>
         </defs>
 
         <circle cx="60" cy="60" r="56" fill={`url(#rim-${uid})`} />
-        <circle cx="60" cy="60" r="49.5" fill="rgba(10,12,16,0.58)" />
-        <circle cx="60" cy="60" r="45.8" fill={`url(#face-${uid})`} />
-        <circle
-          cx="60"
-          cy="60"
-          r="41.2"
-          fill="none"
-          stroke={unlocked ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.08)'}
-          strokeWidth={1.1}
-          strokeDasharray="2.2 4.6"
-        />
-        <ellipse cx="60" cy="39" rx="34" ry="18" fill={`url(#sheen-${uid})`} />
-        <g opacity={unlocked ? 1 : 0.48}>{renderUnifiedEmblem(emblemKey, emblemStroke)}</g>
+        <circle cx="60" cy="60" r="55.3" fill="none" stroke="rgba(0,0,0,0.30)" strokeWidth="1.2" />
+        <circle cx="60" cy="60" r="49.5" fill="none" stroke={`url(#bevel-${uid})`} strokeWidth="2.1" />
+        <circle cx="60" cy="60" r="46" fill={`url(#face-${uid})`} />
+        <circle cx="60" cy="60" r="45.8" fill="none" stroke="rgba(0,0,0,0.50)" strokeWidth="2.2" />
+        <ellipse cx="60" cy="39" rx="34" ry="17" fill={`url(#sheen-${uid})`} />
+        {/* 3D Embossed shadow + foreground emblem */}
+        <g transform="translate(1.2, 2.1)" opacity={unlocked ? 0.40 : 0.24}>
+          {renderUnifiedEmblem(emblemKey, '#000000')}
+        </g>
+        <g opacity={unlocked ? 1 : 0.54}>{renderUnifiedEmblem(emblemKey, emblemStroke)}</g>
       </svg>
 
       {tierLabel && unlocked && size >= 34 && (
@@ -177,14 +223,13 @@ export function AchievementMedal({
             position: 'absolute',
             right: -2,
             bottom: -1,
-            padding: '1px 5px',
+            padding: '2px 6px',
             borderRadius: 999,
-            fontSize: Math.max(9, Math.round(size * 0.17)),
+            fontSize: Math.max(9, Math.round(size * 0.16)),
             fontWeight: 800,
-            lineHeight: 1.25,
-            background: '#111318',
-            color: '#FFFFFF',
-            border: `2px solid ${ringBg}`,
+            lineHeight: 1.2,
+            background: pal.accent,
+            color: pal.label === 'Gold' || pal.label === 'Legendary' ? '#1A1303' : '#FFFFFF',
             letterSpacing: '-0.02em',
           }}
         >
@@ -195,43 +240,126 @@ export function AchievementMedal({
   );
 }
 
+/** Sculpted reverse coin face with the official color-matched Kruz mascot logo & full multi-line title. */
 export function AchievementMedalBack({
   name,
   earnedDate,
   rim,
+  enamelTop = '#FF4F04',
+  enamelBottom = '#B52E10',
+  unlocked = true,
   size = 164,
 }: {
   name: string;
   earnedDate: string;
   rim: string;
+  enamelTop?: string;
+  enamelBottom?: string;
+  unlocked?: boolean;
   size?: number;
 }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const pal = RIM_PALETTES[rim] || RIM_PALETTES.steel;
+  const wellTop = mixHex('#1F232C', enamelTop, unlocked ? 0.24 : 0.10);
+  const wellBot = mixHex('#0E1015', enamelBottom, unlocked ? 0.18 : 0.08);
+  const logoColor = unlocked ? enamelTop : mixHex(enamelTop, '#6B7280', 0.52);
+  const stampColor = unlocked ? mixHex(enamelTop, '#FFFFFF', 0.26) : mixHex(enamelTop, '#9CA3AF', 0.45);
+  const titleFontSize = name.length <= 12 ? size * 0.072 : name.length <= 18 ? size * 0.064 : size * 0.058;
+
   return (
-    <svg width={size} height={size} viewBox="0 0 120 120" style={{ display: 'block' }}>
-      <defs>
-        <linearGradient id={`back-rim-${uid}`} x1="15%" y1="5%" x2="85%" y2="95%">
-          <stop offset="0%" stopColor={pal.stops[0]} />
-          <stop offset="28%" stopColor={pal.stops[1]} />
-          <stop offset="52%" stopColor={pal.stops[2]} />
-          <stop offset="76%" stopColor={pal.stops[3]} />
-          <stop offset="100%" stopColor={pal.stops[4]} />
-        </linearGradient>
-      </defs>
-      <circle cx="60" cy="60" r="56" fill={`url(#back-rim-${uid})`} />
-      <circle cx="60" cy="60" r="49" fill="#111318" />
-      <circle cx="60" cy="60" r="44" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth={1.1} strokeDasharray="2 4" />
-      <text x="60" y="42" textAnchor="middle" fill={pal.accent} fontSize="7.5" fontWeight="800" letterSpacing="2">
-        KRUZ
-      </text>
-      <text x="60" y="61" textAnchor="middle" fill="#FFFFFF" fontSize="9.2" fontWeight="800">
-        {name.length > 16 ? `${name.slice(0, 15)}…` : name}
-      </text>
-      <text x="60" y="77" textAnchor="middle" fill="rgba(255,255,255,0.62)" fontSize="7.6" fontWeight="600">
-        {earnedDate || 'Locked'}
-      </text>
-    </svg>
+    <div style={{ position: 'relative', width: size, height: size, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg width={size} height={size} viewBox="0 0 120 120" style={{ display: 'block' }}>
+        <defs>
+          <linearGradient id={`back-rim-${uid}`} x1="15%" y1="5%" x2="85%" y2="95%">
+            <stop offset="0%" stopColor={pal.stops[0]} />
+            <stop offset="28%" stopColor={pal.stops[1]} />
+            <stop offset="52%" stopColor={pal.stops[2]} />
+            <stop offset="76%" stopColor={pal.stops[3]} />
+            <stop offset="100%" stopColor={pal.stops[4]} />
+          </linearGradient>
+          <radialGradient id={`back-well-${uid}`} cx="42%" cy="36%" r="72%">
+            <stop offset="0%" stopColor={wellTop} />
+            <stop offset="100%" stopColor={wellBot} />
+          </radialGradient>
+        </defs>
+        <circle cx="60" cy="60" r="56" fill={`url(#back-rim-${uid})`} />
+        <circle cx="60" cy="60" r="46" fill={`url(#back-well-${uid})`} />
+        <circle cx="60" cy="60" r="45.8" fill="none" stroke="rgba(0,0,0,0.52)" strokeWidth="2.2" />
+        <circle cx="60" cy="60" r="41" fill="none" stroke={pal.edgeLight} strokeOpacity={unlocked ? 0.22 : 0.10} strokeWidth="0.8" />
+      </svg>
+
+      {/* Non-overlapping 3-zone reverse plate layout */}
+      <div
+        style={{
+          position: 'absolute',
+          width: size * 0.68,
+          height: size * 0.72,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          transform: `translateY(${-size * 0.02}px)`,
+          pointerEvents: 'none',
+        }}
+      >
+        <div style={{ height: size * 0.28, display: 'flex', alignItems: 'center', justifyContent: 'center', filter: 'drop-shadow(0 2px 3px rgba(0,0,0,0.48))' }}>
+          <KruzLogoMark size={Math.round(size * 0.22)} color={logoColor} />
+        </div>
+        <div
+          style={{
+            height: size * 0.24,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '100%',
+            fontSize: Math.max(8.5, titleFontSize),
+            fontWeight: 800,
+            lineHeight: 1.15,
+            letterSpacing: '0.02em',
+            textTransform: 'uppercase',
+            color: '#F4F5F8',
+            textAlign: 'center',
+            overflow: 'hidden',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {name}
+        </div>
+        <div
+          style={{
+            height: size * 0.18,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'flex-start',
+            gap: 2,
+          }}
+        >
+          <span
+            style={{
+              fontSize: Math.max(7.5, size * 0.055),
+              fontWeight: 600,
+              textTransform: 'uppercase',
+              color: '#B1B6C2',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {earnedDate || 'Locked'}
+          </span>
+          <span
+            style={{
+              fontSize: Math.max(7, size * 0.052),
+              fontWeight: 800,
+              letterSpacing: '0.18em',
+              color: stampColor,
+            }}
+          >
+            KRUZ
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 

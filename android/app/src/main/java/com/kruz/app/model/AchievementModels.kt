@@ -179,7 +179,9 @@ fun formatProfileDayMonthYear(iso: String?): String {
             if (clean.length < sliceLen) null else parser.parse(clean.take(sliceLen))
         }.getOrNull()
         if (parsed != null) {
-            return java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US).format(parsed)
+            return java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(parsed)
         }
     }
     return clean

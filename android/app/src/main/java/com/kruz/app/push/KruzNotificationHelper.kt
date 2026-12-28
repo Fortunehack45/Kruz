@@ -96,7 +96,17 @@ object KruzNotificationHelper {
     private val recentNotificationIds = LinkedHashSet<String>(DEDUP_CAPACITY)
     private val dedupLock = Any()
 
-    private val avatarCache = LruCache<String, Bitmap>(32)
+    internal val avatarCache = object : LruCache<String, Bitmap>(com.kruz.app.util.KruzMemoryBudget.current.notifAvatarCacheKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            com.kruz.app.util.KruzMemoryBudget.bitmapSizeKb(value)
+    }
+
+    internal fun resizeAvatarCache(maxKb: Int) { avatarCache.resize(maxKb.coerceAtLeast(256)) }
+    internal fun trimAvatarCache(fraction: Float) {
+        if (fraction <= 0f) avatarCache.evictAll()
+        else avatarCache.trimToSize((avatarCache.maxSize() * fraction.coerceIn(0f, 1f)).toInt())
+    }
+    internal fun currentAvatarCacheKb(): Int = avatarCache.size()
     private val avatarHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(2500, TimeUnit.MILLISECONDS)

@@ -20,7 +20,10 @@ struct KruzVideoSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> KruzPlayerView {
         let view = KruzPlayerView()
         view.backgroundColor = .black
-        let player = AVPlayer(url: url)
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = KruzMemoryManager.shared.config.videoForwardBufferSeconds
+        let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
         player.isMuted = isMuted
         view.playerLayer?.player = player
         view.playerLayer?.videoGravity = .resizeAspectFill
@@ -68,7 +71,8 @@ struct KruzVideoSurface: UIViewRepresentable {
                 forName: .AVPlayerItemDidPlayToEndTime,
                 object: player.currentItem,
                 queue: .main
-            ) { _ in
+            ) { [weak self, weak player] _ in
+                guard let self, let player else { return }
                 player.seek(to: .zero)
                 if self.parent.isPlaying { player.play() }
             }
@@ -84,6 +88,7 @@ struct KruzVideoSurface: UIViewRepresentable {
                 endObserver = nil
             }
             player?.pause()
+            player?.replaceCurrentItem(with: nil)
             player = nil
         }
     }

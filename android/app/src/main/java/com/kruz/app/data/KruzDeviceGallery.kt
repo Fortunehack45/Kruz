@@ -52,7 +52,21 @@ data class DeviceMediaEntry(
 }
 
 object KruzDeviceGallery {
-    private val thumbCache = LruCache<String, ImageBitmap>(64)
+    internal val thumbCache = object : LruCache<String, ImageBitmap>(com.kruz.app.util.KruzMemoryBudget.current.galleryThumbCacheKb) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height.toLong() * 2L) / 1024L).toInt().coerceAtLeast(1)
+    }
+
+    internal fun resizeCache(maxKb: Int) {
+        thumbCache.resize(maxKb.coerceAtLeast(512))
+    }
+
+    internal fun trimCache(fraction: Float) {
+        if (fraction <= 0f) thumbCache.evictAll()
+        else thumbCache.trimToSize((thumbCache.maxSize() * fraction.coerceIn(0f, 1f)).toInt())
+    }
+
+    internal fun currentCacheKb(): Int = thumbCache.size()
 
     fun requiredMediaPermissions(): Array<String> = when {
         Build.VERSION.SDK_INT >= 34 -> arrayOf(
@@ -199,7 +213,18 @@ object KruzDeviceGallery {
                     val mmr = MediaMetadataRetriever()
                     try {
                         mmr.setDataSource(context, entry.uri)
-                        mmr.getFrameAtTime(0)?.asImageBitmap()
+                        val frame = if (Build.VERSION.SDK_INT >= 27) {
+                            mmr.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, sizePx, sizePx)
+                        } else {
+                            val raw = mmr.getFrameAtTime(0L)
+                            if (raw != null && maxOf(raw.width, raw.height) > sizePx) {
+                                val sc = sizePx.toFloat() / maxOf(raw.width, raw.height).toFloat()
+                                val scaled = android.graphics.Bitmap.createScaledBitmap(raw, (raw.width * sc).toInt().coerceAtLeast(1), (raw.height * sc).toInt().coerceAtLeast(1), true)
+                                if (scaled !== raw) raw.recycle()
+                                scaled
+                            } else raw
+                        }
+                        frame?.asImageBitmap()
                     } finally {
                         runCatching { mmr.release() }
                     }
@@ -211,7 +236,12 @@ object KruzDeviceGallery {
                     var sample = 1
                     val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
                     while (maxDim / sample > sizePx * 2) sample *= 2
-                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        if (com.kruz.app.util.KruzMemoryBudget.current.preferRgb565) {
+                            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                        }
+                    }
                     context.contentResolver.openInputStream(entry.uri)?.use {
                         BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
                     }

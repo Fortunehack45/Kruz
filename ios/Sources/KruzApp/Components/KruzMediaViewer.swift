@@ -31,9 +31,11 @@ struct KruzMediaViewer: View {
                                 .resizable()
                                 .scaledToFit()
                         } else if let url = item.remoteURL {
-                            AsyncImage(url: url) { img in
-                                img.resizable().scaledToFit()
-                            } placeholder: {
+                            KruzCachedAsyncImage(
+                                url: url,
+                                maxPixelSize: KruzMemoryManager.shared.config.maxLightboxImagePx,
+                                contentMode: .fit
+                            ) {
                                 ProgressView().tint(.white)
                             }
                         } else {

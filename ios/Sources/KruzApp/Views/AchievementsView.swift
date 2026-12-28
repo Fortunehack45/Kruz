@@ -13,8 +13,8 @@ struct AchievementsView: View {
     @State private var activeDiff: String = "all"
     @State private var selectedSlug: String = ""
     @State private var rotationY: Double = 0
+    @State private var canonicalTarget: Double = 0
     @State private var dragBaseRot: Double? = nil
-    @State private var isFlipped: Bool = false
     @State private var tierOverride: Int? = nil
 
     private let difficultyTabs: [(key: String, label: String, sub: String)] = [
@@ -44,19 +44,29 @@ struct AchievementsView: View {
         items.filter { $0.unlocked }.count
     }
 
+    private func animateToExact(_ target: Double, duration: Double = 0.46) {
+        canonicalTarget = target
+        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: duration)) {
+            rotationY = target
+        }
+    }
+
+    private func flipCoin() {
+        animateToExact(canonicalTarget + 180.0, duration: 0.46)
+    }
+
     private func navigateTo(_ target: KruzAchievementItem, direction: Int) {
         guard target.slug != selectedSlug else { return }
         tierOverride = nil
-        isFlipped = false
         selectedSlug = target.slug
-        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.52)) {
-            rotationY += direction >= 0 ? 360 : -360
-        }
+        let base = (canonicalTarget / 360.0).rounded() * 360.0
+        animateToExact(base + (direction >= 0 ? 360.0 : -360.0), duration: 0.52)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            // Borderless matte header
+            HStack(spacing: 12) {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .bold))
@@ -69,19 +79,15 @@ struct AchievementsView: View {
                     Text("Achievements")
                         .font(.system(size: 18, weight: .heavy))
                         .foregroundColor(palette.inkPrimary)
+                        .lineLimit(1)
                     Text("@\(handle.replacingOccurrences(of: "@", with: "")) · \(unlockedCount) of \(items.count) unlocked")
                         .font(.system(size: 12))
                         .foregroundColor(palette.inkMuted)
+                        .lineLimit(1)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if activeItem != nil {
-                    Button {
-                        isFlipped.toggle()
-                        let base = (rotationY / 360.0).rounded() * 360.0
-                        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.42)) {
-                            rotationY = base + (isFlipped ? 180 : 0)
-                        }
-                    } label: {
+                    Button(action: flipCoin) {
                         Text("Flip")
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundColor(palette.inkPrimary)
@@ -93,16 +99,13 @@ struct AchievementsView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .frame(height: 56)
-            Rectangle().fill(palette.borderHairline).frame(height: 1)
+            .frame(height: 58)
 
             if let active = activeItem {
                 ScrollView {
                     VStack(spacing: 0) {
                         inspectorStage(active: active)
-                        Rectangle().fill(palette.borderHairline).frame(height: 1)
                         difficultyBar
-                        Rectangle().fill(palette.borderHairline).frame(height: 1)
                         groupedShelf(active: active)
                     }
                     .padding(.bottom, 32)
@@ -141,11 +144,10 @@ struct AchievementsView: View {
         let displayRim = activeTier?.rim ?? active.rim
         let rimPal = KruzRimPalette.forRim(displayRim)
         let earnedDate = KruzAchievementParser.formatDayMonthYear(active.unlockedAt)
-        let normAngle = ((rotationY.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360)
-        let showBack = normAngle > 90 && normAngle < 270
 
-        VStack(spacing: 12) {
-            HStack(spacing: 24) {
+        VStack(spacing: 0) {
+            // Fixed Slot 1: 3D Coin Stage (192pt — zero shift)
+            HStack(spacing: 12) {
                 Button {
                     guard filtered.count > 1 else { return }
                     let idx = (activeIndex - 1 + filtered.count) % filtered.count
@@ -160,46 +162,38 @@ struct AchievementsView: View {
                 .buttonStyle(.plain)
                 .opacity(filtered.count > 1 ? 1 : 0.35)
 
-                ZStack {
-                    if showBack {
-                        KruzAchievementMedalBack(name: active.name, earnedDate: earnedDate, rim: displayRim, size: 164)
-                            .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
-                    } else {
-                        KruzAchievementMedal(
-                            emblemKey: active.emblemKey,
-                            enamelTopHex: active.enamelTopHex,
-                            enamelBottomHex: active.enamelBottomHex,
-                            rim: displayRim,
-                            size: 164,
-                            unlocked: active.unlocked || tierOverride != nil,
-                            tierLabel: activeTier?.label ?? active.tierLabel,
-                            ringBg: palette.bgCanvas
-                        )
-                    }
-                }
-                .rotation3DEffect(.degrees(rotationY), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
+                Spacer()
+
+                KruzAchievementMedal3D(
+                    emblemKey: active.emblemKey,
+                    enamelTopHex: active.enamelTopHex,
+                    enamelBottomHex: active.enamelBottomHex,
+                    rim: displayRim,
+                    size: 164,
+                    rotationY: rotationY,
+                    unlocked: active.unlocked || tierOverride != nil,
+                    tierLabel: activeTier?.label ?? active.tierLabel,
+                    ringBg: palette.bgCanvas,
+                    backTitle: active.name,
+                    backSubtitle: active.unlocked ? (earnedDate.isEmpty ? "Unlocked" : earnedDate) : "Locked"
+                )
                 .gesture(
                     DragGesture(minimumDistance: 6)
                         .onChanged { value in
                             if dragBaseRot == nil { dragBaseRot = rotationY }
                             rotationY = (dragBaseRot ?? rotationY) + Double(value.translation.width) * 0.9
                         }
-                        .onEnded { _ in
+                        .onEnded { value in
+                            let base = dragBaseRot ?? rotationY
                             dragBaseRot = nil
-                            let snapped = (rotationY / 180.0).rounded() * 180.0
-                            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.42)) {
-                                rotationY = snapped
-                            }
-                            isFlipped = abs(Int((snapped / 180.0).rounded())) % 2 == 1
+                            let projected = base + Double(value.predictedEndTranslation.width) * 0.7
+                            let snapped = (projected / 180.0).rounded() * 180.0
+                            animateToExact(snapped, duration: 0.36)
                         }
                 )
-                .onTapGesture {
-                    isFlipped.toggle()
-                    let base = (rotationY / 360.0).rounded() * 360.0
-                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.42)) {
-                        rotationY = base + (isFlipped ? 180 : 0)
-                    }
-                }
+                .onTapGesture(perform: flipCoin)
+
+                Spacer()
 
                 Button {
                     guard filtered.count > 1 else { return }
@@ -215,111 +209,119 @@ struct AchievementsView: View {
                 .buttonStyle(.plain)
                 .opacity(filtered.count > 1 ? 1 : 0.35)
             }
+            .padding(.horizontal, 16)
+            .frame(height: 192)
 
-            HStack(spacing: 6) {
-                Text(active.difficulty.uppercased())
-                    .foregroundColor(rimPal.accent)
-                Text("·").foregroundColor(palette.inkMuted)
-                Text(rimPal.label.uppercased()).foregroundColor(rimPal.accent)
-                if active.unlocked && !earnedDate.isEmpty {
+            // Fixed Slot 2: Eyebrow + Title + 2-Line Description (104pt — zero shift)
+            VStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    Text(active.unlocked ? rimPal.label.uppercased() : active.difficulty.uppercased())
+                        .foregroundColor(active.unlocked ? rimPal.accent : palette.inkMuted)
                     Text("·").foregroundColor(palette.inkMuted)
-                    Text("Earned \(earnedDate)").foregroundColor(palette.inkMuted)
+                    Text(active.unlocked ? (earnedDate.isEmpty ? "Unlocked" : "Earned \(earnedDate)") : "Locked")
+                        .foregroundColor(palette.inkMuted)
                 }
+                .font(.system(size: 11, weight: .heavy))
+                .frame(height: 22)
+
+                Text(active.name)
+                    .font(.system(size: 20, weight: .heavy))
+                    .foregroundColor(palette.inkPrimary)
+                    .lineLimit(1)
+
+                Text(active.description)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .frame(maxWidth: 340, minHeight: 40, maxHeight: 40, alignment: .top)
             }
-            .font(.system(size: 11.5, weight: .bold))
+            .padding(.horizontal, 20)
+            .frame(height: 104, alignment: .top)
 
-            Text(active.name)
-                .font(.system(size: 22, weight: .heavy))
-                .foregroundColor(palette.inkPrimary)
-                .multilineTextAlignment(.center)
-
-            Text(active.description)
-                .font(.system(size: 13.5))
-                .foregroundColor(palette.inkSecondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 28)
-
-            if isOwner && !active.unlocked {
-                VStack(spacing: 5) {
-                    HStack {
-                        Text("Progress")
-                        Spacer()
-                        Text("\(min(active.progress, active.target)) / \(active.target)")
+            // Fixed Slot 3: Unified Footer (76pt — zero shift)
+            VStack(spacing: 8) {
+                if !active.unlocked && isOwner {
+                    VStack(spacing: 6) {
+                        GeometryReader { geo in
+                            let pct = min(1.0, Double(min(active.progress, active.target)) / Double(max(1, active.target)))
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(palette.bgCard)
+                                Capsule().fill(palette.brand).frame(width: geo.size.width * pct)
+                            }
+                        }
+                        .frame(height: 6)
+                        Text("\(min(active.progress, active.target)) / \(active.target) (\(Int((min(1.0, Double(min(active.progress, active.target)) / Double(max(1, active.target))) * 100).rounded()))%)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(palette.inkMuted)
                     }
-                    .font(.system(size: 11.5))
-                    .foregroundColor(palette.inkMuted)
-                    GeometryReader { geo in
-                        let pct = min(1.0, Double(min(active.progress, active.target)) / Double(max(1, active.target)))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(palette.bgCard)
-                            Capsule().fill(palette.brand).frame(width: geo.size.width * pct)
+                    .frame(maxWidth: 260)
+                } else if !active.unlocked {
+                    Text("Locked · \(active.difficulty.capitalized) tier")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(palette.inkMuted)
+                } else {
+                    if active.isStacked && active.tiers.count > 1 {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(active.tiers) { tier in
+                                    let sel = (tierOverride ?? active.tierLevel) == tier.tier
+                                    Button {
+                                        tierOverride = tier.tier
+                                        let base = (canonicalTarget / 360.0).rounded() * 360.0
+                                        animateToExact(base + 360.0, duration: 0.46)
+                                    } label: {
+                                        Text("\(tier.label) · \(tier.threshold)")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(sel ? palette.bgCanvas : palette.inkSecondary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(Capsule().fill(sel ? palette.inkPrimary : palette.bgCard))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 16)
                         }
                     }
-                    .frame(height: 6)
-                }
-                .frame(maxWidth: 280)
-                .padding(.top, 4)
-            }
 
-            if active.isStacked && !active.tiers.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(active.tiers) { tier in
-                            let sel = (tierOverride ?? active.tierLevel) == tier.tier
+                    HStack(spacing: 8) {
+                        if isOwner {
                             Button {
-                                tierOverride = tier.tier
+                                onTogglePin(active.slug)
                             } label: {
-                                Text("\(tier.label) · \(tier.title)")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(sel ? palette.brand : palette.inkSecondary)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(sel ? palette.brand.opacity(0.12) : palette.bgCard))
-                                    .overlay(Capsule().stroke(sel ? palette.brand : palette.borderHairline, lineWidth: 1))
+                                Text(active.isPinned ? "Pinned" : "Pin")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(active.isPinned ? palette.bgCanvas : palette.inkPrimary)
+                                    .padding(.horizontal, 18)
+                                    .frame(height: 36)
+                                    .background(Capsule().fill(active.isPinned ? palette.inkPrimary : palette.bgCard))
                             }
                             .buttonStyle(.plain)
                         }
+                        Button {
+                            onShareBadge(active)
+                        } label: {
+                            Text("Share")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor((isOwner && !active.isPinned) ? palette.bgCanvas : palette.inkPrimary)
+                                .padding(.horizontal, 18)
+                                .frame(height: 36)
+                                .background(Capsule().fill((isOwner && !active.isPinned) ? palette.inkPrimary : palette.bgCard))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 16)
                 }
             }
-
-            HStack(spacing: 10) {
-                if isOwner && active.unlocked {
-                    Button {
-                        onTogglePin(active.slug)
-                    } label: {
-                        Label(active.isPinned ? "Pinned" : "Pin", systemImage: active.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(active.isPinned ? palette.bgCanvas : palette.inkPrimary)
-                            .padding(.horizontal, 16)
-                            .frame(height: 36)
-                            .background(Capsule().fill(active.isPinned ? palette.inkPrimary : Color.clear))
-                            .overlay(Capsule().stroke(active.isPinned ? Color.clear : palette.borderStrong, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button {
-                    onShareBadge(active)
-                } label: {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(palette.inkPrimary)
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        .overlay(Capsule().stroke(palette.borderStrong, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.top, 4)
+            .frame(height: 76, alignment: .center)
         }
-        .padding(.vertical, 24)
+        .padding(.top, 8)
         .frame(maxWidth: .infinity)
     }
 
     private var difficultyBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ForEach(difficultyTabs, id: \.key) { tab in
                     let sel = activeDiff == tab.key
                     Button {
@@ -328,15 +330,15 @@ struct AchievementsView: View {
                         Text(tab.label)
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundColor(sel ? palette.bgCanvas : palette.inkSecondary)
-                            .padding(.horizontal, 13)
-                            .frame(height: 30)
+                            .padding(.horizontal, 14)
+                            .frame(height: 32)
                             .background(Capsule().fill(sel ? palette.inkPrimary : palette.bgCard))
                     }
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
         }
     }
 
@@ -386,11 +388,13 @@ struct AchievementsView: View {
                                         Text(item.name)
                                             .font(.system(size: 10.5, weight: .semibold))
                                             .foregroundColor(item.unlocked ? palette.inkPrimary : palette.inkMuted)
-                                            .lineLimit(1)
+                                            .multilineTextAlignment(.center)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .top)
                                     }
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 10)
-                                    .padding(.horizontal, 4)
+                                    .padding(.horizontal, 3)
                                     .background(RoundedRectangle(cornerRadius: 16).fill(isSel ? palette.bgCard : Color.clear))
                                 }
                                 .buttonStyle(.plain)
@@ -401,6 +405,6 @@ struct AchievementsView: View {
                 }
             }
         }
-        .padding(.top, 14)
+        .padding(.top, 12)
     }
 }

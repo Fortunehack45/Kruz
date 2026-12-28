@@ -6,8 +6,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.kruz.app.ui.components.computeCanonicalSnapAngle
+import com.kruz.app.ui.components.normalizeNavTargetAngle
+import kotlin.math.abs
 import com.kruz.app.model.AchievementBadgeSummaryItem
 import com.kruz.app.model.AchievementItem
 import com.kruz.app.model.AchievementTierItem
@@ -240,5 +244,136 @@ class KruzAchievementsTest {
         composeRule.onNodeWithText("Legendary").performClick()
         assertTrue(composeRule.onAllNodesWithText("Early Founder").fetchSemanticsNodes().isNotEmpty())
         composeRule.onNodeWithContentDescription("Back").assertIsDisplayed()
+    }
+
+    @Test
+    fun canonicalCoinRotationAnglesNeverFreezeMidTurn() {
+        // Navigating from arbitrary mid-turn angles always settles squarely at an exact 360° front face
+        val midAngles = listOf(0f, 37f, 90f, 127.5f, 180f, 243f, 359f, -45f, -210f)
+        for (angle in midAngles) {
+            for (dir in listOf(-1, 1)) {
+                val target = normalizeNavTargetAngle(angle, dir)
+                val mod360 = ((target % 360f) + 360f) % 360f
+                assertTrue("Expected exact 0° front face for ($angle, $dir), got $target", mod360 < 0.01f || abs(mod360 - 360f) < 0.01f)
+            }
+        }
+        // Drag release / cancellation always snaps to exact 0° or 180° face
+        for (angle in midAngles) {
+            for (vx in listOf(-900f, 0f, 900f)) {
+                val snapped = computeCanonicalSnapAngle(angle, vx)
+                val mod180 = ((snapped % 180f) + 180f) % 180f
+                assertTrue("Expected exact 180° multiple for ($angle, $vx), got $snapped", mod180 < 0.01f || abs(mod180 - 180f) < 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun achievementsHeroStageCausesZeroLayoutShiftAcrossSwitches() {
+        val sampleItems = listOf(
+            AchievementItem(
+                slug = "streak_flame",
+                name = "Streak Flame",
+                category = "streaks",
+                difficulty = "easy",
+                difficultyRank = 2,
+                description = "Keep an active daily streak across posts, replies, or KZ check-ins.",
+                emblemKey = "streak",
+                enamelTopHex = 0xFFFF6A45L,
+                enamelBottomHex = 0xFFB52E10L,
+                baseRim = "bronze",
+                isStacked = true,
+                tiers = listOf(
+                    AchievementTierItem(1, "x1", 5, "steel", "Spark"),
+                    AchievementTierItem(2, "x2", 20, "bronze", "Regular"),
+                ),
+                rewardKz = 0.0,
+                sortOrder = 10,
+                unlocked = false,
+                tierLevel = 0,
+                rim = "locked",
+                progress = 2,
+                target = 5,
+                unlockedAt = null,
+                isPinned = false,
+            ),
+            AchievementItem(
+                slug = "conversation_starter",
+                name = "Conversation Starter",
+                category = "squads",
+                difficulty = "medium",
+                difficultyRank = 3,
+                description = "Have a single post receive 25 replies from unique users.",
+                emblemKey = "chat",
+                enamelTopHex = 0xFF0D9488L,
+                enamelBottomHex = 0xFF115E59L,
+                baseRim = "silver",
+                isStacked = true,
+                tiers = listOf(
+                    AchievementTierItem(1, "x1", 25, "silver", "Starter"),
+                    AchievementTierItem(2, "x2", 100, "gold", "Host"),
+                ),
+                rewardKz = 0.0,
+                sortOrder = 20,
+                unlocked = true,
+                tierLevel = 1,
+                rim = "silver",
+                progress = 25,
+                target = 100,
+                unlockedAt = "2026-12-26T10:00:00Z",
+                isPinned = false,
+            ),
+            AchievementItem(
+                slug = "community_explorer",
+                name = "Community Explorer",
+                category = "squads",
+                difficulty = "easy",
+                difficultyRank = 2,
+                description = "Join 5 squads.",
+                emblemKey = "compass",
+                enamelTopHex = 0xFF7C3AEDL,
+                enamelBottomHex = 0xFF4C1D95L,
+                baseRim = "bronze",
+                isStacked = false,
+                tiers = emptyList(),
+                rewardKz = 0.0,
+                sortOrder = 30,
+                unlocked = false,
+                tierLevel = 0,
+                rim = "locked",
+                progress = 1,
+                target = 5,
+                unlockedAt = null,
+                isPinned = false,
+            ),
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides DesignTokens.paletteFor(KruzThemeMode.LIGHT)) {
+                AchievementsScreen(
+                    handle = "fortune",
+                    items = sampleItems,
+                    isOwner = true,
+                    initialSlug = "streak_flame",
+                    onTogglePin = {},
+                    onShareBadge = {},
+                    onBack = {},
+                )
+            }
+        }
+
+        val yLocked2Line = composeRule.onNodeWithTag("achievements_diff_filters").fetchSemanticsNode().positionInRoot.y
+        composeRule.onNodeWithContentDescription("Next").performClick()
+        composeRule.waitForIdle()
+        val yUnlockedStacked = composeRule.onNodeWithTag("achievements_diff_filters").fetchSemanticsNode().positionInRoot.y
+        composeRule.onNodeWithContentDescription("Next").performClick()
+        composeRule.waitForIdle()
+        val yLocked1Line = composeRule.onNodeWithTag("achievements_diff_filters").fetchSemanticsNode().positionInRoot.y
+
+        assertEquals("Filter bar shifted on unlocked stacked switch", yLocked2Line, yUnlockedStacked, 0.5f)
+        assertEquals("Filter bar shifted on 1-line locked switch", yLocked2Line, yLocked1Line, 0.5f)
+        // Flip to reverse face and confirm full title is present (no ellipsis truncation in string value)
+        composeRule.onNodeWithText("Flip").performClick()
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("COMMUNITY EXPLORER", ignoreCase = true).fetchSemanticsNodes().isNotEmpty())
     }
 }

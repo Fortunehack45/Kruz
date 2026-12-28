@@ -144,6 +144,7 @@ public struct KruzRootView: View {
             handleIncomingURL(url)
         }
         .task {
+            KruzMemoryManager.shared.configure()
             KruzPushManager.shared.configure()
             KruzPushManager.shared.onDeepLink = { target in
                 applyDeepLink(target)

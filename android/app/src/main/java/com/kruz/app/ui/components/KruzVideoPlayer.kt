@@ -35,7 +35,6 @@ import java.util.concurrent.ConcurrentHashMap
  * and revisiting clips start immediately without re-downloading over mobile networks.
  */
 object KruzVideoDiskCache {
-    private const val MAX_CACHE_BYTES = 180L * 1024L * 1024L
     private const val MAX_SINGLE_FILE_BYTES = 65L * 1024L * 1024L
     private val inFlight = ConcurrentHashMap<String, Boolean>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -122,11 +121,12 @@ object KruzVideoDiskCache {
 
     private fun evictIfNeeded(dir: File) {
         runCatching {
+            val maxBytes = com.kruz.app.util.KruzMemoryBudget.current.maxVideoDiskCacheBytes
             val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".mp4") } ?: return
             var total = files.sumOf { it.length() }
-            if (total <= MAX_CACHE_BYTES) return
+            if (total <= maxBytes) return
             files.sortedBy { it.lastModified() }.forEach { f ->
-                if (total <= MAX_CACHE_BYTES) return
+                if (total <= maxBytes) return
                 val len = f.length()
                 if (f.delete()) total -= len
             }
@@ -171,6 +171,7 @@ fun KruzVideoPlayer(
     }
 
     val mediaPlayerRef = remember(videoUrl) { mutableStateOf<MediaPlayer?>(null) }
+    val surfaceRef = remember(videoUrl) { mutableStateOf<Surface?>(null) }
     val preparedRef = remember(videoUrl) { mutableStateOf(false) }
     val latestPlaying by rememberUpdatedState(isPlaying)
     val latestMuted by rememberUpdatedState(isMuted)
@@ -251,12 +252,17 @@ fun KruzVideoPlayer(
             preparedRef.value = false
             mediaPlayerRef.value?.let { mp ->
                 runCatching {
+                    mp.setSurface(null)
                     if (mp.isPlaying) mp.stop()
                     mp.reset()
                     mp.release()
                 }
             }
             mediaPlayerRef.value = null
+            surfaceRef.value?.let { s ->
+                runCatching { s.release() }
+            }
+            surfaceRef.value = null
         }
     }
 
@@ -300,7 +306,9 @@ fun KruzVideoPlayer(
 
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                            surfaceRef.value?.let { old -> runCatching { old.release() } }
                             val surface = Surface(st)
+                            surfaceRef.value = surface
                             val mp = MediaPlayer()
                             mediaPlayerRef.value = mp
                             runCatching {
@@ -371,12 +379,17 @@ fun KruzVideoPlayer(
                             preparedRef.value = false
                             mediaPlayerRef.value?.let { mp ->
                                 runCatching {
+                                    mp.setSurface(null)
                                     if (mp.isPlaying) mp.stop()
                                     mp.reset()
                                     mp.release()
                                 }
                             }
                             mediaPlayerRef.value = null
+                            surfaceRef.value?.let { s ->
+                                runCatching { s.release() }
+                            }
+                            surfaceRef.value = null
                             return true
                         }
 
