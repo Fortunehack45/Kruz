@@ -44,32 +44,55 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Assemble Debug APK
+      - name: Assemble Direct Debug APK
         working-directory: android
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle :app:assembleDirectDebug --no-daemon --stacktrace
 
-      - name: Prepare APK artifact
+      - name: Prepare APK artifact & update manifest
         id: apk
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          SRC="android/app/build/outputs/apk/direct/debug/app-direct-debug.apk"
           test -f "$SRC"
           SHORT_SHA="${GITHUB_SHA::7}"
           TAG="debug-build-${GITHUB_RUN_NUMBER}"
-          OUT="kruz-android-debug-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}.apk"
+          OUT="kruz-android-direct-debug-b${GITHUB_RUN_NUMBER}-${SHORT_SHA}.apk"
           cp "$SRC" "$OUT"
+          SHA256="$(sha256sum "$OUT" | awk '{print $1}')"
+          NOTES="$(git log -1 --pretty=%s)"
+          VCODE=$((100 + GITHUB_RUN_NUMBER))
+          VNAME="1.0.${GITHUB_RUN_NUMBER}"
+          DL_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${OUT}"
+          SHA256="$SHA256" NOTES="$NOTES" VCODE="$VCODE" VNAME="$VNAME" DL_URL="$DL_URL" node -e '
+            const fs = require("fs");
+            fs.writeFileSync("kruz-direct-update.json", JSON.stringify({
+              channel: "direct",
+              buildType: "debug",
+              versionCode: Number(process.env.VCODE),
+              versionName: process.env.VNAME,
+              minVersionCode: 0,
+              mandatory: false,
+              sha256: process.env.SHA256,
+              downloadUrl: process.env.DL_URL,
+              releaseNotes: process.env.NOTES || "Bug fixes and improvements."
+            }, null, 2));
+          '
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "file=$OUT" >> "$GITHUB_OUTPUT"
           echo "short_sha=$SHORT_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Debug APK workflow artifact
+      - name: Upload Direct Debug APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kruz-android-debug-b${{ github.run_number }}
-          path: ${{ steps.apk.outputs.file }}
+          name: kruz-android-direct-debug-b${{ github.run_number }}
+          path: |
+            ${{ steps.apk.outputs.file }}
+            kruz-direct-update.json
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release with Debug APK
+      - name: Publish GitHub Release with Direct Debug APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -78,11 +101,11 @@ jobs:
           SHORT_SHA="${{ steps.apk.outputs.short_sha }}"
           COMMIT_MSG="$(git log -1 --pretty=%s)"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$FILE" --clobber
+            gh release upload "$TAG" "$FILE" kruz-direct-update.json --clobber
           else
-            gh release create "$TAG" "$FILE" \
-              --title "Kruz Debug APK #${GITHUB_RUN_NUMBER} (${SHORT_SHA})" \
-              --notes "Automated Android Debug APK build from \`${GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`): ${COMMIT_MSG}" \
+            gh release create "$TAG" "$FILE" kruz-direct-update.json \
+              --title "Kruz Direct APK #${GITHUB_RUN_NUMBER} (${SHORT_SHA})" \
+              --notes "Automated Android Direct APK build from \`${GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`): ${COMMIT_MSG}" \
               --target "${GITHUB_SHA}" \
               --latest
           fi

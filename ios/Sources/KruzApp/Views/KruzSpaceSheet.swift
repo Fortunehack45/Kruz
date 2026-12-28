@@ -107,6 +107,9 @@ struct KruzSpaceRoomSheet: View {
     @State private var rtcStatus = "Connecting audio..."
     @State private var speakingIds: Set<String> = []
     @State private var stopUploadNonce = 0
+    @State private var isSavingReplay = false
+    @State private var pendingEndAfterSave = false
+    @State private var finishFallbackTask: Task<Void, Never>? = nil
 
     private var isHost: Bool { !currentUserId.isEmpty && space.hostId == currentUserId }
 
@@ -155,8 +158,25 @@ struct KruzSpaceRoomSheet: View {
                 },
                 onSpeakingPeersChange: { ids in speakingIds = ids },
                 onRecordingFinished: { url, dur in
-                    if let url, !url.isEmpty {
-                        Task { _ = await KruzBackendClient.shared.saveSpaceRecording(spaceId: space.id, audioUrl: url, durationSec: dur) }
+                    finishFallbackTask?.cancel()
+                    finishFallbackTask = nil
+                    Task {
+                        if let url, !url.isEmpty {
+                            _ = await KruzBackendClient.shared.saveSpaceRecording(spaceId: space.id, audioUrl: url, durationSec: dur)
+                            await MainActor.run { onToast("Space replay saved") }
+                        } else if pendingEndAfterSave {
+                            await MainActor.run { onToast("Space ended · No audio was captured") }
+                        }
+                        if pendingEndAfterSave {
+                            _ = await KruzBackendClient.shared.endSpace(spaceId: space.id)
+                            await MainActor.run {
+                                isSavingReplay = false
+                                pendingEndAfterSave = false
+                                KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
+                                onEndOrLeave()
+                                dismiss()
+                            }
+                        }
                     }
                 }
             )
@@ -257,23 +277,44 @@ struct KruzSpaceRoomSheet: View {
                     }
 
                     Button {
-                        if isHost {
+                        if isSavingReplay { return }
+                        if isHost && space.recordSpace {
+                            isSavingReplay = true
+                            pendingEndAfterSave = true
                             stopUploadNonce += 1
-                            Task { _ = await KruzBackendClient.shared.endSpace(spaceId: space.id) }
+                            finishFallbackTask?.cancel()
+                            finishFallbackTask = Task {
+                                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                                guard !Task.isCancelled else { return }
+                                await MainActor.run {
+                                    guard pendingEndAfterSave else { return }
+                                    pendingEndAfterSave = false
+                                    isSavingReplay = false
+                                    Task { _ = await KruzBackendClient.shared.endSpace(spaceId: space.id) }
+                                    KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
+                                    onEndOrLeave()
+                                    dismiss()
+                                }
+                            }
                         } else {
-                            Task { _ = await KruzBackendClient.shared.leaveSpace(spaceId: space.id) }
+                            if isHost {
+                                Task { _ = await KruzBackendClient.shared.endSpace(spaceId: space.id) }
+                            } else {
+                                Task { _ = await KruzBackendClient.shared.leaveSpace(spaceId: space.id) }
+                            }
+                            KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
+                            onEndOrLeave()
+                            dismiss()
                         }
-                        KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
-                        onEndOrLeave()
-                        dismiss()
                     } label: {
-                        Text(isHost ? "End Space" : "Leave")
+                        Text(isSavingReplay ? "Saving..." : (isHost ? "End Space" : "Leave"))
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 18)
                             .frame(height: 44)
                             .background(Capsule().fill(palette.crimson))
                     }
+                    .disabled(isSavingReplay)
                 }
             }
             .padding(14)

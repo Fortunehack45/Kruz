@@ -2669,20 +2669,42 @@ fun ChatHubScreen(
 
                     // Compact Kruz Filter Pills
                     item(key = "filters") {
+                        val unreadChatsCount = remember(threads) { threads.count { it.unread > 0 } }
+                        val groupsCount = remember(threads) { threads.count { it.type != "dm" } }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("All", "Unread", "Groups").forEach { mode ->
                                 val active = dmFilter == mode
-                                Text(
-                                    mode,
-                                    color = if (active) p.btnSolidInk else p.inkSecondary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                val badgeCount = when (mode) {
+                                    "Unread" -> unreadChatsCount
+                                    "Groups" -> groupsCount
+                                    else -> 0
+                                }
+                                Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(if (active) p.btnSolidBg else p.bgCard)
                                         .clickable { dmFilter = mode }
                                         .padding(horizontal = 14.dp, vertical = 6.dp),
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        mode,
+                                        color = if (active) p.btnSolidInk else p.inkSecondary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                                        softWrap = false,
+                                    )
+                                    if (badgeCount > 0) {
+                                        Text(
+                                            if (badgeCount > 99) "99+" else "$badgeCount",
+                                            color = if (active) p.btnSolidInk.copy(alpha = 0.85f) else p.inkMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2834,15 +2856,37 @@ fun ChatHubScreen(
                                         softWrap = false,
                                     )
                                 }
-                                if (t.unread > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(p.brand)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        contentAlignment = Alignment.Center,
+                                if (t.unread > 0 || t.muted) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        Text("${t.unread}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, softWrap = false)
+                                        if (t.muted) {
+                                            Icon(
+                                                KruzIcons.SpeakerSimpleSlash,
+                                                contentDescription = "Muted",
+                                                tint = p.inkMuted,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                        }
+                                        if (t.unread > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                                    .clip(CircleShape)
+                                                    .background(p.brand)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    if (t.unread > 99) "99+" else "${t.unread}",
+                                                    color = Color.White,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    softWrap = false,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

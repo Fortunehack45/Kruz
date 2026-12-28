@@ -75,6 +75,8 @@ interface PulseFeedViewProps {
   onOpenShareSheet?: (post: PulsePost) => void;
   onQuotePost?: (post: PulsePost) => void;
   onDeletePost?: (postId: string) => void;
+  onQuickCreatePost?: (body: string) => void;
+  onOpenFullComposer?: () => void;
   pinnedPostId?: string | null;
   onTogglePinPost?: (postId: string) => void;
   onOpenPremium?: () => void;
@@ -151,9 +153,12 @@ export function PulseFeedView({
   onOpenMedia,
   onOpenUrl,
   onToast,
+  onQuickCreatePost,
+  onOpenFullComposer,
 }: PulseFeedViewProps) {
   const [subTab, setSubTab] = useState<'for-you' | 'campus' | 'following'>('for-you');
   const [showSpaces, setShowSpaces] = useState(false);
+  const [quickDraft, setQuickDraft] = useState('');
   const [replyText, setReplyText] = useState('');
   const [replyImage, setReplyImage] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<{ id: string; handle: string } | null>(null);
@@ -285,6 +290,7 @@ export function PulseFeedView({
   }, [openPostId]);
 
   const baseFilteredPosts = posts.filter((p) => {
+    if (p.author.accountStatus === 'suspended' || p.author.isBanned) return false;
     if (hiddenPostIds.includes(p.id) || mutedHandles.includes(p.author.handle)) return false;
     if (subTab === 'for-you') return true;
     if (subTab === 'campus') return p.category === 'campus' || p.author.campus === campus;
@@ -1143,6 +1149,83 @@ export function PulseFeedView({
             onOpenStory={onOpenStory}
             onOpenComposer={onOpenStoryComposer}
           />
+        </div>
+      )}
+
+      {/* X-style Inline Desktop Quick Composer (hidden on <768px mobile) */}
+      {(onQuickCreatePost || onOpenFullComposer) && (
+        <div className="desktop-inline-composer">
+          <Avatar
+            initials={currentUser.initials}
+            color={currentUser.accentColor}
+            src={currentUser.avatarUrl}
+            shape={currentUser.avatarShape}
+            size={40}
+          />
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              type="text"
+              value={quickDraft}
+              onChange={(e) => setQuickDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && quickDraft.trim()) {
+                  e.preventDefault();
+                  if (onQuickCreatePost) {
+                    onQuickCreatePost(quickDraft.trim());
+                    setQuickDraft('');
+                  } else {
+                    onOpenFullComposer?.();
+                  }
+                }
+              }}
+              placeholder="What's happening on campus?"
+              style={{
+                width: '100%',
+                background: 'transparent',
+                border: 'none',
+                outline: 'none',
+                fontSize: 18,
+                color: 'var(--ink-primary)',
+                padding: '6px 0',
+              }}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid var(--border-hairline)', paddingTop: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => onOpenFullComposer?.()}
+                  aria-label="Add media"
+                  style={{ width: 32, height: 32, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand)' }}
+                >
+                  <ImageIcon size={19} weight="bold" />
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={!quickDraft.trim() && Boolean(onQuickCreatePost)}
+                onClick={() => {
+                  const text = quickDraft.trim();
+                  if (text && onQuickCreatePost) {
+                    onQuickCreatePost(text);
+                    setQuickDraft('');
+                  } else {
+                    onOpenFullComposer?.();
+                  }
+                }}
+                style={{
+                  height: 36,
+                  padding: '0 20px',
+                  borderRadius: 999,
+                  background: quickDraft.trim() || !onQuickCreatePost ? '#FF4F04' : 'rgba(255,79,4,0.42)',
+                  color: '#FFFFFF',
+                  fontSize: 14,
+                  fontWeight: 800,
+                }}
+              >
+                Post
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

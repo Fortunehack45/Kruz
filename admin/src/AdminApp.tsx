@@ -19,7 +19,7 @@ import {
 } from '@phosphor-icons/react';
 import { adminCheckSession, adminFetch, adminLogin, adminLogout, KRUZ_API_URL } from './adminApi';
 
-type Tab = 'overview' | 'requests' | 'monetization' | 'users' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
+type Tab = 'overview' | 'requests' | 'monetization' | 'users' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
 
 interface OverviewData {
   users?: number;
@@ -75,7 +75,14 @@ export function AdminApp() {
   const [editClearAffil, setEditClearAffil] = useState(false);
   const [editBan, setEditBan] = useState(false);
   const [editBanReason, setEditBanReason] = useState('');
+  const [editStatus, setEditStatus] = useState<'active' | 'restricted' | 'suspended'>('active');
+  const [editRestDays, setEditRestDays] = useState<'1' | '3' | '7' | '14' | 'indefinite'>('3');
+  const [editRestReason, setEditRestReason] = useState('');
+  const [editRestFeatures, setEditRestFeatures] = useState<string[]>(['posting']);
   const [editKzDelta, setEditKzDelta] = useState('0');
+  const [appeals, setAppeals] = useState<any[]>([]);
+  const [appealFilter, setAppealFilter] = useState<'pending' | 'under_review' | 'approved' | 'rejected' | 'all'>('pending');
+  const [appealNotes, setAppealNotes] = useState<Record<string, string>>({});
 
   const [reports, setReports] = useState<any[]>([]);
   const [reportFilter, setReportFilter] = useState<'open' | 'resolved' | 'dismissed' | 'all'>('open');
@@ -173,6 +180,10 @@ export function AdminApp() {
       const res = await adminFetch(`/v1/admin/users?q=${encodeURIComponent(userQuery.trim())}&limit=80`);
       if (res.ok) setUsers(Array.isArray(res.data?.data) ? res.data.data : []);
       else showToast(res.error);
+    } else if (target === 'appeals') {
+      const res = await adminFetch(`/v1/admin/appeals?status=${encodeURIComponent(appealFilter)}`);
+      if (res.ok) setAppeals(Array.isArray(res.data?.data) ? res.data.data : []);
+      else showToast(res.error);
     } else if (target === 'reports') {
       const res = await adminFetch(`/v1/admin/reports?status=${encodeURIComponent(reportFilter)}`);
       if (res.ok) setReports(Array.isArray(res.data?.data) ? res.data.data : []);
@@ -219,7 +230,7 @@ export function AdminApp() {
 
   useEffect(() => {
     if (adminEmail) void loadTab(tab);
-  }, [adminEmail, tab, reqFilter, reportFilter, postKind, payoutFilter]);
+  }, [adminEmail, tab, reqFilter, appealFilter, reportFilter, postKind, payoutFilter]);
 
   const runLedgerCheck = async () => {
     const res = await adminFetch('/v1/admin/ledger-verify');
@@ -246,13 +257,25 @@ export function AdminApp() {
     setEditTier(u.account_tier || 'free');
     setEditAffil(u.affiliated_org || '');
     setEditClearAffil(false);
-    setEditBan(Boolean(u.is_banned));
+    const st: 'active' | 'restricted' | 'suspended' = u.is_banned || u.account_status === 'suspended'
+      ? 'suspended'
+      : u.account_status === 'restricted'
+        ? 'restricted'
+        : 'active';
+    setEditStatus(st);
+    setEditBan(st === 'suspended');
     setEditBanReason(u.ban_reason || '');
+    setEditRestReason(u.restriction_reason || '');
+    setEditRestFeatures(Array.isArray(u.restricted_features) && u.restricted_features.length ? u.restricted_features : ['posting']);
+    setEditRestDays(u.restricted_until ? '3' : 'indefinite');
     setEditKzDelta('0');
   };
 
   const saveEditUser = async () => {
     if (!editingUser) return;
+    const restrictedUntil = editStatus === 'restricted' && editRestDays !== 'indefinite'
+      ? new Date(Date.now() + Number(editRestDays) * 86_400_000).toISOString()
+      : null;
     const res = await adminFetch('/v1/admin/users', {
       method: 'PATCH',
       body: JSON.stringify({
@@ -260,8 +283,12 @@ export function AdminApp() {
         accountTier: editTier,
         affiliatedOrg: editClearAffil ? null : (editAffil.trim() || null),
         clearAffiliation: editClearAffil,
-        isBanned: editBan,
-        banReason: editBanReason.trim(),
+        accountStatus: editStatus,
+        isBanned: editStatus === 'suspended',
+        banReason: editStatus === 'suspended' ? editBanReason.trim() : '',
+        restrictedUntil,
+        restrictionReason: editStatus === 'restricted' ? editRestReason.trim() : '',
+        restrictedFeatures: editStatus === 'restricted' ? editRestFeatures : [],
         kzDelta: Number(editKzDelta) || 0,
       }),
     });
@@ -269,6 +296,17 @@ export function AdminApp() {
     setEditingUser(null);
     showToast(`Updated @${editingUser.handle}`);
     void loadTab('users');
+  };
+
+  const reviewAppeal = async (id: string, decision: 'approved' | 'rejected') => {
+    const note = (appealNotes[id] || '').trim();
+    const res = await adminFetch('/v1/admin/appeals/review', {
+      method: 'POST',
+      body: JSON.stringify({ appealId: id, decision, reviewerNote: note }),
+    });
+    if (!res.ok) { showToast(res.error); return; }
+    showToast(decision === 'approved' ? 'Appeal approved & account restored' : 'Appeal rejected');
+    void loadTab('appeals');
   };
 
   const resolveReport = async (id: string, status: 'resolved' | 'dismissed', deletePostFlag: boolean) => {
@@ -437,6 +475,7 @@ export function AdminApp() {
     { id: 'requests', label: 'Verification', icon: SealCheck, badge: overview.pending_requests || 0 },
     { id: 'monetization', label: 'Monetization', icon: Bank },
     { id: 'users', label: 'Users & Badges', icon: Users },
+    { id: 'appeals', label: 'Appeals', icon: ShieldCheck, badge: appeals.filter((a) => a.status === 'pending').length },
     { id: 'reports', label: 'Reports', icon: Flag, badge: overview.open_reports || 0 },
     { id: 'posts', label: 'Posts', icon: Article },
     { id: 'communities', label: 'Squads & Groups', icon: UsersThree },
@@ -616,8 +655,78 @@ export function AdminApp() {
                       <td>{u.avatar_shape}</td>
                       <td>{u.affiliated_org || <span style={{ color: 'var(--ink-muted)' }}>None</span>}</td>
                       <td style={{ fontVariantNumeric: 'tabular-nums' }}>{Number(u.kz_balance || 0).toFixed(2)}</td>
-                      <td>{u.is_banned ? <span className="pill pill-red">Banned</span> : <span className="pill pill-green">Active</span>}</td>
+                      <td>
+                        {u.is_banned || u.account_status === 'suspended' ? (
+                          <span className="pill pill-red">Suspended</span>
+                        ) : u.account_status === 'restricted' ? (
+                          <span className="pill pill-orange">Restricted</span>
+                        ) : (
+                          <span className="pill pill-green">Active</span>
+                        )}
+                      </td>
                       <td><button className="btn btn-ghost btn-sm" onClick={() => openEditUser(u)}>Manage</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'appeals' && (
+          <div className="card">
+            <div className="toolbar" style={{ marginBottom: 14 }}>
+              {(['pending', 'under_review', 'approved', 'rejected', 'all'] as const).map((st) => (
+                <button key={st} className={`btn btn-sm ${appealFilter === st ? 'btn-solid' : 'btn-ghost'}`} onClick={() => setAppealFilter(st)}>
+                  {st.replace('_', ' ').toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th>Type</th>
+                    <th>User message</th>
+                    <th>Status</th>
+                    <th>Review</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {appeals.length === 0 ? (
+                    <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: 28 }}>No appeals in this queue.</td></tr>
+                  ) : appeals.map((a) => (
+                    <tr key={a.id}>
+                      <td><strong>{a.display_name || a.handle}</strong><div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{a.handle}</div></td>
+                      <td><span className={a.appeal_type === 'suspended' ? 'pill pill-red' : 'pill pill-orange'}>{a.appeal_type}</span></td>
+                      <td style={{ maxWidth: 320, fontSize: 12.5 }}>
+                        <div>{a.message}</div>
+                        {a.reason_snapshot && <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>Original reason: {a.reason_snapshot}</div>}
+                      </td>
+                      <td><span className={a.status === 'approved' ? 'pill pill-green' : a.status === 'rejected' ? 'pill pill-red' : 'pill pill-orange'}>{a.status}</span></td>
+                      <td style={{ minWidth: 220 }}>
+                        {a.status === 'pending' || a.status === 'under_review' ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <input
+                              className="input"
+                              placeholder="Reviewer note (optional)"
+                              value={appealNotes[a.id] || ''}
+                              onChange={(e) => setAppealNotes((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                            />
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              <button className="btn btn-primary btn-sm" onClick={() => void reviewAppeal(a.id, 'approved')}>
+                                <Check size={13} /> Approve & Restore
+                              </button>
+                              <button className="btn btn-ghost btn-sm" onClick={() => void reviewAppeal(a.id, 'rejected')}>
+                                <X size={13} /> Reject
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{a.reviewer_note || 'Reviewed'}</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1032,10 +1141,49 @@ export function AdminApp() {
               <input className="input" type="number" step="0.5" value={editKzDelta} onChange={(e) => setEditKzDelta(e.target.value)} />
             </div>
             <div className="field">
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <input type="checkbox" checked={editBan} onChange={(e) => setEditBan(e.target.checked)} /> Suspend / ban user
-              </label>
-              {editBan && <input className="input" value={editBanReason} onChange={(e) => setEditBanReason(e.target.value)} placeholder="Reason for ban" />}
+              <label>Account moderation status</label>
+              <select
+                className="select"
+                value={editStatus}
+                onChange={(e) => {
+                  const next = e.target.value as 'active' | 'restricted' | 'suspended';
+                  setEditStatus(next);
+                  setEditBan(next === 'suspended');
+                }}
+              >
+                <option value="active">Active (full access)</option>
+                <option value="restricted">Temporarily restricted</option>
+                <option value="suspended">Suspended (banned)</option>
+              </select>
+              {editStatus === 'restricted' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                  <select className="select" value={editRestDays} onChange={(e) => setEditRestDays(e.target.value as any)}>
+                    <option value="1">24 hours</option>
+                    <option value="3">3 days</option>
+                    <option value="7">7 days</option>
+                    <option value="14">14 days</option>
+                    <option value="indefinite">Indefinite (until lifted)</option>
+                  </select>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
+                    {['posting', 'messaging', 'calling', 'monetization'].map((feat) => (
+                      <label key={feat} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
+                        <input
+                          type="checkbox"
+                          checked={editRestFeatures.includes(feat)}
+                          onChange={(e) => {
+                            setEditRestFeatures((prev) => (e.target.checked ? [...prev, feat] : prev.filter((x) => x !== feat)));
+                          }}
+                        />
+                        {feat}
+                      </label>
+                    ))}
+                  </div>
+                  <input className="input" value={editRestReason} onChange={(e) => setEditRestReason(e.target.value)} placeholder="Restriction reason (visible only to user & admins)" />
+                </div>
+              )}
+              {editStatus === 'suspended' && (
+                <input className="input" style={{ marginTop: 8 }} value={editBanReason} onChange={(e) => setEditBanReason(e.target.value)} placeholder="Suspension reason (visible only to user & admins)" />
+              )}
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button className="btn btn-ghost" onClick={() => setEditingUser(null)}>Cancel</button>

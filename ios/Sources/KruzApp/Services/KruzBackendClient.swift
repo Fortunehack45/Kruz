@@ -99,6 +99,7 @@ public final class KruzBackendClient {
         refreshToken = nil
         currentUserId = nil
         currentEmail = nil
+        KruzFastCache.shared.clearAll()
         deleteKeychain(account: sessionDefaultsKey)
         UserDefaults.standard.removeObject(forKey: sessionDefaultsKey)
         UserDefaults.standard.removeObject(forKey: pkceVerifierKey)
@@ -928,6 +929,14 @@ public final class KruzBackendClient {
         return await patchTable("conversation_members", query: "conversation_id=eq.\(conversationId)&user_id=eq.\(uid)", payload: ["unread_count": 0])
     }
 
+    public func markConversationUnread(conversationId: String) async -> Bool {
+        if await callRPC("mark_conversation_unread", body: ["p_conversation_id": conversationId]) != nil {
+            return true
+        }
+        guard let uid = currentUserId else { return false }
+        return await patchTable("conversation_members", query: "conversation_id=eq.\(conversationId)&user_id=eq.\(uid)", payload: ["unread_count": 1])
+    }
+
     public func setConversationMuted(conversationId: String, muted: Bool, snoozeHours: Int? = nil) async -> Bool {
         await callRPC("set_conversation_muted", body: [
             "p_conversation_id": conversationId,
@@ -1056,7 +1065,58 @@ public final class KruzBackendClient {
 
     public func getProfileRelationship(handle: String) async -> [String: Any]? {
         let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
-        return await callRPC("get_profile_relationship", body: ["p_target_handle": clean])
+        guard let res = await callRPC("get_profile_relationship", body: ["p_target_handle": clean]) else { return nil }
+        KruzFastCache.shared.store(relationship: res, for: clean)
+        return res
+    }
+
+    public func getMyModerationStatus() async -> KruzAccountModerationModel? {
+        guard let obj = await callRPC("get_my_account_moderation_status", body: [:]) else { return nil }
+        var appealModel: KruzAccountAppealModel? = nil
+        if let a = obj["latest_appeal"] as? [String: Any], let aid = a["id"] as? String, !aid.isEmpty {
+            appealModel = KruzAccountAppealModel(
+                id: aid,
+                appealType: (a["appeal_type"] as? String) ?? "suspended",
+                message: (a["message"] as? String) ?? "",
+                status: (a["status"] as? String) ?? "pending",
+                reviewerNote: (a["reviewer_note"] as? String) ?? "",
+                createdAt: (a["created_at"] as? String) ?? ""
+            )
+        }
+        let rf = (obj["restricted_features"] as? [String]) ?? []
+        let effStatus = KruzSupabaseDataService.resolveEffectiveAccountStatus(obj)
+        return KruzAccountModerationModel(
+            accountStatus: effStatus,
+            isBanned: (obj["is_banned"] as? Bool) ?? false,
+            banReason: (obj["ban_reason"] as? String) ?? "",
+            restrictionReason: (obj["restriction_reason"] as? String) ?? "",
+            restrictedUntil: obj["restricted_until"] as? String,
+            restrictedFeatures: rf,
+            suspendedAt: obj["suspended_at"] as? String,
+            latestAppeal: appealModel
+        )
+    }
+
+    public func submitAccountAppeal(message: String) async -> (ok: Bool, error: String?, appeal: KruzAccountAppealModel?) {
+        let clean = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 10 else {
+            return (false, "Please write at least 10 characters for your appeal.", nil)
+        }
+        guard let res = await callRPC("submit_account_appeal", body: ["p_message": clean]) else {
+            return (false, "Could not submit your appeal right now.", nil)
+        }
+        var appealModel: KruzAccountAppealModel? = nil
+        if let a = res["appeal"] as? [String: Any], let aid = a["id"] as? String, !aid.isEmpty {
+            appealModel = KruzAccountAppealModel(
+                id: aid,
+                appealType: (a["appeal_type"] as? String) ?? "suspended",
+                message: (a["message"] as? String) ?? clean,
+                status: (a["status"] as? String) ?? "pending",
+                reviewerNote: (a["reviewer_note"] as? String) ?? "",
+                createdAt: (a["created_at"] as? String) ?? ""
+            )
+        }
+        return (true, nil, appealModel)
     }
 
     public func setPostNotificationMode(handle: String, mode: String) async -> Bool {

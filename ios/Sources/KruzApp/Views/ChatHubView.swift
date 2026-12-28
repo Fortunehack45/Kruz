@@ -409,16 +409,26 @@ struct ChatHubView: View {
                         }
                     }
 
+                    let unreadChatsCount = threads.filter { $0.unread > 0 }.count
+                    let groupsCount = threads.filter { $0.type != "dm" }.count
                     HStack(spacing: 8) {
                         ForEach(["All", "Unread", "Groups"], id: \.self) { mode in
                             let active = filter == mode
+                            let badgeCount = mode == "Unread" ? unreadChatsCount : (mode == "Groups" ? groupsCount : 0)
                             Button { filter = mode } label: {
-                                Text(mode)
-                                    .font(.system(size: 12.5, weight: active ? .bold : .semibold))
-                                    .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
+                                HStack(spacing: 5) {
+                                    Text(mode)
+                                        .font(.system(size: 12.5, weight: active ? .bold : .semibold))
+                                        .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
+                                    if badgeCount > 0 {
+                                        Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(active ? palette.btnSolidInk.opacity(0.85) : palette.inkMuted)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
                             }
                             .buttonStyle(.plain)
                         }
@@ -489,11 +499,11 @@ struct ChatHubView: View {
                                                 .font(.system(size: 11.5, weight: item.unread > 0 ? .bold : .regular))
                                                 .foregroundColor(item.unread > 0 ? palette.brand : palette.inkMuted)
                                             if item.unread > 0 {
-                                                Text("\(item.unread)")
+                                                Text(item.unread > 99 ? "99+" : "\(item.unread)")
                                                     .font(.system(size: 10.5, weight: .bold))
                                                     .foregroundColor(.white)
+                                                    .frame(minWidth: 20, minHeight: 20)
                                                     .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
                                                     .background(Capsule().fill(palette.brand))
                                             }
                                         }

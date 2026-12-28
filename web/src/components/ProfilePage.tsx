@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  getCachedMonetization,
+  getCachedProfile,
+  getCachedRelationship,
+  resolveEffectiveAccountStatus,
+  setCachedMonetization,
+} from '../services/kruzCache';
+import { KruzRulesModal } from './AccountModerationViews';
+import {
+  ShieldWarning,
+  UserCircle,
+  Warning,
+} from '@phosphor-icons/react';
+import {
   ArrowLeft,
   ArrowUp,
   Bell,
@@ -105,6 +118,8 @@ interface ProfilePageProps {
   onOpenUrl?: (url: string) => void;
   onNavScroll?: (hidden: boolean) => void;
   onToast: (msg: string) => void;
+  ownerModeration?: import('../types').AccountModerationStatus | null;
+  onOpenAppeal?: () => void;
 }
 
 export function ProfilePage({
@@ -158,17 +173,24 @@ export function ProfilePage({
   onOpenUrl,
   onNavScroll,
   onToast,
+  ownerModeration,
+  onOpenAppeal,
 }: ProfilePageProps) {
-  const [liveProfile, setLiveProfile] = useState<UserProfile | null>(null);
-  const [remoteLoading, setRemoteLoading] = useState(false);
+  const initialCachedProf = !isSelf && initialProfile.handle ? getCachedProfile(initialProfile.handle) : null;
+  const initialCachedRel = !isSelf && initialProfile.handle ? getCachedRelationship(initialProfile.handle) : null;
+  const initialCachedMon = !isSelf && initialProfile.handle ? getCachedMonetization(initialProfile.handle) : undefined;
+  const [liveProfile, setLiveProfile] = useState<UserProfile | null>(initialCachedProf);
+  const [remoteLoading, setRemoteLoading] = useState(!isSelf && !initialCachedProf && Boolean(initialProfile.handle));
   const profile = !isSelf && liveProfile ? liveProfile : initialProfile;
   const [tab, setTab] = useState<'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
-  const [following, setFollowing] = useState(false);
-  const [followsMe, setFollowsMe] = useState(false);
-  const [followersLive, setFollowersLive] = useState<number | null>(null);
-  const [followingLive, setFollowingLive] = useState<number | null>(null);
-  const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>('off');
-  const [creatorMon, setCreatorMon] = useState<import('../types').CreatorPublicMonetization | null>(null);
+  const [following, setFollowing] = useState(Boolean(initialCachedRel?.following));
+  const [followsMe, setFollowsMe] = useState(Boolean(initialCachedRel?.followsMe));
+  const [followersLive, setFollowersLive] = useState<number | null>(initialCachedRel?.followersCount ?? initialCachedProf?.followers ?? null);
+  const [followingLive, setFollowingLive] = useState<number | null>(initialCachedRel?.followingCount ?? initialCachedProf?.following ?? null);
+  const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>(initialCachedRel?.postNotificationMode ?? 'off');
+  const [creatorMon, setCreatorMon] = useState<import('../types').CreatorPublicMonetization | null>(initialCachedMon ?? null);
+  const [revealedRestricted, setRevealedRestricted] = useState(false);
+  const [showRulesModal, setShowRulesModal] = useState(false);
   const [showNotifSheet, setShowNotifSheet] = useState(false);
   const [editOpen, setEditOpen] = useState(initialEditOpen);
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(initialVerifiedSheetOpen);
@@ -185,19 +207,24 @@ export function ProfilePage({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setLiveProfile(null);
-    setFollowersLive(null);
-    setFollowingLive(null);
-    setFollowing(false);
-    setFollowsMe(false);
-    setPostNotifMode('off');
+    setRevealedRestricted(false);
+    const cachedProf = !isSelf && initialProfile.handle ? getCachedProfile(initialProfile.handle) : null;
+    const cachedRel = !isSelf && initialProfile.handle ? getCachedRelationship(initialProfile.handle) : null;
+    const cachedMon = !isSelf && initialProfile.handle ? getCachedMonetization(initialProfile.handle) : undefined;
+    setLiveProfile(cachedProf);
+    setFollowersLive(cachedRel?.followersCount ?? cachedProf?.followers ?? null);
+    setFollowingLive(cachedRel?.followingCount ?? cachedProf?.following ?? null);
+    setFollowing(Boolean(cachedRel?.following));
+    setFollowsMe(Boolean(cachedRel?.followsMe));
+    setPostNotifMode(cachedRel?.postNotificationMode ?? 'off');
+    setCreatorMon(cachedMon ?? null);
     if (isSelf || !initialProfile.handle) {
       setRemoteLoading(false);
       return;
     }
     void recordProfileVisit(initialProfile.handle);
     let active = true;
-    setRemoteLoading(true);
+    setRemoteLoading(!cachedProf);
     (async () => {
       try {
         const [pRow, rel, mon] = await Promise.all([
@@ -207,6 +234,7 @@ export function ProfilePage({
         ]);
         if (!active) return;
         setCreatorMon(mon);
+        setCachedMonetization(initialProfile.handle, mon);
         if (pRow) {
           setLiveProfile(pRow);
           setFollowersLive(pRow.followers);
@@ -218,6 +246,18 @@ export function ProfilePage({
           setFollowersLive(rel.followersCount);
           setFollowingLive(rel.followingCount);
           setPostNotifMode(rel.postNotificationMode);
+          if (rel.accountStatus && rel.accountStatus !== 'active') {
+            setLiveProfile((prev) => {
+              const base = prev || pRow || initialProfile;
+              return {
+                ...base,
+                accountStatus: rel.accountStatus,
+                isBanned: rel.accountStatus === 'suspended',
+                restrictedUntil: rel.restrictedUntil,
+                restrictedFeatures: rel.restrictedFeatures,
+              };
+            });
+          }
         }
       } catch {
         // ignore offline
@@ -832,6 +872,161 @@ export function ProfilePage({
     return <ProfilePageSkeleton isOrg={initialProfile.avatarShape === 'square'} />;
   }
 
+  const effectiveModStatus = resolveEffectiveAccountStatus(
+    isSelf && ownerModeration ? ownerModeration : profile,
+  );
+  const restrictedFeaturesList = isSelf && ownerModeration
+    ? ownerModeration.restrictedFeatures
+    : (profile.restrictedFeatures || []);
+
+  // Visitor View — Suspended Account (X/Instagram industry standard, matte Kruz style)
+  if (!isSelf && effectiveModStatus === 'suspended') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-canvas)' }}>
+        <div className="profile-sticky-header" style={{ background: 'var(--bg-canvas)' }}>
+          <button className="profile-overlay-btn" style={{ background: 'var(--bg-input)', color: 'var(--ink-primary)' }} onClick={onBack} aria-label="Back">
+            <ArrowLeft size={19} weight="bold" />
+          </button>
+          <strong style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</strong>
+          <div style={{ width: 34 }} />
+        </div>
+        <div style={{ height: 156, width: '100%', background: 'var(--bg-subtle)', flexShrink: 0 }} />
+        <div style={{ position: 'relative', height: 52, padding: '0 16px' }}>
+          <div
+            style={{
+              position: 'absolute',
+              left: 16,
+              top: -40,
+              width: 84,
+              height: 84,
+              borderRadius: '50%',
+              background: 'var(--bg-input)',
+              border: '4px solid var(--bg-canvas)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <UserCircle size={48} weight="light" />
+          </div>
+        </div>
+        <div style={{ padding: '4px 16px 20px' }}>
+          <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</div>
+        </div>
+        <div style={{ padding: '48px 28px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+          <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-primary)' }}>
+            Account suspended
+          </h2>
+          <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.45, color: 'var(--ink-muted)', maxWidth: 320 }}>
+            Kruz suspends accounts that violate the Kruz Rules.
+          </p>
+          <button
+            type="button"
+            onClick={() => setShowRulesModal(true)}
+            style={{
+              marginTop: 10,
+              height: 36,
+              padding: '0 18px',
+              borderRadius: 999,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-strong)',
+              color: 'var(--ink-primary)',
+              fontSize: 13.5,
+              fontWeight: 700,
+            }}
+          >
+            Learn more
+          </button>
+        </div>
+        {showRulesModal && <KruzRulesModal onClose={() => setShowRulesModal(false)} />}
+      </div>
+    );
+  }
+
+  // Visitor View — Temporarily Restricted Interstitial Gate (X-style caution)
+  if (!isSelf && effectiveModStatus === 'restricted' && !revealedRestricted) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-canvas)' }}>
+        <div className="profile-sticky-header" style={{ background: 'var(--bg-canvas)' }}>
+          <button className="profile-overlay-btn" style={{ background: 'var(--bg-input)', color: 'var(--ink-primary)' }} onClick={onBack} aria-label="Back">
+            <ArrowLeft size={19} weight="bold" />
+          </button>
+          <strong style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</strong>
+          <div style={{ width: 34 }} />
+        </div>
+        <div style={{ height: 156, width: '100%', background: 'var(--bg-subtle)', flexShrink: 0 }} />
+        <div style={{ position: 'relative', height: 52, padding: '0 16px' }}>
+          <div
+            style={{
+              position: 'absolute',
+              left: 16,
+              top: -40,
+              width: 84,
+              height: 84,
+              borderRadius: '50%',
+              background: 'var(--bg-input)',
+              border: '4px solid var(--bg-canvas)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <UserCircle size={48} weight="light" />
+          </div>
+        </div>
+        <div style={{ padding: '4px 16px 12px' }}>
+          <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</div>
+        </div>
+        <div style={{ padding: '36px 28px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+          <div
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 14,
+              background: 'rgba(255, 79, 4, 0.12)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <ShieldWarning size={26} weight="fill" color="#FF4F04" />
+          </div>
+          <h2 style={{ margin: 0, fontSize: 21, fontWeight: 800, letterSpacing: '-0.025em', color: 'var(--ink-primary)', maxWidth: 340 }}>
+            Caution: This account is temporarily restricted
+          </h2>
+          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5, color: 'var(--ink-muted)', maxWidth: 340 }}>
+            You&apos;re seeing this warning because there has been some unusual activity from this account. Do you still want to view it?
+          </p>
+          <button
+            type="button"
+            onClick={() => setRevealedRestricted(true)}
+            style={{
+              marginTop: 8,
+              height: 40,
+              padding: '0 22px',
+              borderRadius: 999,
+              background: 'var(--btn-solid-bg)',
+              color: 'var(--btn-solid-ink)',
+              fontSize: 14,
+              fontWeight: 700,
+            }}
+          >
+            Yes, view profile
+          </button>
+          <button
+            type="button"
+            onClick={onBack}
+            style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-muted)', padding: '6px 12px' }}
+          >
+            Go back
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <KruzPullToRefresh onRefresh={() => onToast('Profile refreshed')}>
     <div
@@ -997,7 +1192,13 @@ export function ProfilePage({
               <button
                 type="button"
                 className="top-circle-btn"
-                onClick={onMessageUser}
+                onClick={() => {
+                  if (!isSelf && effectiveModStatus === 'restricted' && restrictedFeaturesList.includes('messaging')) {
+                    onToast("This account can't receive messages right now");
+                    return;
+                  }
+                  onMessageUser();
+                }}
                 aria-label="Message"
                 style={{ width: 34, height: 34, flexShrink: 0 }}
               >
@@ -1074,6 +1275,53 @@ export function ProfilePage({
           )}
         </div>
 
+        {isSelf && ownerModeration && effectiveModStatus === 'restricted' && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              margin: '10px 0 6px',
+              padding: '10px 13px',
+              borderRadius: 14,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+            }}
+          >
+            <Warning size={18} weight="fill" color="#FF4F04" style={{ flexShrink: 0 }} />
+            <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, lineHeight: 1.35, color: 'var(--ink-secondary)' }}>
+              <strong style={{ color: 'var(--ink-primary)' }}>Account temporarily restricted.</strong>{' '}
+              {ownerModeration.restrictionReason || 'Some features are limited.'}
+            </div>
+            {onOpenAppeal && (
+              <button
+                type="button"
+                onClick={onOpenAppeal}
+                style={{ height: 28, padding: '0 12px', borderRadius: 999, background: 'var(--bg-input)', color: 'var(--ink-primary)', fontSize: 12, fontWeight: 700, flexShrink: 0 }}
+              >
+                Appeal
+              </button>
+            )}
+          </div>
+        )}
+        {!isSelf && effectiveModStatus === 'restricted' && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              margin: '10px 0 6px',
+              padding: '8px 12px',
+              borderRadius: 12,
+              background: 'var(--bg-subtle)',
+              fontSize: 12.5,
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <Warning size={15} weight="fill" color="#FF4F04" style={{ flexShrink: 0 }} />
+            <span>Temporarily restricted account · Some actions may be limited.</span>
+          </div>
+        )}
         {profile.bio && (
           <p style={{ margin: '10px 0', fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)' }}>
             <RichText

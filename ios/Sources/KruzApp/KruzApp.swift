@@ -58,6 +58,7 @@ public struct KruzRootView: View {
     @State private var kzBalance: Double = 0.0
     @State private var streakCount: Int = 0
     @State private var claimedToday: Bool = false
+    @State private var ownerModeration: KruzAccountModerationModel? = nil
 
     // Active Overlays
     @State private var openPulsePostId: String? = nil
@@ -141,6 +142,17 @@ public struct KruzRootView: View {
             }
             KruzLiveActivityManager.shared.cleanupStaleActivities()
             if KruzBackendClient.shared.isSignedIn {
+                if let uid = KruzBackendClient.shared.currentUserId,
+                   let snap = KruzFastCache.shared.loadSnapshotJSON(for: uid),
+                   let handle = snap["handle"] as? String, !handle.isEmpty {
+                    profile = KruzUserProfile(
+                        id: uid,
+                        handle: handle,
+                        displayName: (snap["displayName"] as? String) ?? handle,
+                        campus: (snap["campus"] as? String) ?? campus,
+                        avatarUrl: snap["avatarUrl"] as? String
+                    )
+                }
                 let valid = await KruzBackendClient.shared.validateSession()
                 if valid {
                     await hydrateAndConnect()
@@ -580,6 +592,7 @@ public struct KruzRootView: View {
                         onLogout: {
                             realtimeService?.stop()
                             realtimeService = nil
+                            ownerModeration = nil
                             KruzBackendClient.shared.signOut()
                             showProfile = false
                             showDrawer = false
@@ -620,6 +633,36 @@ public struct KruzRootView: View {
                         KruzSplashOverlayView(palette: palette) { showSplash = false }
                     }
                 }
+                .overlay {
+                    if KruzBackendClient.shared.isSignedIn, let mod = ownerModeration, mod.isSuspended {
+                        KruzSuspendedAccountGateView(
+                            palette: palette,
+                            handle: profile.handle.isEmpty ? "kruz_user" : profile.handle,
+                            moderation: mod,
+                            onSubmitAppeal: { msg, cb in
+                                Task {
+                                    let res = await KruzBackendClient.shared.submitAccountAppeal(message: msg)
+                                    await MainActor.run {
+                                        if res.ok, let app = res.appeal {
+                                            ownerModeration?.latestAppeal = app
+                                            showToast("Appeal submitted")
+                                        }
+                                        cb(res.ok, res.error)
+                                    }
+                                }
+                            },
+                            onSignOut: {
+                                realtimeService?.stop()
+                                realtimeService = nil
+                                ownerModeration = nil
+                                KruzBackendClient.shared.signOut()
+                                showProfile = false
+                                showDrawer = false
+                                authStage = "welcome"
+                            }
+                        )
+                    }
+                }
             }
         }
         .overlay {
@@ -658,6 +701,7 @@ public struct KruzRootView: View {
                 onNavScroll: { hidden in
                     withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { navBarHidden = hidden }
                 },
+                ownerModeration: (viewingProfileHandle == nil || viewingProfileHandle?.caseInsensitiveCompare(profile.handle) == .orderedSame) ? ownerModeration : nil,
                 onToast: showToast
             )
         } else {
@@ -1125,7 +1169,14 @@ public struct KruzRootView: View {
                 streakCount = p.streakCount
                 let todayStr = String(ISO8601DateFormatter().string(from: Date()).prefix(10))
                 claimedToday = p.lastKzClaimDate == todayStr
+                KruzFastCache.shared.saveSnapshotJSON([
+                    "handle": p.handle,
+                    "displayName": p.displayName,
+                    "campus": p.campus,
+                    "avatarUrl": p.avatarUrl ?? "",
+                ], for: p.id)
             }
+            ownerModeration = bundle.moderationStatus
             posts = bundle.posts
             threads = bundle.threads
             reels = bundle.reels

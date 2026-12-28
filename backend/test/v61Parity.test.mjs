@@ -412,7 +412,7 @@ describe('R5: Silent call-dismiss APNs background push & Android dismiss', () =>
     assert.equal(msg.apns, undefined);
     assert.equal(msg.android.priority, 'HIGH');
     assert.equal(msg.android.ttl, '30s');
-    assert.equal(msg.data.channel, 'kruz_calls_v2');
+    assert.equal(msg.data.channel, 'kruz_calls_v3');
     assert.equal(msg.data.status, 'ended');
   });
 });

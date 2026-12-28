@@ -194,4 +194,65 @@ describe('Backend HTTP route forwarding & push dispatch', () => {
     const authJson = await authRes.json();
     assert.equal(authJson.dispatched, true);
   });
+
+  it('GET /v1/app/android-update serves env-configured direct APK update manifest and mandatory flag', async () => {
+    const port = await getFreePort();
+    const base = `http://127.0.0.1:${port}`;
+    const proc = spawn(process.execPath, ['src/server.mjs'], {
+      cwd: backendDir,
+      env: {
+        ...process.env,
+        PORT: String(port),
+        KRUZ_ANDROID_LATEST_VERSION_CODE: '142',
+        KRUZ_ANDROID_LATEST_VERSION_NAME: '1.0.42',
+        KRUZ_ANDROID_MIN_VERSION_CODE: '130',
+        KRUZ_ANDROID_APK_URL: 'https://github.com/Fortunehack45/Kruz/releases/download/debug-build-42/kruz-android-direct-debug-b42.apk',
+        KRUZ_ANDROID_APK_SHA256: 'abc123def456',
+        KRUZ_ANDROID_RELEASE_NOTES: 'Faster feeds and direct updates.',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Update test server timed out')), 10000);
+        let out = '';
+        proc.stdout.on('data', (d) => {
+          out += d.toString();
+          if (out.includes('kruz-backend listening')) {
+            clearTimeout(timeout);
+            resolve();
+          }
+        });
+        proc.once('exit', (c) => {
+          clearTimeout(timeout);
+          reject(new Error(`Server exited early (${c})`));
+        });
+      });
+
+      const oldRes = await fetch(`${base}/v1/app/android-update?channel=direct&currentVersionCode=120`);
+      assert.equal(oldRes.status, 200);
+      const oldJson = await oldRes.json();
+      assert.equal(oldJson.ok, true);
+      assert.equal(oldJson.updateAvailable, true);
+      assert.equal(oldJson.mandatory, true);
+      assert.equal(oldJson.versionCode, 142);
+      assert.equal(oldJson.versionName, '1.0.42');
+      assert.equal(oldJson.sha256, 'abc123def456');
+
+      const curRes = await fetch(`${base}/v1/app/android-update?channel=direct&currentVersionCode=142`);
+      const curJson = await curRes.json();
+      assert.equal(curJson.updateAvailable, false);
+      assert.equal(curJson.mandatory, false);
+
+      const playRes = await fetch(`${base}/v1/app/android-update?channel=play&currentVersionCode=100`);
+      const playJson = await playRes.json();
+      assert.equal(playJson.updateAvailable, false);
+    } finally {
+      proc.kill('SIGTERM');
+      await new Promise((r) => {
+        proc.once('exit', r);
+        setTimeout(r, 1500);
+      });
+    }
+  });
 });

@@ -106,6 +106,14 @@ fun SpaceMiniPlayer(
     onLeave: () -> Unit,
     onEndSpace: () -> Unit = onLeave,
     onRecordingSaved: (spaceId: String, audioUrl: String, durationSec: Int) -> Unit = { _, _, _ -> },
+    externalRtcConnected: Boolean? = null,
+    externalRtcSpeakingIds: Set<String>? = null,
+    externalIsRecordingAudio: Boolean = false,
+    externalIsSavingReplay: Boolean = false,
+    onSelfMutedChange: (Boolean) -> Unit = {},
+    onStageRoleChange: (Boolean) -> Unit = {},
+    onMicPermissionChange: (Boolean) -> Unit = {},
+    manageRtcExternally: Boolean = false,
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
@@ -115,8 +123,12 @@ fun SpaceMiniPlayer(
     val isUuidSpace = remember(space.id) { Regex("^[0-9a-fA-F-]{36}$").matches(space.id) }
 
     // Live WebRTC state (no concurrent MediaRecorder stealing AudioSource.MIC)
-    var rtcConnected by remember(space.id) { mutableStateOf(false) }
-    var rtcSpeakingIds by remember(space.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var localRtcConnected by remember(space.id) { mutableStateOf(false) }
+    var localRtcSpeakingIds by remember(space.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var localIsRecording by remember(space.id) { mutableStateOf(false) }
+    val rtcConnected = externalRtcConnected ?: localRtcConnected
+    val rtcSpeakingIds = externalRtcSpeakingIds ?: localRtcSpeakingIds
+    val isRecordingAudio = if (manageRtcExternally) externalIsRecordingAudio else localIsRecording
     var hasMicPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
@@ -125,6 +137,7 @@ fun SpaceMiniPlayer(
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasMicPerm = granted
+        onMicPermissionChange(granted)
         if (!granted) {
             onToast("Allow microphone access to speak in this Space")
         }
@@ -135,7 +148,8 @@ fun SpaceMiniPlayer(
     var draft by remember(space.id) { mutableStateOf("") }
     var confirmEnd by remember(space.id) { mutableStateOf(false) }
     var endRecordingNonce by remember(space.id) { mutableIntStateOf(0) }
-    var isSavingReplay by remember(space.id) { mutableStateOf(false) }
+    var localIsSavingReplay by remember(space.id) { mutableStateOf(false) }
+    val isSavingReplay = if (manageRtcExternally) externalIsSavingReplay else localIsSavingReplay
     var endFallbackJob by remember(space.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var modTarget by remember(space.id) { mutableStateOf<LiveSpaceParticipant?>(null) }
 
@@ -204,7 +218,10 @@ fun SpaceMiniPlayer(
     val iAmOnStage = iAmHost || meRow?.role == "cohost" || meRow?.role == "speaker"
 
     // Request mic permission only when speaking on stage (never prompt listeners!)
-    LaunchedEffect(iAmOnStage, space.id) {
+    LaunchedEffect(iAmOnStage, selfMuted, hasMicPerm, space.id) {
+        onStageRoleChange(iAmOnStage)
+        onSelfMutedChange(selfMuted)
+        onMicPermissionChange(hasMicPerm)
         if (iAmOnStage && isUuidSpace && !hasMicPerm) {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -408,14 +425,14 @@ fun SpaceMiniPlayer(
     }
 
     // Sync live Space into Android system MediaSession dropdown notification
-    LaunchedEffect(space.id, space.title, totalListening, selfMuted) {
+    LaunchedEffect(space.id, space.title, totalListening, selfMuted, isRecordingAudio) {
         com.kruz.app.media.KruzMediaSessionBridge.update(
             context = ctx,
             state = com.kruz.app.media.KruzNowPlayingState(
                 mediaId = "space:${space.id}",
                 kind = "live_space",
                 title = space.title.ifBlank { "Live Space" },
-                subtitle = "Live Space · $totalListening listening",
+                subtitle = "Live Space · $totalListening listening${if (isRecordingAudio) " · REC" else ""}",
                 artworkUrl = space.hostAvatarUrl,
                 isPlaying = true,
                 positionMs = 0L,
@@ -429,12 +446,14 @@ fun SpaceMiniPlayer(
     DisposableEffect(space.id) {
         onDispose {
             endFallbackJob?.cancel()
-            com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${space.id}")
+            if (!manageRtcExternally) {
+                com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${space.id}")
+            }
         }
     }
 
-    // Keep real-time WebRTC Space audio alive whether expanded or minimized
-    if (isUuidSpace && KruzSupabaseClient.isSignedIn && (!iAmOnStage || hasMicPerm)) {
+    // Keep real-time WebRTC Space audio alive (when not managed persistently by MainActivity)
+    if (!manageRtcExternally && isUuidSpace && KruzSupabaseClient.isSignedIn && (!iAmOnStage || hasMicPerm)) {
         KruzRtcBridge(
             roomKey = "space:${space.id}",
             mode = "space",
@@ -448,9 +467,10 @@ fun SpaceMiniPlayer(
             spaceId = space.id,
             stopAndUploadNonce = endRecordingNonce,
             onConnectionChange = { connected, _, _ ->
-                rtcConnected = connected
+                localRtcConnected = connected
             },
-            onSpeakingPeersChange = { rtcSpeakingIds = it },
+            onSpeakingPeersChange = { localRtcSpeakingIds = it },
+            onRecordingStateChange = { rec, _ -> localIsRecording = rec },
             onRecordingFinished = { audioUrl, durSec ->
                 endFallbackJob?.cancel()
                 endFallbackJob = null
@@ -460,7 +480,7 @@ fun SpaceMiniPlayer(
                         onRecordingSaved(space.id, audioUrl, durSec)
                         onToast("Space replay saved")
                     }
-                    isSavingReplay = false
+                    localIsSavingReplay = false
                     onEndSpace()
                 }
             },
@@ -502,7 +522,12 @@ fun SpaceMiniPlayer(
                     ) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(p.brand))
                         Text(
-                            "${if (rtcConnected) "LIVE AUDIO" else "LIVE"} · $totalListening listening",
+                            buildString {
+                                append(if (rtcConnected) "LIVE AUDIO" else "LIVE")
+                                append(" · $totalListening listening")
+                                if (isSavingReplay) append(" · Saving")
+                                else if (isRecordingAudio) append(" · REC")
+                            },
                             color = p.brand,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
@@ -545,14 +570,17 @@ fun SpaceMiniPlayer(
                                     .clip(CircleShape)
                                     .background(p.crimson)
                                     .clickable(enabled = !isSavingReplay) {
-                                        if (iAmHost && space.recordSpace && isUuidSpace) {
-                                            isSavingReplay = true
+                                        if (manageRtcExternally) {
+                                            confirmEnd = false
+                                            onEndSpace()
+                                        } else if (iAmHost && space.recordSpace && isUuidSpace) {
+                                            localIsSavingReplay = true
                                             endRecordingNonce += 1
                                             endFallbackJob?.cancel()
                                             endFallbackJob = scope.launch {
-                                                delay(8_000L)
-                                                if (isSavingReplay) {
-                                                    isSavingReplay = false
+                                                delay(18_000L)
+                                                if (localIsSavingReplay) {
+                                                    localIsSavingReplay = false
                                                     confirmEnd = false
                                                     onEndSpace()
                                                 }
@@ -1230,10 +1258,12 @@ fun SpaceMiniPlayer(
                     }
                 }
                 Box(
-                    modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = onLeave),
+                    modifier = Modifier.size(30.dp).clip(CircleShape).clickable(enabled = !isSavingReplay) {
+                        if (iAmHost) onEndSpace() else onLeave()
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(KruzIcons.XBold, contentDescription = "Leave space", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
+                    Icon(KruzIcons.XBold, contentDescription = if (iAmHost) "End space" else "Leave space", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
                 }
             }
         }

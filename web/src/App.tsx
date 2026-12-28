@@ -6,6 +6,7 @@ import {
   ChartLineUp,
   ChatCircle,
   Crown,
+  DotsThree,
   FilmSlate,
   GearSix,
   House,
@@ -41,6 +42,7 @@ import {
   endSpace,
   fetchAllLiveData,
   fetchCommunities,
+  fetchMyModerationStatus,
   fetchNotificationsWeb,
   fetchProfileByHandle,
   insertComment,
@@ -55,6 +57,7 @@ import {
   mapProfileRow,
   mapSpaceRow,
   markConversationRead,
+  markConversationUnread,
   markNotificationsReadWeb,
   recordStoryView,
   resolveNotificationRoute,
@@ -62,6 +65,7 @@ import {
   sendPasswordResetEmailWeb,
   setSquadVote,
   startScheduledSpace,
+  submitAccountAppeal,
   toggleCommentEngagement,
   toggleFollow,
   togglePinConversation,
@@ -85,7 +89,19 @@ import { Avatar } from './components/Avatar';
 import { AffiliateBadge, VerifiedSeal } from './components/Icons';
 import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
 import {
+  clearUserCache,
+  loadWebSnapshot,
+  saveWebSnapshot,
+  seedProfilesFromFeeds,
+} from './services/kruzCache';
+import {
+  AccountAppealModal,
+  RestrictedOwnerBanner,
+  SuspendedAccountGate,
+} from './components/AccountModerationViews';
+import {
   DEFAULT_NOTIFICATION_PREFS,
+  type AccountModerationStatus,
   type AiAgentSwitch,
   type AppTab,
   type AudioSpace,
@@ -123,7 +139,7 @@ import { CreateSpaceModal } from './components/CreateSpaceModal';
 import { CreatorStudioPage } from './components/CreatorStudioPage';
 import { NotificationsPage } from './components/NotificationsPage';
 import { OnboardingAuth } from './components/OnboardingAuth';
-import { KruzPullToRefresh, KruzSplashOverlay } from './components/KruzBrandMotion';
+import { KruzOfficialLogo, KruzPullToRefresh, KruzSplashOverlay } from './components/KruzBrandMotion';
 import { PostMarketSheet } from './components/PostMarketSheet';
 import { PremiumPage } from './components/PremiumPage';
 import { ProfileAndHubSheet, type SettingsSection } from './components/ProfileAndHubSheet';
@@ -212,6 +228,12 @@ export function App() {
   const [showStoryComposer, setShowStoryComposer] = useState<boolean>(initialView === 'story-composer');
   const [showSearch, setShowSearch] = useState<boolean>(initialView === 'search');
   const [searchInitialTab, setSearchInitialTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>('top');
+  const [searchInitialQuery, setSearchInitialQuery] = useState<string>('');
+  const [desktopSearchDraft, setDesktopSearchDraft] = useState<string>('');
+  const [showDesktopMore, setShowDesktopMore] = useState<boolean>(false);
+  const [ownerModeration, setOwnerModeration] = useState<AccountModerationStatus | null>(null);
+  const [showAppealModal, setShowAppealModal] = useState<boolean>(false);
+  const [rightFollowedHandles, setRightFollowedHandles] = useState<Record<string, boolean>>({});
   const [lightbox, setLightbox] = useState<MediaLightboxPayload | null>(null);
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
@@ -351,6 +373,10 @@ export function App() {
 
   const resetAccountUiState = () => {
     setUser(EMPTY_PROFILE);
+    setOwnerModeration(null);
+    setShowAppealModal(false);
+    setShowDesktopMore(false);
+    setRightFollowedHandles({});
     setUserEmail('');
     setNotifPrefs(DEFAULT_NOTIFICATION_PREFS);
     setSettingsInitialSection(null);
@@ -549,22 +575,30 @@ export function App() {
       setLifetimeEarnedKz(data.lifetimeEarnedKz);
       setStreakCount(data.streakCount);
       setClaimedToday(data.claimedToday);
+      seedProfilesFromFeeds(data.posts, data.squadPosts, data.reels, data.threads);
+      let nextMod: AccountModerationStatus | null = null;
       if (uid) {
-        try {
-          window.sessionStorage.setItem(
-            `kruz_web_snap_${uid}`,
-            JSON.stringify({
-              profile: data.profile || null,
-              posts: data.posts.slice(0, 25),
-              squadPosts: data.squadPosts.slice(0, 25),
-              communities: commList.slice(0, 40),
-              reels: data.reels.slice(0, 12),
-              ts: Date.now(),
-            }),
-          );
-        } catch {
-          // ignore storage quota errors
-        }
+        nextMod = await fetchMyModerationStatus();
+        setOwnerModeration(nextMod);
+        saveWebSnapshot(uid, {
+          profile: data.profile || null,
+          posts: data.posts,
+          squadPosts: data.squadPosts,
+          communities: commList,
+          reels: data.reels,
+          stories: data.stories,
+          spaces: data.spaces,
+          threads: data.threads,
+          notifications: data.notifications,
+          marketAssets: data.marketAssets,
+          kzBalance: data.kzBalance,
+          lifetimeEarnedKz: data.lifetimeEarnedKz,
+          streakCount: data.streakCount,
+          claimedToday: data.claimedToday,
+          moderationStatus: nextMod,
+        });
+      } else {
+        setOwnerModeration(null);
       }
     } catch {
       // Keep calm empty state if offline
@@ -575,27 +609,40 @@ export function App() {
 
   useEffect(() => {
     let active = true;
+    const applySnap = (snap: ReturnType<typeof loadWebSnapshot>) => {
+      if (!snap) return false;
+      if (snap.profile) setUser(snap.profile);
+      if (Array.isArray(snap.posts) && snap.posts.length) setPosts(snap.posts);
+      if (Array.isArray(snap.squadPosts) && snap.squadPosts.length) setSquadPosts(snap.squadPosts);
+      if (Array.isArray(snap.communities) && snap.communities.length) setCommunities(snap.communities);
+      if (Array.isArray(snap.reels) && snap.reels.length) setReels(snap.reels);
+      if (Array.isArray(snap.stories) && snap.stories.length) {
+        setSelfStory(snap.stories.find((s) => s.isSelf) || null);
+        setStories(snap.stories.filter((s) => !s.isSelf));
+      }
+      if (Array.isArray(snap.spaces) && snap.spaces.length) setSpaces(snap.spaces);
+      if (Array.isArray(snap.threads) && snap.threads.length) setThreads(snap.threads);
+      if (Array.isArray(snap.notifications) && snap.notifications.length) setNotifications(snap.notifications);
+      if (Array.isArray(snap.marketAssets) && snap.marketAssets.length) setMarketAssets(snap.marketAssets);
+      if (typeof snap.kzBalance === 'number') setKzBalance(snap.kzBalance);
+      if (typeof snap.lifetimeEarnedKz === 'number') setLifetimeEarnedKz(snap.lifetimeEarnedKz);
+      if (typeof snap.streakCount === 'number') setStreakCount(snap.streakCount);
+      if (typeof snap.claimedToday === 'boolean') setClaimedToday(snap.claimedToday);
+      if (snap.moderationStatus) setOwnerModeration(snap.moderationStatus);
+      seedProfilesFromFeeds(snap.posts, snap.squadPosts, snap.reels, snap.threads);
+      setIsHydratingFeed(false);
+      return true;
+    };
+    const bootSnap = loadWebSnapshot(null);
+    if (bootSnap?.profile?.id) applySnap(bootSnap);
     supabase.auth.getSession().then(({ data }) => {
       if (!active) return;
       const uid = data.session?.user?.id ?? null;
       setAuthUserId(uid);
       if (uid) {
         setAuthStage(null);
-        try {
-          const raw = window.sessionStorage.getItem(`kruz_web_snap_${uid}`);
-          if (raw) {
-            const snap = JSON.parse(raw);
-            if (snap?.profile?.id === uid) {
-              setUser(snap.profile);
-              if (Array.isArray(snap.posts) && snap.posts.length) setPosts(snap.posts);
-              if (Array.isArray(snap.squadPosts) && snap.squadPosts.length) setSquadPosts(snap.squadPosts);
-              if (Array.isArray(snap.communities) && snap.communities.length) setCommunities(snap.communities);
-              if (Array.isArray(snap.reels) && snap.reels.length) setReels(snap.reels);
-              setIsHydratingFeed(false);
-            }
-          }
-        } catch {
-          // ignore corrupt snapshot
+        if (!bootSnap || bootSnap.profile?.id !== uid) {
+          applySnap(loadWebSnapshot(uid));
         }
         void hydrateLiveData(uid);
       } else {
@@ -736,14 +783,14 @@ export function App() {
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && (document.hidden || isWalletTx)) {
               const showBrowserPush = () => {
                 try {
-                  new Notification(nTitle, { body: nBody, icon: '/og-preview.png', tag: bannerItem.id });
+                  new Notification(nTitle, { body: nBody, icon: '/icon-512.png', tag: bannerItem.id });
                 } catch {
                   // ignore browser restriction
                 }
               };
               if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
                 void navigator.serviceWorker.ready
-                  .then((reg) => reg.showNotification(nTitle, { body: nBody, icon: '/og-preview.png', tag: bannerItem.id }))
+                  .then((reg) => reg.showNotification(nTitle, { body: nBody, icon: '/icon-512.png', tag: bannerItem.id }))
                   .catch(showBrowserPush);
               } else {
                 showBrowserPush();
@@ -1752,48 +1799,68 @@ export function App() {
       sheet === 'bookmarks' ||
       (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe')));
 
+  const isViewportLocked =
+    !authStage &&
+    !profileViewUser &&
+    (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub);
+
+  const submitDesktopSearch = (rawQuery: string) => {
+    const q = rawQuery.trim();
+    setShowCallsHub(false);
+    setSheet(null);
+    setSearchInitialTab('top');
+    setSearchInitialQuery(q);
+    setShowSearch(true);
+  };
+
+  const whoToFollow: UserProfile[] = (() => {
+    const seen = new Set<string>();
+    const selfH = (user.handle || '').toLowerCase();
+    const out: UserProfile[] = [];
+    const consider = (p?: UserProfile) => {
+      if (!p?.handle) return;
+      const h = p.handle.toLowerCase();
+      if (!h || h === selfH || seen.has(h)) return;
+      if (p.accountStatus === 'suspended' || p.isBanned) return;
+      seen.add(h);
+      out.push(p);
+    };
+    posts.forEach((p) => consider(p.author));
+    reels.forEach((r) => consider(r.creator));
+    return out.slice(0, 3);
+  })();
+
+  const activeLiveSpace = spaces.find((s) => s.status === 'live' || s.isLive) || spaces.find((s) => s.status === 'scheduled') || null;
+
   return (
-    <div className={`app-outer ${authStage ? 'is-auth-stage' : ''}`}>
+    <div className={`app-outer ${authStage ? 'is-auth-stage' : ''} ${authStage === 'welcome' ? 'is-auth-welcome' : ''} ${isViewportLocked ? 'is-viewport-locked' : ''}`}>
       {authStage && (
         <section className="desktop-auth-hero" aria-hidden="true">
           <div className="desktop-auth-hero-inner">
-            <img src="/og-preview.png" alt="Kruz" className="desktop-auth-mascot" />
-            <div className="desktop-auth-brand">
-              kruz<span>.</span>
-            </div>
-            <h1 className="desktop-auth-headline">Your crowd, all right here.</h1>
-            <p className="desktop-auth-sub">
-              Posts, Squads, Reels, VibeMatch, Voice &amp; Video Calls, and the Post Market — built for real communities.
-            </p>
+            <KruzOfficialLogo size={260} radius={56} className="desktop-auth-mascot" />
           </div>
         </section>
       )}
       {!authStage && (
         <aside className="desktop-rail-left" aria-label="Primary navigation">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minHeight: 0 }}>
             <button
               type="button"
               className="desktop-brand-btn"
-              onClick={() => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); }}
+              onClick={() => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); }}
+              aria-label="Kruz Home"
             >
-              <img src="/og-preview.png" alt="" style={{ width: 26, height: 26, borderRadius: 7 }} />
-              <span className="desktop-nav-label" style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-1px', color: 'var(--ink-primary)' }}>
-                kruz<span style={{ color: 'var(--brand)' }}>.</span>
-              </span>
+              <KruzOfficialLogo size={32} radius={9} />
             </button>
             {[
-              { id: 'pulse', label: 'Home', icon: House, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'pulse', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
-              { id: 'squads', label: 'Squads', icon: UsersThree, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'squads', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
-              { id: 'search', label: 'Explore', icon: MagnifyingGlass, active: showSearch, onClick: () => { setShowCallsHub(false); setSheet(null); setSearchInitialTab('top'); setShowSearch(true); } },
-              { id: 'notifs', label: 'Notifications', icon: Bell, badge: unreadNotifs, active: sheet === 'notifications', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('notifications'); } },
-              { id: 'chat', label: 'Messages', icon: ChatCircle, badge: unreadMessages, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'chat', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('chat'); } },
-              { id: 'calls', label: 'Calls', icon: Phone, active: showCallsHub, onClick: () => { setShowSearch(false); setSheet(null); void refreshCallsAndFriends(); setShowCallsHub(true); } },
-              { id: 'vibe', label: 'VibeMatch', icon: VideoCamera, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'vibe', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('vibe'); } },
-              { id: 'reels', label: 'Reels', icon: FilmSlate, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'reels', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('reels'); } },
-              { id: 'wallet', label: 'Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowCallsHub(false); setShowSearch(false); setWalletInitialSection('cash'); setSheet('wallet'); } },
-              { id: 'studio', label: 'Creator Studio', icon: ChartLineUp, active: sheet === 'creator-studio' || sheet === 'analytics', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('creator-studio'); } },
-              { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkSimple, active: sheet === 'bookmarks', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('bookmarks'); } },
-              { id: 'profile', label: 'Profile', icon: User, active: !showCallsHub && !showSearch && !sheet && Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
+              { id: 'pulse', label: 'Home', icon: House, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'pulse', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
+              { id: 'search', label: 'Explore', icon: MagnifyingGlass, active: showSearch, onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setSheet(null); setSearchInitialTab('top'); setSearchInitialQuery(''); setShowSearch(true); } },
+              { id: 'notifs', label: 'Notifications', icon: Bell, badge: unreadNotifs, active: sheet === 'notifications', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet('notifications'); } },
+              { id: 'chat', label: 'Messages', icon: ChatCircle, badge: unreadMessages, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'chat', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('chat'); } },
+              { id: 'squads', label: 'Squads', icon: UsersThree, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'squads', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
+              { id: 'reels', label: 'Reels', icon: FilmSlate, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'reels', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('reels'); } },
+              { id: 'wallet', label: 'Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setWalletInitialSection('cash'); setSheet('wallet'); } },
+              { id: 'profile', label: 'Profile', icon: User, active: !showCallsHub && !showSearch && !sheet && Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
             ].map((item) => {
               const IconComp = item.icon;
               return (
@@ -1804,8 +1871,8 @@ export function App() {
                   onClick={item.onClick}
                   title={item.label}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                    <IconComp size={19} weight={item.active ? 'fill' : 'regular'} />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                    <IconComp size={22} weight={item.active ? 'fill' : 'regular'} />
                     <span className="desktop-nav-label">{item.label}</span>
                   </span>
                   {item.badge ? <span className="desktop-nav-badge">{item.badge}</span> : null}
@@ -1813,67 +1880,23 @@ export function App() {
               );
             })}
 
-            <div className="desktop-utility-strip" role="group" aria-label="Quick tools">
-              <button
-                type="button"
-                className={`desktop-util-btn ${sheet === 'premium' || sheet === 'premium-org' ? 'active' : ''}`}
-                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet('premium'); }}
-                title="Premium"
-                aria-label="Premium"
-              >
-                <Crown size={17} weight={sheet === 'premium' || sheet === 'premium-org' ? 'fill' : 'regular'} />
-              </button>
-              <button
-                type="button"
-                className={`desktop-util-btn ${sheet === 'post-market' ? 'active' : ''}`}
-                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet('post-market'); }}
-                title="Post Market"
-                aria-label="Post Market"
-              >
-                <TrendUp size={17} weight={sheet === 'post-market' ? 'bold' : 'regular'} />
-              </button>
-              <button
-                type="button"
-                className="desktop-util-btn"
-                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); }}
-                title="Live Spaces"
-                aria-label="Live Spaces"
-              >
-                <Broadcast size={17} />
-              </button>
-              <button
-                type="button"
-                className="desktop-util-btn"
-                onClick={cycleCampus}
-                title={`Campus: ${campus}`}
-                aria-label={`Switch campus (${campus})`}
-              >
-                <MapPin size={17} />
-              </button>
-              <button
-                type="button"
-                className={`desktop-util-btn ${sheet === 'settings' ? 'active' : ''}`}
-                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet('settings'); }}
-                title="Settings & Privacy"
-                aria-label="Settings"
-              >
-                <GearSix size={17} weight={sheet === 'settings' ? 'fill' : 'regular'} />
-              </button>
-              <button
-                type="button"
-                className="desktop-util-btn"
-                onClick={cycleTheme}
-                title={`Theme: ${theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light'}`}
-                aria-label="Switch theme"
-              >
-                {theme === 'light' ? <Sun size={17} /> : <Moon size={17} />}
-              </button>
-            </div>
+            <button
+              type="button"
+              className={`desktop-nav-item ${showDesktopMore ? 'active' : ''}`}
+              onClick={() => setShowDesktopMore((v) => !v)}
+              aria-expanded={showDesktopMore}
+              title="More"
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
+                <DotsThree size={22} weight="bold" />
+                <span className="desktop-nav-label">More</span>
+              </span>
+            </button>
 
             <button
               type="button"
               className="desktop-compose-cta"
-              onClick={() => openComposer(activeTab === 'squads' ? 'squad' : 'post')}
+              onClick={() => { setShowDesktopMore(false); openComposer(activeTab === 'squads' ? 'squad' : 'post'); }}
               title="New Post"
             >
               <Plus size={18} weight="bold" />
@@ -1884,20 +1907,59 @@ export function App() {
             type="button"
             className="desktop-account-pill"
             onClick={() => {
+              setShowDesktopMore(false);
               setSavedAccounts(listSavedWebAccounts());
               setShowAccountSwitcher(true);
             }}
             title="Switch or add account"
           >
-            <span className="desktop-account-avatar">
-              {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : user.initials}
-            </span>
+            <Avatar
+              initials={user.initials}
+              color={user.accentColor || '#2E323B'}
+              src={user.avatarUrl}
+              shape={user.avatarShape === 'square' ? 'square' : 'circle'}
+              size={38}
+            />
             <span className="desktop-nav-label" style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-              <strong style={{ display: 'block', fontSize: 13, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
-              <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
+              <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
+              <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
             </span>
+            <DotsThree size={18} weight="bold" className="desktop-nav-label" style={{ color: 'var(--ink-muted)', flexShrink: 0 }} />
           </button>
         </aside>
+      )}
+      {showDesktopMore && !authStage && (
+        <>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 205 }} onClick={() => setShowDesktopMore(false)} />
+          <div className="desktop-more-popover" role="menu" aria-label="More navigation">
+            {[
+              { label: 'Calls', icon: Phone, onClick: () => { setShowSearch(false); setSheet(null); void refreshCallsAndFriends(); setShowCallsHub(true); } },
+              { label: 'VibeMatch', icon: VideoCamera, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('vibe'); } },
+              { label: 'Live Spaces', icon: Broadcast, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); } },
+              { label: 'Post Market', icon: TrendUp, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('post-market'); } },
+              { label: 'Creator Studio', icon: ChartLineUp, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('creator-studio'); } },
+              { label: 'Bookmarks', icon: BookmarkSimple, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('bookmarks'); } },
+              { label: 'Premium', icon: Crown, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('premium'); } },
+              { label: `Campus (${campus})`, icon: MapPin, onClick: cycleCampus },
+              { label: `Theme (${theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light'})`, icon: theme === 'light' ? Sun : Moon, onClick: cycleTheme },
+              { label: 'Settings & Privacy', icon: GearSix, onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('settings'); } },
+            ].map((mi) => {
+              const IconComp = mi.icon;
+              return (
+                <button
+                  key={mi.label}
+                  type="button"
+                  role="menuitem"
+                  className="desktop-more-item"
+                  onClick={() => { setShowDesktopMore(false); mi.onClick(); }}
+                >
+                  <IconComp size={18} />
+                  <span>{mi.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
       <div
         className={`mobile-shell ${isWideStage ? 'is-wide-stage' : ''}`}
@@ -2034,6 +2096,10 @@ export function App() {
             style={{ opacity: Math.min(1, (headerOffsetPx / 56) * 1.35) }}
             aria-hidden="true"
           />
+        )}
+
+        {!isFullBleed && activeTab !== 'chat' && ownerModeration?.accountStatus === 'restricted' && (
+          <RestrictedOwnerBanner moderation={ownerModeration} onAppeal={() => setShowAppealModal(true)} />
         )}
 
         <main
@@ -2327,6 +2393,8 @@ export function App() {
               onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
               onOpenUrl={(url) => setBrowserUrl(url)}
               onNavScroll={setChromeHidden}
+              ownerModeration={ownerModeration}
+              onOpenAppeal={() => setShowAppealModal(true)}
               onToast={showToast}
             />
           ) : (
@@ -2378,6 +2446,33 @@ export function App() {
                     if (authUserId) void supabase.from('profiles').update({ pinned_post_id: nextPin }).eq('id', authUserId);
                   }}
                   onOpenPremium={() => { setOpenPulsePostId(null); setSheet('premium'); }}
+                  onOpenFullComposer={() => openComposer('post')}
+                  onQuickCreatePost={(body) => {
+                    const clean = body.trim();
+                    if (!clean) return;
+                    if (!authUserId) { showToast('Sign in to post'); return; }
+                    const tempId = `p-${Date.now()}`;
+                    setPosts((prev) => [
+                      {
+                        id: tempId,
+                        author: { ...user, campus },
+                        timeAgo: 'now',
+                        category: 'for-you',
+                        tags: [],
+                        body: clean,
+                        views: 1,
+                        likes: 0,
+                        reposts: 0,
+                        quotes: 0,
+                        replies: [],
+                      },
+                      ...prev,
+                    ]);
+                    void handlePost('pulse', { body: clean }).then((realId) => {
+                      if (realId) setPosts((prev) => prev.map((p) => (p.id === tempId ? { ...p, id: realId } : p)));
+                    });
+                    showToast('Posted');
+                  }}
                   onToggleLike={(id) => {
                     const target = posts.find((p) => p.id === id);
                     const nextActive = !target?.liked;
@@ -3566,7 +3661,10 @@ export function App() {
                     setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)));
                     if (authUserId && isUuid(threadId)) void markConversationRead(threadId, authUserId);
                   }}
-                  onMarkUnread={(threadId) => setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: Math.max(t.unread, 1) } : t)))}
+                  onMarkUnread={(threadId) => {
+                    setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: Math.max(t.unread, 1) } : t)));
+                    if (authUserId && isUuid(threadId)) void markConversationUnread(threadId, authUserId);
+                  }}
                   onDeleteThread={(threadId) => setThreads((prev) => prev.filter((t) => t.id !== threadId))}
                   onOpenProfile={(handle, name, avatarUrl) => openProfileByHandle(handle, name, avatarUrl)}
                   onStartConversationCall={(thread, callType) => void handleStartConversationCall(thread, callType)}
@@ -4329,7 +4427,7 @@ export function App() {
               if (typeof Notification !== 'undefined') {
                 if (Notification.permission === 'granted') {
                   try {
-                    new Notification(testItem.title, { body: testItem.body, icon: '/og-preview.png' });
+                    new Notification(testItem.title, { body: testItem.body, icon: '/icon-512.png' });
                   } catch {
                     // ignore browser restriction
                   }
@@ -4337,7 +4435,7 @@ export function App() {
                   void Notification.requestPermission().then((perm) => {
                     if (perm === 'granted') {
                       try {
-                        new Notification(testItem.title, { body: testItem.body, icon: '/og-preview.png' });
+                        new Notification(testItem.title, { body: testItem.body, icon: '/icon-512.png' });
                       } catch {
                         // ignore browser restriction
                       }
@@ -4390,9 +4488,7 @@ export function App() {
               });
             }}
             onLogout={() => {
-              if (authUserId) {
-                try { window.sessionStorage.removeItem(`kruz_web_snap_${authUserId}`); } catch { /* ignore */ }
-              }
+              clearUserCache(authUserId);
               void supabase.auth.signOut();
               setAuthUserId(null);
               resetAccountUiState();
@@ -4414,6 +4510,13 @@ export function App() {
               setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
               if (authUserId) void markNotificationsReadWeb(null);
               showToast('All caught up');
+            }}
+            onMarkNotificationsRead={(ids) => {
+              const idSet = new Set(ids);
+              setNotifications((prev) => prev.map((n) => (idSet.has(n.id) ? { ...n, read: true } : n)));
+              if (authUserId) {
+                for (const id of idSet) void markNotificationsReadWeb(id);
+              }
             }}
             onSelectNotification={(n) => handleSelectNotificationTarget(n)}
             onOpenSettings={() => {
@@ -4898,12 +5001,14 @@ export function App() {
 
         {showSearch && (
           <SearchPage
+            key={`search-${searchInitialTab}-${searchInitialQuery}`}
             posts={posts}
             reels={reels}
             squads={squadPosts}
             communities={communities}
             isLoading={isHydratingFeed}
             initialTab={searchInitialTab}
+            initialQuery={searchInitialQuery}
             onOpenPost={(id) => {
               setShowSearch(false);
               setProfileViewUser(null);
@@ -4939,7 +5044,7 @@ export function App() {
               openProfileByHandle(handle);
             }}
             onOpenMedia={(items, idx, meta) => setLightbox({ items, initialIndex: idx, ...meta })}
-            onClose={() => setShowSearch(false)}
+            onClose={() => { setShowSearch(false); setSearchInitialQuery(''); }}
             onToast={showToast}
           />
         )}
@@ -5165,9 +5270,7 @@ export function App() {
                           showToast('Session expired — please sign in again');
                           setAuthStage('login');
                         } else {
-                          if (authUserId) {
-                            try { window.sessionStorage.removeItem(`kruz_web_snap_${authUserId}`); } catch { /* ignore */ }
-                          }
+                          clearUserCache(authUserId);
                           resetAccountUiState();
                           setAuthUserId(acc.userId);
                           void hydrateLiveData(acc.userId);
@@ -5268,29 +5371,118 @@ export function App() {
 
       {!isWideStage && !authStage && (
         <aside className="desktop-rail-right" aria-label="Discover and market">
-          <button type="button" className="desktop-search-btn" onClick={() => setShowSearch(true)}>
-            Search Kruz...
-          </button>
+          <form
+            className="desktop-search-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitDesktopSearch(desktopSearchDraft);
+            }}
+          >
+            <MagnifyingGlass size={16} weight="bold" style={{ flexShrink: 0 }} />
+            <input
+              type="search"
+              value={desktopSearchDraft}
+              onChange={(e) => setDesktopSearchDraft(e.target.value)}
+              placeholder="Search Kruz"
+              aria-label="Search Kruz"
+            />
+          </form>
 
-          <div className="desktop-side-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <span className="desktop-side-title">Campus Hub</span>
-              <button
-                type="button"
-                onClick={cycleCampus}
-                style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              >
-                <MapPin size={13} weight="bold" /> {campus}
-              </button>
+          {activeLiveSpace && (
+            <button
+              type="button"
+              className="desktop-side-card"
+              style={{ textAlign: 'left', cursor: 'pointer' }}
+              onClick={() => handleJoinSpace(activeLiveSpace)}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, color: 'var(--brand)' }}>
+                <Broadcast size={15} weight="fill" />
+                <span>{activeLiveSpace.isLive || activeLiveSpace.status === 'live' ? 'Live Space' : 'Scheduled Space'}</span>
+              </div>
+              <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)', lineHeight: 1.3 }}>{activeLiveSpace.title}</strong>
+              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                Hosted by @{activeLiveSpace.hostHandle || 'kruz'} · {activeLiveSpace.listeners || 0} listening
+              </span>
+            </button>
+          )}
+
+          {whoToFollow.length > 0 && (
+            <div className="desktop-side-card">
+              <div className="desktop-side-title">Who to follow</div>
+              {whoToFollow.map((person) => {
+                const isFol = Boolean(rightFollowedHandles[person.handle.toLowerCase()]);
+                const isOrg = Boolean(person.subscriptionTier?.startsWith('org_') || person.avatarShape === 'square');
+                return (
+                  <div key={person.handle} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => openProfileByHandle(person.handle, person.name, person.avatarUrl)}
+                      style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1, textAlign: 'left' }}
+                    >
+                      <Avatar
+                        initials={person.initials}
+                        color={person.accentColor || '#2E323B'}
+                        src={person.avatarUrl}
+                        shape={person.avatarShape === 'square' ? 'square' : 'circle'}
+                        size={38}
+                      />
+                      <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                          <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {person.name}
+                          </strong>
+                          {person.verified && (
+                            <VerifiedSeal size={13} variant={isOrg ? 'org' : person.isGov ? 'gov' : 'premium'} />
+                          )}
+                          {person.affiliatedOrg && (
+                            <AffiliateBadge orgName={person.affiliatedOrg} avatarUrl={person.affiliatedOrgAvatarUrl} size={13} />
+                          )}
+                        </span>
+                        <span style={{ fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          @{person.handle}
+                        </span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!authUserId) { showToast('Sign in to follow'); return; }
+                        const hKey = person.handle.toLowerCase();
+                        setRightFollowedHandles((prev) => ({ ...prev, [hKey]: !isFol }));
+                        const res = await toggleFollow(person.handle);
+                        if (!res) {
+                          setRightFollowedHandles((prev) => ({ ...prev, [hKey]: isFol }));
+                          showToast('Could not update follow');
+                        } else {
+                          setRightFollowedHandles((prev) => ({ ...prev, [hKey]: res.following }));
+                        }
+                      }}
+                      style={{
+                        height: 32,
+                        padding: '0 14px',
+                        borderRadius: 999,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                        flexShrink: 0,
+                        background: isFol ? 'transparent' : 'var(--btn-solid-bg)',
+                        color: isFol ? 'var(--ink-primary)' : 'var(--btn-solid-ink)',
+                        border: isFol ? '1px solid var(--border-strong)' : 'none',
+                      }}
+                    >
+                      {isFol ? 'Following' : 'Follow'}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-          </div>
+          )}
 
           <div className="desktop-side-card">
             <div className="desktop-side-title">Active Communities</div>
             {communities.length === 0 ? (
               <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>No communities yet. Create one in Squads.</div>
             ) : (
-              communities.slice(0, 5).map((c) => (
+              communities.slice(0, 4).map((c) => (
                 <button
                   key={c.slug}
                   type="button"
@@ -5304,20 +5496,86 @@ export function App() {
             )}
           </div>
 
-          <div className="desktop-side-card">
-            <div className="desktop-side-title">Post Market (KZ)</div>
-            <div style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.45 }}>
-              Balance: <strong style={{ color: 'var(--ink-primary)' }}>{kzBalance.toFixed(2)} KZ</strong>
+          {authUserId && (
+            <div className="desktop-side-card">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span className="desktop-side-title">Wallet</span>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand)' }}>{kzBalance.toFixed(2)} KZ</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="desktop-side-btn" style={{ flex: 1 }} onClick={() => setSheet('post-market')}>
+                  Post Market
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    flex: 1,
+                    height: 36,
+                    borderRadius: 999,
+                    border: '1px solid var(--border-strong)',
+                    color: 'var(--ink-primary)',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                  }}
+                  onClick={() => { setWalletInitialSection('cash'); setSheet('wallet'); }}
+                >
+                  Open Wallet
+                </button>
+              </div>
             </div>
-            <button type="button" className="desktop-side-btn" onClick={() => setSheet('post-market')}>
-              Open Post Market
-            </button>
-          </div>
+          )}
 
-          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '0 8px' }}>
-            © 2026 Kruz · app.kruzsocial.xyz
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 8px', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+            <button
+              type="button"
+              onClick={cycleCampus}
+              style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink-secondary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <MapPin size={12} weight="bold" /> {campus}
+            </button>
+            <span>© 2026 Kruz</span>
           </div>
         </aside>
+      )}
+      {authUserId && ownerModeration?.accountStatus === 'suspended' && (
+        <SuspendedAccountGate
+          handle={user.handle || 'kruz_user'}
+          moderation={ownerModeration}
+          onSubmitAppeal={async (msg) => {
+            const res = await submitAccountAppeal(msg);
+            if (res.ok && res.appeal) {
+              setOwnerModeration((cur) => (cur ? { ...cur, latestAppeal: res.appeal } : cur));
+              showToast('Appeal submitted');
+            }
+            return res;
+          }}
+          onSwitchAccount={savedAccounts.length > 1 ? () => setShowAccountSwitcher(true) : undefined}
+          onSignOut={() => {
+            clearUserCache(authUserId);
+            void supabase.auth.signOut();
+            setAuthUserId(null);
+            resetAccountUiState();
+            setPosts([]);
+            setSquadPosts([]);
+            setReels([]);
+            setMarketAssets([]);
+            setAuthStage('welcome');
+          }}
+        />
+      )}
+      {showAppealModal && ownerModeration && (
+        <AccountAppealModal
+          moderation={ownerModeration}
+          onSubmit={async (msg) => {
+            const res = await submitAccountAppeal(msg);
+            if (res.ok && res.appeal) {
+              setOwnerModeration((cur) => (cur ? { ...cur, latestAppeal: res.appeal } : cur));
+              showToast('Appeal submitted');
+            }
+            return res;
+          }}
+          onClose={() => setShowAppealModal(false)}
+        />
       )}
       {liveNotifBanner && (
         <button

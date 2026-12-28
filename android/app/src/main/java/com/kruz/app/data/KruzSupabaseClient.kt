@@ -178,6 +178,7 @@ object KruzSupabaseClient {
         refreshToken = target.refreshToken.ifBlank { null }
         currentUserId = target.userId
         currentEmail = target.email.ifBlank { null }
+        KruzFastCache.clearAll(context)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_ACCESS, target.accessToken)
             .putString(KEY_REFRESH, target.refreshToken)
@@ -250,6 +251,7 @@ object KruzSupabaseClient {
         refreshToken = null
         currentUserId = null
         currentEmail = null
+        KruzFastCache.clearAll(context)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .remove(KEY_ACCESS)
             .remove(KEY_REFRESH)
@@ -955,16 +957,45 @@ object KruzSupabaseClient {
             .put("p_is_public", isPublic),
     ).mapCatching { JSONObject(it) }
 
+    fun resolveEffectiveAccountStatus(obj: JSONObject?): String {
+        if (obj == null) return "active"
+        val raw = (optClean(obj, "account_status") ?: "active").lowercase()
+        if (obj.optBoolean("is_banned", false) || raw == "suspended") return "suspended"
+        if (raw == "restricted") {
+            val until = optClean(obj, "restricted_until")
+            if (!until.isNullOrBlank()) {
+                val expired = runCatching {
+                    java.time.Instant.parse(until).toEpochMilli() <= System.currentTimeMillis()
+                }.getOrDefault(false)
+                if (expired) return "active"
+            }
+            return "restricted"
+        }
+        return "active"
+    }
+
     suspend fun fetchProfileByHandle(handle: String): JSONObject? = withContext(Dispatchers.IO) {
         val clean = handle.trim().removePrefix("@").lowercase()
         if (clean.isBlank()) return@withContext null
         val enc = URLEncoder.encode(clean, "UTF-8")
-        fetchTable("profiles", "select=*&handle=ilike.$enc&limit=1").optJSONObject(0)
+        val fresh = fetchTable("profiles", "select=*&handle=ilike.$enc&limit=1").optJSONObject(0)
+        if (fresh != null) {
+            KruzFastCache.putProfile(fresh)
+            return@withContext fresh
+        }
+        KruzFastCache.getProfile(clean)
     }
 
     suspend fun getProfileRelationship(targetHandle: String): Result<JSONObject> =
         rpc("get_profile_relationship", JSONObject().put("p_target_handle", targetHandle.trim().removePrefix("@")))
             .mapCatching { JSONObject(it) }
+            .onSuccess { obj -> KruzFastCache.putRelationship(targetHandle, obj) }
+
+    suspend fun getMyModerationStatus(): Result<JSONObject> =
+        rpc("get_my_account_moderation_status", JSONObject()).mapCatching { JSONObject(it) }
+
+    suspend fun submitAccountAppeal(message: String): Result<JSONObject> =
+        rpc("submit_account_appeal", JSONObject().put("p_message", message.trim())).mapCatching { JSONObject(it) }
 
     suspend fun toggleFollow(targetHandle: String): Result<JSONObject> =
         rpc("toggle_follow", JSONObject().put("p_target_handle", targetHandle.trim().removePrefix("@")))
@@ -1482,6 +1513,23 @@ object KruzSupabaseClient {
         if (rpcRes.isSuccess) return@withContext true
         runCatching {
             val body = JSONObject().put("unread_count", 0)
+            val res = request(
+                "PATCH",
+                "$SUPABASE_URL/rest/v1/conversation_members?conversation_id=eq.$conversationId&user_id=eq.$uid",
+                body.toString(),
+                accessToken,
+            )
+            res.first in 200..299
+        }.getOrDefault(false)
+    }
+
+    suspend fun markConversationUnread(conversationId: String): Boolean = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
+        val rpcRes = rpc("mark_conversation_unread", JSONObject().put("p_conversation_id", conversationId))
+        if (rpcRes.isSuccess) return@withContext true
+        runCatching {
+            val body = JSONObject().put("unread_count", 1)
             val res = request(
                 "PATCH",
                 "$SUPABASE_URL/rest/v1/conversation_members?conversation_id=eq.$conversationId&user_id=eq.$uid",
@@ -2104,7 +2152,9 @@ object KruzSupabaseClient {
         ).mapCatching { JSONObject(it) }
 
     suspend fun getCreatorMonetizationPublic(handle: String): Result<JSONObject> =
-        rpc("get_creator_monetization_public", JSONObject().put("p_handle", handle)).mapCatching { JSONObject(it) }
+        rpc("get_creator_monetization_public", JSONObject().put("p_handle", handle))
+            .mapCatching { JSONObject(it) }
+            .onSuccess { obj -> KruzFastCache.putMonetization(handle, obj) }
 
     suspend fun upsertMyCreatorSubPlan(enabled: Boolean, title: String, description: String, monthlyPriceKobo: Long, perks: List<String>): Result<JSONObject> =
         rpc(

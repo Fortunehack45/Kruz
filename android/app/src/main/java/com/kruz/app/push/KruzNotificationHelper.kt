@@ -19,6 +19,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
@@ -50,7 +51,9 @@ import kotlin.math.abs
  */
 object KruzNotificationHelper {
     const val LEGACY_CHANNEL_CALLS = "kruz_calls"
-    const val CHANNEL_CALLS = "kruz_calls_v2"
+    const val LEGACY_CHANNEL_CALLS_V2 = "kruz_calls_v2"
+    const val CHANNEL_CALLS = "kruz_calls_v3"
+    const val CHANNEL_CALLS_FGS = "kruz_calls_v3_fgs"
     const val CHANNEL_MESSAGES = "kruz_messages"
     const val CHANNEL_SOCIAL = "kruz_social_v2"
     const val CHANNEL_ACCOUNT = "kruz_account"
@@ -151,6 +154,17 @@ object KruzNotificationHelper {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CALLS) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CALLS_V2) }
+
+        val ringtoneUri = runCatching {
+            RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        }.getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+
+        val ringtoneAudioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
 
         val calls = NotificationChannel(
             CHANNEL_CALLS,
@@ -159,7 +173,20 @@ object KruzNotificationHelper {
         ).apply {
             description = "Incoming voice, video, group, and multi-user calls"
             enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 650L, 900L)
+            setSound(ringtoneUri, ringtoneAudioAttrs)
+            setBypassDnd(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        val callsFgs = NotificationChannel(
+            CHANNEL_CALLS_FGS,
+            "Active Incoming Call Alert",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Incoming call banner when Kruz plays your device ringtone directly"
+            enableVibration(true)
             setSound(null, null)
+            setBypassDnd(true)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val messages = NotificationChannel(
@@ -189,6 +216,7 @@ object KruzNotificationHelper {
         }
 
         nm.createNotificationChannel(calls)
+        nm.createNotificationChannel(callsFgs)
         nm.createNotificationChannel(messages)
         nm.createNotificationChannel(social)
         nm.createNotificationChannel(account)
@@ -519,7 +547,7 @@ object KruzNotificationHelper {
         val rawChannel = data["channel"].orEmpty()
         val resolvedChannel = when {
             rawChannel.isBlank() || rawChannel == "kruz_social" -> channelForKind(kind)
-            rawChannel == LEGACY_CHANNEL_CALLS -> CHANNEL_CALLS
+            rawChannel == LEGACY_CHANNEL_CALLS || rawChannel == LEGACY_CHANNEL_CALLS_V2 -> CHANNEL_CALLS
             else -> rawChannel
         }
 

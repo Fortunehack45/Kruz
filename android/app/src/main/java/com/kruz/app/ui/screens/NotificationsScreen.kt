@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -16,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -32,18 +34,147 @@ import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
 
-/** Full-Screen Notifications Page — full real Supabase support across all kinds. */
+internal data class GroupedNotification(
+    val key: String,
+    val type: String,
+    val items: List<NotificationItem>,
+    val uniqueActors: List<NotificationItem>,
+    val latest: NotificationItem,
+    val headline: String,
+    val preview: String,
+    val unread: Boolean,
+    val isSingleTarget: Boolean,
+)
+
+private fun notificationGroupKey(n: NotificationItem): String? {
+    val t = n.type.lowercase()
+    return when (t) {
+        "post" -> "post"
+        "like", "comment_like", "story_like" -> {
+            val target = n.targetPostId?.takeIf { it.isNotBlank() } ?: n.body.trim().take(40).lowercase()
+            "like:$t:$target"
+        }
+        "repost" -> {
+            val target = n.targetPostId?.takeIf { it.isNotBlank() } ?: n.body.trim().take(40).lowercase()
+            "repost:$target"
+        }
+        "follow" -> "follow"
+        "profile_visit" -> "profile_visit"
+        "community_post" -> {
+            val slug = n.targetCommunitySlug?.takeIf { it.isNotBlank() } ?: n.title.trim().lowercase()
+            "community_post:$slug"
+        }
+        else -> null
+    }
+}
+
+private fun cleanActorLabel(n: NotificationItem): String =
+    n.actorName.trim().ifBlank { n.actorHandle.trim().ifBlank { "Someone" } }
+
+private fun buildGroupHeadline(type: String, items: List<NotificationItem>, uniqueActors: List<NotificationItem>): String {
+    val primary = cleanActorLabel(uniqueActors.firstOrNull() ?: items.first())
+    val second = uniqueActors.getOrNull(1)?.let(::cleanActorLabel)
+    val actorCount = uniqueActors.size
+    val totalCount = items.size
+    return when (type.lowercase()) {
+        "post" -> when {
+            actorCount <= 1 -> "$totalCount new posts from $primary"
+            actorCount == 2 && second != null -> "New post notifications for $primary and $second"
+            else -> "New post notifications for $primary and ${actorCount - 1} others"
+        }
+        "like", "comment_like", "story_like" -> {
+            val noun = when (type.lowercase()) {
+                "comment_like" -> "reply"
+                "story_like" -> "story"
+                else -> "post"
+            }
+            when {
+                actorCount <= 1 -> "$primary liked $totalCount of your ${if (noun == "reply") "replies" else "${noun}s"}"
+                actorCount == 2 && second != null -> "$primary and $second liked your $noun"
+                else -> "$primary and ${actorCount - 1} others liked your $noun"
+            }
+        }
+        "repost" -> when {
+            actorCount <= 1 -> "$primary reposted $totalCount times"
+            actorCount == 2 && second != null -> "$primary and $second reposted your post"
+            else -> "$primary and ${actorCount - 1} others reposted your post"
+        }
+        "follow" -> when {
+            actorCount == 2 && second != null -> "$primary and $second followed you"
+            actorCount > 2 -> "$primary and ${actorCount - 1} others followed you"
+            else -> "$primary followed you"
+        }
+        "profile_visit" -> when {
+            actorCount == 2 && second != null -> "$primary and $second viewed your profile"
+            actorCount > 2 -> "$primary and ${actorCount - 1} others viewed your profile"
+            else -> "$primary viewed your profile"
+        }
+        "community_post" -> {
+            val latest = items.first()
+            val commName = latest.targetCommunitySlug?.takeIf { it.isNotBlank() }
+                ?: latest.title.removePrefix("New post in ").trim().ifBlank { "Community" }
+            when {
+                actorCount <= 1 -> "$totalCount new posts in $commName"
+                actorCount == 2 && second != null -> "New posts in $commName from $primary and $second"
+                else -> "New posts in $commName from $primary and ${actorCount - 1} others"
+            }
+        }
+        else -> items.first().title
+    }
+}
+
+internal fun groupNotifications(items: List<NotificationItem>): List<GroupedNotification> {
+    val buckets = LinkedHashMap<String, MutableList<NotificationItem>>()
+    for (item in items) {
+        val gKey = notificationGroupKey(item) ?: "single:${item.id}"
+        buckets.getOrPut(gKey) { mutableListOf() }.add(item)
+    }
+    return buckets.map { (key, list) ->
+        val latest = list.first()
+        val seenActors = LinkedHashSet<String>()
+        val uniqueActors = buildList {
+            for (n in list) {
+                val aid = n.actorHandle.trim().lowercase().ifBlank { n.actorName.trim().lowercase().ifBlank { n.id } }
+                if (seenActors.add(aid)) add(n)
+            }
+        }
+        val t = latest.type.lowercase()
+        val isSingleTarget = t in setOf("like", "comment_like", "story_like", "repost") &&
+            !latest.targetPostId.isNullOrBlank()
+        val preview = when {
+            list.size >= 2 && t in setOf("like", "comment_like", "story_like", "repost") -> latest.body
+            list.size >= 2 && t == "community_post" -> latest.body
+            else -> latest.body
+        }
+        val headline = if (list.size >= 2) buildGroupHeadline(t, list, uniqueActors) else latest.title
+        GroupedNotification(
+            key = key,
+            type = t,
+            items = list,
+            uniqueActors = uniqueActors,
+            latest = latest,
+            headline = headline,
+            preview = preview,
+            unread = list.any { !it.read },
+            isSingleTarget = isSingleTarget,
+        )
+    }
+}
+
+/** Full-Screen Notifications Page — X-style grouped stacks + full real Supabase support across all kinds. */
 @Composable
 fun NotificationsScreen(
     notifications: List<NotificationItem>,
     onMarkAllRead: () -> Unit,
     onSelectNotification: (NotificationItem) -> Unit,
+    onMarkNotificationsRead: (List<String>) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
     val filters = listOf("All", "Visits", "Mentions", "Replies", "Follows", "Wallet", "Campus")
     var selectedFilter by remember { mutableStateOf("All") }
+    var expandedGroups by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val filtered = notifications.filter { n ->
         when (selectedFilter) {
@@ -56,8 +187,22 @@ fun NotificationsScreen(
             else -> true
         }
     }
-    val unread = filtered.filter { !it.read }
-    val earlier = filtered.filter { it.read }
+    val unreadGroups = remember(filtered) { groupNotifications(filtered.filter { !it.read }) }
+    val earlierGroups = remember(filtered) { groupNotifications(filtered.filter { it.read }) }
+
+    fun handleGroupClick(group: GroupedNotification) {
+        val unreadIds = group.items.filter { !it.read }.map { it.id }
+        if (unreadIds.isNotEmpty()) {
+            onMarkNotificationsRead(unreadIds)
+        }
+        if (group.items.size == 1) {
+            onSelectNotification(group.latest)
+        } else if (group.isSingleTarget) {
+            onSelectNotification(group.latest)
+        } else {
+            expandedGroups = if (group.key in expandedGroups) expandedGroups - group.key else expandedGroups + group.key
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -67,203 +212,388 @@ fun NotificationsScreen(
     ) {
         KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onBack),
-                        contentAlignment = Alignment.Center,
+                Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onBack),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            Text("Notifications", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (notifications.any { !it.read }) {
+                                Text(
+                                    "Mark all read",
+                                    color = p.brand,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable(onClick = onMarkAllRead),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(p.bgCard)
+                                    .clickable(onClick = onOpenSettings),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(KruzIcons.GearSix, contentDescription = "Notification settings", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
+                            }
+                        }
                     }
-                    Text("Notifications", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (unread.isNotEmpty() || notifications.any { !it.read }) {
-                        Text(
-                            "Mark all read",
-                            color = p.brand,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable(onClick = onMarkAllRead),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(p.bgCard)
-                            .clickable(onClick = onOpenSettings),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.GearSix, contentDescription = "Notification settings", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
-                    }
-                }
-            }
-        }
 
-        LazyRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp).testTag("notif_filter_row"),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(filters) { label ->
-                val active = selectedFilter == label
-                Box(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .background(if (active) p.btnSolidBg else p.bgCard)
-                        .clickable { selectedFilter = label }
-                        .padding(horizontal = 15.dp),
-                    contentAlignment = Alignment.Center,
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp).testTag("notif_filter_row"),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        label,
-                        color = if (active) p.btnSolidInk else p.inkSecondary,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                    )
+                    items(filters) { label ->
+                        val active = selectedFilter == label
+                        Box(
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(CircleShape)
+                                .background(if (active) p.btnSolidBg else p.bgCard)
+                                .clickable { selectedFilter = label }
+                                .padding(horizontal = 15.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) p.btnSolidInk else p.inkSecondary,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
-            }
-        }
 
-        LazyColumn(modifier = Modifier.weight(1f)) {
-            if (filtered.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(KruzIcons.Bell, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(28.dp))
-                        Text("No notifications yet", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("Likes, replies, mentions, follows, and messages will show up here.", color = p.inkMuted, fontSize = 13.sp)
+                LazyColumn(modifier = Modifier.weight(1f)) {
+                    if (filtered.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(48.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(KruzIcons.Bell, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(28.dp))
+                                Text("No notifications yet", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text("Likes, replies, mentions, follows, and messages will show up here.", color = p.inkMuted, fontSize = 13.sp)
+                            }
+                        }
+                    } else {
+                        if (unreadGroups.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "NEW",
+                                    color = p.inkMuted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp),
+                                )
+                            }
+                            items(unreadGroups, key = { "new:${it.key}" }) { group ->
+                                if (group.items.size >= 2) {
+                                    val isExp = group.key in expandedGroups
+                                    GroupedNotificationRow(
+                                        group = group,
+                                        expanded = isExp,
+                                        onClick = { handleGroupClick(group) },
+                                        onSelectItem = onSelectNotification,
+                                    )
+                                } else {
+                                    NotificationRow(group.latest) { onSelectNotification(group.latest) }
+                                }
+                            }
+                        }
+                        if (earlierGroups.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "EARLIER",
+                                    color = p.inkMuted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp),
+                                )
+                            }
+                            items(earlierGroups, key = { "earlier:${it.key}" }) { group ->
+                                if (group.items.size >= 2) {
+                                    val isExp = group.key in expandedGroups
+                                    GroupedNotificationRow(
+                                        group = group,
+                                        expanded = isExp,
+                                        onClick = { handleGroupClick(group) },
+                                        onSelectItem = onSelectNotification,
+                                    )
+                                } else {
+                                    NotificationRow(group.latest) { onSelectNotification(group.latest) }
+                                }
+                            }
+                        }
                     }
                 }
-            } else {
-                if (unread.isNotEmpty()) {
-                    item {
-                        Text(
-                            "NEW",
-                            color = p.inkMuted,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                            modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp),
-                        )
-                    }
-                    items(unread, key = { it.id }) { item ->
-                        NotificationRow(item) { onSelectNotification(item) }
-                    }
-                }
-                if (earlier.isNotEmpty()) {
-                    item {
-                        Text(
-                            "EARLIER",
-                            color = p.inkMuted,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp),
-                        )
-                    }
-                    items(earlier, key = { it.id }) { item ->
-                        NotificationRow(item) { onSelectNotification(item) }
-                    }
-                }
-            }
-        }
             }
         }
     }
 }
 
 @Composable
-private fun NotificationRow(
-    n: NotificationItem,
+private fun notificationCategoryStyle(type: String): Pair<Color, ImageVector> {
+    val p = LocalKruzPalette.current
+    return when (type.lowercase()) {
+        "like", "story_like", "comment_like" -> Color(0xFFF91880) to KruzIcons.HeartFill
+        "reply", "comment", "comment_reply" -> p.brand to KruzIcons.ChatCircleFill
+        "repost" -> p.emerald to KruzIcons.RepeatBold
+        "quote" -> p.emerald to KruzIcons.PencilSimpleLine
+        "follow" -> Color(0xFF3B82F6) to KruzIcons.User
+        "profile_visit" -> Color(0xFF8B5CF6) to KruzIcons.User
+        "mention" -> p.brand to KruzIcons.At
+        "message", "message_reaction", "group_join" -> Color(0xFF0EA5E9) to KruzIcons.ChatCircleDotsFill
+        "pinned_message" -> p.brand to KruzIcons.PushPinFill
+        "vibe", "call" -> p.downvote to KruzIcons.VideoCameraFill
+        "space", "live" -> p.brand to KruzIcons.Broadcast
+        "post" -> p.brand to KruzIcons.Bell
+        "suggested_post", "suggested" -> p.amber to KruzIcons.SparkleFill
+        "community_post" -> p.brand to KruzIcons.UsersThree
+        "tip", "transfer", "subscribe", "market_trade", "withdrawal" -> p.emerald to KruzIcons.Coins
+        "kz_reward" -> p.emerald to KruzIcons.GiftFill
+        "community_join" -> p.amber to KruzIcons.UsersThree
+        "verification", "affiliate", "account" -> p.emerald to KruzIcons.ShieldCheckFill
+        else -> p.amber to KruzIcons.MapPin
+    }
+}
+
+@Composable
+private fun GroupedNotificationRow(
+    group: GroupedNotification,
+    expanded: Boolean,
     onClick: () -> Unit,
+    onSelectItem: (NotificationItem) -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val badgeBg = when (n.type.lowercase()) {
-        "like", "story_like", "comment_like" -> p.brand
-        "reply", "comment", "comment_reply" -> p.brand
-        "repost", "quote" -> p.emerald
-        "follow" -> Color(0xFF3B82F6)
-        "profile_visit" -> Color(0xFF8B5CF6)
-        "mention" -> p.brand
-        "message", "message_reaction", "group_join" -> Color(0xFF0EA5E9)
-        "pinned_message" -> p.brand
-        "vibe", "call" -> p.downvote
-        "space", "live" -> p.brand
-        "post" -> p.brand
-        "suggested_post", "suggested" -> p.amber
-        "community_post" -> p.brand
-        "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> p.emerald
-        "community_join" -> p.amber
-        "verification", "affiliate", "account" -> p.emerald
-        else -> p.amber
-    }
-    val badgeIcon = when (n.type.lowercase()) {
-        "like", "story_like", "comment_like" -> KruzIcons.HeartFill
-        "reply", "comment", "comment_reply" -> KruzIcons.ChatCircleFill
-        "repost" -> KruzIcons.RepeatBold
-        "quote" -> KruzIcons.PencilSimpleLine
-        "follow", "profile_visit" -> KruzIcons.User
-        "mention" -> KruzIcons.At
-        "message", "message_reaction" -> KruzIcons.ChatCircleDotsFill
-        "pinned_message" -> KruzIcons.PushPinFill
-        "group_join", "community_join" -> KruzIcons.UsersThree
-        "vibe", "call" -> KruzIcons.VideoCameraFill
-        "space", "live" -> KruzIcons.Broadcast
-        "post" -> KruzIcons.Bell
-        "suggested_post", "suggested" -> KruzIcons.SparkleFill
-        "community_post" -> KruzIcons.UsersThree
-        "tip", "transfer", "subscribe", "market_trade", "withdrawal" -> KruzIcons.Coins
-        "kz_reward" -> KruzIcons.GiftFill
-        "verification", "affiliate", "account" -> KruzIcons.ShieldCheckFill
-        else -> KruzIcons.MapPin
-    }
-
-    val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account")
-    val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && n.title.equals("New follower", ignoreCase = true)
-    val titleHasActor = n.actorName.isNotBlank() && n.title.startsWith(n.actorName, ignoreCase = true)
+    val (accentColor, glyph) = notificationCategoryStyle(group.type)
+    val primary = group.uniqueActors.firstOrNull() ?: group.latest
+    val shownActors = group.uniqueActors.take(6)
+    val overflowCount = (group.uniqueActors.size - shownActors.size).coerceAtLeast(0)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (!n.read) p.brand.copy(alpha = 0.06f) else p.bgCanvas)
+            .background(if (group.unread) p.brand.copy(alpha = 0.06f) else p.bgCanvas)
+            .testTag("notif_group_${group.key}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // Left gutter icon (X-style)
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .padding(top = 4.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Icon(
+                    glyph,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Horizontal avatar stack row (up to 6 unique actors + overflow pill)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (shownActors.size > 4) (-6).dp else 5.dp),
+                ) {
+                    shownActors.forEach { actor ->
+                        Box(
+                            modifier = Modifier
+                                .border(
+                                    width = 1.5.dp,
+                                    color = p.bgCanvas,
+                                    shape = if (actor.actorIsSquare) RoundedCornerShape(9.dp) else CircleShape,
+                                ),
+                        ) {
+                            KruzAvatar(
+                                initials = actor.actorInitials.ifBlank { "K" },
+                                colorHex = actor.accentHex,
+                                drawableRes = actor.avatarRes,
+                                avatarUrl = actor.actorAvatarUrl,
+                                size = 32.dp,
+                                isSquare = actor.actorIsSquare,
+                            )
+                        }
+                    }
+                    if (overflowCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 6.dp)
+                                .height(22.dp)
+                                .clip(CircleShape)
+                                .background(p.bgCard)
+                                .padding(horizontal = 7.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "+$overflowCount",
+                                color = p.inkSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
+                // Headline + primary verification/affiliate badge + timestamp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = p.inkPrimary, fontWeight = FontWeight.Bold)) {
+                                append(group.headline)
+                            }
+                            append(" ")
+                            withStyle(SpanStyle(color = p.inkMuted, fontWeight = FontWeight.Normal)) {
+                                append("· ${group.latest.timeAgo}")
+                            }
+                        },
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (primary.actorVerified) {
+                        VerifiedBadge(size = 12.5.dp, isOrg = primary.actorIsSquare, isGov = primary.actorIsGov)
+                    }
+                    if (!primary.affiliatedOrg.isNullOrBlank()) {
+                        KruzAffiliateBadge(orgName = primary.affiliatedOrg, avatarUrl = primary.affiliatedOrgAvatarUrl, size = 12.5.dp)
+                    }
+                }
+
+                if (group.preview.isNotBlank() && group.type in setOf("like", "comment_like", "story_like", "repost", "community_post")) {
+                    Text(
+                        group.preview,
+                        color = p.inkMuted,
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (!group.isSingleTarget) {
+                    Text(
+                        if (expanded) "Hide details" else "Show all ${group.items.size}",
+                        color = p.brand,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+
+            if (group.unread) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(p.brand),
+                )
+            }
+        }
+
+        if (expanded && !group.isSingleTarget) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 42.dp)
+                    .background(p.bgSubtle.copy(alpha = 0.45f)),
+            ) {
+                group.items.forEach { child ->
+                    NotificationRow(child, compact = true) { onSelectItem(child) }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+    }
+}
+
+@Composable
+private fun NotificationRow(
+    n: NotificationItem,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val (badgeBg, badgeIcon) = notificationCategoryStyle(n.type)
+    val isSystemAlert = n.type.lowercase() in setOf("verification", "affiliate", "account")
+    val isFollowWithGenericTitle = n.type.equals("follow", ignoreCase = true) && n.title.equals("New follower", ignoreCase = true)
+    val titleHasActor = n.actorName.isNotBlank() && n.title.startsWith(n.actorName, ignoreCase = true)
+    val useGutterStyle = !compact && n.type.lowercase() in setOf("suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (!compact && !n.read) p.brand.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 10.dp else 13.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (useGutterStyle) 10.dp else 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
+            if (useGutterStyle) {
+                Box(
+                    modifier = Modifier.width(34.dp).padding(top = 6.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Icon(badgeIcon, contentDescription = null, tint = badgeBg, modifier = Modifier.size(19.dp))
+                }
+            }
+
             Box {
                 KruzAvatar(
                     initials = n.actorInitials.ifBlank { "K" },
                     colorHex = n.accentHex,
                     drawableRes = n.avatarRes,
                     avatarUrl = n.actorAvatarUrl,
-                    size = 42.dp,
+                    size = if (compact) 34.dp else if (useGutterStyle) 36.dp else 42.dp,
                     isSquare = n.actorIsSquare,
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 2.dp, y = 2.dp)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(badgeBg)
-                        .border(2.dp, p.bgCanvas, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(badgeIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                if (!useGutterStyle) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = 2.dp, y = 2.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .border(2.dp, p.bgCanvas, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(badgeIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                    }
                 }
             }
 
@@ -295,8 +625,14 @@ private fun NotificationRow(
                                     }
                                 }
                             }
+                            if (useGutterStyle) {
+                                append(" ")
+                                withStyle(SpanStyle(color = p.inkMuted, fontWeight = FontWeight.Normal)) {
+                                    append("· ${n.timeAgo}")
+                                }
+                            }
                         },
-                        fontSize = 14.sp,
+                        fontSize = if (compact) 13.5.sp else 14.sp,
                         lineHeight = 19.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -319,10 +655,12 @@ private fun NotificationRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(n.timeAgo, color = p.inkMuted, fontSize = 11.5.sp)
+                if (!useGutterStyle) {
+                    Text(n.timeAgo, color = p.inkMuted, fontSize = 11.5.sp)
+                }
             }
 
-            if (!n.read) {
+            if (!compact && !n.read) {
                 Box(
                     modifier = Modifier
                         .padding(top = 8.dp)
@@ -332,6 +670,8 @@ private fun NotificationRow(
                 )
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+        if (!compact) {
+            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+        }
     }
 }

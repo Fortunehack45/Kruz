@@ -1,6 +1,40 @@
 import { useEffect, useRef, useState } from 'react';
 
-/** Exact #FF4F04 Kruz rounded-triangle mascot mark (1:1 with Android KruzLogoMark). */
+/** Official rasterized Kruz logo tile (/icon-512.png) — 1:1 square, zero stretching. */
+export function KruzOfficialLogo({
+  size = 36,
+  radius,
+  className,
+  style,
+}: {
+  size?: number;
+  radius?: number;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  const r = radius ?? Math.round(size * 0.24);
+  return (
+    <img
+      src="/icon-512.png"
+      alt="Kruz"
+      width={size}
+      height={size}
+      className={className}
+      style={{
+        width: size,
+        height: size,
+        aspectRatio: '1 / 1',
+        objectFit: 'contain',
+        borderRadius: r,
+        display: 'block',
+        flexShrink: 0,
+        ...style,
+      }}
+    />
+  );
+}
+
+/** Exact #FF4F04 Kruz rounded-triangle mascot mark (1:1 with Android ic_launcher_foreground.xml). */
 export function KruzLogoMark({
   size = 24,
   eyeOffsetX = 0,
@@ -22,11 +56,11 @@ export function KruzLogoMark({
         d="M 44.8 18.8 Q 50 10 55.2 18.8 L 89.2 78.6 Q 94.2 87.3 84.2 87.3 L 15.8 87.3 Q 5.8 87.3 10.8 78.6 Z"
       />
       <g transform={`translate(${eyeOffsetX.toFixed(2)}, ${eyeOffsetY.toFixed(2)})`}>
-        <g transform={`translate(42.2, 43.2) rotate(23) scale(1, ${b.toFixed(2)})`}>
-          <rect x="-2.8" y="-6.4" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" />
+        <g transform={`translate(43.7, 41.8) rotate(23) scale(1, ${b.toFixed(2)})`}>
+          <rect x="-2.1" y="-4.6" width="4.2" height="9.2" rx="2.1" fill="#FFFFFF" />
         </g>
-        <g transform={`translate(57.8, 43.2) rotate(-23) scale(1, ${b.toFixed(2)})`}>
-          <rect x="-2.8" y="-6.4" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" />
+        <g transform={`translate(56.3, 41.8) rotate(-23) scale(1, ${b.toFixed(2)})`}>
+          <rect x="-2.1" y="-4.6" width="4.2" height="9.2" rx="2.1" fill="#FFFFFF" />
         </g>
       </g>
     </svg>

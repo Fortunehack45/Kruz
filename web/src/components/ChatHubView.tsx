@@ -2422,16 +2422,29 @@ export function ChatHubView({
           )}
 
           <div style={{ display: 'flex', gap: 8 }}>
-            {(['All', 'Unread', 'Groups'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={`kchat-filter-pill ${dmFilter === m ? 'active' : ''}`}
-                onClick={() => setDmFilter(m)}
-              >
-                {m}
-              </button>
-            ))}
+            {(['All', 'Unread', 'Groups'] as const).map((m) => {
+              const count = m === 'Unread'
+                ? threads.filter((t) => t.unread > 0).length
+                : m === 'Groups'
+                  ? threads.filter((t) => t.type !== 'dm').length
+                  : 0;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  className={`kchat-filter-pill ${dmFilter === m ? 'active' : ''}`}
+                  onClick={() => setDmFilter(m)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                >
+                  <span>{m}</span>
+                  {count > 0 && (
+                    <span style={{ fontSize: 11.5, fontWeight: 700, opacity: dmFilter === m ? 0.85 : 0.72 }}>
+                      {count > 99 ? '99+' : count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2488,7 +2501,7 @@ export function ChatHubView({
                     {t.pinned && <PushPin size={11} weight="fill" color="var(--brand)" />}
                     <span className={`kchat-thread-time ${t.unread > 0 ? 'unread' : ''}`}>{t.lastTime}</span>
                   </span>
-                  {t.unread > 0 && <span className="kchat-unread-pill">{t.unread}</span>}
+                  {t.unread > 0 && <span className="kchat-unread-pill">{t.unread > 99 ? '99+' : t.unread}</span>}
                 </div>
               </button>
             ))}

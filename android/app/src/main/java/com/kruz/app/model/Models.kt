@@ -225,6 +225,7 @@ data class QuotedPostSnapshot(
     val mediaItems: List<PostMediaItem> = emptyList(),
     val isComment: Boolean = false,
     val parentPostId: String? = null,
+    val authorSuspended: Boolean = false,
 )
 
 @Immutable

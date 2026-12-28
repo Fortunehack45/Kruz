@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.Ringtone
@@ -45,10 +46,12 @@ class KruzIncomingCallService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaPlayer: MediaPlayer? = null
     private var fallbackRingtone: Ringtone? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
     private var vibrator: Vibrator? = null
     private var timeoutJob: Job? = null
     private var avatarJob: Job? = null
     private var currentCallId: String = ""
+    private var activeNotifId: Int = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_RINGING) {
@@ -62,37 +65,53 @@ class KruzIncomingCallService : Service() {
         val callId = KruzNotificationHelper.firstNonBlank(data["call_id"], data["notification_id"], "call_${System.currentTimeMillis()}")
         val notifId = KruzNotificationHelper.notifIdFor("call", data + ("call_id" to callId))
 
-        if (currentCallId == callId && mediaPlayer != null) {
+        if (currentCallId == callId && (fallbackRingtone != null || mediaPlayer != null)) {
             return START_NOT_STICKY
         }
         currentCallId = callId
+        activeNotifId = notifId
         activeCallId = callId
+        activeNotifIdRef = notifId
 
         KruzNotificationHelper.ensureChannels(this)
-        val initialNotif = buildIncomingCallNotification(
+        val fgsNotif = buildIncomingCallNotification(
             context = this,
             data = data + ("call_id" to callId),
             primaryAvatar = null,
             secondaryAvatar = null,
+            channelId = KruzNotificationHelper.CHANNEL_CALLS_FGS,
+            insistent = false,
         )
 
         val fgStarted = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(notifId, initialNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                startForeground(notifId, fgsNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else {
-                startForeground(notifId, initialNotif)
+                startForeground(notifId, fgsNotif)
             }
         }.isSuccess
 
-        if (!fgStarted) {
+        val inProcessRinging = startAudioAndVibration()
+        var notifChannelId = KruzNotificationHelper.CHANNEL_CALLS_FGS
+        var notifInsistent = false
+
+        if (!fgStarted || !inProcessRinging) {
+            notifChannelId = KruzNotificationHelper.CHANNEL_CALLS
+            notifInsistent = true
+            val fallbackNotif = buildIncomingCallNotification(
+                context = this,
+                data = data + ("call_id" to callId),
+                primaryAvatar = null,
+                secondaryAvatar = null,
+                channelId = notifChannelId,
+                insistent = true,
+            )
             runCatching {
                 if (KruzNotificationHelper.hasNotificationPermission(this)) {
-                    NotificationManagerCompat.from(this).notify(notifId, initialNotif)
+                    NotificationManagerCompat.from(this).notify(notifId, fallbackNotif)
                 }
             }
         }
-
-        startAudioAndVibration()
 
         avatarJob?.cancel()
         avatarJob = serviceScope.launch(Dispatchers.IO) {
@@ -107,6 +126,8 @@ class KruzIncomingCallService : Service() {
                     data = data + ("call_id" to callId),
                     primaryAvatar = primaryBmp,
                     secondaryAvatar = secondaryBmp,
+                    channelId = notifChannelId,
+                    insistent = notifInsistent,
                 )
                 runCatching {
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -130,45 +151,69 @@ class KruzIncomingCallService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startAudioAndVibration() {
+    private fun startAudioAndVibration(): Boolean {
         stopAudioAndVibration()
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+        var ringtoneStarted = ringerMode != AudioManager.RINGER_MODE_NORMAL
 
         if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            val ringAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioManager != null) {
+                runCatching {
+                    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                        .setAudioAttributes(ringAttrs)
+                        .setWillPauseWhenDucked(false)
+                        .build()
+                    audioManager.requestAudioFocus(req)
+                    audioFocusRequest = req
+                }
+            }
+
             val ringtoneUri = runCatching {
                 RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            }.getOrNull()
+            }.getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
 
             if (ringtoneUri != null) {
-                val mpStarted = runCatching {
-                    val mp = MediaPlayer().apply {
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build(),
-                        )
-                        setDataSource(this@KruzIncomingCallService, ringtoneUri)
-                        isLooping = true
-                        setOnPreparedListener { player ->
-                            runCatching { player.start() }
-                        }
-                        prepareAsync()
+                // Primary: RingtoneManager.getRingtone respects OEM/user ringtones without async prepare traps
+                val rtStarted = runCatching {
+                    val rt = RingtoneManager.getRingtone(this, ringtoneUri) ?: return@runCatching false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        rt.audioAttributes = ringAttrs
                     }
-                    mediaPlayer = mp
-                }.isSuccess
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        rt.isLooping = true
+                    }
+                    rt.play()
+                    fallbackRingtone = rt
+                    true
+                }.getOrDefault(false)
 
-                if (!mpStarted) {
-                    runCatching {
-                        val rt = RingtoneManager.getRingtone(this, ringtoneUri)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            rt?.isLooping = true
+                if (rtStarted) {
+                    ringtoneStarted = true
+                } else {
+                    // Secondary: synchronous MediaPlayer with error cleanup
+                    val mpStarted = runCatching {
+                        val mp = MediaPlayer().apply {
+                            setAudioAttributes(ringAttrs)
+                            setDataSource(this@KruzIncomingCallService, ringtoneUri)
+                            isLooping = true
+                            setOnErrorListener { _, _, _ ->
+                                stopAudioAndVibration()
+                                true
+                            }
+                            prepare()
+                            start()
                         }
-                        rt?.play()
-                        fallbackRingtone = rt
-                    }
+                        mediaPlayer = mp
+                        true
+                    }.getOrDefault(false)
+                    ringtoneStarted = mpStarted
                 }
             }
         }
@@ -193,6 +238,7 @@ class KruzIncomingCallService : Service() {
                 }
             }
         }
+        return ringtoneStarted
     }
 
     private fun stopAudioAndVibration() {
@@ -206,6 +252,16 @@ class KruzIncomingCallService : Service() {
 
         runCatching { fallbackRingtone?.stop() }
         fallbackRingtone = null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { req ->
+                runCatching {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    am?.abandonAudioFocusRequest(req)
+                }
+            }
+        }
+        audioFocusRequest = null
 
         runCatching { vibrator?.cancel() }
         vibrator = null
@@ -245,6 +301,9 @@ class KruzIncomingCallService : Service() {
             private set
 
         @Volatile
+        private var activeNotifIdRef: Int = 0
+
+        @Volatile
         private var fallbackRingtoneRef: Ringtone? = null
 
         fun startIncomingCall(context: Context, data: Map<String, String>) {
@@ -263,25 +322,40 @@ class KruzIncomingCallService : Service() {
             }.isSuccess
 
             if (!started) {
-                // Android 14/15 background FGS fallback: post high-priority CallStyle notification + Ringtone
+                // Android 14/15 background FGS fallback: post insistent CallStyle notification on ringtone channel + optional async avatar
                 runCatching {
                     val notifId = KruzNotificationHelper.notifIdFor("call", data)
-                    val notif = buildIncomingCallNotification(appCtx, data, null, null)
+                    activeNotifIdRef = notifId
+                    activeCallId = callId.ifBlank { null }
+                    val notif = buildIncomingCallNotification(
+                        context = appCtx,
+                        data = data,
+                        primaryAvatar = null,
+                        secondaryAvatar = null,
+                        channelId = KruzNotificationHelper.CHANNEL_CALLS,
+                        insistent = true,
+                    )
                     if (KruzNotificationHelper.hasNotificationPermission(appCtx)) {
                         NotificationManagerCompat.from(appCtx).notify(notifId, notif)
                     }
-                    val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    if (am?.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
-                        val uri = RingtoneManager.getActualDefaultRingtoneUri(appCtx, RingtoneManager.TYPE_RINGTONE)
-                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                        val rt = uri?.let { RingtoneManager.getRingtone(appCtx, it) }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            rt?.isLooping = true
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        val (primaryUrl, secondaryUrl) = resolveAvatarUrls(data)
+                        val primaryBmp = KruzNotificationHelper.fetchAvatarBitmap(primaryUrl)
+                        val secondaryBmp = KruzNotificationHelper.fetchAvatarBitmap(secondaryUrl)
+                        if (activeNotifIdRef == notifId && (primaryBmp != null || secondaryBmp != null)) {
+                            val updated = buildIncomingCallNotification(
+                                context = appCtx,
+                                data = data,
+                                primaryAvatar = primaryBmp,
+                                secondaryAvatar = secondaryBmp,
+                                channelId = KruzNotificationHelper.CHANNEL_CALLS,
+                                insistent = true,
+                            )
+                            if (KruzNotificationHelper.hasNotificationPermission(appCtx)) {
+                                NotificationManagerCompat.from(appCtx).notify(notifId, updated)
+                            }
                         }
-                        rt?.play()
-                        fallbackRingtoneRef = rt
                     }
-                    activeCallId = callId.ifBlank { null }
                 }
             }
         }
@@ -289,12 +363,17 @@ class KruzIncomingCallService : Service() {
         fun stop(context: Context) {
             val appCtx = context.applicationContext
             val prevCallId = activeCallId
+            val prevNotifId = activeNotifIdRef
             activeCallId = null
+            activeNotifIdRef = 0
             runCatching { fallbackRingtoneRef?.stop() }
             fallbackRingtoneRef = null
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (prevNotifId != 0) {
+                runCatching { nm?.cancel(prevNotifId) }
+            }
             if (!prevCallId.isNullOrBlank()) {
                 runCatching {
-                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     nm?.cancel(prevCallId.hashCode().let { if (it == 0) 1 else it })
                 }
             }
@@ -340,6 +419,8 @@ class KruzIncomingCallService : Service() {
             data: Map<String, String>,
             primaryAvatar: Bitmap? = null,
             secondaryAvatar: Bitmap? = null,
+            channelId: String = KruzNotificationHelper.CHANNEL_CALLS,
+            insistent: Boolean = false,
         ): Notification {
             KruzNotificationHelper.ensureChannels(context)
             val callId = KruzNotificationHelper.firstNonBlank(data["call_id"], data["notification_id"], "call")
@@ -440,7 +521,7 @@ class KruzIncomingCallService : Service() {
                 .forIncomingCall(callerPerson, declinePi, answerPi)
                 .setIsVideo(isVideo)
 
-            return NotificationCompat.Builder(context, KruzNotificationHelper.CHANNEL_CALLS)
+            val notif = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setColor(0xFFFF4F04.toInt())
                 .setContentTitle(displayTitle)
@@ -455,6 +536,10 @@ class KruzIncomingCallService : Service() {
                 .setFullScreenIntent(answerPi, true)
                 .setStyle(callStyle)
                 .build()
+            if (insistent) {
+                notif.flags = notif.flags or Notification.FLAG_INSISTENT
+            }
+            return notif
         }
 
         private fun parseParticipantAvatars(rawJson: String?): List<Pair<String, String>> {

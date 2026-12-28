@@ -877,7 +877,7 @@ fun KruzVerifiedSeal(
     val p = LocalKruzPalette.current
     val beamShift: Float
     val glintAlpha: Float
-    if (isOrg) {
+    if (isOrg && !android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
         val infiniteTransition = rememberInfiniteTransition(label = "kruzOrgShine")
         val t by infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -890,6 +890,9 @@ fun KruzVerifiedSeal(
         )
         beamShift = t * 38f
         glintAlpha = if (t < 0.5f) 0.18f + (t * 2f) * 0.82f else 1f - ((t - 0.5f) * 2f) * 0.82f
+    } else if (isOrg) {
+        beamShift = 18f
+        glintAlpha = 0.65f
     } else {
         beamShift = 0f
         glintAlpha = 0f

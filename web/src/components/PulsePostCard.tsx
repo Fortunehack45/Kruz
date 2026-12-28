@@ -32,6 +32,24 @@ export function EmbeddedQuoteCard({
   quoted: NonNullable<PulsePost['quotedPost']>;
   onClick?: () => void;
 }) {
+  if ((quoted as any).authorSuspended || (quoted as any).isBanned) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          marginTop: 8,
+          padding: '13px 14px',
+          borderRadius: 14,
+          border: '1px solid var(--border-hairline)',
+          background: 'var(--bg-subtle)',
+          fontSize: 13.5,
+          color: 'var(--ink-muted)',
+        }}
+      >
+        This post is from a suspended account.
+      </div>
+    );
+  }
   return (
     <button
       type="button"

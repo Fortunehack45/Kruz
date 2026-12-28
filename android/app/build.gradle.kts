@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -18,6 +20,44 @@ android {
         versionName = "1.0.$ciRunNumber"
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            buildConfigField("Boolean", "ENABLE_SELF_UPDATE", "true")
+            buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"direct\"")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("Boolean", "ENABLE_SELF_UPDATE", "false")
+            buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"play\"")
+        }
+    }
+
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = Properties().apply {
+        if (keystorePropsFile.exists()) {
+            keystorePropsFile.inputStream().use { load(it) }
+        }
+    }
+    val uploadStorePath = (System.getenv("KRUZ_UPLOAD_STORE_FILE") ?: keystoreProps.getProperty("storeFile")).orEmpty().trim()
+    val uploadStorePass = (System.getenv("KRUZ_UPLOAD_STORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")).orEmpty().trim()
+    val uploadKeyAlias = (System.getenv("KRUZ_UPLOAD_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias")).orEmpty().trim()
+    val uploadKeyPass = (System.getenv("KRUZ_UPLOAD_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")).orEmpty().trim()
+    val uploadStoreFile = if (uploadStorePath.isNotEmpty()) {
+        val fProject = file(uploadStorePath)
+        val fRoot = rootProject.file(uploadStorePath)
+        when {
+            fProject.exists() -> fProject
+            fRoot.exists() -> fRoot
+            else -> null
+        }
+    } else null
+    val hasReleaseSigning = uploadStoreFile != null &&
+        uploadStorePass.isNotEmpty() &&
+        uploadKeyAlias.isNotEmpty() &&
+        uploadKeyPass.isNotEmpty()
+
     signingConfigs {
         getByName("debug") {
             val stableKs = file("kruz-debug.keystore")
@@ -28,11 +68,22 @@ android {
                 keyPassword = "android"
             }
         }
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = uploadStoreFile
+                storePassword = uploadStorePass
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPass
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -42,6 +93,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -57,6 +109,9 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all {
+                it.forkEvery = 1L
+            }
         }
     }
 }

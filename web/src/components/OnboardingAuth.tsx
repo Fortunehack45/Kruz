@@ -23,7 +23,7 @@ import {
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
-import { KruzLogoMark } from './KruzBrandMotion';
+import { KruzLogoMark, KruzOfficialLogo } from './KruzBrandMotion';
 import { CampusLogoBadge, campusMonoColor, campusMonogram } from './CampusPickerSheet';
 import { NIGERIAN_UNIVERSITIES } from '../data/nigerianUniversities';
 import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
@@ -585,11 +585,13 @@ export function OnboardingAuth({
           </div>
         </div>
 
-        {/* Desktop right-card clean welcome intro (replaces duplicate headline/hero copy on >= 768px) */}
+        {/* Desktop X-style right welcome panel (left side renders crisp official Kruz logo) */}
         <div className="auth-welcome-desktop-copy">
-          <KruzLogoMark size={52} eyeBlinkY={blinkY} />
+          <div className="auth-welcome-desktop-mobilelogo">
+            <KruzOfficialLogo size={48} radius={12} />
+          </div>
           <h2>Happening now</h2>
-          <p>Join Kruz today to post, join Squads, call friends, and trade on the Post Market.</p>
+          <p className="auth-welcome-desktop-sub">Join Kruz today.</p>
         </div>
 
         {/* Pure single triangle (NO bottom rectangle!) — wide straight diagonal edges bleed seamlessly past both sides and bottom */}
@@ -643,7 +645,7 @@ export function OnboardingAuth({
         <div style={{ height: 48, position: 'relative', display: 'flex', alignItems: 'center' }}>
           <button className="top-circle-btn" onClick={() => (onCancelToApp ? onCancelToApp() : setStage('welcome'))} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
           <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)' }}>
-            <KruzLogoMark size={34} eyeBlinkY={blinkY} />
+            <KruzOfficialLogo size={34} radius={9} />
           </div>
         </div>
 

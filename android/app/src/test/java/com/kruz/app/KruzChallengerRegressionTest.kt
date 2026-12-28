@@ -285,7 +285,8 @@ class KruzChallengerRegressionTest {
             val containerBounds = composeRule.onNodeWithTag("reels_scrub_container").getUnclippedBoundsInRoot()
             val thumbBounds = composeRule.onNodeWithTag("reels_scrub_thumb").getUnclippedBoundsInRoot()
             assertTrue("progress=$targetProg width=$targetWidthDp left >= 0", thumbBounds.left >= 0.dp)
-            assertTrue("progress=$targetProg width=$targetWidthDp bottom <= 23.5.dp", thumbBounds.bottom <= 23.5.dp)
+            assertTrue("progress=$targetProg width=$targetWidthDp bottom <= 31.5.dp", thumbBounds.bottom <= 31.5.dp)
+            assertTrue("progress=$targetProg width=$targetWidthDp bottom >= 27.dp", thumbBounds.bottom >= 27.dp)
             if (targetWidthDp >= 13f) {
                 assertTrue("progress=$targetProg right <= container", thumbBounds.right <= containerBounds.right + 0.5.dp)
             }

@@ -130,6 +130,7 @@ async function getFcmAccessToken(sa) {
 function normalizeAndroidChannel(channel) {
   const clean = String(channel || '').trim();
   if (!clean || clean === 'kruz_social') return 'kruz_social_v2';
+  if (clean === 'kruz_calls' || clean === 'kruz_calls_v2') return 'kruz_calls_v3';
   return clean;
 }
 
@@ -346,7 +347,7 @@ export function buildFcmMessage({
     };
   }
 
-  const isCallChannel = resolvedChannel === 'kruz_calls' || resolvedChannel === 'kruz_calls_v2';
+  const isCallChannel = resolvedChannel === 'kruz_calls' || resolvedChannel === 'kruz_calls_v2' || resolvedChannel === 'kruz_calls_v3';
   return {
     token,
     data: stringData,

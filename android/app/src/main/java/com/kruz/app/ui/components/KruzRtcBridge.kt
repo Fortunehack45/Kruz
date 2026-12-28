@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -16,7 +17,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.kruz.app.data.KruzSupabaseClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 private const val KRUZ_RTC_BASE_URL = "https://app.kruzsocial.xyz/"
 private const val KRUZ_RTC_WS_BASE = "wss://kruz-production.up.railway.app/v1/rtc/ws"
@@ -38,11 +48,14 @@ fun KruzRtcBridge(
     speakerOn: Boolean,
     showVideoSurface: Boolean,
     modifier: Modifier = Modifier,
+    facingMode: String = "user",
     recordEnabled: Boolean = false,
     spaceId: String = "",
     stopAndUploadNonce: Int = 0,
     onConnectionChange: (connected: Boolean, peerCount: Int, statusText: String) -> Unit = { _, _, _ -> },
     onSpeakingPeersChange: (Set<String>) -> Unit = {},
+    onRemoteVideoChange: (Boolean) -> Unit = {},
+    onRecordingStateChange: (isRecording: Boolean, byteCount: Int) -> Unit = { _, _ -> },
     onRecordingFinished: (audioUrl: String?, durationSec: Int) -> Unit = { _, _ -> },
 ) {
     val ctx = LocalContext.current
@@ -51,7 +64,11 @@ fun KruzRtcBridge(
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
     val latestOnConn by rememberUpdatedState(onConnectionChange)
     val latestOnSpeak by rememberUpdatedState(onSpeakingPeersChange)
+    val latestOnRemoteVideo by rememberUpdatedState(onRemoteVideoChange)
+    val latestOnRecState by rememberUpdatedState(onRecordingStateChange)
     val latestOnRecDone by rememberUpdatedState(onRecordingFinished)
+    val uploadExecutor = remember(roomKey) { Executors.newSingleThreadExecutor() }
+    val uploadScope = remember(roomKey) { CoroutineScope(SupervisorJob() + uploadExecutor.asCoroutineDispatcher()) }
 
     val token = remember(roomKey) { KruzSupabaseClient.accessToken.orEmpty() }
     val uid = remember(roomKey) { KruzSupabaseClient.currentUserId.orEmpty() }
@@ -111,6 +128,7 @@ fun KruzRtcBridge(
             .put("name", displayName.take(40))
             .put("muted", muted)
             .put("camOn", camOn)
+            .put("facingMode", facingMode)
             .put("showVideo", showVideoSurface)
             .toString()
         buildRtcHtml(cfg)
@@ -157,8 +175,18 @@ fun KruzRtcBridge(
         )
     }
 
+    LaunchedEffect(facingMode) {
+        val safeFacing = JSONObject.quote(facingMode)
+        webViewRef.value?.evaluateJavascript(
+            "window.kruzRtc && window.kruzRtc.setFacingMode && window.kruzRtc.setFacingMode($safeFacing);",
+            null,
+        )
+    }
+
     DisposableEffect(roomKey) {
         onDispose {
+            uploadScope.cancel()
+            uploadExecutor.shutdownNow()
             val wv = webViewRef.value
             webViewRef.value = null
             if (wv != null) {
@@ -176,6 +204,10 @@ fun KruzRtcBridge(
         modifier = modifier,
         factory = { viewCtx ->
             WebView(viewCtx).apply {
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
                 setBackgroundColor(if (showVideoSurface) android.graphics.Color.parseColor("#0C0C0E") else android.graphics.Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
@@ -186,6 +218,12 @@ fun KruzRtcBridge(
 
                 addJavascriptInterface(
                     object {
+                        private var recTempFile: File? = null
+                        private var recStream: FileOutputStream? = null
+                        private var recMime: String = "audio/mp4"
+                        private var recExt: String = "m4a"
+                        private var recDurSec: Int = 0
+
                         @JavascriptInterface
                         fun onStatus(connected: Boolean, peerCount: Int, statusText: String) {
                             mainHandler.post {
@@ -206,8 +244,87 @@ fun KruzRtcBridge(
                         }
 
                         @JavascriptInterface
+                        fun onRemoteVideo(hasVideo: Boolean) {
+                            mainHandler.post {
+                                latestOnRemoteVideo(hasVideo)
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onRecordingState(isRecording: Boolean, byteCount: Int) {
+                            mainHandler.post {
+                                latestOnRecState(isRecording, byteCount.coerceAtLeast(0))
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun beginRecordingTransfer(mime: String, ext: String, durationSec: Int) {
+                            val safeExt = ext.lowercase().filter { it.isLetterOrDigit() }.ifBlank { "m4a" }
+                            val safeMime = mime.substringBefore(';').trim().lowercase().ifBlank { "audio/mp4" }
+                            val dur = durationSec.coerceAtLeast(1)
+                            uploadScope.launch {
+                                runCatching { recStream?.close() }
+                                runCatching { recTempFile?.delete() }
+                                val f = File(ctx.cacheDir, "space_rec_${System.currentTimeMillis()}.$safeExt")
+                                recTempFile = f
+                                recMime = safeMime
+                                recExt = safeExt
+                                recDurSec = dur
+                                recStream = runCatching { FileOutputStream(f) }.getOrNull()
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun appendRecordingChunk(base64Slice: String) {
+                            if (base64Slice.isEmpty()) return
+                            uploadScope.launch {
+                                val out = recStream ?: return@launch
+                                runCatching {
+                                    val bytes = Base64.decode(base64Slice, Base64.DEFAULT)
+                                    if (bytes.isNotEmpty()) out.write(bytes)
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun finishRecordingTransfer() {
+                            uploadScope.launch {
+                                val f = recTempFile
+                                val out = recStream
+                                val mime = recMime
+                                val ext = recExt
+                                val dur = recDurSec
+                                recTempFile = null
+                                recStream = null
+                                runCatching { out?.flush() }
+                                runCatching { out?.close() }
+                                val uploadedUrl: String? = try {
+                                    if (f != null && f.exists() && f.length() >= 64L) {
+                                        val fileName = "${spaceId.ifBlank { "space" }}_${System.currentTimeMillis()}.$ext"
+                                        KruzSupabaseClient.uploadMediaStream(
+                                            folder = "spaces",
+                                            fileName = fileName,
+                                            contentType = mime,
+                                            contentLength = f.length(),
+                                            onProgress = null,
+                                        ) { f.inputStream() }
+                                    } else {
+                                        null
+                                    }
+                                } finally {
+                                    runCatching { f?.delete() }
+                                }
+                                mainHandler.post {
+                                    latestOnRecState(false, 0)
+                                    latestOnRecDone(uploadedUrl?.takeIf { it.isNotBlank() }, dur)
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
                         fun onRecordingDone(publicUrl: String, durationSec: Int) {
                             mainHandler.post {
+                                latestOnRecState(false, 0)
                                 latestOnRecDone(publicUrl.takeIf { it.isNotBlank() }, durationSec.coerceAtLeast(0))
                             }
                         }
@@ -221,7 +338,7 @@ fun KruzRtcBridge(
                         mainHandler.post {
                             val allowed = request.resources.filter { res ->
                                 res == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                                    (mode == "call" && res == PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                                    ((mode == "call" || mode == "vibe") && res == PermissionRequest.RESOURCE_VIDEO_CAPTURE)
                             }.toTypedArray()
                             if (allowed.isNotEmpty()) {
                                 runCatching { request.grant(allowed) }
@@ -237,6 +354,15 @@ fun KruzRtcBridge(
             }
         },
         update = { wv ->
+            if (wv.layoutParams == null ||
+                wv.layoutParams.width != android.view.ViewGroup.LayoutParams.MATCH_PARENT ||
+                wv.layoutParams.height != android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            ) {
+                wv.layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            }
             wv.setBackgroundColor(if (showVideoSurface) android.graphics.Color.parseColor("#0C0C0E") else android.graphics.Color.TRANSPARENT)
         },
     )
@@ -256,20 +382,33 @@ private fun buildRtcHtml(configJson: String): String = """
     font-family: -apple-system, BlinkMacSystemFont, sans-serif;
   }
   #stage {
-    position: relative; width: 100%; height: 100%;
+    position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
+    background: #0C0C0E; overflow: hidden;
     display: grid; gap: 8px; padding: 6px;
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     align-content: center;
+  }
+  #stage.stage-1on1, #stage.stage-solo {
+    display: block; padding: 0; gap: 0;
   }
   .tile {
     position: relative; width: 100%; height: 100%; min-height: 160px;
     border-radius: 18px; overflow: hidden; background: #151519;
     display: flex; align-items: center; justify-content: center;
   }
+  .tile.remote-full {
+    position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0;
+    border-radius: 0;
+  }
+  .tile.local-pip {
+    position: absolute; top: 14px; right: 14px; width: 108px; height: 152px; min-height: 0;
+    border-radius: 16px; border: 2px solid rgba(255,255,255,0.22);
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45); z-index: 6;
+  }
   .tile video {
     width: 100%; height: 100%; object-fit: cover; background: #000;
   }
-  .tile.local video { transform: scaleX(-1); }
+  .tile.local.mirror video { transform: scaleX(-1); }
   .label {
     position: absolute; left: 10px; bottom: 10px;
     background: rgba(0,0,0,0.62); color: #fff;
@@ -296,7 +435,9 @@ private fun buildRtcHtml(configJson: String): String = """
     role: CFG.role || 'listener',
     muted: !!CFG.muted,
     camOn: !!CFG.camOn,
+    facingMode: (CFG.facingMode === 'environment' ? 'environment' : 'user'),
     showVideo: !!CFG.showVideo,
+    lastRemoteVideo: false,
     ws: null,
     retries: 0,
     retryTimer: null,
@@ -315,6 +456,10 @@ private fun buildRtcHtml(configJson: String): String = """
     mixedSources: {},
     recorder: null,
     recChunks: [],
+    recBytes: 0,
+    recSource: '',
+    recWatchdog: null,
+    recFinished: false,
     recStartMs: 0,
     analysers: {},
     speakingKey: ''
@@ -331,64 +476,161 @@ private fun buildRtcHtml(configJson: String): String = """
     }
   }
 
+  function computeRemoteHasVideo() {
+    var peerIds = Object.keys(state.peers);
+    for (var i = 0; i < peerIds.length; i++) {
+      var pid = peerIds[i];
+      var p = state.peers[pid];
+      var stream = state.remoteStreams[pid];
+      if (!stream || !stream.getVideoTracks) continue;
+      var hasLive = stream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; });
+      if (hasLive && (!p || p.camOn !== false)) return true;
+    }
+    return false;
+  }
+
+  function notifyRemoteVideo() {
+    var hasVid = computeRemoteHasVideo();
+    if (hasVid !== state.lastRemoteVideo) {
+      state.lastRemoteVideo = hasVid;
+      if (window.KruzAndroidRtc && window.KruzAndroidRtc.onRemoteVideo) {
+        window.KruzAndroidRtc.onRemoteVideo(hasVid);
+      }
+    }
+  }
+
+  function createVideoEl(stream) {
+    var v = document.createElement('video');
+    v.autoplay = true;
+    v.playsInline = true;
+    v.setAttribute('playsinline', 'true');
+    v.muted = true; // audio plays cleanly through <audio> bin
+    v.srcObject = stream;
+    v.onloadedmetadata = function () { v.play().catch(function () {}); };
+    return v;
+  }
+
+  function buildPeerTile(pid, extraClass) {
+    var p = state.peers[pid] || {};
+    var stream = state.remoteStreams[pid];
+    var hasVid = stream && stream.getVideoTracks && stream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; }) && p.camOn !== false;
+    var tile = document.createElement('div');
+    tile.className = 'tile' + (extraClass ? (' ' + extraClass) : '');
+    if (hasVid) {
+      var v = createVideoEl(stream);
+      tile.appendChild(v);
+      v.play().catch(function () {});
+    } else {
+      var av = document.createElement('div');
+      av.className = 'avatar-fallback';
+      av.textContent = (p.displayName || 'U').slice(0, 2).toUpperCase();
+      tile.appendChild(av);
+    }
+    var lbl = document.createElement('span');
+    lbl.className = 'label';
+    lbl.textContent = p.displayName || 'Caller';
+    tile.appendChild(lbl);
+    return tile;
+  }
+
+  function buildLocalTile(extraClass) {
+    var mirrorClass = state.facingMode === 'user' ? ' mirror' : '';
+    var lTile = document.createElement('div');
+    lTile.className = 'tile local' + mirrorClass + (extraClass ? (' ' + extraClass) : '');
+    var lHasVid = state.localStream && state.camOn && state.localStream.getVideoTracks && state.localStream.getVideoTracks().some(function (t) { return t.readyState === 'live'; });
+    if (lHasVid) {
+      var lv = createVideoEl(state.localStream);
+      lTile.appendChild(lv);
+      lv.play().catch(function () {});
+    } else {
+      var lav = document.createElement('div');
+      lav.className = 'avatar-fallback';
+      lav.textContent = 'ME';
+      lTile.appendChild(lav);
+    }
+    var ll = document.createElement('span');
+    ll.className = 'label';
+    ll.textContent = 'You';
+    lTile.appendChild(ll);
+    return lTile;
+  }
+
   function renderStage() {
+    notifyRemoteVideo();
     if (!state.showVideo) {
       stage.style.display = 'none';
       return;
     }
-    stage.style.display = 'grid';
     stage.innerHTML = '';
     var peerIds = Object.keys(state.peers);
-    peerIds.forEach(function (pid) {
-      var p = state.peers[pid];
-      var stream = state.remoteStreams[pid];
-      var hasVid = stream && stream.getVideoTracks && stream.getVideoTracks().some(function (t) { return t.enabled && t.readyState === 'live'; });
-      var tile = document.createElement('div');
-      tile.className = 'tile';
-      if (hasVid) {
-        var v = document.createElement('video');
-        v.autoplay = true;
-        v.playsInline = true;
-        v.muted = true; // audio plays cleanly through <audio> bin
-        v.srcObject = stream;
-        tile.appendChild(v);
-        v.play().catch(function () {});
-      } else {
-        var av = document.createElement('div');
-        av.className = 'avatar-fallback';
-        av.textContent = (p.displayName || 'U').slice(0, 2).toUpperCase();
-        tile.appendChild(av);
+    if (CFG.mode === 'call' && peerIds.length === 0) {
+      stage.className = 'stage-solo';
+      stage.style.display = 'block';
+      stage.appendChild(buildLocalTile('remote-full'));
+    } else if (CFG.mode === 'call' && peerIds.length === 1) {
+      stage.className = 'stage-1on1';
+      stage.style.display = 'block';
+      stage.appendChild(buildPeerTile(peerIds[0], 'remote-full'));
+      if (state.camOn) {
+        stage.appendChild(buildLocalTile('local-pip'));
       }
-      var lbl = document.createElement('span');
-      lbl.className = 'label';
-      lbl.textContent = p.displayName || 'Caller';
-      tile.appendChild(lbl);
-      stage.appendChild(tile);
-    });
+    } else {
+      stage.className = 'stage-grid';
+      stage.style.display = 'grid';
+      peerIds.forEach(function (pid) {
+        stage.appendChild(buildPeerTile(pid, ''));
+      });
+      if (CFG.mode === 'call' && state.camOn) {
+        stage.appendChild(buildLocalTile(''));
+      }
+    }
+  }
 
-    if (CFG.mode === 'call') {
-      var lTile = document.createElement('div');
-      lTile.className = 'tile local';
-      var lHasVid = state.localStream && state.camOn && state.localStream.getVideoTracks().length > 0;
-      if (lHasVid) {
-        var lv = document.createElement('video');
-        lv.autoplay = true;
-        lv.playsInline = true;
-        lv.muted = true;
-        lv.srcObject = state.localStream;
-        lTile.appendChild(lv);
-        lv.play().catch(function () {});
-      } else {
-        var lav = document.createElement('div');
-        lav.className = 'avatar-fallback';
-        lav.textContent = 'ME';
-        lTile.appendChild(lav);
+  function pickRecorderMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    var cands = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+    for (var i = 0; i < cands.length; i++) {
+      try {
+        if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(cands[i])) return cands[i];
+      } catch (e) {}
+    }
+    return '';
+  }
+
+  function startRecorderOn(recStream, sourceLabel) {
+    if (!recStream || typeof MediaRecorder === 'undefined') return;
+    var mime = pickRecorderMime();
+    var mr = mime
+      ? new MediaRecorder(recStream, { mimeType: mime, audioBitsPerSecond: 48000 })
+      : new MediaRecorder(recStream);
+    state.recChunks = [];
+    state.recBytes = 0;
+    state.recSource = sourceLabel;
+    state.recFinished = false;
+    mr.ondataavailable = function (ev) {
+      if (ev.data && ev.data.size > 0) {
+        state.recChunks.push(ev.data);
+        state.recBytes += ev.data.size;
+        if (window.KruzAndroidRtc && window.KruzAndroidRtc.onRecordingState) {
+          window.KruzAndroidRtc.onRecordingState(true, state.recBytes);
+        }
       }
-      var ll = document.createElement('span');
-      ll.className = 'label';
-      ll.textContent = 'You';
-      lTile.appendChild(ll);
-      stage.appendChild(lTile);
+    };
+    mr.start(1000);
+    state.recorder = mr;
+    state.recStartMs = Date.now();
+    if (window.KruzAndroidRtc && window.KruzAndroidRtc.onRecordingState) {
+      window.KruzAndroidRtc.onRecordingState(true, 0);
+    }
+    if (sourceLabel === 'mix' && state.localStream) {
+      if (state.recWatchdog) clearTimeout(state.recWatchdog);
+      state.recWatchdog = setTimeout(function () {
+        if (state.recorder === mr && state.recBytes === 0 && state.localStream && !state.destroyed) {
+          try { mr.stop(); } catch (e) {}
+          state.recorder = null;
+          try { startRecorderOn(state.localStream, 'local'); } catch (e2) {}
+        }
+      }, 2500);
     }
   }
 
@@ -396,30 +638,24 @@ private fun buildRtcHtml(configJson: String): String = """
     try {
       if (CFG.mode !== 'space' || !CFG.recordEnabled || state.role !== 'speaker') return;
       if (!stream || !stream.getAudioTracks || stream.getAudioTracks().length === 0) return;
+      if (typeof MediaRecorder === 'undefined') return;
       var Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx || typeof MediaRecorder === 'undefined') return;
-      if (!state.audioCtx) state.audioCtx = new Ctx();
-      if (state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(function () {});
-      if (!state.mixDest) state.mixDest = state.audioCtx.createMediaStreamDestination();
-      if (!state.mixedSources[id]) {
-        var mixSrc = state.audioCtx.createMediaStreamSource(stream);
-        mixSrc.connect(state.mixDest);
-        state.mixedSources[id] = mixSrc;
+      if (Ctx) {
+        if (!state.audioCtx) state.audioCtx = new Ctx();
+        if (state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(function () {});
+      }
+      var useMix = state.audioCtx && state.audioCtx.state === 'running';
+      if (useMix) {
+        if (!state.mixDest) state.mixDest = state.audioCtx.createMediaStreamDestination();
+        if (!state.mixedSources[id]) {
+          var mixSrc = state.audioCtx.createMediaStreamSource(stream);
+          mixSrc.connect(state.mixDest);
+          state.mixedSources[id] = mixSrc;
+        }
       }
       if (!state.recorder) {
-        var mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : (MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '');
-        var mr = mime
-          ? new MediaRecorder(state.mixDest.stream, { mimeType: mime, audioBitsPerSecond: 48000 })
-          : new MediaRecorder(state.mixDest.stream);
-        state.recChunks = [];
-        mr.ondataavailable = function (ev) {
-          if (ev.data && ev.data.size > 0) state.recChunks.push(ev.data);
-        };
-        mr.start(1000);
-        state.recorder = mr;
-        state.recStartMs = Date.now();
+        var targetStream = useMix ? state.mixDest.stream : (state.localStream || stream);
+        startRecorderOn(targetStream, useMix ? 'mix' : 'local');
       }
     } catch (e) {}
   }
@@ -470,7 +706,7 @@ private fun buildRtcHtml(configJson: String): String = """
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve();
     return navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: (CFG.mode === 'call' && state.camOn) ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } : false
+      video: (CFG.mode === 'call' && state.camOn) ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: state.facingMode } : false
     }).then(function (stream) {
       if (state.destroyed) {
         stream.getTracks().forEach(function (t) { t.stop(); });
@@ -530,6 +766,11 @@ private fun buildRtcHtml(configJson: String): String = """
     pc.ontrack = function (ev) {
       var stream = (ev.streams && ev.streams[0]) ? ev.streams[0] : new MediaStream([ev.track]);
       state.remoteStreams[pid] = stream;
+      if (ev.track && ev.track.kind === 'video') {
+        ev.track.onunmute = function () { renderStage(); };
+        ev.track.onmute = function () { renderStage(); };
+        ev.track.onended = function () { renderStage(); };
+      }
       ensureAudioEl(pid, stream);
       attachAnalyser(pid, stream);
       renderStage();
@@ -696,14 +937,29 @@ private fun buildRtcHtml(configJson: String): String = """
     setCamera: function (c) {
       state.camOn = !!c;
       if (CFG.mode !== 'call') return;
-      var vt = state.localStream && state.localStream.getVideoTracks ? state.localStream.getVideoTracks()[0] : null;
+      var vt = state.localStream && state.localStream.getVideoTracks ? state.localStream.getVideoTracks().find(function (t) { return t.readyState === 'live'; }) : null;
       if (state.camOn) {
+        state.showVideo = true;
         if (vt) {
           vt.enabled = true;
+          Object.keys(state.pcs).forEach(function (pid) {
+            var pc = state.pcs[pid];
+            var sender = pc.getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
+            if (sender) {
+              sender.replaceTrack(vt).catch(function () {});
+            } else {
+              pc.addTrack(vt, state.localStream);
+              sendOffer(pid, false);
+            }
+          });
           renderStage();
         } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } })
+          navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: state.facingMode } })
             .then(function (vs) {
+              if (!state.camOn || state.destroyed) {
+                vs.getTracks().forEach(function (t) { t.stop(); });
+                return;
+              }
               var nt = vs.getVideoTracks()[0];
               if (!nt) return;
               if (!state.localStream) state.localStream = vs;
@@ -711,17 +967,66 @@ private fun buildRtcHtml(configJson: String): String = """
               Object.keys(state.pcs).forEach(function (pid) {
                 var pc = state.pcs[pid];
                 var sender = pc.getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
-                if (sender) sender.replaceTrack(nt);
-                else { pc.addTrack(nt, state.localStream); sendOffer(pid, false); }
+                if (sender) {
+                  sender.replaceTrack(nt).catch(function () {});
+                } else {
+                  pc.addTrack(nt, state.localStream);
+                }
+                sendOffer(pid, false);
               });
               renderStage();
-            }).catch(function () {});
+            }).catch(function () {
+              state.camOn = false;
+              renderStage();
+            });
         }
-      } else if (vt) {
-        vt.enabled = false;
+      } else {
+        if (state.localStream && state.localStream.getVideoTracks) {
+          state.localStream.getVideoTracks().forEach(function (t) {
+            t.stop();
+            state.localStream.removeTrack(t);
+          });
+        }
+        Object.keys(state.pcs).forEach(function (pid) {
+          var sender = state.pcs[pid].getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
+          if (sender) sender.replaceTrack(null).catch(function () {});
+        });
         renderStage();
       }
       sendWs({ type: 'media-state', muted: state.muted, camOn: state.camOn });
+    },
+    setFacingMode: function (mode) {
+      var next = mode === 'environment' ? 'environment' : 'user';
+      if (state.facingMode === next) return;
+      state.facingMode = next;
+      if (!state.camOn || CFG.mode !== 'call' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        renderStage();
+        return;
+      }
+      if (state.localStream && state.localStream.getVideoTracks) {
+        state.localStream.getVideoTracks().forEach(function (t) {
+          t.stop();
+          state.localStream.removeTrack(t);
+        });
+      }
+      navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: state.facingMode } })
+        .then(function (vs) {
+          if (!state.camOn || state.destroyed) {
+            vs.getTracks().forEach(function (t) { t.stop(); });
+            return;
+          }
+          var nt = vs.getVideoTracks()[0];
+          if (!nt) return;
+          if (!state.localStream) state.localStream = vs;
+          else state.localStream.addTrack(nt);
+          Object.keys(state.pcs).forEach(function (pid) {
+            var pc = state.pcs[pid];
+            var sender = pc.getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
+            if (sender) sender.replaceTrack(nt).catch(function () {});
+            else { pc.addTrack(nt, state.localStream); sendOffer(pid, false); }
+          });
+          renderStage();
+        }).catch(function () { renderStage(); });
     },
     setRole: function (nextRole) {
       if (CFG.mode !== 'space' || state.role === nextRole) return;
@@ -751,24 +1056,56 @@ private fun buildRtcHtml(configJson: String): String = """
       renderStage();
     },
     stopAndUploadRecording: function () {
+      if (state.recFinished) return;
+      state.recFinished = true;
+      if (state.recWatchdog) { clearTimeout(state.recWatchdog); state.recWatchdog = null; }
       var done = function (url, dur) {
         if (window.KruzAndroidRtc && window.KruzAndroidRtc.onRecordingDone) {
           window.KruzAndroidRtc.onRecordingDone(url || '', dur || 0);
         }
       };
       var mr = state.recorder;
-      if (!mr || !CFG.token || !CFG.supabaseUrl || !CFG.userId || !CFG.spaceId) {
+      if (!mr || !CFG.spaceId) {
         done('', 0);
         return;
       }
       state.recorder = null;
       var durSec = state.recStartMs > 0 ? Math.max(1, Math.round((Date.now() - state.recStartMs) / 1000)) : 1;
       var finishUpload = function () {
-        var rawMime = ((mr.mimeType || 'audio/webm').split(';')[0] || 'audio/webm').trim();
-        var cleanMime = (rawMime === 'audio/mp4' || rawMime === 'audio/webm' || rawMime === 'audio/ogg' || rawMime === 'audio/mpeg') ? rawMime : 'audio/webm';
-        var ext = cleanMime.indexOf('mp4') >= 0 ? 'm4a' : 'webm';
+        var rawMime = ((mr.mimeType || 'audio/mp4').split(';')[0] || 'audio/mp4').trim();
+        var cleanMime = (rawMime === 'audio/mp4' || rawMime === 'audio/webm' || rawMime === 'audio/ogg' || rawMime === 'audio/mpeg') ? rawMime : 'audio/mp4';
+        var ext = cleanMime.indexOf('mp4') >= 0 ? 'm4a' : (cleanMime.indexOf('ogg') >= 0 ? 'ogg' : 'webm');
         var blob = new Blob(state.recChunks || [], { type: cleanMime });
-        if (blob.size < 256) {
+        if (blob.size < 64) {
+          done('', 0);
+          return;
+        }
+        var bridge = window.KruzAndroidRtc;
+        if (bridge && bridge.beginRecordingTransfer && bridge.appendRecordingChunk && bridge.finishRecordingTransfer && typeof FileReader !== 'undefined') {
+          try {
+            var reader = new FileReader();
+            reader.onload = function () {
+              try {
+                var dataUrl = String(reader.result || '');
+                var commaIdx = dataUrl.indexOf(',');
+                var b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+                if (!b64) { done('', 0); return; }
+                bridge.beginRecordingTransfer(cleanMime, ext, durSec);
+                var sliceSize = 262144;
+                for (var off = 0; off < b64.length; off += sliceSize) {
+                  bridge.appendRecordingChunk(b64.slice(off, off + sliceSize));
+                }
+                bridge.finishRecordingTransfer();
+              } catch (e) {
+                done('', 0);
+              }
+            };
+            reader.onerror = function () { done('', 0); };
+            reader.readAsDataURL(blob);
+            return;
+          } catch (e) {}
+        }
+        if (!CFG.token || !CFG.supabaseUrl || !CFG.userId) {
           done('', 0);
           return;
         }
@@ -796,6 +1133,7 @@ private fun buildRtcHtml(configJson: String): String = """
       try {
         if (mr.state !== 'inactive') {
           mr.onstop = finishUpload;
+          try { if (mr.requestData) mr.requestData(); } catch (e0) {}
           mr.stop();
         } else {
           finishUpload();

@@ -42,6 +42,7 @@ import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.KruzThemeMode
 import com.kruz.app.ui.theme.LocalKruzPalette
+import com.kruz.app.update.KruzAppUpdater
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -115,6 +116,8 @@ fun SettingsPrivacySheet(
     onToggleDataSaver: (Boolean) -> Unit,
     onChangeAvatarShape: (Boolean) -> Unit,
     onToggleAiSwitch: (String) -> Unit,
+    isCheckingUpdates: Boolean = false,
+    onCheckForUpdates: (() -> Unit)? = null,
     onLogout: () -> Unit = {},
     onToast: (String) -> Unit = {},
     onClose: () -> Unit,
@@ -149,7 +152,7 @@ fun SettingsPrivacySheet(
         add(SettingsCategory("privacy", KruzIcons.LockSimpleFill, "Privacy & AI permissions", "Manage what AI agents can access · $aiEnabled/${aiSwitches.size} ON"))
         add(SettingsCategory("notifications", KruzIcons.Bell, "Notifications", notifSummary))
         add(SettingsCategory("display", KruzIcons.PaintBrush, "Display & data saver", "${themeMode.label} theme · Data Saver ${if (dataSaver) "ON" else "OFF"}"))
-        add(SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version 1.0 · Campus terms"))
+        add(SettingsCategory("about", KruzIcons.Info, "Additional resources", "About Kruz · Version ${KruzAppUpdater.currentVersionName} · Campus terms"))
     }
 
     val filtered = categories.filter {
@@ -801,10 +804,10 @@ fun SettingsPrivacySheet(
                     ) {
                         Column {
                             Text("Kruz Social", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                            Text("Version 1.0.0", color = p.inkMuted, fontSize = 13.sp)
+                            Text("Version ${KruzAppUpdater.currentVersionName} · ${KruzAppUpdater.distributionLabel}", color = p.inkMuted, fontSize = 13.sp)
                         }
                         Text(
-                            "1.0.0",
+                            KruzAppUpdater.currentVersionName,
                             color = p.inkPrimary,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -812,6 +815,13 @@ fun SettingsPrivacySheet(
                         )
                     }
                     HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                    if (KruzAppUpdater.isSupported && onCheckForUpdates != null) {
+                        AccountActionRow(
+                            title = if (isCheckingUpdates) "Checking for updates..." else "Check for updates",
+                            subtitle = "Download the latest Kruz APK directly",
+                            onClick = { if (!isCheckingUpdates) onCheckForUpdates() },
+                        )
+                    }
                     Text(
                         "Fast campus feeds, Squad threads, Reels, VibeMatch, and Discord-style chat designed for Nigerian students.",
                         color = p.inkSecondary,

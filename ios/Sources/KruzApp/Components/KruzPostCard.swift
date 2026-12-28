@@ -155,6 +155,15 @@ struct KruzPulsePostCard: View {
                         }
 
                         if let quoted = post.quotedPost {
+                            if quoted.authorSuspended {
+                                Text("This post is from a suspended account.")
+                                    .font(.system(size: 13.5))
+                                    .foregroundColor(palette.inkMuted)
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                            } else {
                             Button { onOpenQuotedPost(quoted.id) } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 6) {
@@ -188,6 +197,7 @@ struct KruzPulsePostCard: View {
                                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
+                            }
                         }
 
                         if let linkStr = post.linkPreviewUrl, let url = URL(string: linkStr) {

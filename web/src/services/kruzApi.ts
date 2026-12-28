@@ -1,5 +1,15 @@
 import { supabase, uploadKruzMedia } from './supabase';
+import {
+  getCachedProfile,
+  resolveEffectiveAccountStatus,
+  seedProfilesFromFeeds,
+  setCachedProfile,
+  setCachedRelationship,
+} from './kruzCache';
 import type {
+  AccountAppeal,
+  AccountModerationStatus,
+  AccountStatus,
   AudioSpace,
   ChatMessage,
   ChatThread,
@@ -27,7 +37,11 @@ export function mapProfileRow(row: Record<string, any>): UserProfile {
     .slice(0, 2)
     .toUpperCase() || 'K';
   const tier = (row.account_tier || 'free') as UserProfile['subscriptionTier'];
-  return {
+  const effStatus: AccountStatus = resolveEffectiveAccountStatus(row);
+  const restrictedFeatures = Array.isArray(row.restricted_features)
+    ? row.restricted_features.map((f: any) => String(f || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  const profileObj: UserProfile = {
     ...EMPTY_PROFILE,
     id: String(row.id || ''),
     name,
@@ -42,18 +56,30 @@ export function mapProfileRow(row: Record<string, any>): UserProfile {
     avatarUrl: (row.avatar_url && row.avatar_url !== 'null') ? row.avatar_url : undefined,
     bannerUrl: (row.banner_url && row.banner_url !== 'null') ? row.banner_url : undefined,
     avatarShape: (tier || 'free').startsWith('org_') ? 'square' : 'circle',
-    verified: (tier || 'free') !== 'free',
-    kycVerified: (tier || 'free') !== 'free',
+    verified: (tier || 'free') !== 'free' && effStatus !== 'suspended',
+    kycVerified: (tier || 'free') !== 'free' && effStatus !== 'suspended',
     subscriptionTier: tier || 'free',
-    affiliatedOrg: (row.affiliated_org && String(row.affiliated_org).trim() !== '' && String(row.affiliated_org).trim().toLowerCase() !== 'null')
-      ? String(row.affiliated_org).trim()
-      : undefined,
-    affiliatedOrgAvatarUrl: (row.affiliated_org_avatar_url && String(row.affiliated_org_avatar_url).trim() !== '' && String(row.affiliated_org_avatar_url).trim().toLowerCase() !== 'null')
-      ? String(row.affiliated_org_avatar_url).trim()
-      : undefined,
-    followers: Number(row.followers_count || 0),
-    following: Number(row.following_count || 0),
+    affiliatedOrg: effStatus === 'suspended' ? undefined : (
+      (row.affiliated_org && String(row.affiliated_org).trim() !== '' && String(row.affiliated_org).trim().toLowerCase() !== 'null')
+        ? String(row.affiliated_org).trim()
+        : undefined
+    ),
+    affiliatedOrgAvatarUrl: effStatus === 'suspended' ? undefined : (
+      (row.affiliated_org_avatar_url && String(row.affiliated_org_avatar_url).trim() !== '' && String(row.affiliated_org_avatar_url).trim().toLowerCase() !== 'null')
+        ? String(row.affiliated_org_avatar_url).trim()
+        : undefined
+    ),
+    followers: effStatus === 'suspended' ? 0 : Number(row.followers_count || 0),
+    following: effStatus === 'suspended' ? 0 : Number(row.following_count || 0),
+    accountStatus: effStatus,
+    isBanned: effStatus === 'suspended',
+    banReason: row.ban_reason ? String(row.ban_reason) : undefined,
+    restrictedUntil: row.restricted_until ? String(row.restricted_until) : undefined,
+    restrictionReason: row.restriction_reason ? String(row.restriction_reason) : undefined,
+    restrictedFeatures,
+    suspendedAt: row.suspended_at ? String(row.suspended_at) : undefined,
   };
+  return profileObj;
 }
 
 function relativeTime(iso?: string): string {
@@ -263,23 +289,25 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           thumbnailUrl: m.thumbnail_url || m.poster_url || m.cover_url || undefined,
         }))
       : [];
+    const qAuthorSuspended = qa.accountStatus === 'suspended' || Boolean(qa.isBanned);
     return {
       id: String(qr.id),
-      authorName: qa.name,
+      authorName: qAuthorSuspended ? 'Suspended account' : qa.name,
       handle: qa.handle,
       campus: String(qr.campus || qa.campus || 'ALL'),
-      avatarUrl: qa.avatarUrl,
+      avatarUrl: qAuthorSuspended ? undefined : qa.avatarUrl,
       avatarShape: qa.avatarShape,
       initials: qa.initials,
       accentColor: qa.accentColor,
-      verified: qa.verified,
-      isGov: qa.isGov,
-      affiliatedOrg: qa.affiliatedOrg,
-      affiliatedOrgAvatarUrl: qa.affiliatedOrgAvatarUrl,
+      verified: qAuthorSuspended ? false : qa.verified,
+      isGov: qAuthorSuspended ? false : qa.isGov,
+      affiliatedOrg: qAuthorSuspended ? undefined : qa.affiliatedOrg,
+      affiliatedOrgAvatarUrl: qAuthorSuspended ? undefined : qa.affiliatedOrgAvatarUrl,
       timeAgo: relativeTime(qr.created_at),
-      imageUrl: qMedia[0]?.url,
-      mediaItems: qMedia,
-      body: String(qr.body || ''),
+      imageUrl: qAuthorSuspended ? undefined : qMedia[0]?.url,
+      mediaItems: qAuthorSuspended ? [] : qMedia,
+      body: qAuthorSuspended ? '' : String(qr.body || ''),
+      authorSuspended: qAuthorSuspended,
     };
   };
 
@@ -312,6 +340,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 
   for (const r of postRows || []) {
     const author = r.author ? mapProfileRow(r.author) : { ...EMPTY_PROFILE, id: r.author_id, name: 'Kruz User', handle: 'kruz_user' };
+    if (author.accountStatus === 'suspended' || author.isBanned) continue;
     const mediaList: PostMediaItem[] = Array.isArray(r.media_json)
       ? r.media_json.map((m: any) => ({
           url: String(m.url || ''),
@@ -509,6 +538,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 
   const storyMap = new Map<string, StoryGroup>();
   for (const s of storyRows || []) {
+    if (resolveEffectiveAccountStatus(s) === 'suspended') continue;
     const gid = s.author_id;
     const isSelf = Boolean(currentUserId && gid === currentUserId);
     const tier = String(s.account_tier || 'free');
@@ -895,12 +925,15 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
+  const storiesList = Array.from(storyMap.values());
+  seedProfilesFromFeeds(posts, squadPosts, reels, threads);
+
   return {
     profile,
     posts,
     squadPosts,
     reels,
-    stories: Array.from(storyMap.values()),
+    stories: storiesList,
     spaces,
     threads,
     marketAssets,
@@ -1013,7 +1046,58 @@ export async function fetchProfileByHandle(handle: string): Promise<UserProfile 
   const clean = handle.trim().replace(/^@+/, '').toLowerCase();
   if (!clean) return null;
   const { data } = await supabase.from('profiles').select('*').ilike('handle', clean).maybeSingle();
-  return data ? mapProfileRow(data) : null;
+  if (!data) return getCachedProfile(clean);
+  const mapped = mapProfileRow(data);
+  setCachedProfile(mapped);
+  return mapped;
+}
+
+export async function fetchMyModerationStatus(): Promise<AccountModerationStatus | null> {
+  const { data, error } = await supabase.rpc('get_my_account_moderation_status');
+  if (error || !data || (data as any).ok === false) return null;
+  const d = data as any;
+  const rawAppeal = d.latest_appeal;
+  const latestAppeal: AccountAppeal | null = rawAppeal && typeof rawAppeal === 'object' && rawAppeal.id
+    ? {
+        id: String(rawAppeal.id),
+        appealType: rawAppeal.appeal_type === 'restricted' ? 'restricted' : 'suspended',
+        message: String(rawAppeal.message || ''),
+        status: (rawAppeal.status || 'pending') as AccountAppeal['status'],
+        reviewerNote: rawAppeal.reviewer_note ? String(rawAppeal.reviewer_note) : undefined,
+        reviewedAt: rawAppeal.reviewed_at ? String(rawAppeal.reviewed_at) : undefined,
+        createdAt: rawAppeal.created_at ? String(rawAppeal.created_at) : undefined,
+      }
+    : null;
+  return {
+    accountStatus: resolveEffectiveAccountStatus(d),
+    isBanned: Boolean(d.is_banned),
+    banReason: d.ban_reason ? String(d.ban_reason) : undefined,
+    restrictionReason: d.restriction_reason ? String(d.restriction_reason) : undefined,
+    restrictedUntil: d.restricted_until ? String(d.restricted_until) : undefined,
+    restrictedFeatures: Array.isArray(d.restricted_features) ? d.restricted_features.map(String) : [],
+    suspendedAt: d.suspended_at ? String(d.suspended_at) : undefined,
+    latestAppeal,
+  };
+}
+
+export async function submitAccountAppeal(message: string): Promise<{ ok: boolean; error?: string; appeal?: AccountAppeal }> {
+  const { data, error } = await supabase.rpc('submit_account_appeal', { p_message: message.trim() });
+  if (error) return { ok: false, error: error.message || 'Could not submit your appeal right now.' };
+  const a = (data as any)?.appeal;
+  return {
+    ok: true,
+    appeal: a
+      ? {
+          id: String(a.id),
+          appealType: a.appeal_type === 'restricted' ? 'restricted' : 'suspended',
+          message: String(a.message || ''),
+          status: (a.status || 'pending') as AccountAppeal['status'],
+          reviewerNote: a.reviewer_note ? String(a.reviewer_note) : undefined,
+          reviewedAt: a.reviewed_at ? String(a.reviewed_at) : undefined,
+          createdAt: a.created_at ? String(a.created_at) : undefined,
+        }
+      : undefined,
+  };
 }
 
 export async function searchProfiles(query: string, limit = 20): Promise<UserProfile[]> {
@@ -1034,19 +1118,29 @@ export async function getProfileRelationship(handle: string): Promise<{
   followersCount: number;
   followingCount: number;
   postNotificationMode: 'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off';
+  accountStatus?: AccountStatus;
+  isBanned?: boolean;
+  restrictedUntil?: string;
+  restrictedFeatures?: string[];
 } | null> {
   const clean = handle.trim().replace(/^@+/, '').toLowerCase();
   if (!clean) return null;
   const { data, error } = await supabase.rpc('get_profile_relationship', { p_target_handle: clean });
   if (error || !data) return null;
   const d = data as any;
-  return {
+  const rel = {
     following: Boolean(d.following),
     followsMe: Boolean(d.follows_me),
     followersCount: Number(d.followers_count || 0),
     followingCount: Number(d.following_count || 0),
-    postNotificationMode: (d.post_notification_mode || 'off') as 'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off',
+    postNotificationMode: (d.post_notification_mode || d.notif_mode || 'off') as 'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off',
+    accountStatus: resolveEffectiveAccountStatus(d),
+    isBanned: Boolean(d.is_banned),
+    restrictedUntil: d.restricted_until ? String(d.restricted_until) : undefined,
+    restrictedFeatures: Array.isArray(d.restricted_features) ? d.restricted_features.map(String) : [],
   };
+  setCachedRelationship(clean, rel);
+  return rel;
 }
 
 export async function toggleFollow(handle: string): Promise<{ following: boolean; followersCount: number } | null> {
@@ -1461,6 +1555,17 @@ export async function markConversationRead(conversationId: string, userId: strin
   const { error } = await supabase
     .from('conversation_members')
     .update({ unread_count: 0 })
+    .eq('conversation_id', conversationId)
+    .eq('user_id', userId);
+  return !error;
+}
+
+export async function markConversationUnread(conversationId: string, userId: string): Promise<boolean> {
+  const { error: rpcErr } = await supabase.rpc('mark_conversation_unread', { p_conversation_id: conversationId });
+  if (!rpcErr) return true;
+  const { error } = await supabase
+    .from('conversation_members')
+    .update({ unread_count: 1 })
     .eq('conversation_id', conversationId)
     .eq('user_id', userId);
   return !error;

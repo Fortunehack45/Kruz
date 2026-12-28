@@ -20,6 +20,7 @@ public struct KruzHydrationBundle {
     public var notifPrefs: NotificationPrefs = NotificationPrefs()
     public var aiSwitches: [AiAgentSwitchItem] = KruzConfig.defaultAiSwitches
     public var bookmarkedComments: [BookmarkedCommentItem] = []
+    public var moderationStatus: KruzAccountModerationModel? = nil
 }
 
 public enum KruzSupabaseDataService {
@@ -124,12 +125,13 @@ public enum KruzSupabaseDataService {
         async let chatsHydrated = hydrateChats(uid: uid)
         async let bookmarkedCommentRows = client.callRPCArray("list_bookmarked_comments", body: ["p_limit": 50])
         async let marketPosRows = client.fetchTable("market_positions", query: "select=market_id,shares,avg_entry_kz,post_markets(post_id)&user_id=eq.\(uid)")
+        async let modStatus = client.getMyModerationStatus()
 
-        let (pArr, postsArr, engArr, svArr, pvArr, stArr, stViewArr, spArr, spRemArr, cArr, jcArr, nArr, callsArr, mutArr, txArr, monRes, chatsList, bcArr, mpArr) = await (
-            profRows, postsRows, myEngRows, squadVoteRows, pollVoteRows, storiesRows, myStoryViewRows, spacesRows, spaceRemRows, commRows, joinedCommRows, notifRows, callsRows, mutualRows, txRows, monObj, chatsHydrated, bookmarkedCommentRows, marketPosRows
+        let (pArr, postsArr, engArr, svArr, pvArr, stArr, stViewArr, spArr, spRemArr, cArr, jcArr, nArr, callsArr, mutArr, txArr, monRes, chatsList, bcArr, mpArr, modRes) = await (
+            profRows, postsRows, myEngRows, squadVoteRows, pollVoteRows, storiesRows, myStoryViewRows, spacesRows, spaceRemRows, commRows, joinedCommRows, notifRows, callsRows, mutualRows, txRows, monObj, chatsHydrated, bookmarkedCommentRows, marketPosRows, modStatus
         )
-
         var bundle = KruzHydrationBundle()
+        bundle.moderationStatus = modRes
         if let pRow = pArr.first {
             bundle.profile = parseProfile(pRow)
             if let np = pRow["notification_preferences"] as? [String: Any] {
@@ -194,6 +196,11 @@ public enum KruzSupabaseDataService {
         var squadList: [SquadThreadItem] = []
         var reelList: [ReelCardItem] = []
         for row in postsArr {
+            if let authorDict = row["author"] as? [String: Any] {
+                if resolveEffectiveAccountStatus(authorDict) == "suspended" { continue }
+                let parsedAuthor = parseProfile(authorDict)
+                if !parsedAuthor.handle.isEmpty { KruzFastCache.shared.store(profile: parsedAuthor) }
+            }
             let kind = (optStr(row, "kind") ?? "pulse").lowercased()
             let pid = optStr(row, "id") ?? ""
             let cRows = commentsByPostId[pid] ?? []
@@ -237,29 +244,51 @@ public enum KruzSupabaseDataService {
 
     // MARK: - Profile & Notifications Parsers
 
+    public static func resolveEffectiveAccountStatus(_ row: [String: Any]?) -> String {
+        guard let row else { return "active" }
+        let raw = (optStr(row, "account_status") ?? "active").lowercased()
+        if optBool(row, "is_banned") || raw == "suspended" { return "suspended" }
+        if raw == "restricted" {
+            if let until = optStr(row, "restricted_until") {
+                let f1 = ISO8601DateFormatter()
+                f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                let f2 = ISO8601DateFormatter()
+                f2.formatOptions = [.withInternetDateTime]
+                if let dt = f1.date(from: until) ?? f2.date(from: until), dt <= Date() {
+                    return "active"
+                }
+            }
+            return "restricted"
+        }
+        return "active"
+    }
+
     public static func parseProfile(_ row: [String: Any]) -> KruzUserProfile {
         let tier = SubscriptionTier.parse(optStr(row, "account_tier"))
         let shape = (optStr(row, "avatar_shape") ?? "circle").lowercased()
-        return KruzUserProfile(
+        let effStatus = resolveEffectiveAccountStatus(row)
+        let isSusp = effStatus == "suspended"
+        let rf = (row["restricted_features"] as? [String]) ?? []
+        let prof = KruzUserProfile(
             id: optStr(row, "id") ?? "",
             handle: optStr(row, "handle") ?? "",
             displayName: optStr(row, "display_name") ?? (optStr(row, "handle") ?? "Kruz User"),
-            bio: optStr(row, "bio") ?? "",
+            bio: isSusp ? "" : (optStr(row, "bio") ?? ""),
             campus: optStr(row, "campus") ?? DesignTokens.defaultCampus,
             homeHub: optStr(row, "home_hub") ?? "Lagos",
             department: optStr(row, "department") ?? "",
             academicLevel: optStr(row, "academic_level") ?? "",
             location: optStr(row, "location") ?? "",
             website: optStr(row, "website") ?? "",
-            avatarUrl: optStr(row, "avatar_url"),
-            bannerUrl: optStr(row, "banner_url"),
-            isSquareAvatar: tier.isOrg && shape == "square",
-            tier: tier,
-            affiliatedOrg: optStr(row, "affiliated_org"),
-            affiliatedOrgAvatarUrl: optStr(row, "affiliated_org_avatar_url"),
-            followersCount: optInt(row, "followers_count"),
-            followingCount: optInt(row, "following_count"),
-            karmaCount: optInt(row, "karma_count"),
+            avatarUrl: isSusp ? nil : optStr(row, "avatar_url"),
+            bannerUrl: isSusp ? nil : optStr(row, "banner_url"),
+            isSquareAvatar: !isSusp && tier.isOrg && shape == "square",
+            tier: isSusp ? .free : tier,
+            affiliatedOrg: isSusp ? nil : optStr(row, "affiliated_org"),
+            affiliatedOrgAvatarUrl: isSusp ? nil : optStr(row, "affiliated_org_avatar_url"),
+            followersCount: isSusp ? 0 : optInt(row, "followers_count"),
+            followingCount: isSusp ? 0 : optInt(row, "following_count"),
+            karmaCount: isSusp ? 0 : optInt(row, "karma_count"),
             kzBalance: optDouble(row, "kz_balance"),
             lifetimeEarnedKz: optDouble(row, "lifetime_earned_kz"),
             streakCount: optInt(row, "streak_count"),
@@ -267,8 +296,17 @@ public enum KruzSupabaseDataService {
             pinnedPostId: optStr(row, "pinned_post_id"),
             joinedAt: optStr(row, "created_at") ?? "2026",
             verifiedSince: optStr(row, "verified_since") ?? "",
-            isOnline: optBool(row, "is_online")
+            isOnline: optBool(row, "is_online"),
+            accountStatus: effStatus,
+            isBanned: isSusp,
+            banReason: optStr(row, "ban_reason"),
+            restrictedUntil: optStr(row, "restricted_until"),
+            restrictionReason: optStr(row, "restriction_reason"),
+            restrictedFeatures: rf,
+            suspendedAt: optStr(row, "suspended_at")
         )
+        if !prof.handle.isEmpty { KruzFastCache.shared.store(profile: prof) }
+        return prof
     }
 
     public static func parseNotifications(_ rows: [[String: Any]]) -> [NotificationItem] {
@@ -689,6 +727,7 @@ public enum KruzSupabaseDataService {
 
         var byUser: [String: (meta: [String: Any], slides: [StorySlideItem])] = [:]
         for r in rows {
+            if resolveEffectiveAccountStatus(r) == "suspended" { continue }
             guard let sid = optStr(r, "id"), let uid = optStr(r, "author_id") ?? optStr(r, "user_id") else { continue }
             let slide = StorySlideItem(
                 id: sid,

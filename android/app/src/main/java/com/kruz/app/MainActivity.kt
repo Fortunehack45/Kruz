@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.kruz.app.data.KruzFastCache
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.*
 import com.kruz.app.ui.components.*
@@ -953,10 +955,49 @@ fun KruzAppRoot(
     var streakCount by remember { mutableStateOf(previewData?.streakCount ?: 0) }
     var claimedToday by remember { mutableStateOf(false) }
     var monetizationStatus by remember { mutableStateOf<MonetizationStatusModel?>(null) }
+    var ownerModeration by remember {
+        mutableStateOf<KruzAccountModerationState?>(
+            if (previewData == null && !isRobolectric) {
+                val bootUid = KruzSupabaseClient.currentUserId
+                if (!bootUid.isNullOrBlank()) {
+                    KruzFastCache.loadSnapshot(ctx, bootUid)?.optJSONObject("moderation")?.let { modObj ->
+                        val rawAppeal = modObj.optJSONObject("latest_appeal")
+                        val appealState = if (rawAppeal != null && rawAppeal.optString("id").isNotBlank()) {
+                            KruzAccountAppealState(
+                                id = rawAppeal.optString("id"),
+                                appealType = KruzSupabaseClient.optClean(rawAppeal, "appeal_type") ?: "suspended",
+                                message = KruzSupabaseClient.optClean(rawAppeal, "message").orEmpty(),
+                                status = KruzSupabaseClient.optClean(rawAppeal, "status") ?: "pending",
+                                reviewerNote = KruzSupabaseClient.optClean(rawAppeal, "reviewer_note").orEmpty(),
+                                createdAt = KruzSupabaseClient.optClean(rawAppeal, "created_at").orEmpty(),
+                            )
+                        } else null
+                        val rfArr = modObj.optJSONArray("restricted_features")
+                        val rfList = buildList {
+                            if (rfArr != null) for (ri in 0 until rfArr.length()) rfArr.optString(ri).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                        KruzAccountModerationState(
+                            accountStatus = KruzSupabaseClient.resolveEffectiveAccountStatus(modObj),
+                            isBanned = modObj.optBoolean("is_banned", false),
+                            banReason = KruzSupabaseClient.optClean(modObj, "ban_reason").orEmpty(),
+                            restrictionReason = KruzSupabaseClient.optClean(modObj, "restriction_reason").orEmpty(),
+                            restrictedUntil = KruzSupabaseClient.optClean(modObj, "restricted_until"),
+                            restrictedFeatures = rfList,
+                            suspendedAt = KruzSupabaseClient.optClean(modObj, "suspended_at"),
+                            latestAppeal = appealState,
+                        )
+                    }
+                } else null
+            } else null,
+        )
+    }
+    var showAppealSheet by remember { mutableStateOf(false) }
     var tipTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var subTarget by remember { mutableStateOf<Triple<String, String, CreatorSubPlanModel>?>(null) }
     var chatSendTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var rootShowPinSheet by remember { mutableStateOf(false) }
+    var appUpdateState by remember { mutableStateOf<com.kruz.app.update.KruzUpdateState>(com.kruz.app.update.KruzUpdateState.Idle) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
     var lastVerifiedPaymentRef by remember { mutableStateOf<String?>(null) }
     var showCampusPicker by remember { mutableStateOf(initialPreviewRoute == "campus_picker") }
     var openMarketAssetId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "post_market_sheet") marketAssets.firstOrNull()?.id else null) }
@@ -977,6 +1018,33 @@ fun KruzAppRoot(
     var activeSessionToken by remember { mutableStateOf(KruzSupabaseClient.accessToken) }
     var activeSpace by remember { mutableStateOf<SpaceItem?>(if (initialPreviewRoute == "space") spaces.firstOrNull() else null) }
     var spaceExpanded by remember { mutableStateOf(initialPreviewRoute == "space" && activeSpace != null) }
+
+    LaunchedEffect(Unit) {
+        if (!isRobolectric && com.kruz.app.update.KruzAppUpdater.isSupported) {
+            delay(2500L)
+            val result = com.kruz.app.update.KruzAppUpdater.checkForUpdate(ctx, force = false)
+            if (result is com.kruz.app.update.KruzUpdateState.Available) {
+                appUpdateState = result
+                showUpdateSheet = true
+            }
+        }
+    }
+    var spaceRtcConnected by remember { mutableStateOf(false) }
+    var spaceRtcSpeakingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var spaceIsRecording by remember { mutableStateOf(false) }
+    var spaceSelfMuted by remember { mutableStateOf(true) }
+    var spaceRoleIsStage by remember { mutableStateOf(false) }
+    var spaceMicPermGranted by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx,
+                android.Manifest.permission.RECORD_AUDIO,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var spaceEndRecordingNonce by remember { mutableIntStateOf(0) }
+    var spaceIsSavingReplay by remember { mutableStateOf(false) }
+    var spaceEndFallbackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var chatRoomOpen by remember { mutableStateOf(initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) }
     var squadEditorOpen by remember { mutableStateOf(false) }
     var rootCommunityEditorMode by remember { mutableStateOf<String?>(if (initialPreviewRoute == "create_community") "create" else null) }
@@ -1111,6 +1179,8 @@ fun KruzAppRoot(
         userVerifiedSince = ""
         userEmail = ""
         monetizationStatus = null
+        ownerModeration = null
+        showAppealSheet = false
         tipTarget = null
         subTarget = null
         chatSendTarget = null
@@ -1621,6 +1691,39 @@ fun KruzAppRoot(
                     monetizationStatus = parseMonetizationStatusJson(it)
                 }
             }
+            launch {
+                KruzSupabaseClient.getMyModerationStatus().onSuccess { modObj ->
+                    val rawAppeal = modObj.optJSONObject("latest_appeal")
+                    val appealState = if (rawAppeal != null && rawAppeal.optString("id").isNotBlank()) {
+                        KruzAccountAppealState(
+                            id = rawAppeal.optString("id"),
+                            appealType = KruzSupabaseClient.optClean(rawAppeal, "appeal_type") ?: "suspended",
+                            message = KruzSupabaseClient.optClean(rawAppeal, "message").orEmpty(),
+                            status = KruzSupabaseClient.optClean(rawAppeal, "status") ?: "pending",
+                            reviewerNote = KruzSupabaseClient.optClean(rawAppeal, "reviewer_note").orEmpty(),
+                            createdAt = KruzSupabaseClient.optClean(rawAppeal, "created_at").orEmpty(),
+                        )
+                    } else null
+                    val rfArr = modObj.optJSONArray("restricted_features")
+                    val rfList = buildList {
+                        if (rfArr != null) for (ri in 0 until rfArr.length()) rfArr.optString(ri).takeIf { it.isNotBlank() }?.let { add(it) }
+                    }
+                    val modState = KruzAccountModerationState(
+                        accountStatus = KruzSupabaseClient.resolveEffectiveAccountStatus(modObj),
+                        isBanned = modObj.optBoolean("is_banned", false),
+                        banReason = KruzSupabaseClient.optClean(modObj, "ban_reason").orEmpty(),
+                        restrictionReason = KruzSupabaseClient.optClean(modObj, "restriction_reason").orEmpty(),
+                        restrictedUntil = KruzSupabaseClient.optClean(modObj, "restricted_until"),
+                        restrictedFeatures = rfList,
+                        suspendedAt = KruzSupabaseClient.optClean(modObj, "suspended_at"),
+                        latestAppeal = appealState,
+                    )
+                    ownerModeration = modState
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        KruzFastCache.saveSnapshot(ctx, uid, JSONObject().put("moderation", modObj).put("ts", System.currentTimeMillis()))
+                    }
+                }
+            }
         }
         val wave1 = coroutineScope {
             val dProf = async { runCatching { if (!uid.isNullOrBlank()) KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1") else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
@@ -1922,22 +2025,24 @@ fun KruzAppRoot(
                     }
                 }
             }
+            val qSuspended = KruzSupabaseClient.resolveEffectiveAccountStatus(qa) == "suspended"
             return QuotedPostSnapshot(
                 id = qr.optString("id"),
-                authorName = qName,
+                authorName = if (qSuspended) "Suspended account" else qName,
                 handle = qHandle,
                 campus = KruzSupabaseClient.optClean(qr, "campus") ?: campus,
                 initials = qName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
                 accentHex = 0xFF2E323B,
-                avatarUrl = qa?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
-                isSquareAvatar = qTier.isOrg && qa?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
-                verified = qTier != SubscriptionTier.FREE,
-                isGov = qTier.isGov,
-                affiliatedOrg = qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
-                affiliatedOrgAvatarUrl = qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                avatarUrl = if (qSuspended) null else qa?.let { KruzSupabaseClient.optClean(it, "avatar_url") },
+                isSquareAvatar = !qSuspended && qTier.isOrg && qa?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                verified = !qSuspended && qTier != SubscriptionTier.FREE,
+                isGov = !qSuspended && qTier.isGov,
+                affiliatedOrg = if (qSuspended) null else qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                affiliatedOrgAvatarUrl = if (qSuspended) null else qa?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
                 timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(qr, "created_at")),
-                body = KruzSupabaseClient.optClean(qr, "body") ?: "",
-                mediaItems = qMedia,
+                body = if (qSuspended) "" else (KruzSupabaseClient.optClean(qr, "body") ?: ""),
+                mediaItems = if (qSuspended) emptyList() else qMedia,
+                authorSuspended = qSuspended,
             )
         }
 
@@ -1975,8 +2080,10 @@ fun KruzAppRoot(
             val r = postsJson.optJSONObject(i) ?: continue
             val postId = r.optString("id")
             val a = r.optJSONObject("author")
+            if (a != null && KruzSupabaseClient.resolveEffectiveAccountStatus(a) == "suspended") continue
             val aName = (a?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") }) ?: "Kruz User"
             val aHandle = (a?.let { KruzSupabaseClient.optClean(it, "handle") }) ?: "kruz_user"
+            if (a != null && aHandle.isNotBlank()) KruzFastCache.putProfileIfAbsent(aHandle, a)
             val aTier = parseTier(a?.let { KruzSupabaseClient.optClean(it, "account_tier") })
             val aInit = aName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
             val aAvatarUrl = a?.let { KruzSupabaseClient.optClean(it, "avatar_url") }
@@ -2279,6 +2386,7 @@ fun KruzAppRoot(
         val authorMeta = mutableMapOf<String, org.json.JSONObject>()
         for (si in 0 until stJson.length()) {
             val s = stJson.optJSONObject(si) ?: continue
+            if (KruzSupabaseClient.resolveEffectiveAccountStatus(s) == "suspended") continue
             val aid = s.optString("author_id")
             val sid = s.optString("id")
             if (aid.isBlank() || sid.isBlank()) continue
@@ -3606,6 +3714,13 @@ fun KruzAppRoot(
                         showToast("Space is now live")
                     }
                     val handleEndSpace: (SpaceItem) -> Unit = { sp ->
+                        spaceEndFallbackJob?.cancel()
+                        spaceEndFallbackJob = null
+                        spaceIsSavingReplay = false
+                        spaceIsRecording = false
+                        spaceRtcConnected = false
+                        spaceRtcSpeakingIds = emptySet()
+                        com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${sp.id}")
                         updateSpaceAcrossState(sp.id) { it.copy(status = "ended", listeners = 0) }
                         if (activeSpace?.id == sp.id) {
                             activeSpace = null
@@ -3620,8 +3735,41 @@ fun KruzAppRoot(
                         }
                         showToast("Space ended")
                     }
+                    val triggerEndActiveSpace: () -> Unit = {
+                        val sp = activeSpace
+                        if (sp != null) {
+                            val isHostNow = sp.hostId.isNotBlank() && sp.hostId == KruzSupabaseClient.currentUserId
+                            val isUuid = sp.id.length == 36
+                            if (isHostNow && sp.recordSpace && isUuid && !isRobolectric) {
+                                if (!spaceIsSavingReplay) {
+                                    spaceIsSavingReplay = true
+                                    spaceEndRecordingNonce += 1
+                                    showToast("Saving Space replay...")
+                                    spaceEndFallbackJob?.cancel()
+                                    spaceEndFallbackJob = scope.launch {
+                                        kotlinx.coroutines.delay(25_000L)
+                                        if (spaceIsSavingReplay && activeSpace?.id == sp.id) {
+                                            showToast("Space ended · Could not finish saving replay")
+                                            handleEndSpace(sp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                handleEndSpace(sp)
+                            }
+                        }
+                    }
                     val handleLeaveSpace: () -> Unit = {
                         val cur = activeSpace
+                        spaceEndFallbackJob?.cancel()
+                        spaceEndFallbackJob = null
+                        spaceIsSavingReplay = false
+                        spaceIsRecording = false
+                        spaceRtcConnected = false
+                        spaceRtcSpeakingIds = emptySet()
+                        if (cur != null) {
+                            com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "space:${cur.id}")
+                        }
                         activeSpace = null
                         spaceExpanded = false
                         if (cur != null && !isRobolectric && KruzSupabaseClient.isSignedIn && cur.id.length == 36) {
@@ -4355,12 +4503,20 @@ fun KruzAppRoot(
                                     isHost = activeSpace?.hostId?.isNotBlank() == true && activeSpace?.hostId == KruzSupabaseClient.currentUserId,
                                     onExpandedChange = { spaceExpanded = it },
                                     onLeave = handleLeaveSpace,
-                                    onEndSpace = { activeSpace?.let(handleEndSpace) },
+                                    onEndSpace = triggerEndActiveSpace,
                                     onRecordingSaved = { sid, audioUrl, durSec ->
                                         updateSpaceAcrossState(sid) {
                                             it.copy(audioUrl = audioUrl, durationSec = durSec.takeIf { d -> d > 0 } ?: it.durationSec)
                                         }
                                     },
+                                    externalRtcConnected = spaceRtcConnected,
+                                    externalRtcSpeakingIds = spaceRtcSpeakingIds,
+                                    externalIsRecordingAudio = spaceIsRecording,
+                                    externalIsSavingReplay = spaceIsSavingReplay,
+                                    onSelfMutedChange = { spaceSelfMuted = it },
+                                    onStageRoleChange = { spaceRoleIsStage = it },
+                                    onMicPermissionChange = { spaceMicPermGranted = it },
+                                    manageRtcExternally = true,
                                     onToast = ::showToast,
                                 )
                             }
@@ -5189,6 +5345,9 @@ fun KruzAppRoot(
                                         },
                                         onMarkUnread = { id ->
                                             chats = chats.map { if (it.id == id) it.copy(unread = maxOf(it.unread, 1)) else it }
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                scope.launch { KruzSupabaseClient.markConversationUnread(id) }
+                                            }
                                         },
                                         onDeleteThread = { id ->
                                             chats = chats.filterNot { it.id == id }
@@ -5456,6 +5615,59 @@ fun KruzAppRoot(
                         }
                     }
 
+                    // Single persistent WebRTC & recording bridge kept alive across minimize/expand
+                    activeSpace?.let { liveSp ->
+                        val isHostNow = liveSp.hostId.isNotBlank() && liveSp.hostId == KruzSupabaseClient.currentUserId
+                        val isUuidNow = Regex("^[0-9a-fA-F-]{36}$").matches(liveSp.id)
+                        val effectiveStage = isHostNow || spaceRoleIsStage
+                        LaunchedEffect(liveSp.id) {
+                            spaceSelfMuted = !isHostNow
+                            spaceRoleIsStage = isHostNow
+                            spaceIsRecording = false
+                            spaceRtcConnected = false
+                            spaceRtcSpeakingIds = emptySet()
+                            spaceEndRecordingNonce = 0
+                            spaceIsSavingReplay = false
+                        }
+                        if (isUuidNow && !isRobolectric && KruzSupabaseClient.isSignedIn && (!effectiveStage || spaceMicPermGranted)) {
+                            com.kruz.app.ui.components.KruzRtcBridge(
+                                roomKey = "space:${liveSp.id}",
+                                mode = "space",
+                                role = if (effectiveStage) "speaker" else "listener",
+                                displayName = userName.ifBlank { liveSp.hostName.ifBlank { "Listener" } },
+                                muted = spaceSelfMuted,
+                                camOn = false,
+                                speakerOn = true,
+                                showVideoSurface = false,
+                                recordEnabled = isHostNow && liveSp.recordSpace,
+                                spaceId = liveSp.id,
+                                stopAndUploadNonce = spaceEndRecordingNonce,
+                                onConnectionChange = { connected, _, _ ->
+                                    spaceRtcConnected = connected
+                                },
+                                onSpeakingPeersChange = { ids -> spaceRtcSpeakingIds = ids },
+                                onRecordingStateChange = { rec, _ -> spaceIsRecording = rec },
+                                onRecordingFinished = { audioUrl, durSec ->
+                                    spaceEndFallbackJob?.cancel()
+                                    spaceEndFallbackJob = null
+                                    scope.launch {
+                                        if (!audioUrl.isNullOrBlank() && isUuidNow) {
+                                            KruzSupabaseClient.saveSpaceRecording(liveSp.id, audioUrl, durSec.takeIf { it > 0 })
+                                            updateSpaceAcrossState(liveSp.id) {
+                                                it.copy(audioUrl = audioUrl, durationSec = durSec.takeIf { d -> d > 0 } ?: it.durationSec)
+                                            }
+                                            showToast("Space replay saved")
+                                        } else if (spaceIsSavingReplay) {
+                                            showToast("Space ended · No audio was captured")
+                                        }
+                                        handleEndSpace(liveSp)
+                                    }
+                                },
+                                modifier = Modifier.size(1.dp).alpha(0.01f),
+                            )
+                        }
+                    }
+
                     if (activeSpace != null && spaceExpanded) {
                         SpaceMiniPlayer(
                             space = activeSpace!!,
@@ -5463,12 +5675,20 @@ fun KruzAppRoot(
                             isHost = activeSpace?.hostId?.isNotBlank() == true && activeSpace?.hostId == KruzSupabaseClient.currentUserId,
                             onExpandedChange = { spaceExpanded = it },
                             onLeave = handleLeaveSpace,
-                            onEndSpace = { activeSpace?.let(handleEndSpace) },
+                            onEndSpace = triggerEndActiveSpace,
                             onRecordingSaved = { sid, audioUrl, durSec ->
                                 updateSpaceAcrossState(sid) {
                                     it.copy(audioUrl = audioUrl, durationSec = durSec.takeIf { d -> d > 0 } ?: it.durationSec)
                                 }
                             },
+                            externalRtcConnected = spaceRtcConnected,
+                            externalRtcSpeakingIds = spaceRtcSpeakingIds,
+                            externalIsRecordingAudio = spaceIsRecording,
+                            externalIsSavingReplay = spaceIsSavingReplay,
+                            onSelfMutedChange = { spaceSelfMuted = it },
+                            onStageRoleChange = { spaceRoleIsStage = it },
+                            onMicPermissionChange = { spaceMicPermGranted = it },
+                            manageRtcExternally = true,
                             onToast = ::showToast,
                         )
                     }
@@ -5605,6 +5825,8 @@ fun KruzAppRoot(
                             onOpenMonetization = { showProfile = false; activeSheet = "creator_studio" },
                             onOpenTip = { cid, h -> tipTarget = cid to h },
                             onOpenSubscribe = { cid, h, plan -> subTarget = Triple(cid, h, plan) },
+                            ownerModeration = if (viewingSelf) ownerModeration else null,
+                            onOpenAppeal = { showAppealSheet = true },
                             onOpenMarketAsset = { id -> openMarketAssetId = id },
                             bottomNavBar = if (isCompact && !imeOpen) {
                                 {
@@ -6905,6 +7127,22 @@ fun KruzAppRoot(
                                     scope.launch { KruzSupabaseClient.updateProfile(JSONObject().put("ai_preferences", aiJson)) }
                                 }
                             },
+                            isCheckingUpdates = appUpdateState is com.kruz.app.update.KruzUpdateState.Checking,
+                            onCheckForUpdates = if (com.kruz.app.update.KruzAppUpdater.isSupported) {
+                                {
+                                    scope.launch {
+                                        appUpdateState = com.kruz.app.update.KruzUpdateState.Checking
+                                        val res = com.kruz.app.update.KruzAppUpdater.checkForUpdate(ctx, force = true)
+                                        appUpdateState = res
+                                        when (res) {
+                                            is com.kruz.app.update.KruzUpdateState.Available -> showUpdateSheet = true
+                                            is com.kruz.app.update.KruzUpdateState.UpToDate -> showToast("You're on the latest version")
+                                            is com.kruz.app.update.KruzUpdateState.Error -> showToast("Couldn't check for updates right now")
+                                            else -> {}
+                                        }
+                                    }
+                                }
+                            } else null,
                             onLogout = {
                                 KruzSupabaseClient.signOut(ctx)
                                 resetAccountState()
@@ -6932,6 +7170,15 @@ fun KruzAppRoot(
                                     scope.launch { KruzSupabaseClient.markNotificationsRead(null) }
                                 }
                                 showToast("All caught up")
+                            },
+                            onMarkNotificationsRead = { ids ->
+                                val idSet = ids.toSet()
+                                notifications = notifications.map { if (it.id in idSet) it.copy(read = true) else it }
+                                if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        idSet.forEach { KruzSupabaseClient.markNotificationsRead(it) }
+                                    }
+                                }
                             },
                             onSelectNotification = { n -> openNotificationTarget(n) },
                             onOpenSettings = {
@@ -6997,6 +7244,54 @@ fun KruzAppRoot(
                         },
                         onToast = ::showToast,
                     )
+                    if (com.kruz.app.update.KruzAppUpdater.isSupported && showUpdateSheet) {
+                        com.kruz.app.ui.components.KruzAppUpdateSheet(
+                            state = appUpdateState,
+                            onStartDownload = { info ->
+                                scope.launch {
+                                    appUpdateState = com.kruz.app.update.KruzUpdateState.Downloading(info, 0f)
+                                    val dl = com.kruz.app.update.KruzAppUpdater.downloadUpdate(ctx, info) { prog ->
+                                        appUpdateState = com.kruz.app.update.KruzUpdateState.Downloading(info, prog)
+                                    }
+                                    dl.onSuccess { path ->
+                                        if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
+                                            appUpdateState = com.kruz.app.update.KruzUpdateState.ReadyToInstall(info, path)
+                                            com.kruz.app.update.KruzAppUpdater.launchInstaller(ctx, path)
+                                        } else {
+                                            appUpdateState = com.kruz.app.update.KruzUpdateState.NeedsInstallPermission(info, path)
+                                        }
+                                    }.onFailure { err ->
+                                        appUpdateState = com.kruz.app.update.KruzUpdateState.Error(
+                                            info,
+                                            err.message ?: "Couldn't download the update. Please try again.",
+                                        )
+                                    }
+                                }
+                            },
+                            onInstallNow = { info, path ->
+                                if (com.kruz.app.update.KruzAppUpdater.canInstallPackages(ctx)) {
+                                    val ok = com.kruz.app.update.KruzAppUpdater.launchInstaller(ctx, path)
+                                    if (!ok) {
+                                        appUpdateState = com.kruz.app.update.KruzUpdateState.Error(
+                                            info,
+                                            "Couldn't open the installer. Please try again.",
+                                        )
+                                    }
+                                } else {
+                                    appUpdateState = com.kruz.app.update.KruzUpdateState.NeedsInstallPermission(info, path)
+                                }
+                            },
+                            onOpenPermissionSettings = {
+                                com.kruz.app.update.KruzAppUpdater.openInstallPermissionSettings(ctx)
+                            },
+                            onDismiss = { info ->
+                                if (info != null && !info.mandatory) {
+                                    com.kruz.app.update.KruzAppUpdater.dismissVersion(ctx, info.versionCode)
+                                }
+                                showUpdateSheet = false
+                            },
+                        )
+                    }
 
                     val renderModalsAndSync: @Composable BoxScope.() -> Unit = {
                     if (showCampusPicker) {
@@ -8939,6 +9234,84 @@ fun KruzAppRoot(
                     }
                 }
             }
+            }
+            if (KruzSupabaseClient.isSignedIn && ownerModeration?.isRestricted == true && authStage == null && !showProfile && activeSheet == null && activeTab == KruzTab.PULSE) {
+                Box(modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp, start = 12.dp, end = 12.dp)) {
+                    KruzRestrictedOwnerBanner(
+                        moderation = ownerModeration!!,
+                        onAppeal = { showAppealSheet = true },
+                    )
+                }
+            }
+            if (KruzSupabaseClient.isSignedIn && ownerModeration?.isSuspended == true && authStage == null) {
+                KruzSuspendedAccountGate(
+                    handle = selfHandle.ifBlank { "kruz_user" },
+                    moderation = ownerModeration!!,
+                    onSubmitAppeal = { message, cb ->
+                        scope.launch {
+                            KruzSupabaseClient.submitAccountAppeal(message).onSuccess { res ->
+                                val raw = res.optJSONObject("appeal")
+                                val appState = if (raw != null && raw.optString("id").isNotBlank()) {
+                                    KruzAccountAppealState(
+                                        id = raw.optString("id"),
+                                        appealType = KruzSupabaseClient.optClean(raw, "appeal_type") ?: "suspended",
+                                        message = KruzSupabaseClient.optClean(raw, "message").orEmpty(),
+                                        status = KruzSupabaseClient.optClean(raw, "status") ?: "pending",
+                                        reviewerNote = KruzSupabaseClient.optClean(raw, "reviewer_note").orEmpty(),
+                                        createdAt = KruzSupabaseClient.optClean(raw, "created_at").orEmpty(),
+                                    )
+                                } else null
+                                ownerModeration = ownerModeration?.copy(latestAppeal = appState)
+                                showToast("Appeal submitted")
+                                cb(true, null)
+                            }.onFailure { err ->
+                                cb(false, KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not submit your appeal right now."))
+                            }
+                        }
+                    },
+                    onSwitchAccount = { showAccountSwitcher = true },
+                    onSignOut = {
+                        KruzSupabaseClient.signOut(ctx)
+                        resetAccountState()
+                        posts = emptyList()
+                        threads = emptyList()
+                        reels = emptyList()
+                        stories = emptyList()
+                        marketAssets = emptyList()
+                        walletTxs = emptyList()
+                        selfHandle = ""
+                        userName = ""
+                        authStage = "welcome"
+                    },
+                )
+            }
+            if (showAppealSheet && ownerModeration != null) {
+                KruzAccountAppealSheet(
+                    moderation = ownerModeration!!,
+                    onSubmitAppeal = { message, cb ->
+                        scope.launch {
+                            KruzSupabaseClient.submitAccountAppeal(message).onSuccess { res ->
+                                val raw = res.optJSONObject("appeal")
+                                val appState = if (raw != null && raw.optString("id").isNotBlank()) {
+                                    KruzAccountAppealState(
+                                        id = raw.optString("id"),
+                                        appealType = KruzSupabaseClient.optClean(raw, "appeal_type") ?: "suspended",
+                                        message = KruzSupabaseClient.optClean(raw, "message").orEmpty(),
+                                        status = KruzSupabaseClient.optClean(raw, "status") ?: "pending",
+                                        reviewerNote = KruzSupabaseClient.optClean(raw, "reviewer_note").orEmpty(),
+                                        createdAt = KruzSupabaseClient.optClean(raw, "created_at").orEmpty(),
+                                    )
+                                } else null
+                                ownerModeration = ownerModeration?.copy(latestAppeal = appState)
+                                showToast("Appeal submitted")
+                                cb(true, null)
+                            }.onFailure { err ->
+                                cb(false, KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not submit your appeal right now."))
+                            }
+                        }
+                    },
+                    onDismiss = { showAppealSheet = false },
+                )
             }
             liveNotifBanner?.let { bn ->
                 Row(

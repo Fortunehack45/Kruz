@@ -117,6 +117,16 @@ public struct KruzUserProfile: Identifiable, Hashable {
     public var joinedAt: String
     public var verifiedSince: String
     public var isOnline: Bool
+    public var accountStatus: String
+    public var isBanned: Bool
+    public var banReason: String?
+    public var restrictedUntil: String?
+    public var restrictionReason: String?
+    public var restrictedFeatures: [String]
+    public var suspendedAt: String?
+
+    public var isSuspended: Bool { isBanned || accountStatus.lowercased() == "suspended" }
+    public var isRestricted: Bool { !isSuspended && accountStatus.lowercased() == "restricted" }
 
     public init(
         id: String = "",
@@ -145,7 +155,14 @@ public struct KruzUserProfile: Identifiable, Hashable {
         pinnedPostId: String? = nil,
         joinedAt: String = "2026",
         verifiedSince: String = "",
-        isOnline: Bool = false
+        isOnline: Bool = false,
+        accountStatus: String = "active",
+        isBanned: Bool = false,
+        banReason: String? = nil,
+        restrictedUntil: String? = nil,
+        restrictionReason: String? = nil,
+        restrictedFeatures: [String] = [],
+        suspendedAt: String? = nil
     ) {
         self.id = id
         self.handle = handle
@@ -174,6 +191,13 @@ public struct KruzUserProfile: Identifiable, Hashable {
         self.joinedAt = joinedAt
         self.verifiedSince = verifiedSince
         self.isOnline = isOnline
+        self.accountStatus = accountStatus
+        self.isBanned = isBanned
+        self.banReason = banReason
+        self.restrictedUntil = restrictedUntil
+        self.restrictionReason = restrictionReason
+        self.restrictedFeatures = restrictedFeatures
+        self.suspendedAt = suspendedAt
     }
 }
 
@@ -407,6 +431,7 @@ public struct QuotedPostSnapshot: Identifiable, Hashable {
     public var mediaItems: [PostMediaItem] = []
     public var isComment: Bool = false
     public var parentPostId: String? = nil
+    public var authorSuspended: Bool = false
 }
 
 public struct PulsePostItem: Identifiable, Hashable {

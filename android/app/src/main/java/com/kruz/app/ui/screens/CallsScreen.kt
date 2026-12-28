@@ -2,6 +2,8 @@ package com.kruz.app.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -781,10 +783,14 @@ fun KruzActiveCallOverlay(
     val ctx = LocalContext.current
     var muted by remember { mutableStateOf(false) }
     var camOn by remember { mutableStateOf(call.callType == "video") }
+    var facingMode by remember { mutableStateOf("user") }
+    var pendingCamEnable by remember { mutableStateOf(false) }
     var speakerOn by remember { mutableStateOf(call.callType == "video") }
     var showInviteSheet by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableIntStateOf(0) }
     var rtcConnected by remember { mutableStateOf(false) }
+    var rtcPeerCount by remember { mutableIntStateOf(0) }
+    var hasRemoteVideo by remember { mutableStateOf(false) }
     var rtcStatusText by remember { mutableStateOf("Connecting...") }
     var speakingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var hasAudioPerm by remember {
@@ -802,6 +808,11 @@ fun KruzActiveCallOverlay(
     ) { res ->
         hasAudioPerm = res[Manifest.permission.RECORD_AUDIO] == true || hasAudioPerm
         hasCamPerm = res[Manifest.permission.CAMERA] == true || hasCamPerm
+        if (pendingCamEnable) {
+            pendingCamEnable = false
+            if (hasCamPerm) camOn = true
+            else onToast("Allow camera access to share video")
+        }
         if (!hasAudioPerm) {
             onToast("Allow microphone access for live call audio")
         }
@@ -817,12 +828,6 @@ fun KruzActiveCallOverlay(
         }
     }
 
-    LaunchedEffect(camOn) {
-        if (camOn && !hasCamPerm) {
-            permLauncher.launch(arrayOf(Manifest.permission.CAMERA))
-        }
-    }
-
     LaunchedEffect(call.id) {
         while (true) {
             delay(1000)
@@ -832,13 +837,28 @@ fun KruzActiveCallOverlay(
     val mm = elapsedSec / 60
     val ss = elapsedSec % 60
     val timerLabel = String.format("%02d:%02d", mm, ss)
-    val showVideoStage = camOn && hasCamPerm
+    val showVideoStage = (camOn && hasCamPerm) || hasRemoteVideo || call.callType == "video"
     val visualKind = resolveCallVisualKind(call)
     val isGroupCall = visualKind == KruzCallVisualKind.GROUP
     val isMultiCall = visualKind == KruzCallVisualKind.MULTI
     val headerTitle = call.groupName?.takeIf { it.isNotBlank() } ?: call.title
     val layout = LocalKruzLayoutInfo.current
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+
+    // Outgoing ringback tone until a peer joins
+    LaunchedEffect(call.id, call.status, rtcPeerCount, isRobolectric) {
+        if (!isRobolectric && call.status == "ringing" && rtcPeerCount == 0 && call.hostId == KruzSupabaseClient.currentUserId) {
+            val tg = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55) }.getOrNull()
+            try {
+                while (true) {
+                    runCatching { tg?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1800) }
+                    delay(4000)
+                }
+            } finally {
+                runCatching { tg?.stopTone(); tg?.release() }
+            }
+        }
+    }
     val startedAtMs = remember(call.id) { System.currentTimeMillis() }
     val existingParticipantIds = remember(call.participants) { call.participants.map { it.userId }.toSet() }
     val invitableFriends = remember(friends, existingParticipantIds) {
@@ -967,57 +987,45 @@ fun KruzActiveCallOverlay(
     }
 
     val stageContent: @Composable (Modifier) -> Unit = { stageMod ->
-        if (showVideoStage) {
-            Box(
-                modifier = stageMod
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF151518))
-                    .border(1.dp, Color(0xFF26262C), RoundedCornerShape(20.dp)),
-            ) {
-                if (hasAudioPerm) {
-                    KruzRtcBridge(
-                        roomKey = "call:${call.id}",
-                        mode = "call",
-                        role = "caller",
-                        displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
-                        muted = muted,
-                        camOn = camOn,
-                        speakerOn = speakerOn,
-                        showVideoSurface = true,
-                        onConnectionChange = { connected, _, label ->
-                            rtcConnected = connected
-                            rtcStatusText = label
-                        },
-                        onSpeakingPeersChange = { speakingIds = it },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+        val participants = call.participants.ifEmpty {
+            listOf(KruzCallParticipant("me", "You", "you", null, "host", "joined"))
+        }
+        Box(
+            modifier = stageMod
+                .fillMaxWidth()
+                .let { mod ->
+                    if (showVideoStage) {
+                        mod
+                            .padding(vertical = 10.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF151518))
+                            .border(1.dp, Color(0xFF26262C), RoundedCornerShape(20.dp))
+                    } else mod
+                },
+        ) {
+            // Single persistent KruzRtcBridge across Voice <-> Video so camera toggle never drops WebRTC
+            if (hasAudioPerm) {
+                KruzRtcBridge(
+                    roomKey = "call:${call.id}",
+                    mode = "call",
+                    role = "caller",
+                    displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
+                    muted = muted,
+                    camOn = camOn && hasCamPerm,
+                    speakerOn = speakerOn,
+                    showVideoSurface = showVideoStage,
+                    facingMode = facingMode,
+                    onConnectionChange = { connected, peerCount, label ->
+                        rtcConnected = connected
+                        rtcPeerCount = peerCount
+                        rtcStatusText = label
+                    },
+                    onSpeakingPeersChange = { speakingIds = it },
+                    onRemoteVideoChange = { hasRemoteVideo = it },
+                    modifier = if (showVideoStage) Modifier.fillMaxSize() else Modifier.size(1.dp).alpha(0.01f),
+                )
             }
-        } else {
-            val participants = call.participants.ifEmpty {
-                listOf(KruzCallParticipant("me", "You", "you", null, "host", "joined"))
-            }
-            Box(modifier = stageMod.fillMaxWidth()) {
-                if (hasAudioPerm) {
-                    KruzRtcBridge(
-                        roomKey = "call:${call.id}",
-                        mode = "call",
-                        role = "caller",
-                        displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
-                        muted = muted,
-                        camOn = false,
-                        speakerOn = speakerOn,
-                        showVideoSurface = false,
-                        onConnectionChange = { connected, _, label ->
-                            rtcConnected = connected
-                            rtcStatusText = label
-                        },
-                        onSpeakingPeersChange = { speakingIds = it },
-                        modifier = Modifier.size(1.dp).alpha(0.01f),
-                    )
-                }
+            if (!showVideoStage) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.Center,
@@ -1100,10 +1108,27 @@ fun KruzActiveCallOverlay(
                 )
             }
             Box(
-                modifier = Modifier.size(48.dp).clip(CircleShape).background(if (camOn) Color.White else Color(0xFF23232A)).clickable { camOn = !camOn },
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(if (camOn) Color.White else Color(0xFF23232A)).clickable {
+                    if (!camOn && !hasCamPerm) {
+                        pendingCamEnable = true
+                        permLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                    } else {
+                        camOn = !camOn
+                    }
+                },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(KruzIcons.VideoCameraFill, contentDescription = "Camera", tint = if (camOn) Color.Black else Color.White, modifier = Modifier.size(21.dp))
+            }
+            if (camOn && hasCamPerm) {
+                Box(
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF23232A)).clickable {
+                        facingMode = if (facingMode == "user") "environment" else "user"
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.CameraRotateFill, contentDescription = "Flip camera", tint = Color.White, modifier = Modifier.size(21.dp))
+                }
             }
             Box(
                 modifier = Modifier.size(48.dp).clip(CircleShape).background(if (speakerOn) Color.White else Color(0xFF23232A)).clickable { speakerOn = !speakerOn },

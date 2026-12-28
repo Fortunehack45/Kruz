@@ -305,13 +305,22 @@ class KruzNotificationAndServiceTest {
     }
 
     @Test
-    fun incomingCallNotification_usesSilentCallChannelAndDirectAnswerPlusBroadcastDecline() {
+    fun incomingCallNotification_usesRingtoneChannelAndInsistentFlagAndDirectAnswerPlusBroadcastDecline() {
         KruzNotificationHelper.ensureChannels(context)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val callChannel = nm.getNotificationChannel(KruzNotificationHelper.CHANNEL_CALLS)
         assertNotNull(callChannel)
-        assertEquals(NotificationManager.IMPORTANCE_HIGH, callChannel!!.importance)
-        assertNull("Call channel must be silent so KruzIncomingCallService owns ringtone", callChannel.sound)
+        assertEquals("kruz_calls_v3", callChannel!!.id)
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, callChannel.importance)
+        assertNotNull("kruz_calls_v3 must carry device ringtone URI", callChannel.sound)
+        assertEquals(
+            android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            callChannel.audioAttributes?.usage,
+        )
+
+        val fgsChannel = nm.getNotificationChannel(KruzNotificationHelper.CHANNEL_CALLS_FGS)
+        assertNotNull(fgsChannel)
+        assertNull("FGS call channel must be silent so KruzIncomingCallService owns ringtone", fgsChannel!!.sound)
 
         val callId = "44444444-4444-4444-8444-444444444444"
         val participants = JSONArray()
@@ -329,7 +338,11 @@ class KruzNotificationAndServiceTest {
                 "title" to "Adaeze & Tobi",
                 "participant_avatars" to participants,
             ),
+            insistent = true,
         )
+
+        assertTrue("Insistent incoming call must set FLAG_INSISTENT", (multiNotif.flags and Notification.FLAG_INSISTENT) != 0)
+        assertEquals("Incoming call small icon must use Kruz monochrome logo", R.drawable.ic_launcher_monochrome, multiNotif.smallIcon.resId)
 
         assertEquals(NotificationCompat.CATEGORY_CALL, multiNotif.category)
         assertNotNull(multiNotif.fullScreenIntent)
@@ -551,5 +564,46 @@ class KruzNotificationAndServiceTest {
             putExtra(KruzNotificationHelper.EXTRA_NOTIF_KIND, "call")
         }
         assertEquals("kruz://shortcut/calls", resolve(callTabIntent)?.toString())
+    }
+
+    @Test
+    fun mediaPlaybackService_usesKruzAppLogoAsSmallIcon() {
+        val service = Robolectric.buildService(com.kruz.app.media.KruzMediaPlaybackService::class.java).create().get()
+        val state = com.kruz.app.media.KruzNowPlayingState(
+            mediaId = "reel:test-1",
+            kind = "reel",
+            title = "HD",
+            subtitle = "Fortune · Reel",
+            artworkUrl = null,
+            isPlaying = false,
+            positionMs = 5_000L,
+            durationMs = 20_000L,
+            canSeek = true,
+        )
+        com.kruz.app.media.KruzMediaSessionBridge.activeState.value = state
+        try {
+            val renderMethod = com.kruz.app.media.KruzMediaPlaybackService::class.java.getDeclaredMethod(
+                "renderNotificationAndSession",
+                com.kruz.app.media.KruzNowPlayingState::class.java,
+                Bitmap::class.java,
+            ).apply { isAccessible = true }
+            renderMethod.invoke(service, state, null)
+
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val posted = shadowOf(nm).getNotification(4401)
+            assertNotNull("MediaPlaybackService must post media notification 4401", posted)
+            assertEquals(
+                "Media notification smallIcon must be Kruz monochrome app logo",
+                R.drawable.ic_launcher_monochrome,
+                posted!!.smallIcon.resId,
+            )
+            assertTrue(
+                "Media notification smallIcon must not be generic ic_media_play",
+                posted.smallIcon.resId != android.R.drawable.ic_media_play,
+            )
+        } finally {
+            com.kruz.app.media.KruzMediaSessionBridge.activeState.value = null
+            service.onDestroy()
+        }
     }
 }

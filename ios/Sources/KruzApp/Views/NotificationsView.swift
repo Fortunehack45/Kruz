@@ -1,6 +1,119 @@
 import SwiftUI
 
-/// Full-Screen Notifications Page with "Wallet" filter covering all 8 transaction push types,
+struct GroupedNotification: Identifiable {
+    let key: String
+    let type: String
+    let items: [NotificationItem]
+    let uniqueActors: [NotificationItem]
+    let latest: NotificationItem
+    let headline: String
+    let preview: String
+    let unread: Bool
+    let isSingleTarget: Bool
+
+    var id: String { key }
+}
+
+func groupNotifications(_ items: [NotificationItem]) -> [GroupedNotification] {
+    var order: [String] = []
+    var buckets: [String: [NotificationItem]] = [:]
+
+    for item in items {
+        let t = item.type.lowercased()
+        let key: String
+        switch t {
+        case "post":
+            key = "post"
+        case "like", "comment_like", "story_like":
+            let target = (item.targetPostId?.isEmpty == false ? item.targetPostId : nil) ?? String(item.body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)).lowercased()
+            key = "like:\(t):\(target)"
+        case "repost":
+            let target = (item.targetPostId?.isEmpty == false ? item.targetPostId : nil) ?? String(item.body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)).lowercased()
+            key = "repost:\(target)"
+        case "follow":
+            key = "follow"
+        case "profile_visit":
+            key = "profile_visit"
+        case "community_post":
+            let slug = (item.targetCommunitySlug?.isEmpty == false ? item.targetCommunitySlug : nil) ?? item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            key = "community_post:\(slug)"
+        default:
+            key = "single:\(item.id)"
+        }
+        if buckets[key] == nil { order.append(key) }
+        buckets[key, default: []].append(item)
+    }
+
+    return order.compactMap { key in
+        guard let list = buckets[key], let latest = list.first else { return nil }
+        var seen = Set<String>()
+        var uniqueActors: [NotificationItem] = []
+        for n in list {
+            let aid = n.actorHandle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let fallback = n.actorName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let idKey = aid.isEmpty ? (fallback.isEmpty ? n.id : fallback) : aid
+            if seen.insert(idKey).inserted { uniqueActors.append(n) }
+        }
+        let t = latest.type.lowercased()
+        let isSingleTarget = ["like", "comment_like", "story_like", "repost"].contains(t) && (latest.targetPostId?.isEmpty == false)
+        let headline = list.count >= 2 ? buildNotificationGroupHeadline(type: t, items: list, uniqueActors: uniqueActors) : latest.title
+        return GroupedNotification(
+            key: key,
+            type: t,
+            items: list,
+            uniqueActors: uniqueActors,
+            latest: latest,
+            headline: headline,
+            preview: latest.body,
+            unread: list.contains(where: { !$0.read }),
+            isSingleTarget: isSingleTarget
+        )
+    }
+}
+
+private func buildNotificationGroupHeadline(type: String, items: [NotificationItem], uniqueActors: [NotificationItem]) -> String {
+    let first = uniqueActors.first ?? items[0]
+    let primary = first.actorName.isEmpty ? (first.actorHandle.isEmpty ? "Someone" : first.actorHandle) : first.actorName
+    let secondName: String? = uniqueActors.count > 1
+        ? (uniqueActors[1].actorName.isEmpty ? uniqueActors[1].actorHandle : uniqueActors[1].actorName)
+        : nil
+    let actorCount = uniqueActors.count
+    let totalCount = items.count
+
+    switch type {
+    case "post":
+        if actorCount <= 1 { return "\(totalCount) new posts from \(primary)" }
+        if actorCount == 2, let s = secondName { return "New post notifications for \(primary) and \(s)" }
+        return "New post notifications for \(primary) and \(actorCount - 1) others"
+    case "like", "comment_like", "story_like":
+        let noun = type == "comment_like" ? "reply" : (type == "story_like" ? "story" : "post")
+        if actorCount <= 1 { return "\(primary) liked \(totalCount) of your \(noun == "reply" ? "replies" : "\(noun)s")" }
+        if actorCount == 2, let s = secondName { return "\(primary) and \(s) liked your \(noun)" }
+        return "\(primary) and \(actorCount - 1) others liked your \(noun)"
+    case "repost":
+        if actorCount <= 1 { return "\(primary) reposted \(totalCount) times" }
+        if actorCount == 2, let s = secondName { return "\(primary) and \(s) reposted your post" }
+        return "\(primary) and \(actorCount - 1) others reposted your post"
+    case "follow":
+        if actorCount == 2, let s = secondName { return "\(primary) and \(s) followed you" }
+        if actorCount > 2 { return "\(primary) and \(actorCount - 1) others followed you" }
+        return "\(primary) followed you"
+    case "profile_visit":
+        if actorCount == 2, let s = secondName { return "\(primary) and \(s) viewed your profile" }
+        if actorCount > 2 { return "\(primary) and \(actorCount - 1) others viewed your profile" }
+        return "\(primary) viewed your profile"
+    case "community_post":
+        let latest = items[0]
+        let comm = (latest.targetCommunitySlug?.isEmpty == false ? latest.targetCommunitySlug : nil) ?? latest.title.replacingOccurrences(of: "New post in ", with: "")
+        if actorCount <= 1 { return "\(totalCount) new posts in \(comm)" }
+        if actorCount == 2, let s = secondName { return "New posts in \(comm) from \(primary) and \(s)" }
+        return "New posts in \(comm) from \(primary) and \(actorCount - 1) others"
+    default:
+        return items[0].title
+    }
+}
+
+/// Full-Screen Notifications Page — X-style grouped stacks with "Wallet" filter,
 /// Mark all read, notification settings gear, and iPad 2-pane split support.
 struct NotificationsView: View {
     let palette: KruzPalette
@@ -12,6 +125,7 @@ struct NotificationsView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var selectedFilter = "All"
     @State private var selectedNotificationId: String? = nil
+    @State private var expandedGroups: Set<String> = []
 
     private let filters = ["All", "Visits", "Mentions", "Replies", "Follows", "Wallet", "Campus"]
 
@@ -79,9 +193,22 @@ struct NotificationsView: View {
         .background(palette.bgCanvas)
     }
 
+    private func markGroupRead(_ group: GroupedNotification) {
+        let unreadIds = Set(group.items.filter { !$0.read }.map(\.id))
+        guard !unreadIds.isEmpty else { return }
+        for i in notifications.indices where unreadIds.contains(notifications[i].id) {
+            notifications[i].read = true
+        }
+        Task {
+            for id in unreadIds {
+                _ = await KruzBackendClient.shared.markNotificationsRead(notificationId: id)
+            }
+        }
+    }
+
     private var listPane: some View {
-        let unread = filtered.filter { !$0.read }
-        let earlier = filtered.filter { $0.read }
+        let unreadGroups = groupNotifications(filtered.filter { !$0.read })
+        let earlierGroups = groupNotifications(filtered.filter { $0.read })
 
         return VStack(spacing: 0) {
             HStack {
@@ -153,23 +280,35 @@ struct NotificationsView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if !unread.isEmpty {
+                        if !unreadGroups.isEmpty {
                             Text("NEW")
                                 .font(.system(size: 11.5, weight: .bold))
                                 .foregroundColor(palette.inkMuted)
                                 .padding(.horizontal, 16)
                                 .padding(.top, 12)
                                 .padding(.bottom, 6)
-                            ForEach(unread) { n in rowView(n) }
+                            ForEach(unreadGroups) { group in
+                                if group.items.count >= 2 {
+                                    groupedRowView(group)
+                                } else {
+                                    rowView(group.latest)
+                                }
+                            }
                         }
-                        if !earlier.isEmpty {
+                        if !earlierGroups.isEmpty {
                             Text("EARLIER")
                                 .font(.system(size: 11.5, weight: .bold))
                                 .foregroundColor(palette.inkMuted)
                                 .padding(.horizontal, 16)
                                 .padding(.top, 14)
                                 .padding(.bottom, 6)
-                            ForEach(earlier) { n in rowView(n) }
+                            ForEach(earlierGroups) { group in
+                                if group.items.count >= 2 {
+                                    groupedRowView(group)
+                                } else {
+                                    rowView(group.latest)
+                                }
+                            }
                         }
                     }
                 }
@@ -177,8 +316,107 @@ struct NotificationsView: View {
         }
     }
 
-    private func rowView(_ n: NotificationItem) -> some View {
-        Button {
+    private func groupedRowView(_ group: GroupedNotification) -> some View {
+        let primary = group.uniqueActors.first ?? group.latest
+        let shown = Array(group.uniqueActors.prefix(6))
+        let overflow = max(0, group.uniqueActors.count - shown.count)
+        let isExpanded = expandedGroups.contains(group.key)
+
+        return VStack(spacing: 0) {
+            Button {
+                markGroupRead(group)
+                if group.isSingleTarget {
+                    if layoutMode.isTabletOrWide { selectedNotificationId = group.latest.id }
+                    else { onSelectNotification(group.latest) }
+                } else {
+                    if isExpanded { expandedGroups.remove(group.key) }
+                    else { expandedGroups.insert(group.key) }
+                }
+            } label: {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: iconForType(group.type))
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(badgeColorForType(group.type))
+                        .frame(width: 32, alignment: .center)
+                        .padding(.top, 4)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: shown.count > 4 ? -6 : 5) {
+                            ForEach(shown) { actor in
+                                KruzAvatar(
+                                    initials: actor.actorInitials,
+                                    colorHex: actor.accentHex,
+                                    avatarUrl: actor.actorAvatarUrl,
+                                    size: 32,
+                                    isSquare: actor.actorIsSquare
+                                )
+                                .overlay(
+                                    actor.actorIsSquare
+                                        ? AnyView(RoundedRectangle(cornerRadius: 8).stroke(palette.bgCanvas, lineWidth: 1.5))
+                                        : AnyView(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
+                                )
+                            }
+                            if overflow > 0 {
+                                Text("+\(overflow)")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(palette.inkSecondary)
+                                    .padding(.horizontal, 7)
+                                    .frame(height: 22)
+                                    .background(Capsule().fill(palette.bgCard))
+                                    .padding(.leading, 6)
+                            }
+                        }
+
+                        HStack(spacing: 4) {
+                            Text("\(group.headline) · \(group.latest.timeAgo)")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                                .lineLimit(2)
+                            if primary.actorVerified {
+                                KruzVerifiedBadge(size: 12, isOrg: primary.actorIsSquare, isGov: primary.actorIsGov, palette: palette)
+                            }
+                        }
+
+                        if !group.preview.isEmpty && ["like", "comment_like", "story_like", "repost", "community_post"].contains(group.type) {
+                            Text(group.preview)
+                                .font(.system(size: 13))
+                                .foregroundColor(palette.inkMuted)
+                                .lineLimit(2)
+                        }
+
+                        if !group.isSingleTarget {
+                            Text(isExpanded ? "Hide details" : "Show all \(group.items.count)")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(palette.brand)
+                        }
+                    }
+                    Spacer()
+                    if group.unread {
+                        Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(group.unread ? palette.brand.opacity(0.06) : palette.bgCanvas)
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded && !group.isSingleTarget {
+                VStack(spacing: 0) {
+                    ForEach(group.items) { child in
+                        rowView(child, compact: true)
+                    }
+                }
+                .padding(.leading, 40)
+                .background(palette.bgSubtle.opacity(0.5))
+            }
+            Rectangle().fill(palette.borderHairline).frame(height: 1)
+        }
+    }
+
+    private func rowView(_ n: NotificationItem, compact: Bool = false) -> some View {
+        let useGutter = !compact && ["suggested_post", "suggested", "post", "like", "comment_like", "story_like", "follow"].contains(n.type.lowercased())
+        return Button {
             if let idx = notifications.firstIndex(where: { $0.id == n.id }) {
                 notifications[idx].read = true
             }
@@ -190,22 +428,31 @@ struct NotificationsView: View {
             }
         } label: {
             VStack(spacing: 0) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: useGutter ? 10 : 12) {
+                    if useGutter {
+                        Image(systemName: iconForType(n.type))
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(badgeColorForType(n.type))
+                            .frame(width: 32, alignment: .center)
+                            .padding(.top, 5)
+                    }
                     ZStack(alignment: .bottomTrailing) {
                         KruzAvatar(
                             initials: n.actorInitials,
                             colorHex: n.accentHex,
                             avatarUrl: n.actorAvatarUrl,
-                            size: 42,
+                            size: compact ? 34 : (useGutter ? 36 : 42),
                             isSquare: n.actorIsSquare
                         )
-                        Image(systemName: iconForType(n.type))
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(badgeColorForType(n.type)))
-                            .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 2))
-                            .offset(x: 2, y: 2)
+                        if !useGutter {
+                            Image(systemName: iconForType(n.type))
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(badgeColorForType(n.type)))
+                                .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 2))
+                                .offset(x: 2, y: 2)
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -229,14 +476,16 @@ struct NotificationsView: View {
                             .foregroundColor(palette.inkMuted)
                     }
                     Spacer()
-                    if !n.read {
+                    if !compact && !n.read {
                         Circle().fill(palette.brand).frame(width: 8, height: 8).padding(.top, 6)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(n.read ? palette.bgCanvas : palette.brand.opacity(0.06))
-                Rectangle().fill(palette.borderHairline).frame(height: 1)
+                .padding(.vertical, compact ? 10 : 12)
+                .background(compact ? Color.clear : (n.read ? palette.bgCanvas : palette.brand.opacity(0.06)))
+                if !compact {
+                    Rectangle().fill(palette.borderHairline).frame(height: 1)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -252,6 +501,8 @@ struct NotificationsView: View {
         case "message", "message_reaction", "pinned_message", "group_join": return "bubble.left.and.bubble.right.fill"
         case "vibe", "call": return "video.fill"
         case "space", "live": return "dot.radiowaves.left.and.right"
+        case "suggested_post", "suggested": return "sparkles"
+        case "community_post": return "person.3.fill"
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward": return "nairasign"
         case "verification", "affiliate", "account": return "checkmark.shield.fill"
         default: return "bell.fill"
@@ -260,10 +511,12 @@ struct NotificationsView: View {
 
     private func badgeColorForType(_ type: String) -> Color {
         switch type.lowercased() {
+        case "like", "story_like", "comment_like": return Color(hex: 0xF91880)
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward", "repost", "quote": return palette.emerald
         case "vibe", "call": return palette.downvote
         case "follow": return Color(hex: 0x3B82F6)
         case "profile_visit": return Color(hex: 0x8B5CF6)
+        case "suggested_post", "suggested": return palette.amber
         default: return palette.brand
         }
     }

@@ -82,40 +82,58 @@ export function SpaceMiniPlayer({
   const rtcRef = useRef<KruzRtcSession | null>(null);
   const isUuidSpace = UUID_RE.test(space.id);
 
-  // Real browser microphone recording for Host when Record Space is enabled
+  // Real browser microphone recording for Host when Record Space is enabled (stays active even when minimized)
   useEffect(() => {
-    if (!isHost || !isUuidSpace || !space.recordSpace || !expanded) return;
+    if (!isHost || !isUuidSpace || !space.recordSpace) return;
     if (recorderRef.current || typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       return;
     }
     let cancelled = false;
+    let watchdog: number | null = null;
     void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
       if (cancelled) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
       streamRef.current = stream;
-      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-          ? 'audio/mp4'
-          : '';
-      const mr = mime ? new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      mr.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      const mime = MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/webm')
+            ? 'audio/webm'
+            : MediaRecorder.isTypeSupported('audio/ogg')
+              ? 'audio/ogg'
+              : '';
+      const startRecorder = (selectedMime: string) => {
+        const mr = selectedMime
+          ? new MediaRecorder(stream, { mimeType: selectedMime, audioBitsPerSecond: 48000 })
+          : new MediaRecorder(stream);
+        chunksRef.current = [];
+        mr.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+        };
+        mr.start(1000);
+        recorderRef.current = mr;
+        recStartRef.current = Date.now();
+        setIsRecordingAudio(true);
+        return mr;
       };
-      mr.start(1000);
-      recorderRef.current = mr;
-      recStartRef.current = Date.now();
-      setIsRecordingAudio(true);
+      const firstMr = startRecorder(mime);
+      watchdog = window.setTimeout(() => {
+        if (!cancelled && recorderRef.current === firstMr && chunksRef.current.length === 0 && mime) {
+          try { firstMr.stop(); } catch { /* ignore */ }
+          try { startRecorder(''); } catch { /* ignore */ }
+        }
+      }, 2500);
     }).catch(() => {
       setIsRecordingAudio(false);
     });
     return () => {
       cancelled = true;
+      if (watchdog !== null) window.clearTimeout(watchdog);
     };
-  }, [space.id, isHost, isUuidSpace, space.recordSpace, expanded]);
+  }, [space.id, isHost, isUuidSpace, space.recordSpace]);
 
   useEffect(() => {
     return () => {
@@ -152,12 +170,12 @@ export function SpaceMiniPlayer({
       }
     });
     stream?.getTracks().forEach((t) => t.stop());
-    if (blob.size < 512 || !currentUserId || !isUuidSpace) return;
+    if (blob.size < 64 || !currentUserId || !isUuidSpace) return;
     setIsUploadingReplay(true);
     try {
-      const cleanMime = (blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
-      const safeMime = ['audio/mp4', 'audio/webm', 'audio/ogg', 'audio/mpeg'].includes(cleanMime) ? cleanMime : 'audio/webm';
-      const ext = safeMime.includes('mp4') ? 'm4a' : 'webm';
+      const cleanMime = (blob.type || 'audio/mp4').split(';')[0].trim() || 'audio/mp4';
+      const safeMime = ['audio/mp4', 'audio/webm', 'audio/ogg', 'audio/mpeg'].includes(cleanMime) ? cleanMime : 'audio/mp4';
+      const ext = safeMime.includes('mp4') ? 'm4a' : safeMime.includes('ogg') ? 'ogg' : 'webm';
       const file = new File([blob], `replay_${space.id}.${ext}`, { type: safeMime });
       const url = await uploadKruzMedia(currentUserId, file, 'spaces');
       if (url) {
@@ -165,7 +183,11 @@ export function SpaceMiniPlayer({
         await saveSpaceRecording(space.id, url, durSec);
         onRecordingSaved?.(space.id, url, durSec);
         onToast('Space replay saved');
+      } else {
+        onToast('Could not save Space recording');
       }
+    } catch {
+      onToast('Could not save Space recording');
     } finally {
       setIsUploadingReplay(false);
     }
@@ -796,7 +818,22 @@ export function SpaceMiniPlayer({
           {!selfMuted ? <Microphone size={14} weight="fill" /> : <MicrophoneSlash size={14} weight="fill" />}
         </button>
       )}
-      <button className="icon-btn" style={{ width: 30, height: 30 }} onClick={onLeave} aria-label="Leave space">
+      <button
+        className="icon-btn"
+        style={{ width: 30, height: 30 }}
+        disabled={isUploadingReplay}
+        onClick={() => {
+          if (iAmHost) {
+            void (async () => {
+              if (recorderRef.current) await stopAndUploadRecording();
+              (onEndSpace || onLeave)();
+            })();
+          } else {
+            onLeave();
+          }
+        }}
+        aria-label={iAmHost ? 'End space' : 'Leave space'}
+      >
         <X size={16} weight="bold" />
       </button>
     </div>

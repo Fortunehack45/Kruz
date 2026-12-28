@@ -363,6 +363,131 @@ async function requireAdmin(req, res) {
   return auth;
 }
 
+const UPDATE_CACHE_TTL_MS = 60_000;
+let cachedAndroidUpdate = null;
+let cachedAndroidUpdateAt = 0;
+
+export async function resolveAndroidUpdateManifest({
+  currentVersionCode = 0,
+  buildType = 'debug',
+  env = process.env,
+  fetchImpl = fetch,
+} = {}) {
+  const curCode = Number.isFinite(Number(currentVersionCode)) ? Number(currentVersionCode) : 0;
+  const envCode = Number(env.KRUZ_ANDROID_LATEST_VERSION_CODE || 0);
+  const envUrl = String(env.KRUZ_ANDROID_APK_URL || '').trim();
+  if (envCode > 0 && envUrl) {
+    const minCode = Number(env.KRUZ_ANDROID_MIN_VERSION_CODE || 0) || 0;
+    const mandatory = minCode > 0 && curCode < minCode;
+    return {
+      ok: true,
+      channel: 'direct',
+      buildType: String(buildType || 'debug'),
+      versionCode: envCode,
+      versionName: String(env.KRUZ_ANDROID_LATEST_VERSION_NAME || `1.0.${Math.max(1, envCode - 100)}`).trim(),
+      minVersionCode: minCode,
+      mandatory,
+      updateAvailable: envCode > curCode,
+      downloadUrl: envUrl,
+      sha256: String(env.KRUZ_ANDROID_APK_SHA256 || '').trim() || null,
+      releaseNotes: String(env.KRUZ_ANDROID_RELEASE_NOTES || '').trim(),
+    };
+  }
+
+  const canCache = fetchImpl === fetch && env === process.env;
+  const now = Date.now();
+  let baseManifest = null;
+  if (canCache && cachedAndroidUpdate && now - cachedAndroidUpdateAt < UPDATE_CACHE_TTL_MS) {
+    baseManifest = cachedAndroidUpdate;
+  } else {
+    const repo = String(env.KRUZ_ANDROID_GITHUB_REPO || 'Fortunehack45/Kruz').trim();
+    const ghHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'kruz-backend' };
+    if (env.GITHUB_TOKEN) ghHeaders.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+    try {
+      const ghRes = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, { headers: ghHeaders });
+      if (ghRes.ok) {
+        const rel = await ghRes.json();
+        const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+        const jsonAsset = assets.find((a) => String(a?.name || '').toLowerCase() === 'kruz-direct-update.json');
+        if (jsonAsset?.browser_download_url) {
+          const mRes = await fetchImpl(jsonAsset.browser_download_url, { headers: { Accept: 'application/json' } });
+          if (mRes.ok) {
+            const m = await mRes.json();
+            const vCode = Number(m?.versionCode || 0);
+            const dlUrl = String(m?.downloadUrl || '').trim();
+            if (vCode > 0 && /^https:\/\//i.test(dlUrl)) {
+              baseManifest = {
+                versionCode: vCode,
+                versionName: String(m?.versionName || `1.0.${Math.max(1, vCode - 100)}`).trim(),
+                minVersionCode: Number(m?.minVersionCode || 0) || 0,
+                downloadUrl: dlUrl,
+                sha256: String(m?.sha256 || '').trim() || null,
+                releaseNotes: String(m?.releaseNotes || '').trim(),
+              };
+            }
+          }
+        }
+        if (!baseManifest) {
+          const apkAssets = assets.filter((a) => String(a?.name || '').toLowerCase().endsWith('.apk') && /^https:\/\//i.test(String(a?.browser_download_url || '')));
+          const apk = apkAssets.find((a) => String(a?.name || '').toLowerCase().includes('direct')) || apkAssets[0];
+          if (apk) {
+            const tag = String(rel?.tag_name || '');
+            const match = `${apk.name || ''} ${tag}`.match(/(?:direct-release-|debug-build-|b)(\d+)/i) || tag.match(/(\d+)/);
+            const buildNum = match ? Number(match[1]) : 0;
+            if (buildNum > 0) {
+              let sha256 = null;
+              const shaAsset = assets.find((a) => String(a?.name || '').toLowerCase().endsWith('.sha256'));
+              if (shaAsset?.browser_download_url) {
+                try {
+                  const sRes = await fetchImpl(shaAsset.browser_download_url);
+                  if (sRes.ok) sha256 = (await sRes.text()).trim().split(/\s+/)[0] || null;
+                } catch {}
+              }
+              baseManifest = {
+                versionCode: 100 + buildNum,
+                versionName: `1.0.${buildNum}`,
+                minVersionCode: 0,
+                downloadUrl: String(apk.browser_download_url).trim(),
+                sha256,
+                releaseNotes: String(rel?.body || '').trim().slice(0, 600),
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      baseManifest = null;
+    }
+    if (canCache && baseManifest) {
+      cachedAndroidUpdate = baseManifest;
+      cachedAndroidUpdateAt = now;
+    }
+  }
+
+  if (!baseManifest) {
+    return {
+      ok: true,
+      channel: 'direct',
+      buildType: String(buildType || 'debug'),
+      updateAvailable: false,
+    };
+  }
+  const minCode = Number(baseManifest.minVersionCode || 0) || 0;
+  return {
+    ok: true,
+    channel: 'direct',
+    buildType: String(buildType || 'debug'),
+    versionCode: baseManifest.versionCode,
+    versionName: baseManifest.versionName,
+    minVersionCode: minCode,
+    mandatory: minCode > 0 && curCode < minCode,
+    updateAvailable: baseManifest.versionCode > curCode,
+    downloadUrl: baseManifest.downloadUrl,
+    sha256: baseManifest.sha256 || null,
+    releaseNotes: baseManifest.releaseNotes || '',
+  };
+}
+
 await initWasmEngine();
 
 const server = http.createServer(async (req, res) => {
@@ -396,6 +521,17 @@ const server = http.createServer(async (req, res) => {
         wasmLoaded: isWasmLoaded(),
         supabaseConfigured: isSupabaseConfigured(),
       });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/app/android-update') {
+      const channel = String(url.searchParams.get('channel') || 'direct').toLowerCase();
+      if (channel !== 'direct') {
+        return sendJson(req, res, 200, { ok: true, channel, updateAvailable: false });
+      }
+      const curCode = Number(url.searchParams.get('currentVersionCode') || 0);
+      const buildType = String(url.searchParams.get('buildType') || 'debug').trim();
+      const manifest = await resolveAndroidUpdateManifest({ currentVersionCode: curCode, buildType });
+      return sendJson(req, res, 200, manifest);
     }
 
     // ─── Dynamic Open Graph Preview Images (1200x630 PNG) ──────────────────────
@@ -623,6 +759,12 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireAdmin(req, res);
       if (!auth) return;
       const body = await readJsonBody(req);
+      const rawStatus = body.accountStatus ?? body.p_account_status ?? null;
+      const accountStatus = rawStatus && ['active', 'restricted', 'suspended'].includes(String(rawStatus)) ? String(rawStatus) : null;
+      const rawFeatures = body.restrictedFeatures ?? body.p_restricted_features ?? null;
+      const restrictedFeatures = Array.isArray(rawFeatures)
+        ? rawFeatures.map((x) => String(x || '').trim().toLowerCase()).filter(Boolean)
+        : null;
       const rpc = await callSupabaseRpc(
         'admin_update_user',
         {
@@ -630,12 +772,58 @@ const server = http.createServer(async (req, res) => {
           p_account_tier: body.accountTier ?? body.p_account_tier ?? 'free',
           p_affiliated_org: body.clearAffiliation ? null : (body.affiliatedOrg ?? body.p_affiliated_org ?? null),
           p_clear_affiliation: Boolean(body.clearAffiliation ?? body.p_clear_affiliation),
-          p_is_banned: Boolean(body.isBanned ?? body.p_is_banned),
+          p_is_banned: accountStatus ? accountStatus === 'suspended' : Boolean(body.isBanned ?? body.p_is_banned),
           p_ban_reason: String(body.banReason ?? body.p_ban_reason ?? ''),
           p_kz_delta: Number(body.kzDelta ?? body.p_kz_delta ?? 0) || 0,
+          p_account_status: accountStatus,
+          p_restricted_until: body.restrictedUntil ?? body.p_restricted_until ?? null,
+          p_restriction_reason: body.restrictionReason !== undefined || body.p_restriction_reason !== undefined
+            ? String(body.restrictionReason ?? body.p_restriction_reason ?? '')
+            : null,
+          p_restricted_features: restrictedFeatures,
         },
         auth.token,
       );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/appeals') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const status = url.searchParams.get('status') || null;
+      const rpc = await callSupabaseRpc('admin_list_appeals', { p_status: status === 'all' ? null : status }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/appeals/review') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'admin_review_appeal',
+        {
+          p_appeal_id: body.appealId || body.p_appeal_id,
+          p_decision: body.decision || body.p_decision,
+          p_reviewer_note: String(body.reviewerNote ?? body.p_reviewer_note ?? ''),
+        },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/account/moderation-status') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('get_my_account_moderation_status', {}, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/account/appeal') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const message = String(body.message || body.p_message || '').trim();
+      const rpc = await callSupabaseRpc('submit_account_appeal', { p_message: message }, auth.token);
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 

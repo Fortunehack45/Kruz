@@ -53,10 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.kruz.app.R
 import com.kruz.app.core.KruzRustEngine
+import com.kruz.app.data.KruzFastCache
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.CreatorPublicMonetization
@@ -67,7 +70,12 @@ import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.SquadThreadItem
 import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.CampusPickerSheet
+import com.kruz.app.ui.components.KruzAccountModerationState
 import com.kruz.app.ui.components.KruzAffiliateBadge
+import com.kruz.app.ui.components.KruzRestrictedOwnerBanner
+import com.kruz.app.ui.components.KruzRestrictedProfileGate
+import com.kruz.app.ui.components.KruzRulesSheet
+import com.kruz.app.ui.components.KruzSuspendedProfileBody
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzCropAspect
@@ -177,6 +185,8 @@ fun ProfileScreen(
     onOpenMonetization: () -> Unit = {},
     onOpenTip: (creatorId: String, handle: String) -> Unit = { _, _ -> },
     onOpenSubscribe: (creatorId: String, handle: String, plan: CreatorSubPlanModel) -> Unit = { _, _, _ -> },
+    ownerModeration: KruzAccountModerationState? = null,
+    onOpenAppeal: () -> Unit = {},
     onToast: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -193,18 +203,97 @@ fun ProfileScreen(
     var followsMe by remember(handle) { mutableStateOf(false) }
     var followBusy by remember(handle) { mutableStateOf(false) }
     var notifMode by remember(handle) { mutableStateOf("off") } // all_posts | all_posts_and_replies | live_only | off
-    var creatorMon by remember(handle) { mutableStateOf<CreatorPublicMonetization?>(null) }
+    var showRulesSheet by remember(handle) { mutableStateOf(false) }
+    var revealedRestricted by remember(handle) { mutableStateOf(false) }
+    var relObj by remember(handle, isSelf) {
+        mutableStateOf(if (!isSelf && handle.isNotBlank()) KruzFastCache.getRelationship(handle) else null)
+    }
+    var creatorMon by remember(handle) {
+        mutableStateOf(
+            if (!isSelf && handle.isNotBlank()) {
+                KruzFastCache.getMonetization(handle)?.let { obj ->
+                    val planObj = obj.optJSONObject("subscription_plan")
+                    val parsedPlan = if (planObj != null) {
+                        val perksArr = planObj.optJSONArray("perks")
+                        val perks = buildList {
+                            if (perksArr != null) for (i in 0 until perksArr.length()) add(perksArr.optString(i))
+                        }
+                        CreatorSubPlanModel(
+                            enabled = planObj.optBoolean("enabled", false),
+                            title = planObj.optString("title", "Supporter Tier"),
+                            description = planObj.optString("description"),
+                            monthlyPriceKobo = planObj.optLong("monthly_price_kobo", 150_000L),
+                            perks = perks,
+                            subscribersCount = planObj.optInt("subscribers_count", 0),
+                        )
+                    } else null
+                    CreatorPublicMonetization(
+                        creatorId = obj.optString("creator_id"),
+                        handle = obj.optString("handle", handle),
+                        tipsEnabled = obj.optBoolean("tips_enabled", false),
+                        subscriptionPlan = parsedPlan,
+                        isSubscribed = obj.optBoolean("is_subscribed", false),
+                    )
+                }
+            } else null,
+        )
+    }
+
+    // Live-hydrated fields for viewing other users (never leak self data)
+    var remoteProf by remember(handle, isSelf) {
+        mutableStateOf(if (!isSelf && handle.isNotBlank()) KruzFastCache.getProfile(handle) else null)
+    }
+    var remoteLoading by remember(handle, isSelf) {
+        mutableStateOf(!isSelf && KruzSupabaseClient.isSignedIn && handle.isNotBlank() && remoteProf == null)
+    }
+    var liveFollowersCount by remember(handle, followersCount) {
+        mutableIntStateOf(relObj?.optInt("followers_count", followersCount) ?: followersCount)
+    }
+    var liveFollowingCount by remember(handle, followingCount) {
+        mutableIntStateOf(relObj?.optInt("following_count", followingCount) ?: followingCount)
+    }
+    var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
+    var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
 
     LaunchedEffect(handle, isSelf) {
-        if (!isSelf && KruzSupabaseClient.isSignedIn && handle.isNotBlank()) {
-            KruzSupabaseClient.getCreatorMonetizationPublic(handle).onSuccess { obj ->
-                val planObj = obj.optJSONObject("subscription_plan")
+        if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) {
+            remoteLoading = false
+            return@LaunchedEffect
+        }
+        val cachedRel = KruzFastCache.getRelationship(handle)
+        if (cachedRel != null) {
+            isFollowing = cachedRel.optBoolean("following", false)
+            followsMe = cachedRel.optBoolean("follows_me", false)
+            notifMode = KruzSupabaseClient.optClean(cachedRel, "notif_mode") ?: "off"
+            if (cachedRel.has("followers_count")) liveFollowersCount = cachedRel.optInt("followers_count", liveFollowersCount)
+            if (cachedRel.has("following_count")) liveFollowingCount = cachedRel.optInt("following_count", liveFollowingCount)
+        }
+        coroutineScope {
+            val dProf = if (!isSelf) async { runCatching { KruzSupabaseClient.fetchProfileByHandle(handle) }.getOrNull() } else null
+            val dRel = async { runCatching { KruzSupabaseClient.getProfileRelationship(handle).getOrNull() }.getOrNull() }
+            val dMon = if (!isSelf) async { runCatching { KruzSupabaseClient.getCreatorMonetizationPublic(handle).getOrNull() }.getOrNull() } else null
+
+            if (dProf != null) {
+                val fetched = dProf.await()
+                if (fetched != null) remoteProf = fetched
+                remoteLoading = false
+            }
+            val rel = dRel.await()
+            if (rel != null) {
+                relObj = rel
+                isFollowing = rel.optBoolean("following", false)
+                followsMe = rel.optBoolean("follows_me", false)
+                notifMode = KruzSupabaseClient.optClean(rel, "notif_mode") ?: "off"
+                if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
+                if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
+            }
+            val monObj = dMon?.await()
+            if (monObj != null) {
+                val planObj = monObj.optJSONObject("subscription_plan")
                 val parsedPlan = if (planObj != null) {
                     val perksArr = planObj.optJSONArray("perks")
                     val perks = buildList {
-                        if (perksArr != null) {
-                            for (i in 0 until perksArr.length()) add(perksArr.optString(i))
-                        }
+                        if (perksArr != null) for (i in 0 until perksArr.length()) add(perksArr.optString(i))
                     }
                     CreatorSubPlanModel(
                         enabled = planObj.optBoolean("enabled", false),
@@ -216,50 +305,21 @@ fun ProfileScreen(
                     )
                 } else null
                 creatorMon = CreatorPublicMonetization(
-                    creatorId = obj.optString("creator_id"),
-                    handle = obj.optString("handle", handle),
-                    tipsEnabled = obj.optBoolean("tips_enabled", false),
+                    creatorId = monObj.optString("creator_id"),
+                    handle = monObj.optString("handle", handle),
+                    tipsEnabled = monObj.optBoolean("tips_enabled", false),
                     subscriptionPlan = parsedPlan,
-                    isSubscribed = obj.optBoolean("is_subscribed", false),
+                    isSubscribed = monObj.optBoolean("is_subscribed", false),
                 )
             }
-        }
-    }
-
-    // Live-hydrated fields for viewing other users (never leak self data)
-    var remoteProf by remember(handle, isSelf) { mutableStateOf<org.json.JSONObject?>(null) }
-    var remoteLoading by remember(handle, isSelf) { mutableStateOf(!isSelf && KruzSupabaseClient.isSignedIn && handle.isNotBlank()) }
-    var liveFollowersCount by remember(handle, followersCount) { mutableIntStateOf(followersCount) }
-    var liveFollowingCount by remember(handle, followingCount) { mutableIntStateOf(followingCount) }
-    var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
-    var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
-
-    LaunchedEffect(handle, isSelf) {
-        if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) {
-            remoteLoading = false
-            return@LaunchedEffect
-        }
-        if (!isSelf) {
-            remoteLoading = true
-            runCatching {
-                remoteProf = KruzSupabaseClient.fetchProfileByHandle(handle)
-            }
-            remoteLoading = false
-            val visitKey = handle.trim().removePrefix("@").lowercase()
-            val lastVisit = KruzProfileVisitClientCache.lastRecordedMs[visitKey] ?: 0L
-            val nowMs = System.currentTimeMillis()
-            if (nowMs - lastVisit > 5 * 60 * 1000L) {
-                KruzProfileVisitClientCache.lastRecordedMs[visitKey] = nowMs
-                runCatching { KruzSupabaseClient.recordProfileVisit(handle) }
-            }
-        }
-        runCatching {
-            KruzSupabaseClient.getProfileRelationship(handle).onSuccess { rel ->
-                isFollowing = rel.optBoolean("following", false)
-                followsMe = rel.optBoolean("follows_me", false)
-                notifMode = KruzSupabaseClient.optClean(rel, "notif_mode") ?: "off"
-                if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
-                if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
+            if (!isSelf && KruzSupabaseClient.resolveEffectiveAccountStatus(remoteProf ?: relObj) != "suspended") {
+                val visitKey = handle.trim().removePrefix("@").lowercase()
+                val lastVisit = KruzProfileVisitClientCache.lastRecordedMs[visitKey] ?: 0L
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastVisit > 5 * 60 * 1000L) {
+                    KruzProfileVisitClientCache.lastRecordedMs[visitKey] = nowMs
+                    launch { runCatching { KruzSupabaseClient.recordProfileVisit(handle) } }
+                }
             }
         }
     }
@@ -422,6 +482,41 @@ fun ProfileScreen(
             pendingCropUri = uri
             pendingCropAspect = if (editSquare) KruzCropAspect.AVATAR_SQUARE else KruzCropAspect.AVATAR_CIRCLE
         }
+    }
+
+    val targetEffectiveStatus = if (isSelf) "active" else {
+        val fromProf = KruzSupabaseClient.resolveEffectiveAccountStatus(remoteProf)
+        if (fromProf != "active") fromProf else KruzSupabaseClient.resolveEffectiveAccountStatus(relObj)
+    }
+    val targetRestrictedFeatures = remember(remoteProf, relObj, isSelf) {
+        if (isSelf) emptySet()
+        else {
+            val arr = remoteProf?.optJSONArray("restricted_features") ?: relObj?.optJSONArray("restricted_features")
+            buildSet {
+                if (arr != null) for (i in 0 until arr.length()) add(arr.optString(i).lowercase())
+            }
+        }
+    }
+
+    if (!isSelf && targetEffectiveStatus == "suspended") {
+        KruzSuspendedProfileBody(
+            handle = handle,
+            onLearnMore = { showRulesSheet = true },
+            onBack = onBack,
+        )
+        if (showRulesSheet) {
+            KruzRulesSheet(onDismiss = { showRulesSheet = false })
+        }
+        return
+    }
+
+    if (!isSelf && targetEffectiveStatus == "restricted" && !revealedRestricted) {
+        KruzRestrictedProfileGate(
+            handle = handle,
+            onReveal = { revealedRestricted = true },
+            onBack = onBack,
+        )
+        return
     }
 
     if (editOpen && pendingCropUri != null && pendingCropAspect != null) {
@@ -1365,7 +1460,13 @@ fun ProfileScreen(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(p.bgCard)
-                                            .clickable(onClick = onMessageUser)
+                                            .clickable {
+                                                if (!isSelf && "messaging" in targetRestrictedFeatures) {
+                                                    onToast("This account is temporarily restricted from messaging.")
+                                                } else {
+                                                    onMessageUser()
+                                                }
+                                            }
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                     )
                                     Text(
@@ -1472,6 +1573,25 @@ fun ProfileScreen(
                                 onMentionClick = { onOpenProfile(it.removePrefix("@")) },
                                 onHashtagClick = { onSearchHashtag("#$it") },
                                 onCommunityClick = { onOpenCommunity(it) },
+                            )
+                        }
+
+                        if (isSelf && ownerModeration?.isRestricted == true) {
+                            KruzRestrictedOwnerBanner(
+                                moderation = ownerModeration,
+                                onAppeal = onOpenAppeal,
+                            )
+                        } else if (!isSelf && targetEffectiveStatus == "restricted" && revealedRestricted) {
+                            Text(
+                                "This account is temporarily restricted due to unusual activity.",
+                                color = p.inkMuted,
+                                fontSize = 12.5.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                             )
                         }
 

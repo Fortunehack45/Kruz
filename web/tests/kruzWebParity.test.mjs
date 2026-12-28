@@ -106,11 +106,15 @@ const { loadModule } = createTsLoader({
     supabase: { rpc: async () => ({ data: null, error: null }) },
     isSupabaseConfigured: () => false,
   },
+  '@phosphor-icons/react': new Proxy({}, { get: () => () => null }),
+  './Avatar': { Avatar: () => null },
+  './Icons': { AffiliateBadge: () => null, VerifiedSeal: () => null },
 });
 
 const friendlyErrorMod = loadModule('utils/friendlyError.ts');
 const typesMod = loadModule('types/index.ts');
 const kruzApiMod = loadModule('services/kruzApi.ts');
+const notificationsPageMod = loadModule('components/NotificationsPage.tsx');
 
 const { friendlyError, sanitizeToastMessage } = friendlyErrorMod;
 const { DEFAULT_NOTIFICATION_PREFS } = typesMod;
@@ -433,4 +437,83 @@ test('mapVibePeerPayload and parseJoinVibeQueueResult handle matched, queued, an
   // Guard against malformed matched=true without peer
   const corruptMatch = parseJoinVibeQueueResult({ matched: true, session_id: 'abc', peer: null });
   assert.equal(corruptMatch.matched, false);
+});
+
+test('groupNotifications stacks post, comment_like, follow, and leaves replies individual', () => {
+  const { groupNotifications } = notificationsPageMod;
+  const base = {
+    actorInitials: 'KR',
+    actorColor: '#FF4F04',
+    timeAgo: '2m',
+    read: false,
+    category: 'campus',
+    targetTab: 'pulse',
+    title: 'New post',
+    body: 'Update',
+  };
+  const items = [
+    { ...base, id: 'p1', type: 'post', actorName: 'MoonPay', actorHandle: 'moonpay', targetPostId: 'pa' },
+    { ...base, id: 'p2', type: 'post', actorName: 'Ada', actorHandle: 'ada', targetPostId: 'pb' },
+    { ...base, id: 'p3', type: 'post', actorName: 'Tobi', actorHandle: 'tobi', targetPostId: 'pc' },
+    { ...base, id: 'l1', type: 'comment_like', category: 'like', actorName: 'Odds', actorHandle: 'odds', targetPostId: 'prep', body: 'Reply body' },
+    { ...base, id: 'l2', type: 'comment_like', category: 'like', actorName: 'Sam', actorHandle: 'sam', targetPostId: 'prep', body: 'Reply body' },
+    { ...base, id: 'r1', type: 'reply', category: 'reply', actorName: 'Chidi', actorHandle: 'chidi', targetPostId: 'pa' },
+    { ...base, id: 'r2', type: 'reply', category: 'reply', actorName: 'Zainab', actorHandle: 'zainab', targetPostId: 'pa' },
+    { ...base, id: 'f1', type: 'follow', category: 'follow', actorName: 'Bola', actorHandle: 'bola' },
+    { ...base, id: 'f2', type: 'follow', category: 'follow', actorName: 'Kola', actorHandle: 'kola' },
+  ];
+  const groups = groupNotifications(items);
+  assert.equal(groups.length, 5);
+  assert.equal(groups[0].headline, 'New post notifications for MoonPay and 2 others');
+  assert.equal(groups[0].uniqueActors.length, 3);
+  assert.equal(groups[1].headline, 'Odds and Sam liked your reply');
+  assert.equal(groups[1].isSingleTarget, true);
+  assert.equal(groups[2].items.length, 1);
+  assert.equal(groups[3].items.length, 1);
+  assert.equal(groups[4].headline, 'Bola and Kola followed you');
+});
+
+test('resolveEffectiveAccountStatus & kruzCache provide <10ms hits and accurate moderation states', () => {
+  const kruzCacheMod = loadModule('services/kruzCache.ts');
+  const {
+    resolveEffectiveAccountStatus,
+    setCachedProfile,
+    getCachedProfile,
+    clearUserCache,
+  } = kruzCacheMod;
+
+  assert.equal(resolveEffectiveAccountStatus({ account_status: 'active' }), 'active');
+  assert.equal(resolveEffectiveAccountStatus({ is_banned: true, account_status: 'active' }), 'suspended');
+  assert.equal(resolveEffectiveAccountStatus({ account_status: 'suspended' }), 'suspended');
+  const futureIso = new Date(Date.now() + 86_400_000).toISOString();
+  const pastIso = new Date(Date.now() - 86_400_000).toISOString();
+  assert.equal(resolveEffectiveAccountStatus({ account_status: 'restricted', restricted_until: futureIso }), 'restricted');
+  assert.equal(resolveEffectiveAccountStatus({ account_status: 'restricted', restricted_until: null }), 'restricted');
+  assert.equal(resolveEffectiveAccountStatus({ account_status: 'restricted', restricted_until: pastIso }), 'active');
+
+  clearUserCache();
+  assert.equal(getCachedProfile('fast_user'), null);
+  setCachedProfile({
+    id: 'u-1',
+    name: 'Fast User',
+    handle: 'fast_user',
+    campus: 'UNILAG',
+    department: '',
+    level: '',
+    initials: 'FU',
+    accentColor: '#2E323B',
+    avatarShape: 'circle',
+    verified: false,
+    kycVerified: false,
+    bio: '',
+    followers: 0,
+    following: 0,
+  });
+  const t0 = performance.now();
+  const hit = getCachedProfile('@Fast_User');
+  const dtMs = performance.now() - t0;
+  assert.equal(hit?.name, 'Fast User');
+  assert.ok(dtMs < 10, `expected <10ms cache hit, got ${dtMs.toFixed(3)}ms`);
+  clearUserCache();
+  assert.equal(getCachedProfile('fast_user'), null);
 });

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   At,
@@ -14,6 +14,7 @@ import {
   PushPin,
   Repeat,
   ShieldCheck,
+  Sparkle,
   User,
   UserPlus,
   UsersThree,
@@ -25,70 +26,195 @@ import { AffiliateBadge, VerifiedSeal } from './Icons';
 
 type NotifFilter = 'all' | 'visits' | 'mentions' | 'replies' | 'follows' | 'wallet' | 'campus';
 
+export interface GroupedNotification {
+  key: string;
+  type: string;
+  items: NotificationItem[];
+  uniqueActors: NotificationItem[];
+  latest: NotificationItem;
+  headline: string;
+  preview: string;
+  unread: boolean;
+  isSingleTarget: boolean;
+}
+
+function groupKeyFor(n: NotificationItem): string | null {
+  const t = String(n.type || '').toLowerCase();
+  if (t === 'post') return 'post';
+  if (t === 'like' || t === 'comment_like' || t === 'story_like') {
+    const target = (n.targetPostId && n.targetPostId.trim()) || (n.body || '').trim().slice(0, 40).toLowerCase();
+    return `like:${t}:${target}`;
+  }
+  if (t === 'repost') {
+    const target = (n.targetPostId && n.targetPostId.trim()) || (n.body || '').trim().slice(0, 40).toLowerCase();
+    return `repost:${target}`;
+  }
+  if (t === 'follow') return 'follow';
+  if (t === 'profile_visit') return 'profile_visit';
+  if (t === 'community_post') {
+    const slug = (n.targetCommunitySlug && n.targetCommunitySlug.trim()) || (n.title || '').trim().toLowerCase();
+    return `community_post:${slug}`;
+  }
+  return null;
+}
+
+function actorLabelOf(n: NotificationItem): string {
+  return (n.actorName || '').trim() || (n.actorHandle || '').trim() || 'Someone';
+}
+
+function buildGroupHeadline(type: string, items: NotificationItem[], uniqueActors: NotificationItem[]): string {
+  const primary = actorLabelOf(uniqueActors[0] || items[0]);
+  const second = uniqueActors[1] ? actorLabelOf(uniqueActors[1]) : '';
+  const actorCount = uniqueActors.length;
+  const totalCount = items.length;
+  const t = type.toLowerCase();
+
+  if (t === 'post') {
+    if (actorCount <= 1) return `${totalCount} new posts from ${primary}`;
+    if (actorCount === 2 && second) return `New post notifications for ${primary} and ${second}`;
+    return `New post notifications for ${primary} and ${actorCount - 1} others`;
+  }
+  if (t === 'like' || t === 'comment_like' || t === 'story_like') {
+    const noun = t === 'comment_like' ? 'reply' : t === 'story_like' ? 'story' : 'post';
+    if (actorCount <= 1) return `${primary} liked ${totalCount} of your ${noun === 'reply' ? 'replies' : `${noun}s`}`;
+    if (actorCount === 2 && second) return `${primary} and ${second} liked your ${noun}`;
+    return `${primary} and ${actorCount - 1} others liked your ${noun}`;
+  }
+  if (t === 'repost') {
+    if (actorCount <= 1) return `${primary} reposted ${totalCount} times`;
+    if (actorCount === 2 && second) return `${primary} and ${second} reposted your post`;
+    return `${primary} and ${actorCount - 1} others reposted your post`;
+  }
+  if (t === 'follow') {
+    if (actorCount === 2 && second) return `${primary} and ${second} followed you`;
+    if (actorCount > 2) return `${primary} and ${actorCount - 1} others followed you`;
+    return `${primary} followed you`;
+  }
+  if (t === 'profile_visit') {
+    if (actorCount === 2 && second) return `${primary} and ${second} viewed your profile`;
+    if (actorCount > 2) return `${primary} and ${actorCount - 1} others viewed your profile`;
+    return `${primary} viewed your profile`;
+  }
+  if (t === 'community_post') {
+    const latest = items[0];
+    const commName = (latest.targetCommunitySlug && latest.targetCommunitySlug.trim())
+      || (latest.title || '').replace(/^New post in\s+/i, '').trim()
+      || 'Community';
+    if (actorCount <= 1) return `${totalCount} new posts in ${commName}`;
+    if (actorCount === 2 && second) return `New posts in ${commName} from ${primary} and ${second}`;
+    return `New posts in ${commName} from ${primary} and ${actorCount - 1} others`;
+  }
+  return items[0].title || '';
+}
+
+export function groupNotifications(items: NotificationItem[]): GroupedNotification[] {
+  const buckets = new Map<string, NotificationItem[]>();
+  for (const item of items) {
+    const key = groupKeyFor(item) || `single:${item.id}`;
+    const existing = buckets.get(key);
+    if (existing) existing.push(item);
+    else buckets.set(key, [item]);
+  }
+  const result: GroupedNotification[] = [];
+  for (const [key, list] of buckets.entries()) {
+    const latest = list[0];
+    const seen = new Set<string>();
+    const uniqueActors: NotificationItem[] = [];
+    for (const n of list) {
+      const aid = (n.actorHandle || '').trim().toLowerCase() || (n.actorName || '').trim().toLowerCase() || n.id;
+      if (!seen.has(aid)) {
+        seen.add(aid);
+        uniqueActors.push(n);
+      }
+    }
+    const t = String(latest.type || '').toLowerCase();
+    const isSingleTarget = (t === 'like' || t === 'comment_like' || t === 'story_like' || t === 'repost') && Boolean(latest.targetPostId);
+    result.push({
+      key,
+      type: t,
+      items: list,
+      uniqueActors,
+      latest,
+      headline: list.length >= 2 ? buildGroupHeadline(t, list, uniqueActors) : latest.title,
+      preview: latest.body || '',
+      unread: list.some((i) => !i.read),
+      isSingleTarget,
+    });
+  }
+  return result;
+}
+
 interface NotificationsPageProps {
   notifications: NotificationItem[];
   onMarkAllRead: () => void;
+  onMarkNotificationsRead?: (ids: string[]) => void;
   onSelectNotification: (item: NotificationItem) => void;
   onOpenSettings?: () => void;
   onBack: () => void;
 }
 
-function TypeBadge({ type }: { type: NotificationItem['type'] }) {
+function getTypeStyle(type: string, iconSize = 10): { bg: string; icon: ReactNode } {
   const map: Record<string, { bg: string; icon: ReactNode }> = {
-    like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
-    story_like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
-    comment_like: { bg: '#FF5A36', icon: <Heart size={10} weight="fill" color="#FFFFFF" /> },
-    reply: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
-    comment: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
-    comment_reply: { bg: '#FF5A36', icon: <ChatCircle size={10} weight="fill" color="#FFFFFF" /> },
-    mention: { bg: '#FF5A36', icon: <At size={10} weight="bold" color="#FFFFFF" /> },
-    quote: { bg: '#22C55E', icon: <PencilSimpleLine size={10} weight="bold" color="#FFFFFF" /> },
-    follow: { bg: '#3B82F6', icon: <UserPlus size={10} weight="fill" color="#FFFFFF" /> },
-    profile_visit: { bg: '#8B5CF6', icon: <User size={10} weight="fill" color="#FFFFFF" /> },
-    message: { bg: '#6366F1', icon: <ChatCircleDots size={10} weight="fill" color="#FFFFFF" /> },
-    message_reaction: { bg: '#0EA5E9', icon: <ChatCircleDots size={10} weight="fill" color="#FFFFFF" /> },
-    pinned_message: { bg: '#FF5A36', icon: <PushPin size={10} weight="fill" color="#FFFFFF" /> },
-    group_join: { bg: '#0EA5E9', icon: <UsersThree size={10} weight="fill" color="#FFFFFF" /> },
-    community_join: { bg: '#F59E0B', icon: <UsersThree size={10} weight="fill" color="#FFFFFF" /> },
-    tip: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
-    transfer: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
-    subscribe: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
-    market_trade: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
-    withdrawal: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
-    kz_reward: { bg: '#F59E0B', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
-    call: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
-    repost: { bg: '#22C55E', icon: <Repeat size={10} weight="bold" color="#FFFFFF" /> },
-    vibe: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
-    space: { bg: '#FF5A36', icon: <Broadcast size={10} weight="fill" color="#FFFFFF" /> },
-    live: { bg: '#FF5A36', icon: <Broadcast size={10} weight="fill" color="#FFFFFF" /> },
-    post: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
-    suggested_post: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
-    suggested: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
-    community_post: { bg: '#F59E0B', icon: <UsersThree size={10} weight="fill" color="#FFFFFF" /> },
-    campus: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
-    verification: { bg: '#FF4F04', icon: <ShieldCheck size={10} weight="fill" color="#FFFFFF" /> },
-    affiliate: { bg: '#FF4F04', icon: <ShieldCheck size={10} weight="fill" color="#FFFFFF" /> },
-    system: { bg: '#64748B', icon: <Bell size={10} weight="fill" color="#FFFFFF" /> },
+    like: { bg: '#F91880', icon: <Heart size={iconSize} weight="fill" color="currentColor" /> },
+    story_like: { bg: '#F91880', icon: <Heart size={iconSize} weight="fill" color="currentColor" /> },
+    comment_like: { bg: '#F91880', icon: <Heart size={iconSize} weight="fill" color="currentColor" /> },
+    reply: { bg: '#FF5A36', icon: <ChatCircle size={iconSize} weight="fill" color="currentColor" /> },
+    comment: { bg: '#FF5A36', icon: <ChatCircle size={iconSize} weight="fill" color="currentColor" /> },
+    comment_reply: { bg: '#FF5A36', icon: <ChatCircle size={iconSize} weight="fill" color="currentColor" /> },
+    mention: { bg: '#FF5A36', icon: <At size={iconSize} weight="bold" color="currentColor" /> },
+    quote: { bg: '#22C55E', icon: <PencilSimpleLine size={iconSize} weight="bold" color="currentColor" /> },
+    follow: { bg: '#3B82F6', icon: <UserPlus size={iconSize} weight="fill" color="currentColor" /> },
+    profile_visit: { bg: '#8B5CF6', icon: <User size={iconSize} weight="fill" color="currentColor" /> },
+    message: { bg: '#6366F1', icon: <ChatCircleDots size={iconSize} weight="fill" color="currentColor" /> },
+    message_reaction: { bg: '#0EA5E9', icon: <ChatCircleDots size={iconSize} weight="fill" color="currentColor" /> },
+    pinned_message: { bg: '#FF5A36', icon: <PushPin size={iconSize} weight="fill" color="currentColor" /> },
+    group_join: { bg: '#0EA5E9', icon: <UsersThree size={iconSize} weight="fill" color="currentColor" /> },
+    community_join: { bg: '#F59E0B', icon: <UsersThree size={iconSize} weight="fill" color="currentColor" /> },
+    tip: { bg: '#22C55E', icon: <Coins size={iconSize} weight="fill" color="currentColor" /> },
+    transfer: { bg: '#22C55E', icon: <Coins size={iconSize} weight="fill" color="currentColor" /> },
+    subscribe: { bg: '#22C55E', icon: <Coins size={iconSize} weight="fill" color="currentColor" /> },
+    market_trade: { bg: '#22C55E', icon: <Coins size={iconSize} weight="fill" color="currentColor" /> },
+    withdrawal: { bg: '#22C55E', icon: <Coins size={iconSize} weight="fill" color="currentColor" /> },
+    kz_reward: { bg: '#F59E0B', icon: <Coins size={iconSize} weight="fill" color="currentColor" /> },
+    call: { bg: '#818CF8', icon: <VideoCamera size={iconSize} weight="fill" color="currentColor" /> },
+    repost: { bg: '#22C55E', icon: <Repeat size={iconSize} weight="bold" color="currentColor" /> },
+    vibe: { bg: '#818CF8', icon: <VideoCamera size={iconSize} weight="fill" color="currentColor" /> },
+    space: { bg: '#FF5A36', icon: <Broadcast size={iconSize} weight="fill" color="currentColor" /> },
+    live: { bg: '#FF5A36', icon: <Broadcast size={iconSize} weight="fill" color="currentColor" /> },
+    post: { bg: '#FF5A36', icon: <Bell size={iconSize} weight="fill" color="currentColor" /> },
+    suggested_post: { bg: '#F59E0B', icon: <Sparkle size={iconSize} weight="fill" color="currentColor" /> },
+    suggested: { bg: '#F59E0B', icon: <Sparkle size={iconSize} weight="fill" color="currentColor" /> },
+    community_post: { bg: '#FF5A36', icon: <UsersThree size={iconSize} weight="fill" color="currentColor" /> },
+    campus: { bg: '#F59E0B', icon: <MapPin size={iconSize} weight="fill" color="currentColor" /> },
+    verification: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
+    affiliate: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
+    system: { bg: '#64748B', icon: <Bell size={iconSize} weight="fill" color="currentColor" /> },
   };
-  const cfg = map[type] || map.system;
+  return map[type] || map.system;
+}
+
+function TypeBadge({ type }: { type: NotificationItem['type'] }) {
+  const cfg = getTypeStyle(type, 10);
   return (
-    <span className="notif-type-badge" style={{ background: cfg.bg }}>
+    <span className="notif-type-badge" style={{ background: cfg.bg, color: '#FFFFFF' }}>
       {cfg.icon}
     </span>
   );
 }
 
-/** Full-Screen Notifications Page — Kruz Breathe aesthetic. */
+/** Full-Screen Notifications Page — X-style grouped stacks in Kruz Breathe aesthetic. */
 export function NotificationsPage({
   notifications,
   onMarkAllRead,
+  onMarkNotificationsRead,
   onSelectNotification,
   onOpenSettings,
   onBack,
 }: NotificationsPageProps) {
   const [filter, setFilter] = useState<NotifFilter>('all');
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
 
-  const filtered = notifications.filter((n) => {
+  const filtered = useMemo(() => notifications.filter((n) => {
     if (filter === 'all') return true;
     if (filter === 'visits') return n.category === 'visit' || n.type === 'profile_visit';
     if (filter === 'mentions') return n.category === 'mention' || n.type === 'mention' || n.type === 'quote';
@@ -96,12 +222,22 @@ export function NotificationsPage({
     if (filter === 'follows') return n.category === 'follow' || n.type === 'follow';
     if (filter === 'wallet') return n.category === 'wallet' || ['tip', 'transfer', 'subscribe', 'market_trade', 'withdrawal', 'kz_reward'].includes(n.type);
     return n.category === 'campus' || n.category === 'space' || ['post', 'suggested_post', 'suggested', 'community_post', 'live', 'space', 'community_join', 'campus'].includes(n.type);
-  });
+  }), [notifications, filter]);
 
-  const unreadItems = filtered.filter((n) => !n.read);
-  const earlierItems = filtered.filter((n) => n.read);
+  const unreadGroups = useMemo(() => groupNotifications(filtered.filter((n) => !n.read)), [filtered]);
+  const earlierGroups = useMemo(() => groupNotifications(filtered.filter((n) => n.read)), [filtered]);
 
-  const renderRow = (n: NotificationItem) => {
+  const handleGroupClick = (g: GroupedNotification) => {
+    const unreadIds = g.items.filter((i) => !i.read).map((i) => i.id);
+    if (unreadIds.length > 0 && onMarkNotificationsRead) onMarkNotificationsRead(unreadIds);
+    if (g.items.length === 1 || g.isSingleTarget) {
+      onSelectNotification(g.latest);
+    } else {
+      setExpandedKeys((prev) => ({ ...prev, [g.key]: !prev[g.key] }));
+    }
+  };
+
+  const renderSingleRow = (n: NotificationItem, compact = false) => {
     const isSystemAlert = n.type === 'verification' || n.type === 'affiliate' || n.type === 'system';
     const isFollowGeneric = n.type === 'follow' && n.title.trim().toLowerCase() === 'new follower';
     const cleanTitle = isFollowGeneric
@@ -109,21 +245,29 @@ export function NotificationsPage({
       : n.actorName && n.title.toLowerCase().startsWith(n.actorName.toLowerCase())
         ? n.title.slice(n.actorName.length).trim()
         : n.title;
+    const useGutter = !compact && ['suggested_post', 'suggested', 'post', 'like', 'comment_like', 'story_like', 'follow'].includes(n.type);
+    const cfg = getTypeStyle(n.type, 19);
+
     return (
       <button
         key={n.id}
-        className={`notif-row ${!n.read ? 'unread' : ''}`}
+        className={`notif-row ${!compact && !n.read ? 'unread' : ''} ${compact ? 'compact' : ''}`}
         onClick={() => onSelectNotification(n)}
       >
+        {useGutter && (
+          <span className="notif-gutter-icon" style={{ color: cfg.bg }}>
+            {cfg.icon}
+          </span>
+        )}
         <div className="notif-avatar-wrap">
           <Avatar
             initials={n.actorInitials}
             color={n.actorColor}
             src={n.actorAvatarUrl}
             shape={n.actorIsSquare ? 'square' : 'circle'}
-            size={42}
+            size={compact ? 34 : useGutter ? 36 : 42}
           />
-          <TypeBadge type={n.type} />
+          {!useGutter && <TypeBadge type={n.type} />}
         </div>
 
         <div className="notif-copy">
@@ -139,13 +283,74 @@ export function NotificationsPage({
               <AffiliateBadge orgName={n.affiliatedOrg} avatarUrl={n.affiliatedOrgAvatarUrl} size={12.5} />
             )}
             {!isSystemAlert && cleanTitle && <span style={{ color: 'var(--ink-secondary)' }}>{cleanTitle}</span>}
+            {useGutter && <span className="notif-time">· {n.timeAgo}</span>}
           </div>
           {n.body && <div className="notif-body">{n.body}</div>}
-          <div className="notif-time">{n.timeAgo}</div>
+          {!useGutter && <div className="notif-time">{n.timeAgo}</div>}
         </div>
 
-        {!n.read && <span className="notif-unread-dot" />}
+        {!compact && !n.read && <span className="notif-unread-dot" />}
       </button>
+    );
+  };
+
+  const renderGroup = (g: GroupedNotification, section: string) => {
+    if (g.items.length < 2) return renderSingleRow(g.latest);
+    const primary = g.uniqueActors[0] || g.latest;
+    const shownActors = g.uniqueActors.slice(0, 6);
+    const overflow = Math.max(0, g.uniqueActors.length - shownActors.length);
+    const cfg = getTypeStyle(g.type, 20);
+    const expanded = Boolean(expandedKeys[g.key]);
+
+    return (
+      <div key={`${section}:${g.key}`} className={`notif-group-block ${g.unread ? 'unread' : ''}`}>
+        <button className="notif-row notif-grouped-row" onClick={() => handleGroupClick(g)}>
+          <span className="notif-gutter-icon" style={{ color: cfg.bg }}>
+            {cfg.icon}
+          </span>
+          <div className="notif-copy" style={{ gap: 6 }}>
+            <div className={`notif-avatar-stack ${shownActors.length > 4 ? 'tight' : ''}`}>
+              {shownActors.map((actor) => (
+                <span key={actor.id} className="notif-stack-item" style={{ borderRadius: actor.actorIsSquare ? 9 : '50%' }}>
+                  <Avatar
+                    initials={actor.actorInitials}
+                    color={actor.actorColor}
+                    src={actor.actorAvatarUrl}
+                    shape={actor.actorIsSquare ? 'square' : 'circle'}
+                    size={32}
+                  />
+                </span>
+              ))}
+              {overflow > 0 && <span className="notif-stack-more">+{overflow}</span>}
+            </div>
+            <div className="notif-line" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+              <strong style={{ color: 'var(--ink-primary)' }}>{g.headline}</strong>
+              {primary.actorVerified && (
+                <VerifiedSeal
+                  size={12.5}
+                  variant={primary.actorIsGov ? 'gov' : primary.actorIsSquare ? 'org' : 'premium'}
+                />
+              )}
+              {primary.affiliatedOrg && (
+                <AffiliateBadge orgName={primary.affiliatedOrg} avatarUrl={primary.affiliatedOrgAvatarUrl} size={12.5} />
+              )}
+              <span className="notif-time">· {g.latest.timeAgo}</span>
+            </div>
+            {g.preview && ['like', 'comment_like', 'story_like', 'repost', 'community_post'].includes(g.type) && (
+              <div className="notif-body" style={{ color: 'var(--ink-muted)' }}>{g.preview}</div>
+            )}
+            {!g.isSingleTarget && (
+              <span className="notif-expand-label">{expanded ? 'Hide details' : `Show all ${g.items.length}`}</span>
+            )}
+          </div>
+          {g.unread && <span className="notif-unread-dot" />}
+        </button>
+        {expanded && !g.isSingleTarget && (
+          <div className="notif-group-expanded">
+            {g.items.map((child) => renderSingleRow(child, true))}
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -201,16 +406,16 @@ export function NotificationsPage({
           </div>
         ) : (
           <>
-            {unreadItems.length > 0 && (
+            {unreadGroups.length > 0 && (
               <section>
                 <div className="notif-group-label">New</div>
-                {unreadItems.map(renderRow)}
+                {unreadGroups.map((g) => renderGroup(g, 'new'))}
               </section>
             )}
-            {earlierItems.length > 0 && (
+            {earlierGroups.length > 0 && (
               <section>
                 <div className="notif-group-label">Earlier</div>
-                {earlierItems.map(renderRow)}
+                {earlierGroups.map((g) => renderGroup(g, 'earlier'))}
               </section>
             )}
           </>

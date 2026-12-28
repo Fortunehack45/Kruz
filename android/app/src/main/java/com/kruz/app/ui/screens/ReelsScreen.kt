@@ -623,7 +623,7 @@ fun ReelsScreen(
                 if (!inPip) {
                 // Creator caption + sound pill bottom-left
                 Column(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 26.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (rReposted) {
@@ -777,7 +777,7 @@ fun ReelsScreen(
 
                 // Spacious 5-slot right rail (no vinyl disc, no gift pill)
                 Column(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 24.dp),
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -870,7 +870,7 @@ fun ReelsScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 38.dp)
+                            .padding(bottom = 22.dp)
                             .clip(CircleShape)
                             .background(Color(0xD4101217))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -1253,15 +1253,17 @@ internal fun ReelsScrubBarVisual(
     activeColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val trackHeight = if (isScrubbing) 6.dp else 2.5.dp
+    val trackHeight = if (isScrubbing) 4.dp else 2.dp
     val clampedProg = progress.coerceIn(0f, 1f)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(bottom = 10.dp)
-            .height(13.dp)
+            .then(
+                if (isScrubbing) Modifier.padding(bottom = 1.dp).height(14.dp)
+                else Modifier.height(2.dp),
+            )
             .testTag("reels_scrub_container"),
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = if (isScrubbing) Alignment.CenterStart else Alignment.BottomStart,
     ) {
         Box(
             modifier = Modifier
@@ -1280,13 +1282,13 @@ internal fun ReelsScrubBarVisual(
         if (isScrubbing) {
             val dens = androidx.compose.ui.platform.LocalDensity.current
             val barWidthDp = with(dens) { barWidthPx.toDp() }
-            val maxThumbOffsetDp = (barWidthDp - 13.dp).coerceAtLeast(0.dp)
-            val thumbOffsetDp = (with(dens) { (clampedProg * barWidthPx).toDp() } - 6.5.dp)
+            val maxThumbOffsetDp = (barWidthDp - 12.dp).coerceAtLeast(0.dp)
+            val thumbOffsetDp = (with(dens) { (clampedProg * barWidthPx).toDp() } - 6.dp)
                 .coerceIn(0.dp, maxThumbOffsetDp)
             Box(
                 modifier = Modifier
                     .offset(x = thumbOffsetDp)
-                    .size(13.dp)
+                    .size(12.dp)
                     .clip(CircleShape)
                     .background(Color.White)
                     .testTag("reels_scrub_thumb"),

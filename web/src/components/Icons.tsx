@@ -21,13 +21,13 @@ interface GlyphProps {
   color?: string;
 }
 
-import { KruzLogoMark } from './KruzBrandMotion';
+import { KruzOfficialLogo } from './KruzBrandMotion';
 
-/** Kruz signature logo mark + lowercase Inter ExtraBold wordmark with warm coral period. */
+/** Kruz signature official logo + lowercase Inter ExtraBold wordmark with warm coral period. */
 export function KruzWordmark() {
   return (
-    <span className="kruz-wordmark" aria-label="Kruz" style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-      <KruzLogoMark size={22} />
+    <span className="kruz-wordmark" aria-label="Kruz" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+      <KruzOfficialLogo size={24} radius={7} />
       <span>kruz<span className="kruz-wordmark-dot">.</span></span>
     </span>
   );

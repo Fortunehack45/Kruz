@@ -148,10 +148,14 @@ struct ProfileView: View {
     var onOpenDmWithUser: (_ userId: String) -> Void = { _ in }
     var onProfileUpdated: () -> Void = {}
     var onNavScroll: ((Bool) -> Void)? = nil
+    var ownerModeration: KruzAccountModerationModel? = nil
+    var onOpenAppeal: (() -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
 
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var remoteProfile: KruzUserProfile? = nil
+    @State private var showRulesSheet = false
+    @State private var revealedRestricted = false
     @State private var selectedTab = 0
     @State private var scrollY: CGFloat = 0
     @State private var lastScrollY: CGFloat = 0
@@ -193,6 +197,100 @@ struct ProfileView: View {
 
     var body: some View {
         let prof = activeProfile
+        if !isSelf && prof.isSuspended {
+            VStack(spacing: 0) {
+                HStack {
+                    Button { if let onBack { onBack() } else { dismiss() } } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Text("@\(prof.handle)")
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                    Spacer()
+                    Spacer().frame(width: 34)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 52)
+                Rectangle().fill(palette.bgSubtle).frame(height: 140)
+                VStack(spacing: 10) {
+                    Text("Account suspended")
+                        .font(.system(size: 22, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                    Text("Kruz suspends accounts that violate the Kruz Rules.")
+                        .font(.system(size: 14))
+                        .foregroundColor(palette.inkMuted)
+                        .multilineTextAlignment(.center)
+                    Button("Learn more") { showRulesSheet = true }
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(palette.inkPrimary)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(palette.bgSubtle))
+                        .overlay(Capsule().stroke(palette.borderStrong, lineWidth: 1))
+                        .buttonStyle(.plain)
+                        .padding(.top, 6)
+                }
+                .padding(32)
+                Spacer()
+            }
+            .background(palette.bgCanvas)
+            .sheet(isPresented: $showRulesSheet) { KruzRulesSheetView(palette: palette) }
+        } else if !isSelf && prof.isRestricted && !revealedRestricted {
+            VStack(spacing: 0) {
+                HStack {
+                    Button { if let onBack { onBack() } else { dismiss() } } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Text("@\(prof.handle)")
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                    Spacer()
+                    Spacer().frame(width: 34)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 52)
+                Rectangle().fill(palette.bgSubtle).frame(height: 140)
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 28))
+                        .foregroundColor(palette.brand)
+                    Text("Caution: This account is temporarily restricted")
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                        .multilineTextAlignment(.center)
+                    Text("You're seeing this warning because there has been some unusual activity from this account. Do you still want to view it?")
+                        .font(.system(size: 14))
+                        .foregroundColor(palette.inkMuted)
+                        .multilineTextAlignment(.center)
+                    Button("Yes, view profile") { revealedRestricted = true }
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(palette.btnSolidInk)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 10)
+                        .background(Capsule().fill(palette.btnSolidBg))
+                        .buttonStyle(.plain)
+                    Button("Go back") { if let onBack { onBack() } else { dismiss() } }
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(palette.inkMuted)
+                        .buttonStyle(.plain)
+                }
+                .padding(32)
+                Spacer()
+            }
+            .background(palette.bgCanvas)
+        } else {
         KruzCenteredFeedContainer(maxWidth: layoutMode.isTabletOrWide ? 740 : 660) {
             ZStack(alignment: .top) {
                 ScrollView {
@@ -609,6 +707,7 @@ struct ProfileView: View {
                 onToast: onToast
             )
         }
+        }
     }
 
     private var postsTab: some View {
@@ -750,9 +849,19 @@ struct ProfileView: View {
         let h = (targetHandle ?? userProfile.handle).trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
         guard !h.isEmpty else { return }
         if !isSelf {
+            if let cached = KruzFastCache.shared.profile(for: h) {
+                await MainActor.run { remoteProfile = cached }
+            }
+            if let cachedRel = KruzFastCache.shared.relationship(for: h) {
+                await MainActor.run {
+                    isFollowing = (cachedRel["following"] as? Bool) ?? false
+                    postNotifMode = (cachedRel["post_notification_mode"] as? String) ?? "off"
+                }
+            }
             let enc = h.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? h
             if let row = await KruzBackendClient.shared.fetchTable("profiles", query: "select=*&handle=ilike.\(enc)&limit=1").first {
                 let parsed = KruzSupabaseDataService.parseProfile(row)
+                KruzFastCache.shared.store(profile: parsed)
                 await MainActor.run { remoteProfile = parsed }
             }
             if let rel = await KruzBackendClient.shared.getProfileRelationship(handle: h) {

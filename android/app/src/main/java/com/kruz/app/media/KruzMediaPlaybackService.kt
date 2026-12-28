@@ -344,7 +344,8 @@ class KruzMediaPlaybackService : Service() {
         }.getOrNull()
 
         builder
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setColor(0xFFFF4F04.toInt())
             .setContentTitle(state.title.ifBlank { "Kruz" })
             .setContentText(state.subtitle.ifBlank { kindLabel(state.kind) })
             .setContentIntent(contentPi)

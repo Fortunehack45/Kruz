@@ -11,6 +11,29 @@ export type SubscriptionTier =
   | 'org_scale'
   | 'org_custom';
 
+export type AccountStatus = 'active' | 'restricted' | 'suspended';
+
+export interface AccountAppeal {
+  id: string;
+  appealType: 'suspended' | 'restricted';
+  message: string;
+  status: 'pending' | 'under_review' | 'approved' | 'rejected';
+  reviewerNote?: string;
+  reviewedAt?: string;
+  createdAt?: string;
+}
+
+export interface AccountModerationStatus {
+  accountStatus: AccountStatus;
+  isBanned: boolean;
+  banReason?: string;
+  restrictionReason?: string;
+  restrictedUntil?: string;
+  restrictedFeatures: string[];
+  suspendedAt?: string;
+  latestAppeal?: AccountAppeal | null;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -38,6 +61,13 @@ export interface UserProfile {
   email?: string;
   joinedDate?: string;
   verifiedSince?: string;
+  accountStatus?: AccountStatus;
+  isBanned?: boolean;
+  banReason?: string;
+  restrictedUntil?: string;
+  restrictionReason?: string;
+  restrictedFeatures?: string[];
+  suspendedAt?: string;
 }
 
 export interface PollOption {
@@ -211,6 +241,7 @@ export interface PulsePost {
     body: string;
     isComment?: boolean;
     parentPostId?: string;
+    authorSuspended?: boolean;
   };
   mediaCard?: {
     title: string;

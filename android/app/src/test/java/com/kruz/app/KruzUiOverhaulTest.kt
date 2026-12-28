@@ -27,8 +27,11 @@ import androidx.compose.ui.unit.dp
 import com.kruz.app.model.NotificationItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.SquadThreadItem
+import com.kruz.app.data.KruzFastCache
 import com.kruz.app.ui.components.KruzPulsePostCard
+import com.kruz.app.ui.components.KruzRestrictedProfileGate
 import com.kruz.app.ui.components.KruzSquadPostCard
+import com.kruz.app.ui.components.KruzSuspendedProfileBody
 import com.kruz.app.ui.screens.KruzActiveCallOverlay
 import com.kruz.app.ui.screens.KruzCallParticipant
 import com.kruz.app.ui.screens.KruzCallRecord
@@ -392,7 +395,48 @@ class KruzUiOverhaulTest {
         assertTrue("Thumb left (${thumbBounds.left}) must not clip past 0.dp", thumbBounds.left >= 0.dp)
         assertTrue("Thumb right (${thumbBounds.right}) must not clip past container right (${containerBounds.right})", thumbBounds.right <= containerBounds.right + 0.5.dp)
         assertTrue("Thumb top (${thumbBounds.top}) must sit cleanly inside container", thumbBounds.top >= containerBounds.top - 0.5.dp)
-        assertTrue("Thumb bottom (${thumbBounds.bottom}) must stay at least 9.dp above bottom edge (${32.dp})", thumbBounds.bottom <= 23.5.dp)
+        assertTrue("Thumb bottom (${thumbBounds.bottom}) must stay strictly above bottom nav edge (${32.dp})", thumbBounds.bottom <= 31.5.dp)
+        assertTrue("Thumb bottom (${thumbBounds.bottom}) must sit right above nav bar without large gap", thumbBounds.bottom >= 27.dp)
+    }
+
+    @Test
+    fun notificationsScreen_groupsPostLikesFollowsAndVisitsInXStyle() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        val items = listOf(
+            NotificationItem(id = "p1", type = "post", category = "campus", actorName = "MoonPay", actorHandle = "moonpay", actorInitials = "MP", accentHex = 0xFF7C3AED, actorIsSquare = true, actorVerified = true, title = "New post", body = "Hello", timeAgo = "19s", read = false, targetTab = "pulse", targetPostId = "post-a"),
+            NotificationItem(id = "p2", type = "post", category = "campus", actorName = "Ada", actorHandle = "ada", actorInitials = "AD", accentHex = 0xFF2563EB, title = "New post", body = "World", timeAgo = "25s", read = false, targetTab = "pulse", targetPostId = "post-b"),
+            NotificationItem(id = "p3", type = "post", category = "campus", actorName = "Tobi", actorHandle = "tobi", actorInitials = "TB", accentHex = 0xFF059669, title = "New post", body = "Again", timeAgo = "30s", read = false, targetTab = "pulse", targetPostId = "post-c"),
+            NotificationItem(id = "l1", type = "comment_like", category = "like", actorName = "Odds in vegas", actorHandle = "odds", actorInitials = "OV", accentHex = 0xFFEA580C, title = "liked your reply", body = "Superman wey dey face trigon", timeAgo = "1w", read = true, targetTab = "pulse", targetPostId = "post-rep"),
+            NotificationItem(id = "l2", type = "comment_like", category = "like", actorName = "Sam", actorHandle = "sam", actorInitials = "SM", accentHex = 0xFF16A34A, title = "liked your reply", body = "Superman wey dey face trigon", timeAgo = "1w", read = true, targetTab = "pulse", targetPostId = "post-rep"),
+            NotificationItem(id = "l3", type = "comment_like", category = "like", actorName = "Trinity", actorHandle = "trinity", actorInitials = "TR", accentHex = 0xFF9333EA, title = "liked your reply", body = "Superman wey dey face trigon", timeAgo = "1w", read = true, targetTab = "pulse", targetPostId = "post-rep"),
+            NotificationItem(id = "r1", type = "reply", category = "reply", actorName = "Chidi", actorHandle = "chidi", actorInitials = "CH", accentHex = 0xFF0284C7, title = "replied to you", body = "Nice point!", timeAgo = "2m", read = false, targetTab = "pulse", targetPostId = "post-a"),
+            NotificationItem(id = "r2", type = "reply", category = "reply", actorName = "Zainab", actorHandle = "zee", actorInitials = "ZB", accentHex = 0xFFD97706, title = "replied to you", body = "Agreed!", timeAgo = "3m", read = false, targetTab = "pulse", targetPostId = "post-a"),
+            NotificationItem(id = "f1", type = "follow", category = "follow", actorName = "Bola", actorHandle = "bola", actorInitials = "BL", accentHex = 0xFF3B82F6, title = "New follower", body = "", timeAgo = "5m", read = false, targetTab = "profile"),
+            NotificationItem(id = "f2", type = "follow", category = "follow", actorName = "Kola", actorHandle = "kola", actorInitials = "KL", accentHex = 0xFF0EA5E9, title = "New follower", body = "", timeAgo = "6m", read = false, targetTab = "profile"),
+        )
+        val grouped = com.kruz.app.ui.screens.groupNotifications(items)
+        // 3 posts -> 1, 3 comment_likes -> 1, 2 replies -> 2 individual, 2 follows -> 1
+        assertEquals(5, grouped.size)
+        assertEquals("New post notifications for MoonPay and 2 others", grouped[0].headline)
+        assertEquals(3, grouped[0].uniqueActors.size)
+        assertEquals("Odds in vegas and 2 others liked your reply", grouped[1].headline)
+        assertTrue(grouped[1].isSingleTarget)
+        assertEquals("Bola and Kola followed you", grouped[4].headline)
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                NotificationsScreen(
+                    notifications = items,
+                    onMarkAllRead = {},
+                    onSelectNotification = {},
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("New post notifications for MoonPay and 2 others", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Odds in vegas and 2 others liked your reply", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Bola and Kola followed you", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -444,14 +488,14 @@ class KruzUiOverhaulTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Suggested · Adaeze").assertIsDisplayed()
+        composeRule.onNodeWithText("Suggested · Adaeze", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("New post in Tech NG", substring = true).assertIsDisplayed()
 
         // Filter to Campus — both suggested_post and community_post remain visible
         composeRule.onNodeWithTag("notif_filter_row").performScrollToNode(hasText("Campus"))
         composeRule.onNodeWithText("Campus").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Suggested · Adaeze").assertIsDisplayed()
+        composeRule.onNodeWithText("Suggested · Adaeze", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("New post in Tech NG", substring = true).assertIsDisplayed()
 
         // Filter to Visits — neither is a profile visit
@@ -459,5 +503,55 @@ class KruzUiOverhaulTest {
         composeRule.onNodeWithText("Visits").performClick()
         composeRule.waitForIdle()
         assertFalse(composeRule.onAllNodesWithText("New post in Tech NG", substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun suspendedProfileBody_rendersAndOpensRules() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        var learnMoreTapped = false
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                KruzSuspendedProfileBody(
+                    handle = "badactor",
+                    onLearnMore = { learnMoreTapped = true },
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Account suspended").assertIsDisplayed()
+        composeRule.onNodeWithText("Learn more").performClick()
+        assertTrue(learnMoreTapped)
+    }
+
+    @Test
+    fun restrictedProfileGate_rendersAndReveals_andFastCacheUnder10ms() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        var revealTapped = false
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                KruzRestrictedProfileGate(
+                    handle = "flaggeduser",
+                    onReveal = { revealTapped = true },
+                    onBack = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Caution: This account is temporarily restricted").assertIsDisplayed()
+        composeRule.onNodeWithText("Yes, view profile").performClick()
+        assertTrue(revealTapped)
+
+        KruzFastCache.clearAll()
+        val prof = JSONObject().put("handle", "speed_user").put("display_name", "Speed User")
+        KruzFastCache.putProfile(prof)
+        val t0Ns = System.nanoTime()
+        val hit = KruzFastCache.getProfile("@Speed_User")
+        val elapsedMs = (System.nanoTime() - t0Ns) / 1_000_000.0
+        assertEquals("Speed User", hit?.optString("display_name"))
+        assertTrue("Expected <10ms cache hit, got ${elapsedMs}ms", elapsedMs < 10.0)
+        KruzFastCache.clearAll()
     }
 }

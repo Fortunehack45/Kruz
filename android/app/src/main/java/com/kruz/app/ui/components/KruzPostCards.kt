@@ -145,6 +145,23 @@ fun EmbeddedQuoteCard(
     onClick: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    if (quote.authorSuspended) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(p.bgSubtle)
+                .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Text(
+                "This post is from a suspended account.",
+                color = p.inkMuted,
+                fontSize = 13.5.sp,
+            )
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
