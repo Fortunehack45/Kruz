@@ -113,8 +113,9 @@ class MainActivity : ComponentActivity() {
             pipReceiverRegistered = true
         }
         com.kruz.app.util.KruzShortcutsHelper.syncDynamicShortcuts(this, onlyIfEmpty = true)
-        deepLinkUriState.value = intent?.data
-        if (intent?.data != null) deepLinkNonceState.intValue += 1
+        val launchUri = resolveLaunchUri(intent)
+        deepLinkUriState.value = launchUri
+        if (launchUri != null) deepLinkNonceState.intValue += 1
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -180,8 +181,42 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deepLinkUriState.value = intent.data
-        if (intent.data != null) deepLinkNonceState.intValue += 1
+        val launchUri = resolveLaunchUri(intent)
+        deepLinkUriState.value = launchUri
+        if (launchUri != null) deepLinkNonceState.intValue += 1
+    }
+
+    private fun resolveLaunchUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        intent.data?.let { return it }
+        val extras = intent.extras ?: return null
+        fun firstExtra(vararg keys: String): String {
+            for (k in keys) {
+                val v = extras.getString(k)?.trim()
+                if (!v.isNullOrBlank()) return v
+            }
+            return ""
+        }
+        val convId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_CONV_ID, "target_conversation_id")
+        if (convId.isNotBlank()) return Uri.parse("kruz://shortcut/chat/${Uri.encode(convId)}")
+        val postId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_POST_ID, "target_post_id")
+        if (postId.isNotBlank()) return Uri.parse("kruz://post/${Uri.encode(postId)}")
+        val commSlug = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_COMMUNITY_SLUG, "target_community_slug")
+        if (commSlug.isNotBlank()) return Uri.parse("kruz://k/${Uri.encode(commSlug.removePrefix("k/"))}")
+        val actor = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_ACTOR_HANDLE, "visitor_handle", "follower_handle")
+        if (actor.isNotBlank()) return Uri.parse("kruz://u/${Uri.encode(actor.removePrefix("@"))}")
+        val tab = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_TAB, "target_tab").lowercase()
+        val kind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_NOTIF_KIND, "kind").lowercase()
+        val route = when {
+            tab == "chat" || kind in setOf("message", "message_reaction", "pinned_message", "group_join") -> "chat"
+            tab == "vibe" || kind in setOf("vibe", "call") -> "vibe"
+            tab == "reels" -> "reels"
+            tab == "squads" -> "squads"
+            tab == "wallet" || kind in setOf("tip", "transfer", "subscribe") -> "wallet"
+            tab.isNotBlank() || kind.isNotBlank() -> "notifications"
+            else -> ""
+        }
+        return if (route.isNotBlank()) Uri.parse("kruz://shortcut/$route") else null
     }
 }
 
@@ -1326,6 +1361,15 @@ fun KruzAppRoot(
                 }
                 "reels" -> {
                     activeTab = KruzTab.REELS
+                }
+                "vibe" -> {
+                    activeTab = KruzTab.VIBE
+                }
+                "wallet" -> {
+                    activeSheet = "wallet"
+                }
+                "notifications" -> {
+                    activeSheet = "notifications"
                 }
             }
         }

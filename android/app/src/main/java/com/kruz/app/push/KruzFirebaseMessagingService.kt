@@ -55,7 +55,10 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
     companion object {
         fun trySyncFcmToken(context: Context) {
             runCatching {
-                if (FirebaseApp.getApps(context).isEmpty()) return
+                val app = FirebaseApp.getApps(context).firstOrNull()
+                    ?: FirebaseApp.initializeApp(context)
+                    ?: return
+                if (app.name.isBlank()) return
                 FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
                     if (!token.isNullOrBlank() && KruzSupabaseClient.isSignedIn) {
                         CoroutineScope(Dispatchers.IO).launch {
