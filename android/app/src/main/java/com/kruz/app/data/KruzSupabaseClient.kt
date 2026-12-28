@@ -1219,6 +1219,16 @@ object KruzSupabaseClient {
         )
     }
 
+    suspend fun fetchThreadChildren(rootIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
+        val clean = rootIds.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }.distinct().take(60)
+        if (clean.isEmpty()) return@withContext JSONArray()
+        val inList = clean.joinToString(",")
+        fetchTable(
+            "posts",
+            "select=*,author:profiles!posts_author_id_fkey(*)&thread_root_id=in.($inList)&order=thread_position.asc,created_at.asc",
+        )
+    }
+
     suspend fun fetchActiveStories(): JSONArray = withContext(Dispatchers.IO) {
         fetchTable("v_active_stories", "select=*&order=created_at.asc")
     }

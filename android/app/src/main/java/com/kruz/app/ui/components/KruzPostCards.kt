@@ -19,7 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -259,73 +262,17 @@ fun KruzPulsePostCard(
 ) {
     val p = LocalKruzPalette.current
     val isSelfPost = currentUserHandle.isNotBlank() && post.handle.equals(currentUserHandle, ignoreCase = true)
-    val repostTotal = post.reposts + post.quotes
-    val replyTotal = pulseReplyTreeCount(post.replies)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(p.bgSubtle)
-            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
-            .clickable { onOpenPost(post.id) }
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp),
-    ) {
-        if (isPinned) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(KruzIcons.PushPinFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
-                Text("Pinned", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-            }
-        } else if (!repostBannerText.isNullOrBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(KruzIcons.RepeatBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
-                Text(repostBannerText, color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-            }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            Box(modifier = Modifier.clickable { onOpenProfile(post.handle) }) {
-                KruzAvatar(
-                    initials = post.initials,
-                    colorHex = post.accentHex,
-                    drawableRes = if (isSelfPost && selfAvatarRes != null) selfAvatarRes else post.avatarRes,
-                    avatarUrl = post.avatarUrl,
-                    isSelfAvatar = isSelfPost,
-                    size = 38.dp,
-                    isSquare = post.isSquareAvatar,
-                )
-            }
-            Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(post.handle) }) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(post.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
-                    if (!post.affiliatedOrg.isNullOrBlank()) {
-                        KruzAffiliateBadge(
-                            orgName = post.affiliatedOrg,
-                            avatarUrl = post.affiliatedOrgAvatarUrl,
-                            size = 14.dp,
-                            onClick = { onOpenProfile(post.affiliatedOrg.removePrefix("@")) },
-                        )
-                    }
-                }
-                Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (menuActions.isNotEmpty()) {
-                KruzMoreMenu(items = menuActions, iconSize = 19.dp)
-            }
-        }
-
-        if (post.body.isNotBlank()) {
-            var expanded by remember(post.id) { mutableStateOf(false) }
-            val isLongBody = post.body.length > 260 || post.body.count { it == '\n' } >= 5
+    @Composable
+    fun PulsePartBody(part: PulsePostItem) {
+        val partRepostTotal = part.reposts + part.quotes
+        val partReplyTotal = pulseReplyTreeCount(part.replies)
+        if (part.body.isNotBlank()) {
+            var expanded by remember(part.id) { mutableStateOf(false) }
+            val isLongBody = part.body.length > 260 || part.body.count { it == '\n' } >= 5
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 KruzRichText(
-                    text = post.body,
+                    text = part.body,
                     color = p.inkPrimary,
                     fontSize = 15.sp,
                     lineHeight = 22.sp,
@@ -334,7 +281,7 @@ fun KruzPulsePostCard(
                     onMentionClick = { onOpenProfile(it) },
                     onHashtagClick = { onSearchHashtag("#$it") },
                     onCommunityClick = onOpenCommunity,
-                    onTextClick = { onOpenPost(post.id) },
+                    onTextClick = { onOpenPost(part.id) },
                 )
                 if (isLongBody) {
                     Text(
@@ -350,36 +297,36 @@ fun KruzPulsePostCard(
             }
         }
 
-        val media = post.effectiveMedia
+        val media = part.effectiveMedia
         if (media.isNotEmpty()) {
             KruzMediaGrid(
                 media = media,
                 maxHeightDp = 236.dp,
-                authorName = post.authorName,
-                postId = post.id,
-                authorHandle = post.handle,
-                authorAvatarUrl = post.avatarUrl,
-                authorIsSquare = post.isSquareAvatar,
-                authorVerified = post.verified,
-                authorIsOrg = post.isSquareAvatar,
-                authorIsGov = post.isGov,
-                authorAffiliatedOrg = post.affiliatedOrg,
-                authorAffiliatedOrgAvatarUrl = post.affiliatedOrgAvatarUrl,
-                caption = post.body,
-                likes = post.likes,
-                reposts = repostTotal,
-                replies = replyTotal,
-                liked = post.liked,
-                reposted = post.reposted,
-                bookmarked = post.bookmarked,
+                authorName = part.authorName,
+                postId = part.id,
+                authorHandle = part.handle,
+                authorAvatarUrl = part.avatarUrl,
+                authorIsSquare = part.isSquareAvatar,
+                authorVerified = part.verified,
+                authorIsOrg = part.isSquareAvatar,
+                authorIsGov = part.isGov,
+                authorAffiliatedOrg = part.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = part.affiliatedOrgAvatarUrl,
+                caption = part.body,
+                likes = part.likes,
+                reposts = partRepostTotal,
+                replies = partReplyTotal,
+                liked = part.liked,
+                reposted = part.reposted,
+                bookmarked = part.bookmarked,
             )
-        } else if (post.poll != null) {
-            KruzPollCard(post.poll) { optId -> onVotePoll(post.id, optId) }
+        } else if (part.poll != null) {
+            KruzPollCard(part.poll) { optId -> onVotePoll(part.id, optId) }
         }
 
-        if (post.space != null) {
+        if (part.space != null) {
             KruzEmbeddedSpaceCard(
-                space = post.space,
+                space = part.space,
                 currentUserId = currentUserId,
                 activeSpaceId = activeSpaceId,
                 onJoin = onJoinSpace,
@@ -389,55 +336,219 @@ fun KruzPulsePostCard(
             )
         }
 
-        if (post.quotedPost != null) {
-            EmbeddedQuoteCard(post.quotedPost) { qid -> onOpenQuotedPost(qid) }
+        if (part.quotedPost != null) {
+            EmbeddedQuoteCard(part.quotedPost) { qid -> onOpenQuotedPost(qid) }
         }
+    }
 
-        val selfParts = post.replies.count { it.handle == post.handle }
-        if (selfParts >= 2) {
-            Row(
-                modifier = Modifier.padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(Modifier.width(2.dp).height(14.dp).clip(CircleShape).background(p.brand))
-                Text(
-                    "Show this thread",
-                    color = p.brand,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-
+    @Composable
+    fun PulsePartActions(part: PulsePostItem) {
+        val partRepostTotal = part.reposts + part.quotes
+        val partReplyTotal = pulseReplyTreeCount(part.replies)
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(modifier = Modifier.clickable { onOpenPost(post.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(modifier = Modifier.clickable { onOpenPost(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = p.inkSecondary, modifier = Modifier.size(18.dp))
-                    if (replyTotal > 0) Text("$replyTotal", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    if (partReplyTotal > 0) Text("$partReplyTotal", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
-                Row(modifier = Modifier.clickable { onToggleLike(post.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(if (post.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = "Like", tint = if (post.liked) p.brand else p.inkSecondary, modifier = Modifier.size(18.dp))
-                    Text(fmtCardCount(post.likes), color = if (post.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Row(modifier = Modifier.clickable { onToggleLike(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(if (part.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = "Like", tint = if (part.liked) p.brand else p.inkSecondary, modifier = Modifier.size(18.dp))
+                    Text(fmtCardCount(part.likes), color = if (part.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
-                Row(modifier = Modifier.clickable { onOpenRepostMenu(post) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(if (post.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost or quote", tint = if (post.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
-                    Text(fmtCardCount(repostTotal), color = if (post.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Row(modifier = Modifier.clickable { onOpenRepostMenu(part) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(if (part.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost or quote", tint = if (part.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
+                    Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                KruzMarketPill(onClick = { onOpenPostMarket(post) })
+                KruzMarketPill(onClick = { onOpenPostMarket(part) })
                 Icon(
-                    if (post.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                    if (part.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
                     contentDescription = "Bookmark",
-                    tint = if (post.bookmarked) p.brand else p.inkSecondary,
-                    modifier = Modifier.size(17.dp).clickable { onToggleBookmark(post.id) },
+                    tint = if (part.bookmarked) p.brand else p.inkSecondary,
+                    modifier = Modifier.size(17.dp).clickable { onToggleBookmark(part.id) },
                 )
-                Icon(KruzIcons.Export, contentDescription = "Share", tint = p.inkSecondary, modifier = Modifier.size(17.dp).clickable { onOpenShareSheet(post) })
+                Icon(KruzIcons.Export, contentDescription = "Share", tint = p.inkSecondary, modifier = Modifier.size(17.dp).clickable { onOpenShareSheet(part) })
+            }
+        }
+    }
+
+    val hasThread = post.threadChildren.isNotEmpty()
+    val inlineParts = if (hasThread) listOf(post) + post.threadChildren.take(1) else emptyList()
+    val hasMoreParts = post.threadChildren.size >= 2
+    val railColor = p.borderStrong
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+            .clickable { onOpenPost(post.id) }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(if (hasThread) 0.dp else 11.dp),
+    ) {
+        if (isPinned) {
+            Row(
+                modifier = if (hasThread) Modifier.padding(bottom = 10.dp) else Modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(KruzIcons.PushPinFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
+                Text("Pinned", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
+        } else if (!repostBannerText.isNullOrBlank()) {
+            Row(
+                modifier = if (hasThread) Modifier.padding(bottom = 10.dp) else Modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(KruzIcons.RepeatBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(12.dp))
+                Text(repostBannerText, color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (!hasThread) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
+            ) {
+                Box(modifier = Modifier.clickable { onOpenProfile(post.handle) }) {
+                    KruzAvatar(
+                        initials = post.initials,
+                        colorHex = post.accentHex,
+                        drawableRes = if (isSelfPost && selfAvatarRes != null) selfAvatarRes else post.avatarRes,
+                        avatarUrl = post.avatarUrl,
+                        isSelfAvatar = isSelfPost,
+                        size = 38.dp,
+                        isSquare = post.isSquareAvatar,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(post.handle) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(post.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (post.verified) VerifiedBadge(size = 13.5.dp, isOrg = post.isSquareAvatar, isGov = post.isGov)
+                        if (!post.affiliatedOrg.isNullOrBlank()) {
+                            KruzAffiliateBadge(
+                                orgName = post.affiliatedOrg,
+                                avatarUrl = post.affiliatedOrgAvatarUrl,
+                                size = 14.dp,
+                                onClick = { onOpenProfile(post.affiliatedOrg.removePrefix("@")) },
+                            )
+                        }
+                    }
+                    Text("@${post.handle} · ${post.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (menuActions.isNotEmpty()) {
+                    KruzMoreMenu(items = menuActions, iconSize = 19.dp)
+                }
+            }
+
+            PulsePartBody(post)
+            PulsePartActions(post)
+        } else {
+            // Connected X-style thread view (drawBehind vertical rail — zero IntrinsicSize crash risk)
+            inlineParts.forEachIndexed { idx, part ->
+                val drawRailDown = idx < inlineParts.lastIndex || hasMoreParts
+                val partIsSelf = currentUserHandle.isNotBlank() && part.handle.equals(currentUserHandle, ignoreCase = true)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .drawBehind {
+                            if (drawRailDown) {
+                                val railX = 19.dp.toPx()
+                                val startY = 43.dp.toPx()
+                                if (size.height > startY) {
+                                    drawLine(
+                                        color = railColor,
+                                        start = Offset(railX, startY),
+                                        end = Offset(railX, size.height),
+                                        strokeWidth = 2.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                            }
+                        }
+                        .clickable { onOpenPost(part.id) }
+                        .padding(bottom = if (drawRailDown) 14.dp else 0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(modifier = Modifier.width(38.dp).clickable { onOpenProfile(part.handle) }) {
+                        KruzAvatar(
+                            initials = part.initials,
+                            colorHex = part.accentHex,
+                            drawableRes = if (partIsSelf && selfAvatarRes != null) selfAvatarRes else part.avatarRes,
+                            avatarUrl = part.avatarUrl,
+                            isSelfAvatar = partIsSelf,
+                            size = 38.dp,
+                            isSquare = part.isSquareAvatar,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).clickable { onOpenProfile(part.handle) }) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(part.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (part.verified) VerifiedBadge(size = 13.5.dp, isOrg = part.isSquareAvatar, isGov = part.isGov)
+                                    if (!part.affiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(
+                                            orgName = part.affiliatedOrg,
+                                            avatarUrl = part.affiliatedOrgAvatarUrl,
+                                            size = 14.dp,
+                                            onClick = { onOpenProfile(part.affiliatedOrg.removePrefix("@")) },
+                                        )
+                                    }
+                                }
+                                Text("@${part.handle} · ${part.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (idx == 0 && menuActions.isNotEmpty()) {
+                                KruzMoreMenu(items = menuActions, iconSize = 19.dp)
+                            }
+                        }
+                        PulsePartBody(part)
+                        PulsePartActions(part)
+                    }
+                }
+            }
+
+            if (hasMoreParts) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clickable { onOpenPost(post.id) },
+                    horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.width(38.dp), contentAlignment = Alignment.Center) {
+                        KruzAvatar(
+                            initials = post.initials,
+                            colorHex = post.accentHex,
+                            drawableRes = if (isSelfPost && selfAvatarRes != null) selfAvatarRes else post.avatarRes,
+                            avatarUrl = post.avatarUrl,
+                            isSelfAvatar = isSelfPost,
+                            size = 22.dp,
+                            isSquare = post.isSquareAvatar,
+                        )
+                    }
+                    Text(
+                        "Show this thread",
+                        color = p.brand,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }

@@ -386,6 +386,68 @@ class KruzUiOverhaulTest {
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithText("2 posts", substring = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("3 posts", substring = true).fetchSemanticsNodes().size)
+        // Author comments in `replies` are NOT real linked thread posts — never show "Show this thread" for comments
+        assertEquals(0, composeRule.onAllNodesWithText("Show this thread").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun pulseThreads_groupRenderAndSeparateFromComments() {
+        val palette = DesignTokens.paletteFor(KruzThemeMode.DARK)
+        val basePost = PulsePostItem(
+            id = "root-2",
+            authorName = "Fortune",
+            handle = "fortune",
+            campus = "FUTA",
+            initials = "FT",
+            accentHex = 0xFFFF4F04,
+            isSquareAvatar = false,
+            verified = true,
+            affiliatedOrg = null,
+            timeAgo = "2m",
+            timestampFull = "Now",
+            body = "Two-post root",
+            views = 10,
+            likes = 3,
+            reposts = 1,
+        )
+        val twoPartChild = basePost.copy(
+            id = "child-2-1",
+            body = "Two-post second part",
+            parentPostId = "root-2",
+            threadRootId = "root-2",
+            threadPosition = 1,
+        )
+        val root3 = basePost.copy(id = "root-3", body = "Three-post root")
+        val child3a = basePost.copy(id = "child-3-1", body = "Three-post part 2", parentPostId = "root-3", threadRootId = "root-3", threadPosition = 1)
+        val child3b = basePost.copy(id = "child-3-2", body = "Three-post part 3", parentPostId = "child-3-1", threadRootId = "root-3", threadPosition = 2)
+        // Also add an unrelated user trying to link to root-2 (must NOT attach to Fortune's thread)
+        val otherAuthor = basePost.copy(id = "other-1", handle = "ada", authorName = "Ada", body = "Not a thread part", parentPostId = "root-2", threadRootId = "root-2", threadPosition = 2)
+
+        val assembled = com.kruz.app.model.assemblePulseThreads(listOf(child3b, otherAuthor, child3a, root3, twoPartChild, basePost))
+        // Should keep root-3, other-1, and root-2 as top-level posts (attached children omitted)
+        assertEquals(3, assembled.size)
+        val assembledRoot3 = assembled.first { it.id == "root-3" }
+        assertEquals(listOf("child-3-1", "child-3-2"), assembledRoot3.threadChildren.map { it.id })
+        val assembledRoot2 = assembled.first { it.id == "root-2" }
+        assertEquals(listOf("child-2-1"), assembledRoot2.threadChildren.map { it.id })
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalKruzPalette provides palette) {
+                Column {
+                    KruzPulsePostCard(post = assembledRoot2, onOpenPost = {})
+                    KruzPulsePostCard(post = assembledRoot3, onOpenPost = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        // 2-post thread displays BOTH parts inline
+        composeRule.onNodeWithText("Two-post root").assertIsDisplayed()
+        composeRule.onNodeWithText("Two-post second part").assertIsDisplayed()
+        // 3-post thread displays parts 1 & 2 inline and holds part 3 for detail view
+        composeRule.onNodeWithText("Three-post root").assertIsDisplayed()
+        composeRule.onNodeWithText("Three-post part 2").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Three-post part 3").fetchSemanticsNodes().size)
+        // Exactly ONE "Show this thread" link (for the 3-post thread only)
         assertEquals(1, composeRule.onAllNodesWithText("Show this thread").fetchSemanticsNodes().size)
     }
 

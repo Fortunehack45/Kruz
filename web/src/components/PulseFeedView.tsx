@@ -70,6 +70,7 @@ interface PulseFeedViewProps {
   onShareReply?: (post: PulsePost, reply: PostReply) => void;
   onVotePoll: (postId: string, optionId: string) => void;
   onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string) => void;
+  onAppendToThread?: (rootPostId: string, lastPostId: string, nextPosition: number, body: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
   onOpenRepostMenu?: (post: PulsePost) => void;
   onOpenShareSheet?: (post: PulsePost) => void;
@@ -142,6 +143,7 @@ export function PulseFeedView({
   onShareReply,
   onVotePoll,
   onAddReply,
+  onAppendToThread,
   onOpenPostMarket,
   onOpenRepostMenu,
   onOpenShareSheet,
@@ -172,6 +174,8 @@ export function PulseFeedView({
   const [showVerifiedSheet, setShowVerifiedSheet] = useState(false);
   const [repostReplyTarget, setRepostReplyTarget] = useState<PostReply | null>(null);
   const [threadScrolled, setThreadScrolled] = useState(false);
+  const [showAppendThread, setShowAppendThread] = useState(false);
+  const [appendThreadDraft, setAppendThreadDraft] = useState('');
 
   const buildPostMenuItems = (post: PulsePost) => {
     const isSelf = post.author.handle === currentUser.handle;
@@ -326,7 +330,9 @@ export function PulseFeedView({
     return [...fresh, ...applyAuthorDiversity(rest, scores, (p) => p.author.handle)];
   })();
 
-  const activePost = posts.find((p) => p.id === openPostId) || null;
+  const activePost = openPostId
+    ? posts.find((p) => p.id === openPostId || p.threadChildren?.some((c) => c.id === openPostId)) || null
+    : null;
 
   // Full Working X-Style Thread Expansion Page (drill-in ancestor chains, continuous rails, sort, inline photo reply)
   if (activePost) {
@@ -553,7 +559,7 @@ export function PulseFeedView({
               <ArrowLeft size={18} weight="bold" />
             </button>
             <span style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.025em' }}>
-              {focalReply ? 'Reply' : activePost.replies.length > 0 ? 'Thread' : 'Post'}
+              {focalReply ? 'Reply' : (activePost.threadChildren?.length || activePost.replies.length) > 0 ? 'Thread' : 'Post'}
             </span>
             {!focalReply && (
               <span
@@ -875,6 +881,150 @@ export function PulseFeedView({
               </div>
             </div>
           </article>
+
+          {/* Connected author thread continuation posts (separate from Replies) */}
+          {!focalReply && (activePost.threadChildren?.length ?? 0) > 0 && (
+            <div style={{ padding: '4px 14px 8px' }}>
+              {(activePost.threadChildren || []).map((child, idx, arr) => {
+                const isThreadAuthor = Boolean(currentUser.handle) && currentUser.handle.toLowerCase() === activePost.author.handle.toLowerCase();
+                const drawRail = idx < arr.length - 1 || (isThreadAuthor && Boolean(onAppendToThread));
+                return (
+                  <div key={child.id} className="k-thread-part" style={{ cursor: 'default' }}>
+                    <div className="k-thread-avatar-col">
+                      <span style={{ width: 2, height: 10, background: 'var(--border-strong)', borderRadius: 99 }} />
+                      <button type="button" onClick={() => onOpenProfile(child.author)} aria-label={`View ${child.author.name}'s profile`}>
+                        <Avatar
+                          initials={child.author.initials}
+                          color={child.author.accentColor}
+                          src={child.author.avatarUrl}
+                          shape={child.author.avatarShape}
+                          size={38}
+                        />
+                      </button>
+                      {drawRail && <span className="k-thread-rail" />}
+                    </div>
+                    <div className="k-thread-body-col" style={{ paddingTop: 10, paddingBottom: drawRail ? 14 : 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)' }}>{child.author.name}</strong>
+                        {child.author.verified && (
+                          <VerifiedSeal size={13} variant={child.author.isGov ? 'gov' : child.author.avatarShape === 'square' ? 'org' : 'premium'} />
+                        )}
+                        {child.author.affiliatedOrg && (
+                          <AffiliateBadge orgName={child.author.affiliatedOrg} avatarUrl={child.author.affiliatedOrgAvatarUrl} size={13.5} />
+                        )}
+                        <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{child.author.handle} · {child.timeAgo}</span>
+                      </div>
+                      {child.body && (
+                        <p className="t-body" style={{ marginTop: 4 }}>
+                          <RichText text={child.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+                        </p>
+                      )}
+                      {child.mediaItems?.length ? (
+                        <div style={{ marginTop: 8 }}>
+                          <MediaGrid media={child.mediaItems} maxHeight={260} />
+                        </div>
+                      ) : child.imageUrl ? (
+                        <div className="x-media-frame" style={{ marginTop: 8 }}>
+                          <img src={child.imageUrl} alt="" loading="lazy" />
+                        </div>
+                      ) : null}
+                      <div className="k-card-footer" style={{ marginTop: 8 }}>
+                        <div className="k-footer-left">
+                          <button type="button" className={`x-action ${child.liked ? 'liked' : ''}`} onClick={() => onToggleLike(child.id)}>
+                            <HeartGlyph active={Boolean(child.liked)} size={18} color="var(--brand)" />
+                            <span>{fmt(child.likes)}</span>
+                          </button>
+                          <button type="button" className={`x-action ${child.reposted ? 'reposted' : ''}`} onClick={() => (onOpenRepostMenu ? onOpenRepostMenu(child) : onToggleRepost(child.id))}>
+                            <RepostGlyph active={Boolean(child.reposted)} size={18} />
+                            <span>{fmt(child.reposts + (child.quotes ?? 0))}</span>
+                          </button>
+                        </div>
+                        <div className="k-footer-right">
+                          <button type="button" className={`x-action ${child.bookmarked ? 'bookmarked' : ''}`} onClick={() => onToggleBookmark(child.id)}>
+                            <BookmarkGlyph active={Boolean(child.bookmarked)} size={17} />
+                          </button>
+                          <button type="button" className="x-action" onClick={() => onOpenShareSheet?.(child)}>
+                            <ShareUpGlyph size={17} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {onAppendToThread && currentUser.handle && currentUser.handle.toLowerCase() === activePost.author.handle.toLowerCase() && (
+                showAppendThread ? (
+                  <div className="k-thread-part" style={{ paddingTop: 6, cursor: 'default' }}>
+                    <div className="k-thread-avatar-col" style={{ paddingTop: 4 }}>
+                      <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} shape={currentUser.avatarShape} size={24} />
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <textarea
+                        value={appendThreadDraft}
+                        maxLength={280}
+                        onChange={(e) => setAppendThreadDraft(e.target.value)}
+                        placeholder="Add another post to your thread…"
+                        rows={2}
+                        style={{
+                          width: '100%',
+                          resize: 'none',
+                          borderRadius: 14,
+                          border: '1px solid var(--border-hairline)',
+                          background: 'var(--bg-subtle)',
+                          color: 'var(--ink-primary)',
+                          padding: '10px 12px',
+                          fontSize: 14,
+                          outline: 'none',
+                        }}
+                      />
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={!appendThreadDraft.trim()}
+                          style={{ padding: '6px 14px', fontSize: 12.5 }}
+                          onClick={() => {
+                            const lastChild = activePost.threadChildren?.[activePost.threadChildren.length - 1] || activePost;
+                            const nextPos = (activePost.threadChildren?.length ?? 0) + 1;
+                            onAppendToThread(activePost.id, lastChild.id, nextPos, appendThreadDraft.trim());
+                            setAppendThreadDraft('');
+                            setShowAppendThread(false);
+                          }}
+                        >
+                          Post
+                        </button>
+                        <button
+                          type="button"
+                          className="r-chip"
+                          style={{ padding: '6px 12px', fontSize: 12.5 }}
+                          onClick={() => {
+                            setAppendThreadDraft('');
+                            setShowAppendThread(false);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="k-thread-add-row"
+                    style={{ paddingLeft: 0, paddingRight: 0 }}
+                    onClick={() => setShowAppendThread(true)}
+                  >
+                    <span className="k-thread-avatar-col">
+                      <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} shape={currentUser.avatarShape} size={24} />
+                    </span>
+                    <span className="k-show-thread-label">+ Add another post</span>
+                  </button>
+                )
+              )}
+              <div style={{ height: 0.5, background: 'var(--border-hairline)', marginTop: 10 }} />
+            </div>
+          )}
 
           {/* Calm Replies Section Header with Segmented Pill Sort */}
           {sortedReplies.length > 0 && (

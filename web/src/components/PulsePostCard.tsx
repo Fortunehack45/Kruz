@@ -220,7 +220,9 @@ export function PulsePostCard({
 }: PulsePostCardProps) {
   const replyCount = totalPulseRepliesCount(post.replies);
   const maxVotes = post.poll ? Math.max(...post.poll.options.map((o) => o.votes), 0) : 0;
-  const selfParts = post.replies.filter((r) => r.author.handle === post.author.handle).length;
+  const hasThread = (post.threadChildren?.length ?? 0) > 0;
+  const inlineParts = hasThread ? [post, ...(post.threadChildren || []).slice(0, 1)] : [];
+  const hasMoreParts = (post.threadChildren?.length ?? 0) >= 2;
   const isOwn =
     Boolean(currentUserHandle) &&
     post.author.handle.toLowerCase() === currentUserHandle.replace(/^@+/, '').toLowerCase();
@@ -316,288 +318,475 @@ export function PulsePostCard({
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 8 }}>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenProfile?.(post.author);
-          }}
-          aria-label={`View ${post.author.name}'s profile`}
-        >
-          <Avatar
-            initials={post.author.initials}
-            color={post.author.accentColor}
-            src={post.author.avatarUrl}
-            shape={post.author.avatarShape}
-            size={38}
-          />
-        </button>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenProfile?.(post.author);
-          }}
-          style={{ textAlign: 'left', minWidth: 0, flex: 1 }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span className="t-author" style={{ fontSize: 14.5 }}>
-              {post.author.name}
-            </span>
-            {post.author.verified && (
-              <VerifiedSeal
-                size={13.5}
-                variant={post.author.isGov ? 'gov' : post.author.avatarShape === 'square' ? 'org' : 'premium'}
+      {!hasThread ? (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 8 }}>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenProfile?.(post.author);
+              }}
+              aria-label={`View ${post.author.name}'s profile`}
+            >
+              <Avatar
+                initials={post.author.initials}
+                color={post.author.accentColor}
+                src={post.author.avatarUrl}
+                shape={post.author.avatarShape}
+                size={38}
               />
-            )}
-            {post.author.affiliatedOrg && (
-              <AffiliateBadge
-                orgName={post.author.affiliatedOrg}
-                avatarUrl={post.author.affiliatedOrgAvatarUrl}
-                size={14}
-              />
-            )}
-          </div>
-          <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-            @{post.author.handle} · {post.timeAgo}
-          </div>
-        </button>
-        <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />
-      </div>
-
-      <p className="t-body">
-        <RichText
-          text={post.body}
-          onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
-          onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
-          onUrlClick={onOpenUrl}
-        />
-      </p>
-
-      {post.mediaItems?.length ? (
-        <div style={{ marginTop: 6 }}>
-          <MediaGrid
-            media={post.mediaItems}
-            maxHeight={236}
-            onOpenMedia={(items, idx) =>
-              onOpenMedia?.(items, idx, {
-                postId: post.id,
-                authorName: post.author.name,
-                authorHandle: post.author.handle,
-                authorAvatarUrl: post.author.avatarUrl,
-                authorAvatarShape: post.author.avatarShape,
-                authorVerified: post.author.verified,
-                authorIsOrg: Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square'),
-                authorIsGov: post.author.isGov,
-                affiliatedOrg: post.author.affiliatedOrg,
-                affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
-                caption: post.body,
-                likes: post.likes,
-                reposts: combinedRepostCount,
-                replies: replyCount,
-                liked: Boolean(post.liked),
-                reposted: Boolean(post.reposted),
-                bookmarked: Boolean(post.bookmarked),
-              })
-            }
-          />
-        </div>
-      ) : post.imageUrl ? (
-        <div
-          className="x-media-frame"
-          style={{ cursor: onOpenMedia ? 'pointer' : undefined }}
-          onClick={(e) => {
-            if (!onOpenMedia) return;
-            e.stopPropagation();
-            onOpenMedia([{ url: post.imageUrl!, type: 'image' }], 0, {
-              postId: post.id,
-              authorName: post.author.name,
-              authorHandle: post.author.handle,
-              authorAvatarUrl: post.author.avatarUrl,
-              authorAvatarShape: post.author.avatarShape,
-              authorVerified: post.author.verified,
-              authorIsOrg: Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square'),
-              authorIsGov: post.author.isGov,
-              affiliatedOrg: post.author.affiliatedOrg,
-              affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
-              caption: post.body,
-              likes: post.likes,
-              reposts: post.reposts,
-              replies: post.replies.length,
-              liked: post.liked,
-              reposted: post.reposted,
-              bookmarked: post.bookmarked,
-            });
-          }}
-        >
-          <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" />
-        </div>
-      ) : null}
-
-      {!post.imageUrl && !post.mediaItems?.length && post.poll && (
-        <div className="x-poll" onClick={(e) => e.stopPropagation()}>
-          {post.poll.options.map((opt) => {
-            const voted = Boolean(post.poll!.userVotedId);
-            const isChoice = post.poll!.userVotedId === opt.id;
-            const pct = post.poll!.totalVotes ? Math.round((opt.votes / post.poll!.totalVotes) * 100) : 0;
-            const isWinner = voted && opt.votes === maxVotes;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className={`x-poll-row ${voted ? 'voted' : ''} ${isWinner ? 'winner' : ''}`}
-                onClick={() => onVotePoll?.(post.id, opt.id)}
-              >
-                {voted && <div className="x-poll-bar" style={{ width: `${pct}%` }} />}
-                <span>
-                  {opt.label}
-                  {isChoice && <CheckCircle size={15} weight="fill" color="var(--brand)" />}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenProfile?.(post.author);
+              }}
+              style={{ textAlign: 'left', minWidth: 0, flex: 1 }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <span className="t-author" style={{ fontSize: 14.5 }}>
+                  {post.author.name}
                 </span>
-                {voted && (
-                  <span style={{ fontWeight: 700, color: isWinner ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
-                    {pct}%
-                  </span>
+                {post.author.verified && (
+                  <VerifiedSeal
+                    size={13.5}
+                    variant={post.author.isGov ? 'gov' : post.author.avatarShape === 'square' ? 'org' : 'premium'}
+                  />
                 )}
+                {post.author.affiliatedOrg && (
+                  <AffiliateBadge
+                    orgName={post.author.affiliatedOrg}
+                    avatarUrl={post.author.affiliatedOrgAvatarUrl}
+                    size={14}
+                  />
+                )}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                @{post.author.handle} · {post.timeAgo}
+              </div>
+            </button>
+            <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />
+          </div>
+
+          <p className="t-body">
+            <RichText
+              text={post.body}
+              onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
+              onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
+              onUrlClick={onOpenUrl}
+            />
+          </p>
+
+          {post.mediaItems?.length ? (
+            <div style={{ marginTop: 6 }}>
+              <MediaGrid
+                media={post.mediaItems}
+                maxHeight={236}
+                onOpenMedia={(items, idx) =>
+                  onOpenMedia?.(items, idx, {
+                    postId: post.id,
+                    authorName: post.author.name,
+                    authorHandle: post.author.handle,
+                    authorAvatarUrl: post.author.avatarUrl,
+                    authorAvatarShape: post.author.avatarShape,
+                    authorVerified: post.author.verified,
+                    authorIsOrg: Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square'),
+                    authorIsGov: post.author.isGov,
+                    affiliatedOrg: post.author.affiliatedOrg,
+                    affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
+                    caption: post.body,
+                    likes: post.likes,
+                    reposts: combinedRepostCount,
+                    replies: replyCount,
+                    liked: Boolean(post.liked),
+                    reposted: Boolean(post.reposted),
+                    bookmarked: Boolean(post.bookmarked),
+                  })
+                }
+              />
+            </div>
+          ) : post.imageUrl ? (
+            <div
+              className="x-media-frame"
+              style={{ cursor: onOpenMedia ? 'pointer' : undefined }}
+              onClick={(e) => {
+                if (!onOpenMedia) return;
+                e.stopPropagation();
+                onOpenMedia([{ url: post.imageUrl!, type: 'image' }], 0, {
+                  postId: post.id,
+                  authorName: post.author.name,
+                  authorHandle: post.author.handle,
+                  authorAvatarUrl: post.author.avatarUrl,
+                  authorAvatarShape: post.author.avatarShape,
+                  authorVerified: post.author.verified,
+                  authorIsOrg: Boolean(post.author.subscriptionTier?.startsWith('org_') || post.author.avatarShape === 'square'),
+                  authorIsGov: post.author.isGov,
+                  affiliatedOrg: post.author.affiliatedOrg,
+                  affiliatedOrgAvatarUrl: post.author.affiliatedOrgAvatarUrl,
+                  caption: post.body,
+                  likes: post.likes,
+                  reposts: post.reposts,
+                  replies: post.replies.length,
+                  liked: post.liked,
+                  reposted: post.reposted,
+                  bookmarked: post.bookmarked,
+                });
+              }}
+            >
+              <img src={post.imageUrl} alt={post.imageAlt || ''} loading="lazy" />
+            </div>
+          ) : null}
+
+          {!post.imageUrl && !post.mediaItems?.length && post.poll && (
+            <div className="x-poll" onClick={(e) => e.stopPropagation()}>
+              {post.poll.options.map((opt) => {
+                const voted = Boolean(post.poll!.userVotedId);
+                const isChoice = post.poll!.userVotedId === opt.id;
+                const pct = post.poll!.totalVotes ? Math.round((opt.votes / post.poll!.totalVotes) * 100) : 0;
+                const isWinner = voted && opt.votes === maxVotes;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`x-poll-row ${voted ? 'voted' : ''} ${isWinner ? 'winner' : ''}`}
+                    onClick={() => onVotePoll?.(post.id, opt.id)}
+                  >
+                    {voted && <div className="x-poll-bar" style={{ width: `${pct}%` }} />}
+                    <span>
+                      {opt.label}
+                      {isChoice && <CheckCircle size={15} weight="fill" color="var(--brand)" />}
+                    </span>
+                    {voted && (
+                      <span style={{ fontWeight: 700, color: isWinner ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
+                        {pct}%
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                {post.poll.totalVotes.toLocaleString()} votes · {post.poll.endsIn}
+              </span>
+            </div>
+          )}
+
+          {post.space && (
+            <EmbeddedSpaceCard
+              space={post.space}
+              currentUserId={currentUserId}
+              activeSpaceId={activeSpaceId}
+              onJoin={onJoinSpace}
+              onStartScheduled={onStartScheduledSpace}
+              onToggleReminder={onToggleSpaceReminder}
+              onPlayReplay={onPlaySpaceReplay}
+              onOpenHost={(h) => onOpenProfile?.({
+                id: '',
+                name: post.space?.hostName || h,
+                handle: h,
+                campus: post.space?.campus || 'ALL',
+                department: '',
+                level: '',
+                initials: post.space?.hostInitials || h.slice(0, 2).toUpperCase(),
+                avatarUrl: post.space?.hostAvatarUrl,
+                accentColor: post.space?.hostColor || '#2E323B',
+                avatarShape: post.space?.hostIsSquare ? 'square' : 'circle',
+                verified: Boolean(post.space?.hostVerified),
+                isGov: post.space?.hostIsGov,
+                kycVerified: false,
+                bio: '',
+                followers: 0,
+                following: 0,
+              })}
+            />
+          )}
+
+          {post.quotedPost && (
+            <EmbeddedQuoteCard
+              quoted={post.quotedPost}
+              onClick={() => {
+                const targetId = post.quotedPost?.parentPostId || post.quotedPost?.id;
+                if (targetId && (allPosts.length === 0 || allPosts.some((x) => x.id === targetId))) {
+                  onOpenPost?.(targetId);
+                }
+              }}
+            />
+          )}
+
+          <div className="k-card-footer" onClick={(e) => e.stopPropagation()}>
+            <div className="k-footer-left">
+              <button type="button" className="x-action" onClick={() => onOpenPost?.(post.id)} aria-label="Reply">
+                <ReplyGlyph size={18} />
+                {replyCount > 0 && <span>{replyCount}</span>}
               </button>
+              <button
+                type="button"
+                className={`x-action ${post.liked ? 'liked' : ''}`}
+                onClick={() => onToggleLike?.(post.id)}
+                aria-label="Like"
+              >
+                <HeartGlyph active={Boolean(post.liked)} size={18} color="var(--brand)" />
+                <span>{fmtCount(post.likes)}</span>
+              </button>
+              <button
+                type="button"
+                className={`x-action ${post.reposted ? 'reposted' : ''}`}
+                onClick={() => (onOpenRepostMenu ? onOpenRepostMenu(post) : onToggleRepost?.(post.id))}
+                aria-label="Repost or quote"
+              >
+                <RepostGlyph active={Boolean(post.reposted)} size={18} />
+                <span>{fmtCount(combinedRepostCount)}</span>
+              </button>
+            </div>
+            <div className="k-footer-right">
+              {post.subscriberOnly && !isOwn && onUnlockSubscriberPost && (
+                <button
+                  type="button"
+                  className="k-kz-pill"
+                  onClick={() => onUnlockSubscriberPost(post)}
+                  style={{ color: 'var(--brand)' }}
+                  aria-label="Subscribe to unlock"
+                >
+                  <Crown size={11} weight="fill" />
+                  Sub
+                </button>
+              )}
+              {onTipCreator && !isOwn && (
+                <button
+                  type="button"
+                  className="k-kz-pill"
+                  onClick={() => onTipCreator(post)}
+                  aria-label="Tip creator Naira"
+                  style={{ color: 'var(--emerald)' }}
+                >
+                  <Coins size={11} weight="fill" />
+                  ₦
+                </button>
+              )}
+              {onOpenPostMarket && (
+                <button
+                  type="button"
+                  className="k-kz-pill"
+                  onClick={() => onOpenPostMarket(post)}
+                  aria-label="Open KZ post market"
+                >
+                  <KzCoinMark size={11} />
+                  KZ
+                </button>
+              )}
+              <button
+                type="button"
+                className={`x-action ${post.bookmarked ? 'bookmarked' : ''}`}
+                onClick={() => onToggleBookmark?.(post.id)}
+                aria-label="Bookmark"
+              >
+                <BookmarkGlyph active={Boolean(post.bookmarked)} size={17} />
+              </button>
+              <button
+                type="button"
+                className="x-action"
+                onClick={() => onOpenShareSheet?.(post)}
+                aria-label="Share"
+              >
+                <ShareUpGlyph size={17} />
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="k-thread-stack">
+          {inlineParts.map((part, idx) => {
+            const drawRail = idx < inlineParts.length - 1 || hasMoreParts;
+            const partReplyCount = totalPulseRepliesCount(part.replies);
+            const partRepostTotal = (part.reposts ?? 0) + (part.quotes ?? 0);
+            return (
+              <div
+                key={part.id}
+                className="k-thread-part"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenPost?.(part.id);
+                }}
+              >
+                <div className="k-thread-avatar-col">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenProfile?.(part.author);
+                    }}
+                    aria-label={`View ${part.author.name}'s profile`}
+                  >
+                    <Avatar
+                      initials={part.author.initials}
+                      color={part.author.accentColor}
+                      src={part.author.avatarUrl}
+                      shape={part.author.avatarShape}
+                      size={38}
+                    />
+                  </button>
+                  {drawRail && <span className="k-thread-rail" />}
+                </div>
+                <div className="k-thread-body-col" style={{ paddingBottom: drawRail ? 14 : 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 }}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenProfile?.(part.author);
+                      }}
+                      style={{ textAlign: 'left', minWidth: 0, flex: 1 }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span className="t-author" style={{ fontSize: 14.5 }}>{part.author.name}</span>
+                        {part.author.verified && (
+                          <VerifiedSeal
+                            size={13.5}
+                            variant={part.author.isGov ? 'gov' : part.author.avatarShape === 'square' ? 'org' : 'premium'}
+                          />
+                        )}
+                        {part.author.affiliatedOrg && (
+                          <AffiliateBadge orgName={part.author.affiliatedOrg} avatarUrl={part.author.affiliatedOrgAvatarUrl} size={14} />
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                        @{part.author.handle} · {part.timeAgo}
+                      </div>
+                    </button>
+                    {idx === 0 && <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />}
+                  </div>
+
+                  {part.body && (
+                    <p className="t-body" style={{ marginTop: 2 }}>
+                      <RichText
+                        text={part.body}
+                        onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
+                        onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
+                        onUrlClick={onOpenUrl}
+                      />
+                    </p>
+                  )}
+
+                  {part.mediaItems?.length ? (
+                    <div style={{ marginTop: 6 }}>
+                      <MediaGrid
+                        media={part.mediaItems}
+                        maxHeight={220}
+                        onOpenMedia={(items, midx) =>
+                          onOpenMedia?.(items, midx, {
+                            postId: part.id,
+                            authorName: part.author.name,
+                            authorHandle: part.author.handle,
+                            authorAvatarUrl: part.author.avatarUrl,
+                            authorAvatarShape: part.author.avatarShape,
+                            authorVerified: part.author.verified,
+                            authorIsOrg: Boolean(part.author.subscriptionTier?.startsWith('org_') || part.author.avatarShape === 'square'),
+                            authorIsGov: part.author.isGov,
+                            affiliatedOrg: part.author.affiliatedOrg,
+                            affiliatedOrgAvatarUrl: part.author.affiliatedOrgAvatarUrl,
+                            caption: part.body,
+                            likes: part.likes,
+                            reposts: partRepostTotal,
+                            replies: partReplyCount,
+                            liked: Boolean(part.liked),
+                            reposted: Boolean(part.reposted),
+                            bookmarked: Boolean(part.bookmarked),
+                          })
+                        }
+                      />
+                    </div>
+                  ) : part.imageUrl ? (
+                    <div className="x-media-frame" style={{ marginTop: 6 }}>
+                      <img src={part.imageUrl} alt={part.imageAlt || ''} loading="lazy" />
+                    </div>
+                  ) : null}
+
+                  {part.quotedPost && (
+                    <EmbeddedQuoteCard
+                      quoted={part.quotedPost}
+                      onClick={() => {
+                        const targetId = part.quotedPost?.parentPostId || part.quotedPost?.id;
+                        if (targetId && (allPosts.length === 0 || allPosts.some((x) => x.id === targetId))) {
+                          onOpenPost?.(targetId);
+                        }
+                      }}
+                    />
+                  )}
+
+                  <div className="k-card-footer" style={{ marginTop: 8 }} onClick={(e) => e.stopPropagation()}>
+                    <div className="k-footer-left">
+                      <button type="button" className="x-action" onClick={() => onOpenPost?.(part.id)} aria-label="Reply">
+                        <ReplyGlyph size={18} />
+                        {partReplyCount > 0 && <span>{partReplyCount}</span>}
+                      </button>
+                      <button
+                        type="button"
+                        className={`x-action ${part.liked ? 'liked' : ''}`}
+                        onClick={() => onToggleLike?.(part.id)}
+                        aria-label="Like"
+                      >
+                        <HeartGlyph active={Boolean(part.liked)} size={18} color="var(--brand)" />
+                        <span>{fmtCount(part.likes)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`x-action ${part.reposted ? 'reposted' : ''}`}
+                        onClick={() => (onOpenRepostMenu ? onOpenRepostMenu(part) : onToggleRepost?.(part.id))}
+                        aria-label="Repost or quote"
+                      >
+                        <RepostGlyph active={Boolean(part.reposted)} size={18} />
+                        <span>{fmtCount(partRepostTotal)}</span>
+                      </button>
+                    </div>
+                    <div className="k-footer-right">
+                      {onOpenPostMarket && (
+                        <button type="button" className="k-kz-pill" onClick={() => onOpenPostMarket(part)} aria-label="Open KZ post market">
+                          <KzCoinMark size={11} />
+                          KZ
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`x-action ${part.bookmarked ? 'bookmarked' : ''}`}
+                        onClick={() => onToggleBookmark?.(part.id)}
+                        aria-label="Bookmark"
+                      >
+                        <BookmarkGlyph active={Boolean(part.bookmarked)} size={17} />
+                      </button>
+                      <button type="button" className="x-action" onClick={() => onOpenShareSheet?.(part)} aria-label="Share">
+                        <ShareUpGlyph size={17} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             );
           })}
-          <span style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-            {post.poll.totalVotes.toLocaleString()} votes · {post.poll.endsIn}
-          </span>
-        </div>
-      )}
 
-      {post.space && (
-        <EmbeddedSpaceCard
-          space={post.space}
-          currentUserId={currentUserId}
-          activeSpaceId={activeSpaceId}
-          onJoin={onJoinSpace}
-          onStartScheduled={onStartScheduledSpace}
-          onToggleReminder={onToggleSpaceReminder}
-          onPlayReplay={onPlaySpaceReplay}
-          onOpenHost={(h) => onOpenProfile?.({
-            id: '',
-            name: post.space?.hostName || h,
-            handle: h,
-            campus: post.space?.campus || 'ALL',
-            department: '',
-            level: '',
-            initials: post.space?.hostInitials || h.slice(0, 2).toUpperCase(),
-            avatarUrl: post.space?.hostAvatarUrl,
-            accentColor: post.space?.hostColor || '#2E323B',
-            avatarShape: post.space?.hostIsSquare ? 'square' : 'circle',
-            verified: Boolean(post.space?.hostVerified),
-            isGov: post.space?.hostIsGov,
-            kycVerified: false,
-            bio: '',
-            followers: 0,
-            following: 0,
-          })}
-        />
-      )}
-
-      {post.quotedPost && (
-        <EmbeddedQuoteCard
-          quoted={post.quotedPost}
-          onClick={() => {
-            const targetId = post.quotedPost?.parentPostId || post.quotedPost?.id;
-            if (targetId && (allPosts.length === 0 || allPosts.some((x) => x.id === targetId))) {
-              onOpenPost?.(targetId);
-            }
-          }}
-        />
-      )}
-
-      {selfParts >= 2 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10 }}>
-          <span style={{ width: 2, height: 14, borderRadius: 99, background: 'var(--brand)' }} />
-          <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}>
-            Show this thread
-          </span>
-        </div>
-      )}
-
-      <div className="k-card-footer" onClick={(e) => e.stopPropagation()}>
-        <div className="k-footer-left">
-          <button type="button" className="x-action" onClick={() => onOpenPost?.(post.id)} aria-label="Reply">
-            <ReplyGlyph size={18} />
-            {replyCount > 0 && <span>{replyCount}</span>}
-          </button>
-          <button
-            type="button"
-            className={`x-action ${post.liked ? 'liked' : ''}`}
-            onClick={() => onToggleLike?.(post.id)}
-            aria-label="Like"
-          >
-            <HeartGlyph active={Boolean(post.liked)} size={18} color="var(--brand)" />
-            <span>{fmtCount(post.likes)}</span>
-          </button>
-          <button
-            type="button"
-            className={`x-action ${post.reposted ? 'reposted' : ''}`}
-            onClick={() => (onOpenRepostMenu ? onOpenRepostMenu(post) : onToggleRepost?.(post.id))}
-            aria-label="Repost or quote"
-          >
-            <RepostGlyph active={Boolean(post.reposted)} size={18} />
-            <span>{fmtCount(combinedRepostCount)}</span>
-          </button>
-        </div>
-        <div className="k-footer-right">
-          {post.subscriberOnly && !isOwn && onUnlockSubscriberPost && (
+          {hasMoreParts && (
             <button
               type="button"
-              className="k-kz-pill"
-              onClick={() => onUnlockSubscriberPost(post)}
-              style={{ color: 'var(--brand)' }}
-              aria-label="Subscribe to unlock"
+              className="k-show-thread-row"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenPost?.(post.id);
+              }}
             >
-              <Crown size={11} weight="fill" />
-              Sub
+              <span className="k-thread-avatar-col" style={{ alignItems: 'center', justifyContent: 'center' }}>
+                <Avatar
+                  initials={post.author.initials}
+                  color={post.author.accentColor}
+                  src={post.author.avatarUrl}
+                  shape={post.author.avatarShape}
+                  size={22}
+                />
+              </span>
+              <span className="k-show-thread-label">Show this thread</span>
             </button>
           )}
-          {onTipCreator && !isOwn && (
-            <button
-              type="button"
-              className="k-kz-pill"
-              onClick={() => onTipCreator(post)}
-              aria-label="Tip creator Naira"
-              style={{ color: 'var(--emerald)' }}
-            >
-              <Coins size={11} weight="fill" />
-              ₦
-            </button>
-          )}
-          {onOpenPostMarket && (
-            <button
-              type="button"
-              className="k-kz-pill"
-              onClick={() => onOpenPostMarket(post)}
-              aria-label="Open KZ post market"
-            >
-              <KzCoinMark size={11} />
-              KZ
-            </button>
-          )}
-          <button
-            type="button"
-            className={`x-action ${post.bookmarked ? 'bookmarked' : ''}`}
-            onClick={() => onToggleBookmark?.(post.id)}
-            aria-label="Bookmark"
-          >
-            <BookmarkGlyph active={Boolean(post.bookmarked)} size={17} />
-          </button>
-          <button
-            type="button"
-            className="x-action"
-            onClick={() => onOpenShareSheet?.(post)}
-            aria-label="Share"
-          >
-            <ShareUpGlyph size={17} />
-          </button>
         </div>
-      </div>
+      )}
     </article>
   );
 }

@@ -262,6 +262,10 @@ data class PulsePostItem(
     val bookmarks: Int = 0,
     val bookmarked: Boolean = false,
     val replies: List<PulseReplyItem> = emptyList(),
+    val parentPostId: String? = null,
+    val threadRootId: String? = null,
+    val threadPosition: Int = 0,
+    val threadChildren: List<PulsePostItem> = emptyList(),
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()

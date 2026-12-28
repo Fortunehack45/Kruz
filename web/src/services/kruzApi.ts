@@ -27,6 +27,91 @@ import type {
 } from '../types';
 import { EMPTY_PROFILE } from '../data/constants';
 
+export function assemblePulseThreads(rawPosts: PulsePost[]): PulsePost[] {
+  if (!rawPosts.length) return [];
+  const byId = new Map<string, PulsePost>();
+  for (const p of rawPosts) byId.set(p.id, p);
+
+  const childrenByRoot = new Map<string, Array<{ pos: number; idx: number; item: PulsePost }>>();
+  const attachedIds = new Set<string>();
+
+  for (let i = rawPosts.length - 1; i >= 0; i -= 1) {
+    const post = rawPosts[i];
+    const rootKey = (post.threadRootId && post.threadRootId.trim()) || (post.parentPostId && post.parentPostId.trim()) || '';
+    if (!rootKey || rootKey === post.id) continue;
+    const root = byId.get(rootKey);
+    if (!root) continue;
+    if ((root.author.handle || '').toLowerCase() !== (post.author.handle || '').toLowerCase()) continue;
+    const list = childrenByRoot.get(rootKey) || [];
+    list.push({ pos: Number(post.threadPosition ?? 0), idx: rawPosts.length - 1 - i, item: post });
+    childrenByRoot.set(rootKey, list);
+    attachedIds.add(post.id);
+  }
+
+  const out: PulsePost[] = [];
+  for (const post of rawPosts) {
+    if (attachedIds.has(post.id)) continue;
+    const kids = childrenByRoot.get(post.id);
+    if (!kids || !kids.length) {
+      out.push({ ...post, threadChildren: [] });
+    } else {
+      kids.sort((a, b) => (a.pos !== b.pos ? a.pos - b.pos : a.idx - b.idx));
+      out.push({ ...post, threadChildren: kids.map((k) => ({ ...k.item, threadChildren: [] })) });
+    }
+  }
+  return out;
+}
+
+export function updatePulseOrThreadChild(
+  posts: PulsePost[],
+  targetId: string,
+  transform: (post: PulsePost) => PulsePost,
+): PulsePost[] {
+  return posts.map((post) => {
+    const nextSelf = post.id === targetId ? transform(post) : post;
+    if (!nextSelf.threadChildren?.length) return nextSelf;
+    let changed = false;
+    const nextKids = nextSelf.threadChildren.map((child) => {
+      if (child.id === targetId) {
+        changed = true;
+        return transform(child);
+      }
+      return child;
+    });
+    return changed ? { ...nextSelf, threadChildren: nextKids } : nextSelf;
+  });
+}
+
+export function findPulseOrThreadChild(posts: PulsePost[], targetId: string): PulsePost | undefined {
+  for (const post of posts) {
+    if (post.id === targetId) return post;
+    const child = post.threadChildren?.find((c) => c.id === targetId);
+    if (child) return child;
+  }
+  return undefined;
+}
+
+export function findThreadRootForPost(posts: PulsePost[], postId: string): PulsePost | undefined {
+  for (const post of posts) {
+    if (post.id === postId) return post;
+    if (post.threadChildren?.some((c) => c.id === postId)) return post;
+  }
+  return undefined;
+}
+
+export function removePulseOrThreadChild(posts: PulsePost[], targetId: string): PulsePost[] {
+  const out: PulsePost[] = [];
+  for (const post of posts) {
+    if (post.id === targetId) continue;
+    if (post.threadChildren?.some((c) => c.id === targetId)) {
+      out.push({ ...post, threadChildren: post.threadChildren.filter((c) => c.id !== targetId) });
+    } else {
+      out.push(post);
+    }
+  }
+  return out;
+}
+
 export function mapProfileRow(row: Record<string, any>): UserProfile {
   const name = String(row.display_name || row.handle || 'Kruz User').slice(0, 16);
   const handle = String(row.handle || 'kruz_user');
@@ -169,15 +254,29 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     }
   }
 
-  const allPostIds = (postRows || []).map((r: any) => String(r.id)).filter(Boolean);
   const rawPostsById = new Map<string, any>();
   for (const r of postRows || []) {
     if (r?.id) rawPostsById.set(String(r.id), r);
   }
   const missingQuotedPostIds = new Set<string>();
+  const missingThreadRootIds = new Set<string>();
+  const pulseRootIds = new Set<string>();
   const quotedCommentIds = new Set<string>();
   const quotesCountByPostId = new Map<string, number>();
   for (const r of postRows || []) {
+    if (r?.kind === 'pulse' || !r?.kind) {
+      if (r?.thread_root_id) {
+        const rid = String(r.thread_root_id);
+        if (!rawPostsById.has(rid)) missingThreadRootIds.add(rid);
+        pulseRootIds.add(rid);
+      } else if (r?.parent_post_id) {
+        const pid = String(r.parent_post_id);
+        if (!rawPostsById.has(pid)) missingThreadRootIds.add(pid);
+        pulseRootIds.add(pid);
+      } else if (r?.id) {
+        pulseRootIds.add(String(r.id));
+      }
+    }
     if (r?.quoted_post_id) {
       const qpid = String(r.quoted_post_id);
       quotesCountByPostId.set(qpid, (quotesCountByPostId.get(qpid) ?? 0) + 1);
@@ -189,7 +288,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   }
 
   const [
-    commentRes,
+    extraThreadRootsRes,
+    threadChildrenRes,
     missingQuotedPostsRes,
     quotedCommentsRes,
     engRes,
@@ -198,11 +298,15 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     cEngRes,
     myStoryViewsRes,
   ] = await Promise.all([
-    allPostIds.length
+    missingThreadRootIds.size
+      ? supabase.from('posts').select('*, author:profiles!posts_author_id_fkey(*)').in('id', Array.from(missingThreadRootIds))
+      : Promise.resolve({ data: [] as any[] }),
+    pulseRootIds.size
       ? supabase
-          .from('post_comments')
-          .select('id,post_id,author_id,parent_comment_id,body,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
-          .in('post_id', allPostIds)
+          .from('posts')
+          .select('*, author:profiles!posts_author_id_fkey(*)')
+          .in('thread_root_id', Array.from(pulseRootIds).slice(0, 60))
+          .order('thread_position', { ascending: true })
           .order('created_at', { ascending: true })
       : Promise.resolve({ data: [] as any[] }),
     missingQuotedPostIds.size
@@ -230,6 +334,22 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       ? supabase.from('story_views').select('story_id,liked').eq('viewer_id', currentUserId)
       : Promise.resolve({ data: [] as any[] }),
   ]);
+
+  const mergedPostRows: any[] = [...(postRows || [])];
+  for (const extra of [...(extraThreadRootsRes.data || []), ...(threadChildrenRes.data || [])]) {
+    if (extra?.id && !rawPostsById.has(String(extra.id))) {
+      rawPostsById.set(String(extra.id), extra);
+      mergedPostRows.push(extra);
+    }
+  }
+  const mergedPostIds = Array.from(new Set(mergedPostRows.map((r: any) => String(r?.id || '')).filter(Boolean)));
+  const commentRes = mergedPostIds.length
+    ? await supabase
+        .from('post_comments')
+        .select('id,post_id,author_id,parent_comment_id,body,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+        .in('post_id', mergedPostIds.slice(0, 100))
+        .order('created_at', { ascending: true })
+    : { data: [] as any[] };
 
   const commentsByPost = new Map<string, any[]>();
   for (const c of commentRes.data || []) {
@@ -338,7 +458,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const squadPosts: SquadPost[] = [];
   const reels: ReelItem[] = [];
 
-  for (const r of postRows || []) {
+  for (const r of mergedPostRows) {
     const author = r.author ? mapProfileRow(r.author) : { ...EMPTY_PROFILE, id: r.author_id, name: 'Kruz User', handle: 'kruz_user' };
     if (author.accountStatus === 'suspended' || author.isBanned) continue;
     const mediaList: PostMediaItem[] = Array.isArray(r.media_json)
@@ -415,6 +535,10 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         quotedPost: quoted,
         space: embeddedSpace,
         subscriberOnly: Boolean(r.subscriber_only),
+        parentPostId: r.parent_post_id ? String(r.parent_post_id) : undefined,
+        threadRootId: r.thread_root_id ? String(r.thread_root_id) : undefined,
+        threadPosition: Number(r.thread_position || 0),
+        threadChildren: [],
       });
     } else if (r.kind === 'squad') {
       const pid = String(r.id);
@@ -928,9 +1052,10 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const storiesList = Array.from(storyMap.values());
   seedProfilesFromFeeds(posts, squadPosts, reels, threads);
 
+  const assembledPosts = assemblePulseThreads(posts);
   return {
     profile,
-    posts,
+    posts: assembledPosts,
     squadPosts,
     reels,
     stories: storiesList,

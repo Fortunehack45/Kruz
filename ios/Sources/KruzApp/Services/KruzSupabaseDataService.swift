@@ -179,8 +179,40 @@ public enum KruzSupabaseDataService {
         }
         bundle.communities = cArr.map { parseCommunity($0, joinedSlugs: joinedSlugs, roles: commRoles, myId: uid) }
 
-        // Hydrate comments for visible posts
-        let postIds = postsArr.compactMap { optStr($0, "id") }.prefix(50)
+        // Hydrate missing thread roots/children so 3+ post threads load completely in one wave
+        var threadChildRows: [[String: Any]] = []
+        var pulseRootIds = postsArr
+            .filter { (optStr($0, "kind") ?? "pulse").lowercased() == "pulse" && optStr($0, "thread_root_id") == nil }
+            .compactMap { optStr($0, "id") }
+        let fetchedIdsSet = Set(postsArr.compactMap { optStr($0, "id") })
+        let missingRootIds = Array(Set(postsArr.compactMap { optStr($0, "thread_root_id") ?? optStr($0, "parent_post_id") }.filter { !fetchedIdsSet.contains($0) }))
+        var mergedPostsArr = postsArr
+        if !missingRootIds.isEmpty {
+            let rootIn = missingRootIds.prefix(50).joined(separator: ",")
+            let extraRoots = await client.fetchTable(
+                "posts",
+                query: "select=*,author:profiles!posts_author_id_fkey(*)&id=in.(\(rootIn))"
+            )
+            mergedPostsArr.append(contentsOf: extraRoots)
+            pulseRootIds.append(contentsOf: extraRoots.compactMap { optStr($0, "id") })
+        }
+        let uniqueRootIds = Array(Set(pulseRootIds)).prefix(50)
+        if !uniqueRootIds.isEmpty {
+            let childIn = uniqueRootIds.joined(separator: ",")
+            threadChildRows = await client.fetchTable(
+                "posts",
+                query: "select=*,author:profiles!posts_author_id_fkey(*)&thread_root_id=in.(\(childIn))&order=thread_position.asc,created_at.asc"
+            )
+            let knownIds = Set(mergedPostsArr.compactMap { optStr($0, "id") })
+            for child in threadChildRows {
+                if let cid = optStr(child, "id"), !knownIds.contains(cid) {
+                    mergedPostsArr.append(child)
+                }
+            }
+        }
+
+        // Hydrate comments for visible posts (including thread children)
+        let postIds = Array(Set(mergedPostsArr.compactMap { optStr($0, "id") })).prefix(100)
         var commentsByPostId: [String: [[String: Any]]] = [:]
         if !postIds.isEmpty {
             let inList = postIds.joined(separator: ",")
@@ -195,7 +227,7 @@ public enum KruzSupabaseDataService {
         var pulseList: [PulsePostItem] = []
         var squadList: [SquadThreadItem] = []
         var reelList: [ReelCardItem] = []
-        for row in postsArr {
+        for row in mergedPostsArr {
             if let authorDict = row["author"] as? [String: Any] {
                 if resolveEffectiveAccountStatus(authorDict) == "suspended" { continue }
                 let parsedAuthor = parseProfile(authorDict)
@@ -212,7 +244,7 @@ public enum KruzSupabaseDataService {
                 pulseList.append(parsePulsePost(row, comments: cRows, likedIds: likedIds, repostedIds: repostedIds, bookmarkedIds: bookmarkedIds, pollVotes: pollVotes, pinnedPostId: pinnedId, linkedSpace: spacesByPostId[pid]))
             }
         }
-        bundle.posts = pulseList
+        bundle.posts = Self.assemblePulseThreads(pulseList)
         bundle.threads = squadList
         bundle.reels = reelList
 
@@ -485,8 +517,47 @@ public enum KruzSupabaseDataService {
             quotes: optInt(row, "quotes_count"),
             bookmarks: optInt(row, "bookmarks_count"),
             bookmarked: bookmarkedIds.contains(id),
-            replies: buildPulseReplyTree(comments)
+            replies: buildPulseReplyTree(comments),
+            parentPostId: optStr(row, "parent_post_id"),
+            threadRootId: optStr(row, "thread_root_id"),
+            threadPosition: optInt(row, "thread_position")
         )
+    }
+
+    public static func assemblePulseThreads(_ rawPosts: [PulsePostItem]) -> [PulsePostItem] {
+        guard !rawPosts.isEmpty else { return [] }
+        var byId: [String: PulsePostItem] = [:]
+        for post in rawPosts { byId[post.id] = post }
+
+        var childrenByRoot: [String: [(pos: Int, idx: Int, item: PulsePostItem)]] = [:]
+        var attachedChildIds = Set<String>()
+
+        for (revIdx, post) in rawPosts.reversed().enumerated() {
+            let rootKeyRaw = (post.threadRootId?.isEmpty == false ? post.threadRootId : nil)
+                ?? (post.parentPostId?.isEmpty == false ? post.parentPostId : nil)
+            guard let rootKey = rootKeyRaw, rootKey != post.id, let root = byId[rootKey] else { continue }
+            guard root.handle.caseInsensitiveCompare(post.handle) == .orderedSame else { continue }
+            childrenByRoot[rootKey, default: []].append((post.threadPosition, revIdx, post))
+            attachedChildIds.insert(post.id)
+        }
+
+        var result: [PulsePostItem] = []
+        for var post in rawPosts where !attachedChildIds.contains(post.id) {
+            if let kids = childrenByRoot[post.id], !kids.isEmpty {
+                let sorted = kids.sorted { a, b in
+                    a.pos != b.pos ? a.pos < b.pos : a.idx < b.idx
+                }.map { tuple -> PulsePostItem in
+                    var copy = tuple.item
+                    copy.threadChildren = []
+                    return copy
+                }
+                post.threadChildren = sorted
+            } else {
+                post.threadChildren = []
+            }
+            result.append(post)
+        }
+        return result
     }
 
     private static func buildPulseReplyTree(_ rows: [[String: Any]]) -> [PulseReplyItem] {

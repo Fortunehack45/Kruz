@@ -477,6 +477,10 @@ public struct PulsePostItem: Identifiable, Hashable {
     public var bookmarks: Int = 0
     public var bookmarked: Bool = false
     public var replies: [PulseReplyItem] = []
+    public var parentPostId: String? = nil
+    public var threadRootId: String? = nil
+    public var threadPosition: Int = 0
+    public var threadChildren: [PulsePostItem] = []
 
     public var effectiveMedia: [PostMediaItem] {
         if !mediaItems.isEmpty { return mediaItems }

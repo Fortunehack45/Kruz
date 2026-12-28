@@ -250,6 +250,10 @@ export interface PulsePost {
   };
   space?: AudioSpace;
   subscriberOnly?: boolean;
+  parentPostId?: string;
+  threadRootId?: string;
+  threadPosition?: number;
+  threadChildren?: PulsePost[];
 }
 
 export interface SquadComment {

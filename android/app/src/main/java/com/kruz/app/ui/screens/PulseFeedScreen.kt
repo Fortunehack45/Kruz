@@ -23,8 +23,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -46,6 +49,7 @@ import com.kruz.app.model.QuotedPostSnapshot
 import com.kruz.app.model.SpaceItem
 import com.kruz.app.model.StoryUserGroup
 import com.kruz.app.model.SubscriptionTier
+import com.kruz.app.model.findThreadRootForPost
 import com.kruz.app.ui.components.EmbeddedQuoteCard
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
@@ -139,6 +143,7 @@ fun PulseFeedScreen(
     onShareReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onVotePoll: (String, String) -> Unit,
     onAddReply: (String, String, String?, String?) -> Unit,
+    onAppendToThread: (rootPostId: String, lastPostId: String, nextPosition: Int, body: String) -> Unit = { _, _, _, _ -> },
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
     initialScrollIndex: Int = 0,
@@ -228,7 +233,7 @@ fun PulseFeedScreen(
         if (expandSpacesNonce > 0) showSpaces = true
     }
 
-    val activePost = posts.find { it.id == openPostId }
+    val activePost = openPostId?.let { findThreadRootForPost(posts, it) }
     if (activePost != null) {
         val threadListState = rememberLazyListState()
         val threadScrolled by remember {
@@ -301,7 +306,7 @@ fun PulseFeedScreen(
                                 Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
                             }
                             Text(
-                                if (focalReply != null) "Reply" else if (activePost.replies.isNotEmpty()) "Thread" else "Post",
+                                if (focalReply != null) "Reply" else if (activePost.threadChildren.isNotEmpty() || activePost.replies.isNotEmpty()) "Thread" else "Post",
                                 color = p.inkPrimary,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 17.sp,
@@ -617,6 +622,217 @@ fun PulseFeedScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Connected author thread continuation posts (separate from Replies!)
+                if (focalReply == null && (activePost.threadChildren.isNotEmpty() || (currentUserHandle.isNotBlank() && currentUserHandle.equals(activePost.handle, ignoreCase = true)))) {
+                    val threadKids = activePost.threadChildren
+                    val isThreadAuthor = currentUserHandle.isNotBlank() && currentUserHandle.equals(activePost.handle, ignoreCase = true)
+                    if (threadKids.isNotEmpty()) {
+                        items(threadKids.size, key = { "thr-${threadKids[it].id}" }) { idx ->
+                            val child = threadKids[idx]
+                            val hasNext = idx < threadKids.lastIndex || isThreadAuthor
+                            val childRailColor = p.borderStrong
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .drawBehind {
+                                        val railX = 19.dp.toPx()
+                                        drawLine(
+                                            color = childRailColor,
+                                            start = Offset(railX, 0f),
+                                            end = Offset(railX, 10.dp.toPx()),
+                                            strokeWidth = 2.dp.toPx(),
+                                            cap = StrokeCap.Round,
+                                        )
+                                        if (hasNext) {
+                                            val startY = 52.dp.toPx()
+                                            if (size.height > startY) {
+                                                drawLine(
+                                                    color = childRailColor,
+                                                    start = Offset(railX, startY),
+                                                    end = Offset(railX, size.height),
+                                                    strokeWidth = 2.dp.toPx(),
+                                                    cap = StrokeCap.Round,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    .padding(top = 10.dp, bottom = if (hasNext) 14.dp else 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(modifier = Modifier.width(38.dp).clickable { onOpenProfile(child.handle) }) {
+                                    KruzAvatar(
+                                        initials = child.initials,
+                                        colorHex = child.accentHex,
+                                        drawableRes = child.avatarRes,
+                                        avatarUrl = child.avatarUrl,
+                                        isSelfAvatar = isThreadAuthor,
+                                        size = 38.dp,
+                                        isSquare = child.isSquareAvatar,
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(child.authorName, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (child.verified) VerifiedBadge(size = 13.dp, isOrg = child.isSquareAvatar, isGov = child.isGov)
+                                        if (!child.affiliatedOrg.isNullOrBlank()) {
+                                            KruzAffiliateBadge(orgName = child.affiliatedOrg, avatarUrl = child.affiliatedOrgAvatarUrl, size = 14.dp)
+                                        }
+                                        Text("@${child.handle} · ${child.timeAgo}", color = p.inkMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (child.body.isNotBlank()) {
+                                        KruzRichText(
+                                            text = child.body,
+                                            color = p.inkPrimary,
+                                            fontSize = 15.sp,
+                                            lineHeight = 22.sp,
+                                            onMentionClick = { onOpenProfile(it) },
+                                            onHashtagClick = { onSearchHashtag("#$it") },
+                                            onCommunityClick = onOpenCommunity,
+                                        )
+                                    }
+                                    val cMedia = child.effectiveMedia
+                                    if (cMedia.isNotEmpty()) {
+                                        KruzMediaGrid(
+                                            media = cMedia,
+                                            maxHeightDp = 240.dp,
+                                            authorName = child.authorName,
+                                            postId = child.id,
+                                            authorHandle = child.handle,
+                                            authorAvatarUrl = child.avatarUrl,
+                                            authorIsSquare = child.isSquareAvatar,
+                                            authorVerified = child.verified,
+                                            authorIsOrg = child.isSquareAvatar,
+                                            authorIsGov = child.isGov,
+                                            authorAffiliatedOrg = child.affiliatedOrg,
+                                            authorAffiliatedOrgAvatarUrl = child.affiliatedOrgAvatarUrl,
+                                            caption = child.body,
+                                            likes = child.likes,
+                                            reposts = child.reposts + child.quotes,
+                                            replies = countReplies(child.replies),
+                                            liked = child.liked,
+                                            reposted = child.reposted,
+                                            bookmarked = child.bookmarked,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Row(modifier = Modifier.clickable { onToggleLike(child.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Icon(if (child.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = "Like", tint = if (child.liked) p.brand else p.inkSecondary, modifier = Modifier.size(18.dp))
+                                                Text("${child.likes}", color = if (child.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp)
+                                            }
+                                            Row(modifier = Modifier.clickable { onOpenRepostMenu(child) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Icon(if (child.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost", tint = if (child.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
+                                                Text("${child.reposts + child.quotes}", color = if (child.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp)
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                if (child.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
+                                                contentDescription = "Bookmark",
+                                                tint = if (child.bookmarked) p.brand else p.inkSecondary,
+                                                modifier = Modifier.size(17.dp).clickable { onToggleBookmark(child.id) },
+                                            )
+                                            Icon(KruzIcons.Export, contentDescription = "Share", tint = p.inkSecondary, modifier = Modifier.size(17.dp).clickable { onOpenShareSheet(child) })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (isThreadAuthor && threadKids.isNotEmpty()) {
+                        item(key = "thr-add-another") {
+                            var addingOpen by remember(activePost.id) { mutableStateOf(false) }
+                            var addDraft by remember(activePost.id) { mutableStateOf("") }
+                            val lastChild = threadKids.lastOrNull() ?: activePost
+                            val nextPos = threadKids.size + 1
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(11.dp),
+                                verticalAlignment = if (addingOpen) Alignment.Top else Alignment.CenterVertically,
+                            ) {
+                                Box(modifier = Modifier.width(38.dp), contentAlignment = Alignment.Center) {
+                                    KruzAvatar(
+                                        initials = userInitials,
+                                        colorHex = 0xFF2E323B,
+                                        drawableRes = userAvatarRes,
+                                        avatarUrl = userAvatarUrl,
+                                        isSelfAvatar = true,
+                                        size = 24.dp,
+                                        isSquare = activePost.isSquareAvatar,
+                                    )
+                                }
+                                if (!addingOpen) {
+                                    Text(
+                                        "+ Add another post",
+                                        color = p.brand,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clickable { addingOpen = true }
+                                            .padding(vertical = 6.dp),
+                                    )
+                                } else {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        BasicTextField(
+                                            value = addDraft,
+                                            onValueChange = { if (it.length <= 280) addDraft = it },
+                                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.sp),
+                                            cursorBrush = SolidColor(p.brand),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(p.bgSubtle)
+                                                .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            decorationBox = { inner ->
+                                                if (addDraft.isEmpty()) Text("Add another post to your thread…", color = p.inkMuted, fontSize = 14.sp)
+                                                inner()
+                                            },
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                "Post",
+                                                color = p.btnSolidInk,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(if (addDraft.isNotBlank()) p.btnSolidBg else p.bgCard)
+                                                    .clickable(enabled = addDraft.isNotBlank()) {
+                                                        onAppendToThread(activePost.id, lastChild.id, nextPos, addDraft.trim())
+                                                        addDraft = ""
+                                                        addingOpen = false
+                                                    }
+                                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                            )
+                                            Text(
+                                                "Cancel",
+                                                color = p.inkMuted,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clickable { addDraft = ""; addingOpen = false }
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "thr-divider") {
+                        HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
                     }
                 }
 

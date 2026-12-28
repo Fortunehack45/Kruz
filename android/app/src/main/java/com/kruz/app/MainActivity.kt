@@ -1,5 +1,10 @@
 package com.kruz.app
 
+import com.kruz.app.model.assemblePulseThreads
+import com.kruz.app.model.findPulseOrThreadChild
+import com.kruz.app.model.findThreadRootForPost
+import com.kruz.app.model.removePulseOrThreadChild
+import com.kruz.app.model.updatePulseOrThreadChild
 import com.kruz.app.ui.components.KruzChromeTouchShield
 import com.kruz.app.ui.components.KruzOverlayContainer
 
@@ -1971,27 +1976,67 @@ fun KruzAppRoot(
             }
         }
         val quotesCountByPostId = mutableMapOf<String, Int>()
+        val missingThreadRootIds = linkedSetOf<String>()
+        val pulseRootIds = linkedSetOf<String>()
         for (i in 0 until postsJson.length()) {
             val r = postsJson.optJSONObject(i) ?: continue
+            val rowKind = KruzSupabaseClient.optClean(r, "kind")?.lowercase() ?: "pulse"
+            if (rowKind == "pulse") {
+                val tRoot = KruzSupabaseClient.optClean(r, "thread_root_id")
+                val pParent = KruzSupabaseClient.optClean(r, "parent_post_id")
+                when {
+                    !tRoot.isNullOrBlank() -> {
+                        if (tRoot !in rawPostsById) missingThreadRootIds.add(tRoot)
+                        pulseRootIds.add(tRoot)
+                    }
+                    !pParent.isNullOrBlank() -> {
+                        if (pParent !in rawPostsById) missingThreadRootIds.add(pParent)
+                        pulseRootIds.add(pParent)
+                    }
+                    else -> r.optString("id").takeIf { it.isNotBlank() }?.let { pulseRootIds.add(it) }
+                }
+            }
             KruzSupabaseClient.optClean(r, "quoted_post_id")?.let { qpid ->
                 quotesCountByPostId[qpid] = (quotesCountByPostId[qpid] ?: 0) + 1
                 if (qpid !in rawPostsById) missingQuotedPostIds.add(qpid)
             }
             KruzSupabaseClient.optClean(r, "quoted_comment_id")?.let { missingQuotedCommentIds.add(it) }
         }
+        missingQuotedPostIds.addAll(missingThreadRootIds)
 
-        // Wave 2 parallel fetches: comments, missing quoted posts, missing quoted comments
-        val (cArrWave2, qpArrWave2, qcArrWave2) = coroutineScope {
-            val dComments = async { runCatching { if (allPostIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsForPosts(allPostIds) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
+        // Wave 2 parallel fetches: thread children, missing quoted/root posts, missing quoted comments
+        val (threadChildrenWave2, qpArrWave2, qcArrWave2) = coroutineScope {
+            val dChildren = async { runCatching { if (pulseRootIds.isNotEmpty()) KruzSupabaseClient.fetchThreadChildren(pulseRootIds.toList()) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
             val dQp = async { runCatching { if (missingQuotedPostIds.isNotEmpty()) KruzSupabaseClient.fetchPostsByIds(missingQuotedPostIds.toList()) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
             val dQc = async { runCatching { if (missingQuotedCommentIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsByIds(missingQuotedCommentIds.toList()) else org.json.JSONArray() }.getOrDefault(org.json.JSONArray()) }
-            Triple(dComments.await(), dQp.await(), dQc.await())
+            Triple(dChildren.await(), dQp.await(), dQc.await())
         }
+        val mergedPostsList = mutableListOf<org.json.JSONObject>()
+        for (i in 0 until postsJson.length()) {
+            postsJson.optJSONObject(i)?.let { mergedPostsList.add(it) }
+        }
+        val existingPostIds = allPostIds.toMutableSet()
         for (qi in 0 until qpArrWave2.length()) {
             val qr = qpArrWave2.optJSONObject(qi) ?: continue
             val qid = qr.optString("id")
-            if (qid.isNotBlank()) rawPostsById[qid] = qr
+            if (qid.isNotBlank()) {
+                rawPostsById[qid] = qr
+                if (qid in missingThreadRootIds && existingPostIds.add(qid)) {
+                    mergedPostsList.add(qr)
+                }
+            }
         }
+        for (ti in 0 until threadChildrenWave2.length()) {
+            val tr = threadChildrenWave2.optJSONObject(ti) ?: continue
+            val tid = tr.optString("id")
+            if (tid.isNotBlank()) {
+                rawPostsById[tid] = tr
+                if (existingPostIds.add(tid)) mergedPostsList.add(tr)
+            }
+        }
+        val cArrWave2 = runCatching {
+            if (existingPostIds.isNotEmpty()) KruzSupabaseClient.fetchCommentsForPosts(existingPostIds.toList()) else org.json.JSONArray()
+        }.getOrDefault(org.json.JSONArray())
         val quotedCommentsById = mutableMapOf<String, org.json.JSONObject>()
         for (qi in 0 until qcArrWave2.length()) {
             val qr = qcArrWave2.optJSONObject(qi) ?: continue
@@ -2079,8 +2124,7 @@ fun KruzAppRoot(
         val loadedPulse = mutableListOf<PulsePostItem>()
         val loadedSquad = mutableListOf<SquadThreadItem>()
         val loadedReels = mutableListOf<ReelCardItem>()
-        for (i in 0 until postsJson.length()) {
-            val r = postsJson.optJSONObject(i) ?: continue
+        for (r in mergedPostsList) {
             val postId = r.optString("id")
             val a = r.optJSONObject("author")
             if (a != null && KruzSupabaseClient.resolveEffectiveAccountStatus(a) == "suspended") continue
@@ -2208,6 +2252,9 @@ fun KruzAppRoot(
                             bookmarks = r.optInt("bookmarks_count", 0),
                             bookmarked = postId in myBookmarkedPosts,
                             replies = replyList,
+                            parentPostId = KruzSupabaseClient.optClean(r, "parent_post_id"),
+                            threadRootId = KruzSupabaseClient.optClean(r, "thread_root_id"),
+                            threadPosition = r.optInt("thread_position", 0),
                         ),
                     )
                 }
@@ -2339,7 +2386,7 @@ fun KruzAppRoot(
                 }
             }
         }
-        posts = loadedPulse
+        posts = assemblePulseThreads(loadedPulse)
         threads = loadedSquad
         if (loadedReels.isNotEmpty()) reels = loadedReels
 
@@ -3551,7 +3598,7 @@ fun KruzAppRoot(
                 Box(modifier = Modifier.fillMaxSize().background(palette.bgCanvas)) {
                     val selfInitials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
                     val deletePostEverywhere: (String) -> Unit = { postId ->
-                        posts = posts.filterNot { it.id == postId }
+                        posts = removePulseOrThreadChild(posts, postId)
                         threads = threads.filterNot { it.id == postId }
                         reels = reels.filterNot { it.id == postId }
                         if (openPulsePostId == postId) openPulsePostId = null
@@ -3566,16 +3613,16 @@ fun KruzAppRoot(
                         showToast("Post deleted")
                     }
                     val toggleLikePulse: (String) -> Unit = { id ->
-                        val nowLiked = posts.find { it.id == id }?.liked != true
-                        posts = posts.map { if (it.id == id) it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) else it }
+                        val nowLiked = findPulseOrThreadChild(posts, id)?.liked != true
+                        posts = updatePulseOrThreadChild(posts, id) { it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) }
                         if (KruzSupabaseClient.isSignedIn) {
                             scope.launch { KruzSupabaseClient.togglePostEngagement(id, "like", nowLiked) }
                         }
                     }
                     val toggleBookmarkPulse: (String) -> Unit = { id ->
-                        val was = posts.find { it.id == id }?.bookmarked == true
+                        val was = findPulseOrThreadChild(posts, id)?.bookmarked == true
                         val nowSaved = !was
-                        posts = posts.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                        posts = updatePulseOrThreadChild(posts, id) { it.copy(bookmarked = nowSaved) }
                         if (KruzSupabaseClient.isSignedIn) {
                             scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
                         }
@@ -3936,23 +3983,23 @@ fun KruzAppRoot(
                             onSharePost = { post -> shareSheetPulseId = post.id },
                             onOpenShareSheet = { post -> shareSheetPulseId = post.id },
                             onToggleLike = { id ->
-                                val nowLiked = posts.find { it.id == id }?.liked != true
-                                posts = posts.map { if (it.id == id) it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) else it }
+                                val nowLiked = findPulseOrThreadChild(posts, id)?.liked != true
+                                posts = updatePulseOrThreadChild(posts, id) { it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch { KruzSupabaseClient.togglePostEngagement(id, "like", nowLiked) }
                                 }
                             },
                             onToggleRepost = { id ->
-                                val nowReposted = posts.find { it.id == id }?.reposted != true
-                                posts = posts.map { if (it.id == id) it.copy(reposted = nowReposted, reposts = (it.reposts + if (nowReposted) 1 else -1).coerceAtLeast(0)) else it }
+                                val nowReposted = findPulseOrThreadChild(posts, id)?.reposted != true
+                                posts = updatePulseOrThreadChild(posts, id) { it.copy(reposted = nowReposted, reposts = (it.reposts + if (nowReposted) 1 else -1).coerceAtLeast(0)) }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch { KruzSupabaseClient.togglePostEngagement(id, "repost", nowReposted) }
                                 }
                             },
                             onToggleBookmark = { id ->
-                                val was = posts.find { it.id == id }?.bookmarked == true
+                                val was = findPulseOrThreadChild(posts, id)?.bookmarked == true
                                 val nowSaved = !was
-                                posts = posts.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                posts = updatePulseOrThreadChild(posts, id) { it.copy(bookmarked = nowSaved) }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
                                 }
@@ -4151,16 +4198,14 @@ fun KruzAppRoot(
                                     likes = 0,
                                     mediaItems = imageUrl?.let { listOf(PostMediaItem(url = it)) } ?: emptyList(),
                                 )
-                                posts = posts.map {
-                                    if (it.id == postId) {
-                                        it.copy(
-                                            replies = if (parentReplyId != null) {
-                                                appendReplyTree(it.replies, parentReplyId, entry)
-                                            } else {
-                                                it.replies + entry
-                                            },
-                                        )
-                                    } else it
+                                posts = updatePulseOrThreadChild(posts, postId) {
+                                    it.copy(
+                                        replies = if (parentReplyId != null) {
+                                            appendReplyTree(it.replies, parentReplyId, entry)
+                                        } else {
+                                            it.replies + entry
+                                        },
+                                    )
                                 }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
@@ -4171,14 +4216,68 @@ fun KruzAppRoot(
                                         )
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
                                         if (realId != null) {
-                                            posts = posts.map { p ->
-                                                if (p.id != postId) p
-                                                else p.copy(replies = updateReplyTree(p.replies, tempId) { it.copy(id = realId) })
+                                            posts = updatePulseOrThreadChild(posts, postId) { p ->
+                                                p.copy(replies = updateReplyTree(p.replies, tempId) { it.copy(id = realId) })
                                             }
                                         }
                                     }
                                 }
                                 showToast("Reply posted")
+                            },
+                            onAppendToThread = { rootPostId, lastPostId, nextPosition, body ->
+                                val clean = body.trim()
+                                if (clean.isNotBlank()) {
+                                    val selfInit = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" }
+                                    val tempChildId = "p-thr-${System.currentTimeMillis()}"
+                                    val rootPost = findThreadRootForPost(posts, rootPostId)
+                                    val newChild = PulsePostItem(
+                                        id = tempChildId,
+                                        authorName = userName.ifBlank { "You" },
+                                        handle = selfHandle.ifBlank { "you" },
+                                        campus = rootPost?.campus ?: campus,
+                                        initials = selfInit,
+                                        accentHex = 0xFF2E323B,
+                                        avatarRes = userAvatarRes,
+                                        avatarUrl = userAvatarUrl,
+                                        isSquareAvatar = isSquareAvatar,
+                                        verified = subscriptionTier != SubscriptionTier.FREE,
+                                        isGov = subscriptionTier.isGov,
+                                        affiliatedOrg = userAffiliatedOrg,
+                                        affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
+                                        timeAgo = "now",
+                                        timestampFull = "Just now",
+                                        category = "for-you",
+                                        body = clean,
+                                        views = 1,
+                                        likes = 0,
+                                        reposts = 0,
+                                        parentPostId = lastPostId,
+                                        threadRootId = rootPostId,
+                                        threadPosition = nextPosition,
+                                    )
+                                    posts = posts.map { p ->
+                                        if (p.id == rootPostId) p.copy(threadChildren = p.threadChildren + newChild) else p
+                                    }
+                                    val uuidRe = Regex("^[0-9a-fA-F-]{36}$")
+                                    if (!isRobolectric && KruzSupabaseClient.isSignedIn && uuidRe.matches(rootPostId)) {
+                                        scope.launch {
+                                            val row = JSONObject()
+                                                .put("author_id", KruzSupabaseClient.currentUserId)
+                                                .put("kind", "pulse")
+                                                .put("campus", rootPost?.campus ?: campus)
+                                                .put("body", clean)
+                                                .put("parent_post_id", if (uuidRe.matches(lastPostId)) lastPostId else rootPostId)
+                                                .put("thread_root_id", rootPostId)
+                                                .put("thread_position", nextPosition)
+                                            val inserted = KruzSupabaseClient.insertRow("posts", row)
+                                            val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                            if (realId != null) {
+                                                posts = updatePulseOrThreadChild(posts, tempChildId) { it.copy(id = realId) }
+                                            }
+                                        }
+                                    }
+                                    showToast("Added to thread")
+                                }
                             },
                             topContentPadding = topPad,
                             bottomContentPadding = bottomPad,
@@ -5914,23 +6013,23 @@ fun KruzAppRoot(
                                 activeTab = KruzTab.PULSE
                             },
                             onToggleLike = { id ->
-                                val nowLiked = posts.find { it.id == id }?.liked != true
-                                posts = posts.map { if (it.id == id) it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) else it }
+                                val nowLiked = findPulseOrThreadChild(posts, id)?.liked != true
+                                posts = updatePulseOrThreadChild(posts, id) { it.copy(liked = nowLiked, likes = (it.likes + if (nowLiked) 1 else -1).coerceAtLeast(0)) }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch { KruzSupabaseClient.togglePostEngagement(id, "like", nowLiked) }
                                 }
                             },
                             onToggleRepost = { id ->
-                                val nowReposted = posts.find { it.id == id }?.reposted != true
-                                posts = posts.map { if (it.id == id) it.copy(reposted = nowReposted, reposts = (it.reposts + if (nowReposted) 1 else -1).coerceAtLeast(0)) else it }
+                                val nowReposted = findPulseOrThreadChild(posts, id)?.reposted != true
+                                posts = updatePulseOrThreadChild(posts, id) { it.copy(reposted = nowReposted, reposts = (it.reposts + if (nowReposted) 1 else -1).coerceAtLeast(0)) }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch { KruzSupabaseClient.togglePostEngagement(id, "repost", nowReposted) }
                                 }
                             },
                             onToggleBookmark = { id ->
-                                val was = posts.find { it.id == id }?.bookmarked == true
+                                val was = findPulseOrThreadChild(posts, id)?.bookmarked == true
                                 val nowSaved = !was
-                                posts = posts.map { if (it.id == id) it.copy(bookmarked = nowSaved) else it }
+                                posts = updatePulseOrThreadChild(posts, id) { it.copy(bookmarked = nowSaved) }
                                 if (KruzSupabaseClient.isSignedIn) {
                                     scope.launch { KruzSupabaseClient.togglePostEngagement(id, "bookmark", nowSaved) }
                                 }
@@ -6030,11 +6129,16 @@ fun KruzAppRoot(
                             onOpenCreateSpace = { showCompose = false; showCreateSpace = true },
                             onCreatePulse = { body, mediaRes, pollOptions, extraEntries, quoteSnap, mediaItems ->
                                 val selfInit = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).ifBlank { "K" }
-                                val selfReplies = extraEntries.mapIndexed { idx, entry ->
-                                    PulseReplyItem(
-                                        id = "r-thr-${System.currentTimeMillis()}-$idx",
+                                val ts = System.currentTimeMillis()
+                                val localId = "p-$ts"
+                                val optimisticChildren = extraEntries.mapIndexed { idx, entry ->
+                                    val childId = "p-thr-$ts-$idx"
+                                    val parentId = if (idx == 0) localId else "p-thr-$ts-${idx - 1}"
+                                    PulsePostItem(
+                                        id = childId,
                                         authorName = userName.ifBlank { "You" },
                                         handle = selfHandle.ifBlank { "you" },
+                                        campus = campus,
                                         initials = selfInit,
                                         accentHex = 0xFF2E323B,
                                         avatarRes = userAvatarRes,
@@ -6045,10 +6149,17 @@ fun KruzAppRoot(
                                         affiliatedOrg = userAffiliatedOrg,
                                         affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                         timeAgo = "now",
-                                        body = entry.text.ifBlank { "Shared media." },
-                                        likes = 0,
+                                        timestampFull = "Just now",
+                                        category = "for-you",
+                                        body = entry.text,
                                         imageRes = entry.mediaRes,
                                         mediaItems = entry.resolvedMedia,
+                                        views = 1,
+                                        likes = 0,
+                                        reposts = 0,
+                                        parentPostId = parentId,
+                                        threadRootId = localId,
+                                        threadPosition = idx + 1,
                                     )
                                 }
                                 val builtPoll = if (pollOptions.size >= 2) {
@@ -6058,7 +6169,6 @@ fun KruzAppRoot(
                                         options = pollOptions.mapIndexed { idx, lbl -> PollOptionData("opt-$idx", lbl, 0) },
                                     )
                                 } else null
-                                val localId = "p-${System.currentTimeMillis()}"
                                 posts = listOf(
                                     PulsePostItem(
                                         id = localId,
@@ -6085,7 +6195,9 @@ fun KruzAppRoot(
                                         views = 1,
                                         likes = 0,
                                         reposts = 0,
-                                        replies = selfReplies,
+                                        replies = emptyList(),
+                                        threadPosition = 0,
+                                        threadChildren = optimisticChildren,
                                     ),
                                 ) + posts
                                 if (quoteSnap != null && !quoteSnap.isComment) {
@@ -6093,34 +6205,39 @@ fun KruzAppRoot(
                                 }
                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
-                                        val uploadedMediaJson = org.json.JSONArray()
-                                        val uploadedMediaItems = mutableListOf<PostMediaItem>()
-                                        for (item in mediaItems) {
-                                            val rawUrl = item.url
-                                            val finalUrl = if (!rawUrl.isNullOrBlank() && (rawUrl.startsWith("content://") || rawUrl.startsWith("file://") || rawUrl.startsWith("/"))) {
-                                                KruzSupabaseClient.uploadMediaUri(ctx, "posts", rawUrl, isVideo = item.isVideo, uploadLabel = "Uploading post media...") ?: rawUrl
-                                            } else rawUrl
-                                            val thumbUrl = if (item.isVideo && !rawUrl.isNullOrBlank()) {
-                                                val thumbBytes = KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, rawUrl)
-                                                if (thumbBytes != null && thumbBytes.isNotEmpty()) {
-                                                    KruzSupabaseClient.uploadMedia("posts", "thumb_${System.currentTimeMillis()}.jpg", thumbBytes)
+                                        suspend fun uploadMediaList(list: List<PostMediaItem>): Pair<org.json.JSONArray, List<PostMediaItem>> {
+                                            val json = org.json.JSONArray()
+                                            val uploaded = mutableListOf<PostMediaItem>()
+                                            for (item in list) {
+                                                val rawUrl = item.url
+                                                val finalUrl = if (!rawUrl.isNullOrBlank() && (rawUrl.startsWith("content://") || rawUrl.startsWith("file://") || rawUrl.startsWith("/"))) {
+                                                    KruzSupabaseClient.uploadMediaUri(ctx, "posts", rawUrl, isVideo = item.isVideo, uploadLabel = "Uploading post media...") ?: rawUrl
+                                                } else rawUrl
+                                                val thumbUrl = if (item.isVideo && !rawUrl.isNullOrBlank()) {
+                                                    val thumbBytes = KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, rawUrl)
+                                                    if (thumbBytes != null && thumbBytes.isNotEmpty()) {
+                                                        KruzSupabaseClient.uploadMedia("posts", "thumb_${System.currentTimeMillis()}.jpg", thumbBytes)
+                                                    } else null
                                                 } else null
-                                            } else null
-                                            if (!finalUrl.isNullOrBlank()) {
-                                                val mObj = JSONObject()
-                                                    .put("url", finalUrl)
-                                                    .put("type", if (item.isVideo) "video" else "image")
-                                                if (!thumbUrl.isNullOrBlank()) mObj.put("thumbnail_url", thumbUrl)
-                                                uploadedMediaJson.put(mObj)
-                                                uploadedMediaItems.add(item.copy(url = finalUrl, thumbnailUrl = thumbUrl ?: item.thumbnailUrl))
+                                                if (!finalUrl.isNullOrBlank()) {
+                                                    val mObj = JSONObject()
+                                                        .put("url", finalUrl)
+                                                        .put("type", if (item.isVideo) "video" else "image")
+                                                    if (!thumbUrl.isNullOrBlank()) mObj.put("thumbnail_url", thumbUrl)
+                                                    json.put(mObj)
+                                                    uploaded.add(item.copy(url = finalUrl, thumbnailUrl = thumbUrl ?: item.thumbnailUrl))
+                                                }
                                             }
+                                            return json to uploaded
                                         }
+                                        val (uploadedMediaJson, uploadedMediaItems) = uploadMediaList(mediaItems)
                                         val row = JSONObject()
                                             .put("author_id", KruzSupabaseClient.currentUserId)
                                             .put("kind", "pulse")
                                             .put("campus", campus)
                                             .put("body", body)
                                             .put("media_json", uploadedMediaJson)
+                                            .put("thread_position", 0)
                                         if (builtPoll != null) {
                                             val optsArr = org.json.JSONArray()
                                             builtPoll.options.forEach { o ->
@@ -6143,21 +6260,72 @@ fun KruzAppRoot(
                                             }
                                         }
                                         val inserted = KruzSupabaseClient.insertRow("posts", row)
-                                        val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
-                                        if (realId != null || uploadedMediaItems.isNotEmpty()) {
+                                        val realRootId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                        if (realRootId != null || uploadedMediaItems.isNotEmpty()) {
                                             posts = posts.map { p ->
                                                 if (p.id != localId) p
                                                 else p.copy(
-                                                    id = realId ?: p.id,
+                                                    id = realRootId ?: p.id,
                                                     mediaItems = if (uploadedMediaItems.isNotEmpty()) uploadedMediaItems else p.mediaItems,
+                                                    threadChildren = p.threadChildren.mapIndexed { ci, c ->
+                                                        c.copy(
+                                                            threadRootId = realRootId ?: c.threadRootId,
+                                                            parentPostId = if (ci == 0) (realRootId ?: c.parentPostId) else c.parentPostId,
+                                                        )
+                                                    },
                                                 )
+                                            }
+                                        }
+                                        if (realRootId != null && extraEntries.isNotEmpty()) {
+                                            var prevSavedId = realRootId
+                                            for ((idx, entry) in extraEntries.withIndex()) {
+                                                val tempChildId = optimisticChildren[idx].id
+                                                val (childMediaJson, childUploaded) = uploadMediaList(entry.resolvedMedia)
+                                                val childRow = JSONObject()
+                                                    .put("author_id", KruzSupabaseClient.currentUserId)
+                                                    .put("kind", "pulse")
+                                                    .put("campus", campus)
+                                                    .put("body", entry.text)
+                                                    .put("media_json", childMediaJson)
+                                                    .put("parent_post_id", prevSavedId)
+                                                    .put("thread_root_id", realRootId)
+                                                    .put("thread_position", idx + 1)
+                                                val childInserted = KruzSupabaseClient.insertRow("posts", childRow)
+                                                val realChildId = childInserted?.optString("id")?.takeIf { it.isNotBlank() }
+                                                if (realChildId != null) {
+                                                    val savedParent = prevSavedId
+                                                    prevSavedId = realChildId
+                                                    posts = posts.map { p ->
+                                                        if (p.id != realRootId) p
+                                                        else p.copy(
+                                                            threadChildren = p.threadChildren.mapIndexed { ci, c ->
+                                                                when {
+                                                                    c.id == tempChildId -> c.copy(
+                                                                        id = realChildId,
+                                                                        parentPostId = savedParent,
+                                                                        threadRootId = realRootId,
+                                                                        mediaItems = if (childUploaded.isNotEmpty()) childUploaded else c.mediaItems,
+                                                                    )
+                                                                    ci == idx + 1 -> c.copy(parentPostId = realChildId)
+                                                                    else -> c
+                                                                }
+                                                            },
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                                 quotedPostForCompose = null
                                 activeTab = KruzTab.PULSE
-                                showToast(if (quoteSnap != null) "Quote posted" else "Posted")
+                                showToast(
+                                    when {
+                                        extraEntries.isNotEmpty() -> "Thread posted (${extraEntries.size + 1} posts)"
+                                        quoteSnap != null -> "Quote posted"
+                                        else -> "Posted"
+                                    },
+                                )
                             },
                             onCreateReel = { caption, sound, isLivePk, videoUri ->
                                 val localReelId = "rl-${System.currentTimeMillis()}"

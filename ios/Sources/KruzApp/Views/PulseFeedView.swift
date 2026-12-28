@@ -34,6 +34,8 @@ struct PulseFeedView: View {
     @State private var editingPost: PulsePostItem? = nil
     @State private var editDraft = ""
     @State private var browserURL: URL? = nil
+    @State private var showAppendThread = false
+    @State private var appendThreadDraft = ""
 
     private var visiblePosts: [PulsePostItem] {
         switch subTab {
@@ -58,7 +60,8 @@ struct PulseFeedView: View {
 
     var body: some View {
         KruzCenteredFeedContainer {
-            if let activeId = openPostId, let idx = posts.firstIndex(where: { $0.id == activeId }) {
+            if let activeId = openPostId,
+               let idx = posts.firstIndex(where: { $0.id == activeId || $0.threadChildren.contains(where: { $0.id == activeId }) }) {
                 threadDetailView(post: $posts[idx])
             } else {
                 feedListView
@@ -312,7 +315,7 @@ struct PulseFeedView: View {
                         .background(palette.bgCard)
                         .clipShape(Circle())
                 }
-                Text(p.replies.isEmpty ? "Post" : "Thread")
+                Text((!p.threadChildren.isEmpty || !p.replies.isEmpty) ? "Thread" : "Post")
                     .font(.system(size: 17, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
                 Text(p.campus)
@@ -439,6 +442,134 @@ struct PulseFeedView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 20))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
+
+                    // Connected author thread continuation posts (separate from Replies)
+                    if !p.threadChildren.isEmpty {
+                        let isThreadAuthor = !userHandle.isEmpty && userHandle.caseInsensitiveCompare(p.handle) == .orderedSame
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(p.threadChildren.enumerated()), id: \.element.id) { cIdx, child in
+                                let drawRail = cIdx < p.threadChildren.count - 1 || isThreadAuthor
+                                HStack(alignment: .top, spacing: 11) {
+                                    VStack(spacing: 0) {
+                                        Rectangle().fill(palette.borderStrong).frame(width: 2, height: 10)
+                                        KruzAvatar(initials: child.initials, colorHex: child.accentHex, imageName: child.avatarImage, avatarUrl: child.avatarUrl, size: 38, isSquare: child.isSquareAvatar)
+                                        if drawRail {
+                                            Rectangle().fill(palette.borderStrong).frame(width: 2).frame(maxHeight: .infinity).padding(.top, 4)
+                                        }
+                                    }
+                                    .frame(width: 38)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        HStack(spacing: 4) {
+                                            Text(child.authorName).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                            if child.verified { KruzVerifiedBadge(size: 12.5, isOrg: child.isOrg, isGov: child.isGov, palette: palette) }
+                                            Text("@\(child.handle) · \(child.timeAgo)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                                        }
+                                        if !child.body.isEmpty {
+                                            Text(child.body).font(.system(size: 15)).foregroundColor(palette.inkPrimary)
+                                        }
+                                        ForEach(child.effectiveMedia) { media in
+                                            KruzMediaFrame(imageName: media.imageName.isEmpty ? nil : media.imageName, urlString: media.url, isVideo: media.isVideo, durationLabel: media.durationLabel)
+                                        }
+                                    }
+                                    .padding(.top, 10)
+                                    .padding(.bottom, drawRail ? 14 : 6)
+                                    Spacer(minLength: 0)
+                                }
+                            }
+                            if isThreadAuthor {
+                                if showAppendThread {
+                                    HStack(alignment: .top, spacing: 11) {
+                                        KruzAvatar(initials: p.initials, colorHex: p.accentHex, avatarUrl: userAvatarUrl, size: 24, isSquare: isSelfSquare)
+                                            .frame(width: 38)
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            TextField("Add another post to your thread…", text: $appendThreadDraft, axis: .vertical)
+                                                .font(.system(size: 14))
+                                                .foregroundColor(palette.inkPrimary)
+                                                .padding(10)
+                                                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                                            HStack(spacing: 10) {
+                                                Button("Post") {
+                                                    let clean = appendThreadDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                    guard !clean.isEmpty else { return }
+                                                    let lastId = p.threadChildren.last?.id ?? p.id
+                                                    let nextPos = p.threadChildren.count + 1
+                                                    let tempChild = PulsePostItem(
+                                                        id: "p-thr-\(UUID().uuidString)",
+                                                        authorName: p.authorName,
+                                                        handle: p.handle,
+                                                        campus: p.campus,
+                                                        initials: p.initials,
+                                                        avatarUrl: userAvatarUrl,
+                                                        accentHex: p.accentHex,
+                                                        isSquareAvatar: isSelfSquare,
+                                                        verified: p.verified,
+                                                        isOrg: p.isOrg,
+                                                        isGov: p.isGov,
+                                                        affiliatedOrg: p.affiliatedOrg,
+                                                        affiliatedOrgAvatarUrl: p.affiliatedOrgAvatarUrl,
+                                                        timeAgo: "now",
+                                                        timestampFull: "Just now",
+                                                        body: clean,
+                                                        views: 1,
+                                                        likes: 0,
+                                                        reposts: 0,
+                                                        parentPostId: lastId,
+                                                        threadRootId: p.id,
+                                                        threadPosition: nextPos
+                                                    )
+                                                    post.wrappedValue.threadChildren.append(tempChild)
+                                                    appendThreadDraft = ""
+                                                    showAppendThread = false
+                                                    let uid = KruzBackendClient.shared.currentUserId ?? ""
+                                                    if !uid.isEmpty {
+                                                        Task {
+                                                            _ = await KruzBackendClient.shared.insertRow("posts", payload: [
+                                                                "author_id": uid,
+                                                                "kind": "pulse",
+                                                                "campus": p.campus,
+                                                                "body": clean,
+                                                                "parent_post_id": lastId,
+                                                                "thread_root_id": p.id,
+                                                                "thread_position": nextPos,
+                                                            ])
+                                                        }
+                                                    }
+                                                    onToast?("Added to thread")
+                                                }
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(palette.btnSolidInk)
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 6)
+                                                .background(Capsule().fill(palette.btnSolidBg))
+                                                Button("Cancel") {
+                                                    appendThreadDraft = ""
+                                                    showAppendThread = false
+                                                }
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundColor(palette.inkMuted)
+                                            }
+                                        }
+                                    }
+                                    .padding(.top, 6)
+                                } else {
+                                    Button { showAppendThread = true } label: {
+                                        HStack(spacing: 11) {
+                                            KruzAvatar(initials: p.initials, colorHex: p.accentHex, avatarUrl: userAvatarUrl, size: 24, isSquare: isSelfSquare)
+                                                .frame(width: 38)
+                                            Text("+ Add another post")
+                                                .font(.system(size: 13.5, weight: .semibold))
+                                                .foregroundColor(palette.brand)
+                                            Spacer()
+                                        }
+                                        .padding(.top, 8)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            Rectangle().fill(palette.borderHairline).frame(height: 0.5).padding(.top, 10)
+                        }
+                        .padding(.horizontal, 16)
+                    }
 
                     if !p.replies.isEmpty {
                         HStack {

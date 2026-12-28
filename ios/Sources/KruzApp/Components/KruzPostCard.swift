@@ -38,6 +38,10 @@ struct KruzPulsePostCard: View {
     }
 
     var body: some View {
+        let hasThread = !post.threadChildren.isEmpty
+        let inlineParts = hasThread ? [post] + Array(post.threadChildren.prefix(1)) : []
+        let hasMoreParts = post.threadChildren.count >= 2
+
         VStack(alignment: .leading, spacing: 0) {
             if post.isPinned {
                 HStack(spacing: 6) {
@@ -52,6 +56,7 @@ struct KruzPulsePostCard: View {
                 .padding(.top, 10)
             }
 
+            if !hasThread {
             HStack(alignment: .top, spacing: 12) {
                 Button { onOpenProfile(post.handle) } label: {
                     KruzAvatar(
@@ -305,6 +310,153 @@ struct KruzPulsePostCard: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 13)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(inlineParts.enumerated()), id: \.element.id) { idx, part in
+                        let drawRail = idx < inlineParts.count - 1 || hasMoreParts
+                        HStack(alignment: .top, spacing: 11) {
+                            VStack(spacing: 0) {
+                                Button { onOpenProfile(part.handle) } label: {
+                                    KruzAvatar(
+                                        initials: part.initials,
+                                        colorHex: part.accentHex,
+                                        imageName: part.avatarImage,
+                                        avatarUrl: part.avatarUrl,
+                                        size: 38,
+                                        isSquare: part.isSquareAvatar
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                if drawRail {
+                                    Rectangle()
+                                        .fill(palette.borderStrong)
+                                        .frame(width: 2)
+                                        .frame(maxHeight: .infinity)
+                                        .padding(.top, 4)
+                                }
+                            }
+                            .frame(width: 38)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 4) {
+                                    Text(part.authorName)
+                                        .font(.system(size: 14.5, weight: .bold))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .lineLimit(1)
+                                    if part.verified {
+                                        KruzVerifiedBadge(size: 12.5, isOrg: part.isOrg, isGov: part.isGov, palette: palette)
+                                    }
+                                    if let org = part.affiliatedOrg, !org.isEmpty {
+                                        KruzAffiliateBadge(orgName: org, avatarUrl: part.affiliatedOrgAvatarUrl, size: 14, palette: palette)
+                                    }
+                                    Text("@\(part.handle) · \(part.timeAgo)")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(palette.inkMuted)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if idx == 0 {
+                                        KruzMoreMenu(palette: palette, items: buildMenuActions())
+                                    }
+                                }
+                                Button { onOpenPost(part.id) } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if !part.body.isEmpty {
+                                            Text(part.body)
+                                                .font(.system(size: 15))
+                                                .foregroundColor(palette.inkPrimary)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        ForEach(part.effectiveMedia) { media in
+                                            KruzMediaFrame(
+                                                imageName: media.imageName.isEmpty ? nil : media.imageName,
+                                                urlString: media.url,
+                                                isVideo: media.isVideo,
+                                                durationLabel: media.durationLabel
+                                            )
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+
+                                HStack {
+                                    Button { onOpenPost(part.id) } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "bubble.left")
+                                            let rc = totalReplies(part.replies)
+                                            if rc > 0 { Text("\(rc)") }
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    Button { onOpenRepostMenu(part) } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "arrow.2.squarepath")
+                                            Text(fmt(part.reposts))
+                                        }
+                                        .foregroundColor(part.reposted ? palette.emerald : palette.inkSecondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    HStack(spacing: 4) {
+                                        Image(systemName: part.liked ? "heart.fill" : "heart")
+                                        Text(fmt(part.likes))
+                                    }
+                                    .foregroundColor(part.liked ? palette.coral : palette.inkSecondary)
+                                    .onTapGesture {
+                                        if idx == 0 {
+                                            post.liked.toggle()
+                                            post.likes = max(0, post.likes + (post.liked ? 1 : -1))
+                                            let lk = post.liked
+                                            let pid = post.id
+                                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: pid, kind: "like", active: lk) }
+                                        } else if let ci = post.threadChildren.firstIndex(where: { $0.id == part.id }) {
+                                            post.threadChildren[ci].liked.toggle()
+                                            post.threadChildren[ci].likes = max(0, post.threadChildren[ci].likes + (post.threadChildren[ci].liked ? 1 : -1))
+                                            let lk = post.threadChildren[ci].liked
+                                            let cid = part.id
+                                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: cid, kind: "like", active: lk) }
+                                        }
+                                    }
+                                    Spacer()
+                                    Button { onOpenShareSheet(part) } label: {
+                                        Image(systemName: "square.and.arrow.up")
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .font(.system(size: 12.5))
+                                .foregroundColor(palette.inkSecondary)
+                                .padding(.top, 2)
+                                .padding(.bottom, drawRail ? 14 : 0)
+                            }
+                        }
+                    }
+
+                    if hasMoreParts {
+                        Button { onOpenPost(post.id) } label: {
+                            HStack(spacing: 11) {
+                                KruzAvatar(
+                                    initials: post.initials,
+                                    colorHex: post.accentHex,
+                                    imageName: post.avatarImage,
+                                    avatarUrl: post.avatarUrl,
+                                    size: 22,
+                                    isSquare: post.isSquareAvatar
+                                )
+                                .frame(width: 38, alignment: .center)
+                                Text("Show this thread")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(palette.brand)
+                                Spacer()
+                            }
+                            .padding(.top, 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+            }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
     }

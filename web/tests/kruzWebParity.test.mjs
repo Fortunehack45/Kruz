@@ -519,3 +519,54 @@ test('resolveEffectiveAccountStatus & kruzCache provide <10ms hits and accurate 
   clearUserCache();
   assert.equal(getCachedProfile('fast_user'), null);
 });
+
+test('assemblePulseThreads & updatePulseOrThreadChild group linked posts and isolate from comments', () => {
+  const {
+    assemblePulseThreads,
+    updatePulseOrThreadChild,
+    findPulseOrThreadChild,
+    removePulseOrThreadChild,
+  } = kruzApiMod;
+  const author = {
+    id: 'u-fortune',
+    name: 'Fortune',
+    handle: 'fortune',
+    campus: 'FUTA',
+    department: '',
+    level: '',
+    initials: 'FT',
+    accentColor: '#FF4F04',
+    avatarShape: 'circle',
+    verified: true,
+    kycVerified: true,
+    bio: '',
+    followers: 0,
+    following: 0,
+  };
+  const base = { author, timeAgo: '2m', category: 'for-you', tags: [], views: 10, likes: 1, reposts: 0, replies: [] };
+  const root = { ...base, id: 'r1', body: 'Part 1', threadPosition: 0 };
+  const c1 = { ...base, id: 'c1', body: 'Part 2', parentPostId: 'r1', threadRootId: 'r1', threadPosition: 1 };
+  const c2 = { ...base, id: 'c2', body: 'Part 3', parentPostId: 'c1', threadRootId: 'r1', threadPosition: 2 };
+  const other = {
+    ...base,
+    id: 'o1',
+    author: { ...author, id: 'u-ada', handle: 'ada', name: 'Ada' },
+    body: 'Hijack attempt',
+    parentPostId: 'r1',
+    threadRootId: 'r1',
+    threadPosition: 3,
+  };
+  const assembled = assemblePulseThreads([c2, other, c1, root]);
+  assert.equal(assembled.length, 2);
+  const groupedRoot = assembled.find((p) => p.id === 'r1');
+  assert.deepEqual(groupedRoot.threadChildren.map((c) => c.id), ['c1', 'c2']);
+  assert.equal(findPulseOrThreadChild(assembled, 'c2')?.body, 'Part 3');
+
+  const liked = updatePulseOrThreadChild(assembled, 'c1', (p) => ({ ...p, liked: true, likes: p.likes + 1 }));
+  assert.equal(findPulseOrThreadChild(liked, 'c1')?.liked, true);
+  assert.equal(findPulseOrThreadChild(liked, 'c1')?.likes, 2);
+  assert.equal(findPulseOrThreadChild(liked, 'r1')?.likes, 1);
+
+  const removed = removePulseOrThreadChild(liked, 'c2');
+  assert.deepEqual(removed.find((p) => p.id === 'r1').threadChildren.map((c) => c.id), ['c1']);
+});

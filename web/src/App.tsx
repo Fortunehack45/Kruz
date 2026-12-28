@@ -55,11 +55,14 @@ import {
   listStoryViewers,
   mapNotificationRows,
   mapProfileRow,
+  findPulseOrThreadChild,
+  findThreadRootForPost,
   mapSpaceRow,
   markConversationRead,
   markConversationUnread,
   markNotificationsReadWeb,
   recordStoryView,
+  removePulseOrThreadChild,
   resolveNotificationRoute,
   sendMessage,
   sendPasswordResetEmailWeb,
@@ -72,6 +75,7 @@ import {
   togglePinMessage,
   toggleSpaceReminder,
   toggleStoryLike,
+  updatePulseOrThreadChild,
   uploadKruzMedia,
   WALLET_NOTIFICATION_KINDS,
 } from './services/kruzApi';
@@ -1122,7 +1126,7 @@ export function App() {
   };
 
   const deletePostEverywhere = (postId: string) => {
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setPosts((prev) => removePulseOrThreadChild(prev, postId));
     setSquadPosts((prev) => prev.filter((s) => s.id !== postId));
     setReels((prev) => prev.filter((r) => r.id !== postId));
     setOpenPulsePostId((cur) => (cur === postId ? null : cur));
@@ -2474,72 +2478,60 @@ export function App() {
                     showToast('Posted');
                   }}
                   onToggleLike={(id) => {
-                    const target = posts.find((p) => p.id === id);
+                    const target = findPulseOrThreadChild(posts, id);
                     const nextActive = !target?.liked;
-                    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, liked: !p.liked, likes: p.likes + (p.liked ? -1 : 1) } : p)));
+                    setPosts((prev) => updatePulseOrThreadChild(prev, id, (p) => ({ ...p, liked: nextActive, likes: Math.max(0, p.likes + (nextActive ? 1 : -1)) })));
                     if (isUuid(id)) syncEngagement(id, 'like', nextActive);
                   }}
                   onToggleRepost={(id) => {
-                    const target = posts.find((p) => p.id === id);
+                    const target = findPulseOrThreadChild(posts, id);
                     const nextActive = !target?.reposted;
-                    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, reposted: !p.reposted, reposts: p.reposts + (p.reposted ? -1 : 1) } : p)));
+                    setPosts((prev) => updatePulseOrThreadChild(prev, id, (p) => ({ ...p, reposted: nextActive, reposts: Math.max(0, p.reposts + (nextActive ? 1 : -1)) })));
                     if (isUuid(id)) syncEngagement(id, 'repost', nextActive);
                   }}
                   onToggleBookmark={(id) => {
-                    const target = posts.find((p) => p.id === id);
+                    const target = findPulseOrThreadChild(posts, id);
                     const nextActive = !target?.bookmarked;
-                    setPosts((prev) => prev.map((p) => (p.id === id ? { ...p, bookmarked: !p.bookmarked } : p)));
+                    setPosts((prev) => updatePulseOrThreadChild(prev, id, (p) => ({ ...p, bookmarked: nextActive })));
                     if (isUuid(id)) syncEngagement(id, 'bookmark', nextActive);
                     showToast(target?.bookmarked ? 'Removed from Bookmarks' : 'Added to Bookmarks');
                   }}
                   onToggleReplyLike={(postId, replyId) => {
                     setPosts((prev) =>
-                      prev.map((p) =>
-                        p.id === postId
-                          ? {
-                              ...p,
-                              replies: updateReplyTree(p.replies, replyId, (r) => ({
-                                ...r,
-                                liked: !r.liked,
-                                likes: Math.max(0, r.likes + (r.liked ? -1 : 1)),
-                              })),
-                            }
-                          : p,
-                      ),
+                      updatePulseOrThreadChild(prev, postId, (p) => ({
+                        ...p,
+                        replies: updateReplyTree(p.replies, replyId, (r) => ({
+                          ...r,
+                          liked: !r.liked,
+                          likes: Math.max(0, r.likes + (r.liked ? -1 : 1)),
+                        })),
+                      })),
                     );
                     if (authUserId && isUuid(replyId)) void toggleCommentEngagement(replyId, 'like');
                   }}
                   onToggleReplyRepost={(postId, replyId) => {
                     setPosts((prev) =>
-                      prev.map((p) =>
-                        p.id === postId
-                          ? {
-                              ...p,
-                              replies: updateReplyTree(p.replies, replyId, (r) => ({
-                                ...r,
-                                reposted: !r.reposted,
-                                reposts: Math.max(0, (r.reposts ?? 0) + (r.reposted ? -1 : 1)),
-                              })),
-                            }
-                          : p,
-                      ),
+                      updatePulseOrThreadChild(prev, postId, (p) => ({
+                        ...p,
+                        replies: updateReplyTree(p.replies, replyId, (r) => ({
+                          ...r,
+                          reposted: !r.reposted,
+                          reposts: Math.max(0, (r.reposts ?? 0) + (r.reposted ? -1 : 1)),
+                        })),
+                      })),
                     );
                     if (authUserId && isUuid(replyId)) void toggleCommentEngagement(replyId, 'repost');
                   }}
                   onToggleReplyBookmark={(postId, replyId) => {
                     let nowSaved = false;
                     setPosts((prev) =>
-                      prev.map((p) =>
-                        p.id === postId
-                          ? {
-                              ...p,
-                              replies: updateReplyTree(p.replies, replyId, (r) => {
-                                nowSaved = !r.bookmarked;
-                                return { ...r, bookmarked: nowSaved };
-                              }),
-                            }
-                          : p,
-                      ),
+                      updatePulseOrThreadChild(prev, postId, (p) => ({
+                        ...p,
+                        replies: updateReplyTree(p.replies, replyId, (r) => {
+                          nowSaved = !r.bookmarked;
+                          return { ...r, bookmarked: nowSaved };
+                        }),
+                      })),
                     );
                     if (authUserId && isUuid(replyId)) {
                       void toggleCommentEngagement(replyId, 'bookmark').then(() =>
@@ -2575,8 +2567,8 @@ export function App() {
                       void supabase.rpc('toggle_poll_vote', { p_post_id: postId, p_option_id: optionId });
                     }
                     setPosts((prev) =>
-                      prev.map((p) => {
-                        if (p.id !== postId || !p.poll) return p;
+                      updatePulseOrThreadChild(prev, postId, (p) => {
+                        if (!p.poll) return p;
                         const prevId = p.poll.userVotedId;
                         if (prevId === optionId) {
                           return {
@@ -2637,18 +2629,59 @@ export function App() {
                       replies: [],
                     };
                     setPosts((prev) =>
+                      updatePulseOrThreadChild(prev, postId, (p) => ({
+                        ...p,
+                        replies: parentReplyId
+                          ? appendReplyTree(p.replies, parentReplyId, newEntry)
+                          : [...p.replies, newEntry],
+                      })),
+                    );
+                    showToast('Reply posted');
+                  }}
+                  onAppendToThread={(rootPostId, lastPostId, nextPosition, body) => {
+                    const clean = body.trim();
+                    if (!clean) return;
+                    const tempChildId = `p-thr-${Date.now()}`;
+                    const root = findThreadRootForPost(posts, rootPostId);
+                    const newChild: PulsePost = {
+                      id: tempChildId,
+                      author: { ...user, campus: root?.author.campus || campus },
+                      timeAgo: 'now',
+                      category: 'for-you',
+                      tags: [],
+                      body: clean,
+                      views: 1,
+                      likes: 0,
+                      reposts: 0,
+                      quotes: 0,
+                      replies: [],
+                      parentPostId: lastPostId,
+                      threadRootId: rootPostId,
+                      threadPosition: nextPosition,
+                      threadChildren: [],
+                    };
+                    setPosts((prev) =>
                       prev.map((p) =>
-                        p.id === postId
-                          ? {
-                              ...p,
-                              replies: parentReplyId
-                                ? appendReplyTree(p.replies, parentReplyId, newEntry)
-                                : [...p.replies, newEntry],
-                            }
+                        p.id === rootPostId
+                          ? { ...p, threadChildren: [...(p.threadChildren ?? []), newChild] }
                           : p,
                       ),
                     );
-                    showToast('Reply posted');
+                    if (authUserId && isUuid(rootPostId)) {
+                      void handlePost('pulse', {
+                        body: clean,
+                        parent_post_id: isUuid(lastPostId) ? lastPostId : rootPostId,
+                        thread_root_id: rootPostId,
+                        thread_position: nextPosition,
+                      }).then((realId) => {
+                        if (realId) {
+                          setPosts((prev) =>
+                            updatePulseOrThreadChild(prev, tempChildId, (c) => ({ ...c, id: realId })),
+                          );
+                        }
+                      });
+                    }
+                    showToast('Added to thread');
                   }}
                   onToast={showToast}
                 />
@@ -4543,10 +4576,37 @@ export function App() {
                 if (qp.isComment) quotePayload.quoted_comment_id = qp.id;
                 else quotePayload.quoted_post_id = qp.id;
               }
+              const ts = Date.now();
+              const extraEntries = opts?.extraThreadReplies ?? [];
+              const threadChildren: PulsePost[] = extraEntries.map((entry, idx) => {
+                const childId = `p-thr-${ts}-${idx}`;
+                const parentId = idx === 0 ? tempId : `p-thr-${ts}-${idx - 1}`;
+                return {
+                  id: childId,
+                  author: { ...user, campus },
+                  timeAgo: 'now',
+                  category: 'for-you',
+                  topic: opts?.topic,
+                  tags: [],
+                  body: entry.text || '',
+                  imageUrl: entry.imageUrl ?? entry.mediaItems?.[0]?.url,
+                  mediaItems: entry.mediaItems ?? (entry.imageUrl ? [{ url: entry.imageUrl, type: 'image' }] : []),
+                  views: 1,
+                  likes: 0,
+                  reposts: 0,
+                  quotes: 0,
+                  replies: [],
+                  parentPostId: parentId,
+                  threadRootId: tempId,
+                  threadPosition: idx + 1,
+                  threadChildren: [],
+                };
+              });
               void handlePost('pulse', {
                 body,
                 topic: opts?.topic || null,
                 media_json: opts?.mediaItems ?? (opts?.imageUrl ? [{ url: opts.imageUrl, type: 'image' }] : []),
+                thread_position: 0,
                 poll_json: opts?.pollOptions
                   ? {
                       totalVotes: 0,
@@ -4555,28 +4615,60 @@ export function App() {
                     }
                   : null,
                 ...quotePayload,
-              }).then((realId) => {
-                if (realId) setPosts((prev) => prev.map((p) => (p.id === tempId ? { ...p, id: realId } : p)));
+              }).then(async (realRootId) => {
+                if (!realRootId) return;
+                setPosts((prev) =>
+                  prev.map((p) =>
+                    p.id === tempId
+                      ? {
+                          ...p,
+                          id: realRootId,
+                          threadChildren: (p.threadChildren ?? []).map((c, idx) => ({
+                            ...c,
+                            threadRootId: realRootId,
+                            parentPostId: idx === 0 ? realRootId : c.parentPostId,
+                          })),
+                        }
+                      : p,
+                  ),
+                );
+                let prevSavedId = realRootId;
+                for (let idx = 0; idx < extraEntries.length; idx += 1) {
+                  const entry = extraEntries[idx];
+                  const tempChildId = threadChildren[idx].id;
+                  const childMedia = entry.mediaItems ?? (entry.imageUrl ? [{ url: entry.imageUrl, type: 'image' }] : []);
+                  const realChildId = await handlePost('pulse', {
+                    body: entry.text || '',
+                    topic: opts?.topic || null,
+                    media_json: childMedia,
+                    parent_post_id: prevSavedId,
+                    thread_root_id: realRootId,
+                    thread_position: idx + 1,
+                  });
+                  if (realChildId) {
+                    const savedParent = prevSavedId;
+                    prevSavedId = realChildId;
+                    setPosts((prev) =>
+                      prev.map((p) =>
+                        p.id !== realRootId
+                          ? p
+                          : {
+                              ...p,
+                              threadChildren: (p.threadChildren ?? []).map((c, ci) => {
+                                if (c.id === tempChildId) {
+                                  return { ...c, id: realChildId, parentPostId: savedParent, threadRootId: realRootId };
+                                }
+                                if (ci === idx + 1) {
+                                  return { ...c, parentPostId: realChildId };
+                                }
+                                return c;
+                              }),
+                            },
+                      ),
+                    );
+                  }
+                }
               });
-              const extraReplies: PostReply[] = (opts?.extraThreadReplies ?? []).map((entry, idx) => ({
-                id: `r-thr-${Date.now()}-${idx}`,
-                author: {
-                  name: user.name,
-                  handle: user.handle,
-                  campus,
-                  initials: user.initials,
-                  avatarUrl: user.avatarUrl,
-                  accentColor: user.accentColor,
-                  avatarShape: user.avatarShape,
-                  verified: user.verified,
-                },
-                body: entry.text || 'Shared a photo.',
-                imageUrl: entry.imageUrl,
-                timeAgo: 'now',
-                likes: 0,
-                views: 1,
-                replies: [],
-              }));
               setPosts((prev) => {
                 const updatedPrev = qp && !qp.isComment && qp.id
                   ? prev.map((p) => (p.id === qp.id ? { ...p, quotes: (p.quotes ?? 0) + 1 } : p))
@@ -4597,7 +4689,9 @@ export function App() {
                     likes: 0,
                     reposts: 0,
                     quotes: 0,
-                    replies: extraReplies,
+                    replies: [],
+                    threadPosition: 0,
+                    threadChildren,
                     poll: opts?.pollOptions
                       ? {
                           totalVotes: 0,
@@ -4612,7 +4706,13 @@ export function App() {
               setQuotedPostForCompose(null);
               setProfileViewUser(null);
               setActiveTab('pulse');
-              showToast(opts?.quotedPost ? 'Quote posted' : 'Posted');
+              showToast(
+                extraEntries.length > 0
+                  ? `Thread posted (${extraEntries.length + 1} posts)`
+                  : opts?.quotedPost
+                    ? 'Quote posted'
+                    : 'Posted',
+              );
             }}
             onCreateReel={(caption, soundTitle, posterUrl, isLivePk) => {
               const tempId = `rl-${Date.now()}`;

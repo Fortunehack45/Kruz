@@ -757,8 +757,9 @@ struct ComposeView: View {
                 ]
                 success = await KruzBackendClient.shared.insertRow("posts", payload: payload) != nil
             } else {
-                // Pulse Post (or multi-item thread)
-                var parentPostId: String? = nil
+                // Pulse Post (or real X-style multi-post thread saved as linked `posts` rows)
+                var rootPostId: String? = nil
+                var prevPostId: String? = nil
                 for (idx, item) in threadItems.enumerated() {
                     let cleanBody = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if cleanBody.isEmpty && item.photoData == nil && quotedPost == nil { continue }
@@ -778,6 +779,7 @@ struct ComposeView: View {
                             "reply_policy": replyPolicyKey,
                             "subscriber_only": subscriberOnly,
                             "media_items": mediaItems,
+                            "thread_position": 0,
                         ]
                         if let q = quotedPost {
                             payload["quoted_post_id"] = q.id
@@ -792,11 +794,27 @@ struct ComposeView: View {
                         }
                         if let inserted = await KruzBackendClient.shared.insertRow("posts", payload: payload),
                            let pid = inserted["id"] as? String {
-                            parentPostId = pid
+                            rootPostId = pid
+                            prevPostId = pid
                             success = true
                         }
-                    } else if let pid = parentPostId {
-                        _ = await KruzBackendClient.shared.insertComment(postId: pid, body: cleanBody)
+                    } else if let rId = rootPostId, let pId = prevPostId {
+                        let childPayload: [String: Any] = [
+                            "author_id": uid,
+                            "kind": "pulse",
+                            "body": cleanBody,
+                            "campus": campus,
+                            "reply_policy": replyPolicyKey,
+                            "subscriber_only": subscriberOnly,
+                            "media_items": mediaItems,
+                            "parent_post_id": pId,
+                            "thread_root_id": rId,
+                            "thread_position": idx,
+                        ]
+                        if let inserted = await KruzBackendClient.shared.insertRow("posts", payload: childPayload),
+                           let childPid = inserted["id"] as? String {
+                            prevPostId = childPid
+                        }
                     }
                 }
             }
