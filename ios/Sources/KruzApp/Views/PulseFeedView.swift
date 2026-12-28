@@ -3,14 +3,45 @@ import SwiftUI
 struct PulseFeedView: View {
     let palette: KruzPalette
     @Binding var posts: [PulsePostItem]
+    @Binding var stories: [StoryUserGroup]
+    var selfStory: StoryUserGroup? = nil
+    var spaces: [SpaceItem] = []
     let campus: String
     var userHandle: String = ""
+    var userAvatarUrl: String? = nil
+    var isSelfSquare: Bool = false
     @Binding var openPostId: String?
+
+    var onOpenProfile: (String) -> Void = { _ in }
+    var onOpenPostMarket: (PulsePostItem) -> Void = { _ in }
+    var onOpenStory: (Int) -> Void = { _ in }
+    var onOpenStoryComposer: () -> Void = {}
+    var onOpenSpace: (SpaceItem) -> Void = { _ in }
+    var onOpenSpaceReplay: (SpaceItem) -> Void = { _ in }
+    var onOpenCreateSpace: () -> Void = {}
+    var onQuotePost: (PulsePostItem) -> Void = { _ in }
+    var onSharePost: (PulsePostItem) -> Void = { _ in }
+    var onUnlockSubscriber: (PulsePostItem) -> Void = { _ in }
+    var onRefreshFeed: (() -> Void)? = nil
+    var onToast: ((String) -> Void)? = nil
+
     @State private var subTab = 0
     @State private var replyDraft = ""
     @State private var replySort = "Top"
+    @State private var replyTargetId: String? = nil
     @State private var followingAuthors: Set<String> = []
-    @State private var likedReplies: Set<String> = []
+    @State private var repostTarget: PulsePostItem? = nil
+    @State private var editingPost: PulsePostItem? = nil
+    @State private var editDraft = ""
+    @State private var browserURL: URL? = nil
+
+    private var visiblePosts: [PulsePostItem] {
+        switch subTab {
+        case 1: return posts.filter { $0.campus.caseInsensitiveCompare(campus) == .orderedSame }
+        case 2: return posts.filter { followingAuthors.contains($0.handle) || $0.category == "following" }
+        default: return posts
+        }
+    }
 
     private func fmt(_ n: Int) -> String {
         if n >= 1000 {
@@ -26,11 +57,76 @@ struct PulseFeedView: View {
     }
 
     var body: some View {
-        if let activeId = openPostId, let idx = posts.firstIndex(where: { $0.id == activeId }) {
-            threadDetailView(post: $posts[idx])
-        } else {
-            feedListView
+        KruzCenteredFeedContainer {
+            if let activeId = openPostId, let idx = posts.firstIndex(where: { $0.id == activeId }) {
+                threadDetailView(post: $posts[idx])
+            } else {
+                feedListView
+            }
         }
+        .confirmationDialog(
+            "Repost",
+            isPresented: Binding(get: { repostTarget != nil }, set: { if !$0 { repostTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let target = repostTarget {
+                Button(target.reposted ? "Undo repost" : "Repost") {
+                    toggleRepost(target)
+                    repostTarget = nil
+                }
+                Button("Quote post") {
+                    repostTarget = nil
+                    onQuotePost(target)
+                }
+                Button("Cancel", role: .cancel) { repostTarget = nil }
+            }
+        }
+        .sheet(isPresented: Binding(get: { editingPost != nil }, set: { if !$0 { editingPost = nil } })) {
+            if let ep = editingPost {
+                NavigationStack {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Edit within 15 minutes of posting.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(palette.inkMuted)
+                        TextEditor(text: $editDraft)
+                            .frame(minHeight: 140)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        Spacer()
+                    }
+                    .padding(16)
+                    .background(palette.bgCanvas)
+                    .navigationTitle("Edit Post")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editingPost = nil } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Save") {
+                                let newBody = editDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                guard !newBody.isEmpty else { return }
+                                if let idx = posts.firstIndex(where: { $0.id == ep.id }) {
+                                    posts[idx].body = newBody
+                                    posts[idx].edited = true
+                                }
+                                editingPost = nil
+                                Task {
+                                    let ok = await KruzBackendClient.shared.editOwnPost(postId: ep.id, body: newBody)
+                                    await MainActor.run {
+                                        onToast?(ok ? "Post updated" : "Edit window expired or unavailable")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .presentationDetents([.medium])
+            }
+        }
+        #if canImport(UIKit)
+        .sheet(isPresented: Binding(get: { browserURL != nil }, set: { if !$0 { browserURL = nil } })) {
+            if let u = browserURL { KruzInAppBrowser(url: u) }
+        }
+        #endif
     }
 
     private var feedListView: some View {
@@ -58,65 +154,69 @@ struct PulseFeedView: View {
                 .background(palette.bgCanvas)
                 .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
 
-                // Stories rail directly under sub-tabs
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        VStack(spacing: 5) {
-                            ZStack(alignment: .bottomTrailing) {
-                                KruzAvatar(initials: "K", colorHex: 0x2E323B, imageName: nil, size: 58)
-                                Image(systemName: "plus")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .frame(width: 20, height: 20)
-                                    .background(palette.brand)
-                                    .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 2))
-                                    .clipShape(Circle())
-                            }
-                            Text("Your story").font(.system(size: 11.5)).foregroundColor(palette.inkSecondary)
-                        }
-                        .frame(width: 64)
-                        ForEach(KruzConfig.stories) { st in
-                            VStack(spacing: 5) {
-                                KruzAvatar(initials: st.initials, colorHex: st.accentHex, imageName: st.avatarImage, size: 56)
-                                    .padding(3)
-                                    .overlay(
-                                        Circle().stroke(
-                                            st.isCloseFriends ? Color.green : (st.seen ? palette.borderStrong : palette.brand),
-                                            lineWidth: 2.2
-                                        )
-                                    )
-                                Text(st.handle.components(separatedBy: "_").first ?? st.handle)
-                                    .font(.system(size: 11.5)).foregroundColor(palette.inkSecondary).lineLimit(1)
-                            }
-                            .frame(width: 64)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                }
+                // Stories rail
+                KruzStoriesRail(
+                    palette: palette,
+                    stories: stories,
+                    selfStory: selfStory,
+                    userAvatarUrl: userAvatarUrl,
+                    userInitials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
+                    isSelfSquare: isSelfSquare,
+                    onOpenStory: onOpenStory,
+                    onOpenComposer: onOpenStoryComposer
+                )
 
-                // Sleek single-row Live Spaces bar with real photo avatars
+                // Live Spaces & Replays Strip
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 18) {
-                        ForEach(KruzConfig.spaces, id: \.0) { space in
-                            HStack(spacing: 7) {
-                                Circle().fill(palette.coral).frame(width: 6, height: 6)
-                                HStack(spacing: -6) {
-                                    KruzAvatar(initials: String(space.2.prefix(2)), colorHex: 0x3730A3, imageName: space.4, size: 20)
-                                        .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
-                                    KruzAvatar(initials: "K", colorHex: 0x2E323B, imageName: nil, size: 20)
-                                        .overlay(Circle().stroke(palette.bgCanvas, lineWidth: 1.5))
-                                }
-                                Text(space.0)
-                                    .font(.system(size: 13, weight: .semibold))
+                    HStack(spacing: 14) {
+                        Button(action: onOpenCreateSpace) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(palette.brand)
+                                Text("Start Space")
+                                    .font(.system(size: 12.5, weight: .bold))
                                     .foregroundColor(palette.inkPrimary)
-                                Text("\(space.3)")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(palette.inkMuted)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(palette.inkMuted)
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.bgSubtle))
+                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+
+                        ForEach(spaces) { space in
+                            Button {
+                                if space.status == "ended" && !(space.audioUrl ?? "").isEmpty {
+                                    onOpenSpaceReplay(space)
+                                } else {
+                                    onOpenSpace(space)
+                                }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Circle()
+                                        .fill(space.status == "live" ? palette.coral : (space.status == "scheduled" ? palette.amber : palette.inkMuted))
+                                        .frame(width: 6, height: 6)
+                                    KruzAvatar(
+                                        initials: space.avatarOneInitials,
+                                        colorHex: space.avatarOneColor,
+                                        avatarUrl: space.hostAvatarUrl,
+                                        size: 20,
+                                        isSquare: space.hostIsSquare
+                                    )
+                                    Text(space.title)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .lineLimit(1)
+                                    Text(space.status == "ended" ? "Replay" : "\(space.listeners)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(palette.inkMuted)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(palette.inkMuted)
+                                }
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -124,207 +224,71 @@ struct PulseFeedView: View {
                 }
                 .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
 
-                // X-Style Timeline Posts with real photos, poll, cashtag & exact 5-slot action bar
-                ForEach($posts) { $post in
-                    Button { openPostId = post.id } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            KruzAvatar(initials: post.initials, colorHex: post.accentHex, imageName: post.avatarImage, size: 38, isSquare: post.isSquareAvatar)
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(spacing: 4) {
-                                    Text(post.authorName)
-                                        .font(.system(size: 14.5, weight: .bold))
-                                        .foregroundColor(palette.inkPrimary)
-                                    if post.verified {
-                                        Image(systemName: "checkmark.seal.fill")
-                                            .font(.system(size: 12.5))
-                                            .foregroundColor(palette.brand)
-                                    }
-                                    if let org = post.affiliatedOrg, !org.isEmpty {
-                                        KruzAffiliateBadge(orgName: org, avatarUrl: post.affiliatedOrgAvatarUrl, size: 14, palette: palette)
-                                    }
-                                    Text("@\(post.handle) · \(post.timeAgo)")
-                                        .font(.system(size: 13))
-                                        .foregroundColor(palette.inkMuted)
-                                        .lineLimit(1)
-                                }
-
-                                Text(post.body)
-                                    .font(.system(size: 15))
-                                    .foregroundColor(palette.inkPrimary)
-                                    .multilineTextAlignment(.leading)
-
-                                if let imgName = post.imageName {
-                                    KruzMediaFrame(imageName: imgName)
-                                        .padding(.top, 2)
-                                }
-
-                                if let poll = post.poll {
-                                    pollBlock(poll: poll, postBinding: $post)
-                                        .padding(.top, 2)
-                                }
-
-                                if let ct = post.cashtag {
-                                    cashtagCard(ct)
-                                        .padding(.top, 2)
-                                }
-
-                                // Exact X 5-slot action bar (Reply · Repost · Like · Views · Bookmark + Share)
-                                HStack {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "bubble.left")
-                                        let rc = totalReplies(post.replies)
-                                        if rc > 0 { Text("\(rc)") }
-                                    }
-                                    Spacer()
-                                    Button {
-                                        post.reposted.toggle()
-                                        post.reposts += post.reposted ? 1 : -1
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "arrow.2.squarepath")
-                                            Text(fmt(post.reposts))
-                                        }
-                                        .foregroundColor(post.reposted ? palette.emerald : palette.inkSecondary)
-                                    }
-                                    Spacer()
-                                    Button {
-                                        post.liked.toggle()
-                                        post.likes += post.liked ? 1 : -1
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: post.liked ? "heart.fill" : "heart")
-                                            Text(fmt(post.likes))
-                                        }
-                                        .foregroundColor(post.liked ? palette.coral : palette.inkSecondary)
-                                    }
-                                    Spacer()
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "chart.bar")
-                                        Text(fmt(post.views))
-                                    }
-                                    Spacer()
-                                    HStack(spacing: 12) {
-                                        Button { post.bookmarked.toggle() } label: {
-                                            Image(systemName: post.bookmarked ? "bookmark.fill" : "bookmark")
-                                                .foregroundColor(post.bookmarked ? palette.brand : palette.inkSecondary)
-                                        }
-                                        Image(systemName: "square.and.arrow.up")
-                                    }
-                                }
-                                .font(.system(size: 12.5))
-                                .foregroundColor(palette.inkSecondary)
-                                .padding(.top, 4)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 13)
-                        .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
+                if visiblePosts.isEmpty {
+                    VStack(spacing: 10) {
+                        Text("No posts in this feed yet")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                        Text("Pull to refresh or tap + to share the first post on \(campus).")
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.inkMuted)
+                            .multilineTextAlignment(.center)
                     }
-                    .buttonStyle(.plain)
+                    .padding(40)
+                } else {
+                    ForEach(visiblePosts) { item in
+                        if let idx = posts.firstIndex(where: { $0.id == item.id }) {
+                            KruzPulsePostCard(
+                                palette: palette,
+                                post: $posts[idx],
+                                currentUserHandle: userHandle,
+                                onOpenPost: { openPostId = $0 },
+                                onOpenQuotedPost: { openPostId = $0 },
+                                onOpenProfile: onOpenProfile,
+                                onOpenPostMarket: onOpenPostMarket,
+                                onOpenRepostMenu: { repostTarget = $0 },
+                                onOpenShareSheet: onSharePost,
+                                onVotePoll: { pid, oid in
+                                    Task { _ = await KruzBackendClient.shared.togglePollVote(postId: pid, optionId: oid) }
+                                },
+                                onTogglePin: { target in
+                                    let nextPin = target.isPinned ? nil : target.id
+                                    for i in posts.indices {
+                                        posts[i].isPinned = (posts[i].id == nextPin)
+                                    }
+                                    Task { _ = await KruzBackendClient.shared.setPinnedPost(nextPin) }
+                                    onToast?(nextPin == nil ? "Unpinned" : "Pinned to profile")
+                                },
+                                onEditPost: { target in
+                                    editDraft = target.body
+                                    editingPost = target
+                                },
+                                onDeletePost: { target in
+                                    posts.removeAll { $0.id == target.id }
+                                    Task { _ = await KruzBackendClient.shared.deleteOwnPost(target.id) }
+                                    onToast?("Post deleted")
+                                },
+                                onUnlockSubscriber: onUnlockSubscriber,
+                                onOpenLink: { browserURL = $0 }
+                            )
+                        }
+                    }
                 }
             }
+            .padding(.bottom, 84)
+        }
+        .refreshable {
+            onRefreshFeed?()
         }
         .background(palette.bgCanvas)
     }
 
-    private func pollBlock(poll: PulsePoll, postBinding: Binding<PulsePostItem>) -> some View {
-        let total = max(1, poll.options.reduce(0) { $0 + $1.votes })
-        let hasVoted = poll.selectedId != nil
-        return VStack(alignment: .leading, spacing: 7) {
-            ForEach(poll.options) { opt in
-                let pct = Int(round(Double(opt.votes) * 100.0 / Double(total)))
-                let isSelected = poll.selectedId == opt.id
-                Button {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        if var p = postBinding.wrappedValue.poll {
-                            let prevId = p.selectedId
-                            if prevId == opt.id {
-                                if let oi = p.options.firstIndex(where: { $0.id == opt.id }) {
-                                    p.options[oi].votes = max(0, p.options[oi].votes - 1)
-                                }
-                                p.selectedId = nil
-                            } else {
-                                if let pid = prevId, let pi = p.options.firstIndex(where: { $0.id == pid }) {
-                                    p.options[pi].votes = max(0, p.options[pi].votes - 1)
-                                }
-                                if let oi = p.options.firstIndex(where: { $0.id == opt.id }) {
-                                    p.options[oi].votes += 1
-                                }
-                                p.selectedId = opt.id
-                            }
-                            postBinding.wrappedValue.poll = p
-                        }
-                    }
-                } label: {
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(palette.bgSubtle)
-                        if hasVoted {
-                            GeometryReader { geo in
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(isSelected ? palette.brand.opacity(0.28) : palette.borderStrong.opacity(0.5))
-                                    .frame(width: geo.size.width * CGFloat(pct) / 100.0)
-                            }
-                        }
-                        HStack {
-                            HStack(spacing: 6) {
-                                Text(opt.label)
-                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
-                                    .foregroundColor(palette.inkPrimary)
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 13))
-                                        .foregroundColor(palette.brand)
-                                }
-                            }
-                            Spacer()
-                            if hasVoted {
-                                Text("\(pct)%")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(palette.inkPrimary)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                    }
-                    .frame(height: 36)
-                }
-                .buttonStyle(.plain)
-            }
-            Text("\(total.formatted()) votes · \(poll.endsIn)")
-                .font(.system(size: 12))
-                .foregroundColor(palette.inkMuted)
-        }
-    }
-
-    private func cashtagCard(_ ct: PulseCashtag) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ct.symbol).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
-                HStack(spacing: 6) {
-                    Text(ct.price).font(.system(size: 13, weight: .semibold)).foregroundColor(palette.inkPrimary)
-                    Text(ct.change).font(.system(size: 12, weight: .bold)).foregroundColor(ct.positive ? palette.emerald : palette.coral)
-                }
-            }
-            Spacer()
-            GeometryReader { geo in
-                Path { path in
-                    guard ct.points.count > 1 else { return }
-                    let step = geo.size.width / CGFloat(ct.points.count - 1)
-                    for (i, v) in ct.points.enumerated() {
-                        let pt = CGPoint(x: CGFloat(i) * step, y: geo.size.height * (1 - v))
-                        if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
-                    }
-                }
-                .stroke(ct.positive ? palette.emerald : palette.coral, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-            }
-            .frame(width: 84, height: 28)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(palette.bgSubtle)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+    private func toggleRepost(_ target: PulsePostItem) {
+        guard let idx = posts.firstIndex(where: { $0.id == target.id }) else { return }
+        posts[idx].reposted.toggle()
+        posts[idx].reposts = max(0, posts[idx].reposts + (posts[idx].reposted ? 1 : -1))
+        let active = posts[idx].reposted
+        Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: target.id, kind: "repost", active: active) }
     }
 
     private func threadDetailView(post: Binding<PulsePostItem>) -> some View {
@@ -340,7 +304,7 @@ struct PulseFeedView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Button { openPostId = nil } label: {
+                Button { openPostId = nil; replyTargetId = nil } label: {
                     Image(systemName: "arrow.left")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(palette.inkPrimary)
@@ -351,7 +315,7 @@ struct PulseFeedView: View {
                 Text(p.replies.isEmpty ? "Post" : "Thread")
                     .font(.system(size: 17, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
-                Text(campus)
+                Text(p.campus)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(palette.inkMuted)
                     .padding(.horizontal, 9)
@@ -359,32 +323,34 @@ struct PulseFeedView: View {
                     .background(palette.bgSubtle)
                     .clipShape(Capsule())
                 Spacer()
-                Image(systemName: "ellipsis")
-                    .foregroundColor(palette.inkSecondary)
-                    .frame(width: 34, height: 34)
+                KruzMoreMenu(palette: palette, items: [
+                    KruzMenuAction(title: "Open Post Market (KZ)", systemIcon: "chart.line.uptrend.xyaxis") { onOpenPostMarket(p) },
+                    KruzMenuAction(title: "Share", systemIcon: "square.and.arrow.up") { onSharePost(p) },
+                ])
             }
             .padding(.horizontal, 14)
             .frame(height: 54)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Kruz Breathe 20pt matte focal card
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 11) {
-                            KruzAvatar(initials: p.initials, colorHex: p.accentHex, imageName: p.avatarImage, size: 44, isSquare: p.isSquareAvatar)
+                            Button { onOpenProfile(p.handle) } label: {
+                                KruzAvatar(initials: p.initials, colorHex: p.accentHex, imageName: p.avatarImage, avatarUrl: p.avatarUrl, size: 44, isSquare: p.isSquareAvatar)
+                            }
+                            .buttonStyle(.plain)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 4) {
                                     Text(p.authorName).font(.system(size: 15.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                    if p.verified {
-                                        Image(systemName: "checkmark.seal.fill").font(.system(size: 13.5)).foregroundColor(palette.brand)
-                                    }
+                                    if p.verified { KruzVerifiedBadge(size: 13.5, isOrg: p.isOrg, isGov: p.isGov, palette: palette) }
                                 }
-                                Text("@\(p.handle) · \(campus)").font(.system(size: 13)).foregroundColor(palette.inkMuted)
+                                Text("@\(p.handle) · \(p.campus)").font(.system(size: 13)).foregroundColor(palette.inkMuted)
                             }
                             Spacer()
                             if p.handle != userHandle && !userHandle.isEmpty {
                                 Button {
                                     if isFollowing { followingAuthors.remove(p.handle) } else { followingAuthors.insert(p.handle) }
+                                    Task { _ = await KruzBackendClient.shared.toggleFollow(handle: p.handle) }
                                 } label: {
                                     Text(isFollowing ? "Following" : "Follow")
                                         .font(.system(size: 13, weight: .bold))
@@ -398,7 +364,9 @@ struct PulseFeedView: View {
                         }
 
                         Text(p.body).font(.system(size: 17)).foregroundColor(palette.inkPrimary)
-                        if let imgName = p.imageName { KruzMediaFrame(imageName: imgName) }
+                        ForEach(p.effectiveMedia) { m in
+                            KruzMediaFrame(imageName: m.imageName.isEmpty ? nil : m.imageName, urlString: m.url, isVideo: m.isVideo, durationLabel: m.durationLabel)
+                        }
 
                         HStack {
                             Text(p.timestampFull)
@@ -422,32 +390,44 @@ struct PulseFeedView: View {
 
                         Rectangle().fill(palette.borderHairline).frame(height: 1)
 
-                        // Reply-before-Like action order matching feed
                         HStack {
                             HStack(spacing: 22) {
-                                Image(systemName: "bubble.left")
+                                Button { replyTargetId = nil } label: { Image(systemName: "bubble.left") }
                                 Button {
                                     post.wrappedValue.liked.toggle()
-                                    post.wrappedValue.likes += post.wrappedValue.liked ? 1 : -1
+                                    post.wrappedValue.likes = max(0, post.wrappedValue.likes + (post.wrappedValue.liked ? 1 : -1))
+                                    let l = post.wrappedValue.liked
+                                    Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: p.id, kind: "like", active: l) }
                                 } label: {
                                     Image(systemName: p.liked ? "heart.fill" : "heart")
                                         .foregroundColor(p.liked ? palette.coral : palette.inkSecondary)
                                 }
-                                Button {
-                                    post.wrappedValue.reposted.toggle()
-                                    post.wrappedValue.reposts += post.wrappedValue.reposted ? 1 : -1
-                                } label: {
+                                Button { repostTarget = p } label: {
                                     Image(systemName: "arrow.2.squarepath")
                                         .foregroundColor(p.reposted ? palette.emerald : palette.inkSecondary)
                                 }
                             }
                             Spacer()
                             HStack(spacing: 14) {
-                                Button { post.wrappedValue.bookmarked.toggle() } label: {
+                                Button { onOpenPostMarket(p) } label: {
+                                    Text("KZ")
+                                        .font(.system(size: 12, weight: .heavy))
+                                        .foregroundColor(palette.brand)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 4)
+                                        .background(Capsule().fill(palette.bgCard))
+                                }
+                                Button {
+                                    post.wrappedValue.bookmarked.toggle()
+                                    let bm = post.wrappedValue.bookmarked
+                                    Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: p.id, kind: "bookmark", active: bm) }
+                                } label: {
                                     Image(systemName: p.bookmarked ? "bookmark.fill" : "bookmark")
                                         .foregroundColor(p.bookmarked ? palette.brand : palette.inkSecondary)
                                 }
-                                Image(systemName: "square.and.arrow.up")
+                                Button { onSharePost(p) } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
                             }
                         }
                         .font(.system(size: 18))
@@ -460,7 +440,6 @@ struct PulseFeedView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
 
-                    // Calm Replies Header + Segmented Pill Sort
                     if !p.replies.isEmpty {
                         HStack {
                             HStack(spacing: 7) {
@@ -498,19 +477,11 @@ struct PulseFeedView: View {
                     }
 
                     ForEach(Array(sortedReplies.enumerated()), id: \.element.id) { idx, reply in
-                        VStack(alignment: .leading, spacing: 0) {
-                            replyRow(reply, rootHandle: p.handle, hasChild: !reply.replies.isEmpty)
-                            ForEach(reply.replies) { child in
-                                replyRow(child, rootHandle: p.handle, hasChild: false)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        replyTreeNode(reply, postBinding: post, rootHandle: p.handle, depth: 0)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
                         if idx < sortedReplies.count - 1 {
-                            Rectangle()
-                                .fill(palette.borderHairline)
-                                .frame(height: 0.5)
-                                .padding(.horizontal, 16)
+                            Rectangle().fill(palette.borderHairline).frame(height: 0.5).padding(.horizontal, 16)
                         }
                     }
                 }
@@ -519,14 +490,18 @@ struct PulseFeedView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
-                    Text("Replying to").foregroundColor(palette.inkMuted)
+                    Text(replyTargetId == nil ? "Replying to" : "Replying to comment").foregroundColor(palette.inkMuted)
                     Text("@\(p.handle)").foregroundColor(palette.brand)
+                    if replyTargetId != nil {
+                        Spacer()
+                        Button("Cancel") { replyTargetId = nil }.foregroundColor(palette.inkMuted)
+                    }
                 }
                 .font(.system(size: 12.5))
                 .padding(.leading, 44)
 
                 HStack(spacing: 9) {
-                    KruzAvatar(initials: "K", colorHex: 0x2E323B, imageName: nil, size: 34)
+                    KruzAvatar(initials: "K", colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 34)
                     TextField("Reply to @\(p.handle)", text: $replyDraft)
                         .font(.system(size: 14))
                         .padding(.horizontal, 14)
@@ -537,14 +512,28 @@ struct PulseFeedView: View {
                     Button {
                         let trimmed = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
-                        post.wrappedValue.replies.append(
-                            PulseReplyItem(
-                                id: UUID().uuidString, authorName: "You", handle: userHandle.isEmpty ? "you" : userHandle,
-                                initials: "K", avatarImage: nil, accentHex: 0x2E323B, verified: false, timeAgo: "now",
-                                body: trimmed, likes: 0
-                            )
+                        let newReply = PulseReplyItem(
+                            id: UUID().uuidString,
+                            authorId: KruzBackendClient.shared.currentUserId ?? "",
+                            authorName: "You",
+                            handle: userHandle.isEmpty ? "you" : userHandle,
+                            initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
+                            avatarUrl: userAvatarUrl,
+                            accentHex: 0x2E323B,
+                            verified: false,
+                            timeAgo: "now",
+                            body: trimmed,
+                            likes: 0
                         )
+                        if let pid = replyTargetId {
+                            _ = insertReply(into: &post.wrappedValue.replies, parentId: pid, newReply: newReply)
+                        } else {
+                            post.wrappedValue.replies.append(newReply)
+                        }
+                        let parent = replyTargetId
                         replyDraft = ""
+                        replyTargetId = nil
+                        Task { _ = await KruzBackendClient.shared.insertComment(postId: p.id, body: trimmed, parentId: parent) }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
@@ -564,12 +553,11 @@ struct PulseFeedView: View {
         .background(palette.bgCanvas)
     }
 
-    private func replyRow(_ reply: PulseReplyItem, rootHandle: String, hasChild: Bool) -> some View {
-        let isLiked = likedReplies.contains(reply.id)
+    private func replyRow(_ reply: PulseReplyItem, postBinding: Binding<PulsePostItem>, rootHandle: String, hasChild: Bool) -> some View {
         let isRootAuthor = reply.handle == rootHandle
         return HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 4) {
-                KruzAvatar(initials: reply.initials, colorHex: reply.accentHex, imageName: reply.avatarImage, size: 36)
+                KruzAvatar(initials: reply.initials, colorHex: reply.accentHex, imageName: reply.avatarImage, avatarUrl: reply.avatarUrl, size: 36, isSquare: reply.isSquareAvatar)
                 if hasChild {
                     RoundedRectangle(cornerRadius: 2).fill(palette.borderStrong).frame(width: 2).frame(minHeight: 24)
                 }
@@ -578,9 +566,7 @@ struct PulseFeedView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Text(reply.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
-                    if reply.verified {
-                        Image(systemName: "checkmark.seal.fill").font(.system(size: 11.5)).foregroundColor(palette.brand)
-                    }
+                    if reply.verified { KruzVerifiedBadge(size: 11.5, isOrg: reply.isOrg, isGov: reply.isGov, palette: palette) }
                     if isRootAuthor {
                         Text("Author")
                             .font(.system(size: 10.5, weight: .bold))
@@ -595,17 +581,40 @@ struct PulseFeedView: View {
                 Text(reply.body).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
                 HStack {
                     HStack(spacing: 18) {
-                        Label("\(reply.replies.count)", systemImage: "bubble.left")
-                        Button {
-                            if isLiked { likedReplies.remove(reply.id) } else { likedReplies.insert(reply.id) }
-                        } label: {
-                            Label("\(reply.likes + (isLiked ? 1 : 0))", systemImage: isLiked ? "heart.fill" : "heart")
-                                .foregroundColor(isLiked ? palette.coral : palette.inkSecondary)
+                        Button { replyTargetId = reply.id } label: {
+                            Label("\(reply.replies.count)", systemImage: "bubble.left")
                         }
-                        Label("\(reply.reposts)", systemImage: "arrow.2.squarepath")
+                        Button {
+                            mutateReply(in: &postBinding.wrappedValue.replies, id: reply.id) { r in
+                                r.liked.toggle()
+                                r.likes = max(0, r.likes + (r.liked ? 1 : -1))
+                            }
+                            Task { _ = await KruzBackendClient.shared.toggleCommentEngagement(commentId: reply.id, kind: "like") }
+                        } label: {
+                            Label("\(reply.likes)", systemImage: reply.liked ? "heart.fill" : "heart")
+                                .foregroundColor(reply.liked ? palette.coral : palette.inkSecondary)
+                        }
+                        Button {
+                            mutateReply(in: &postBinding.wrappedValue.replies, id: reply.id) { r in
+                                r.reposted.toggle()
+                                r.reposts = max(0, r.reposts + (r.reposted ? 1 : -1))
+                            }
+                            Task { _ = await KruzBackendClient.shared.toggleCommentEngagement(commentId: reply.id, kind: "repost") }
+                        } label: {
+                            Label("\(reply.reposts)", systemImage: "arrow.2.squarepath")
+                                .foregroundColor(reply.reposted ? palette.emerald : palette.inkSecondary)
+                        }
                     }
                     Spacer()
-                    Image(systemName: "bookmark")
+                    Button {
+                        mutateReply(in: &postBinding.wrappedValue.replies, id: reply.id) { r in
+                            r.bookmarked.toggle()
+                        }
+                        Task { _ = await KruzBackendClient.shared.toggleCommentEngagement(commentId: reply.id, kind: "bookmark") }
+                    } label: {
+                        Image(systemName: reply.bookmarked ? "bookmark.fill" : "bookmark")
+                            .foregroundColor(reply.bookmarked ? palette.brand : palette.inkSecondary)
+                    }
                 }
                 .font(.system(size: 12))
                 .foregroundColor(palette.inkSecondary)
@@ -613,5 +622,42 @@ struct PulseFeedView: View {
             }
         }
         .padding(.bottom, hasChild ? 6 : 0)
+    }
+
+    private func insertReply(into list: inout [PulseReplyItem], parentId: String, newReply: PulseReplyItem) -> Bool {
+        for i in list.indices {
+            if list[i].id == parentId {
+                list[i].replies.append(newReply)
+                return true
+            }
+            if !list[i].replies.isEmpty && insertReply(into: &list[i].replies, parentId: parentId, newReply: newReply) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func replyTreeNode(_ reply: PulseReplyItem, postBinding: Binding<PulsePostItem>, rootHandle: String, depth: Int) -> AnyView {
+        AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                replyRow(reply, postBinding: postBinding, rootHandle: rootHandle, hasChild: !reply.replies.isEmpty)
+                ForEach(reply.replies) { child in
+                    replyTreeNode(child, postBinding: postBinding, rootHandle: rootHandle, depth: depth + 1)
+                        .padding(.leading, depth < 2 ? 22 : 12)
+                }
+            }
+        )
+    }
+
+    private func mutateReply(in list: inout [PulseReplyItem], id: String, transform: (inout PulseReplyItem) -> Void) {
+        for i in list.indices {
+            if list[i].id == id {
+                transform(&list[i])
+                return
+            }
+            if !list[i].replies.isEmpty {
+                mutateReply(in: &list[i].replies, id: id, transform: transform)
+            }
+        }
     }
 }

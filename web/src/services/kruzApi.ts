@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ChatThread,
   NotificationItem,
+  NotificationPrefs,
   PostMarketAsset,
   PostMediaItem,
   PulsePost,
@@ -11,6 +12,7 @@ import type {
   SquadPost,
   StoryGroup,
   UserProfile,
+  VibePeer,
   WalletTransaction,
 } from '../types';
 import { EMPTY_PROFILE } from '../data/constants';
@@ -776,8 +778,21 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               : cleanSys;
         const senderProf = profileById.get(String(m.sender_id || ''));
         const senderTier = String(senderProf?.account_tier || 'free').toLowerCase();
+        const senderAffOrg = senderProf?.affiliated_org && String(senderProf.affiliated_org).trim().toLowerCase() !== 'null'
+          ? String(senderProf.affiliated_org)
+          : undefined;
+        const senderAffUrl = senderProf?.affiliated_org_avatar_url && String(senderProf.affiliated_org_avatar_url).trim().toLowerCase() !== 'null'
+          ? String(senderProf.affiliated_org_avatar_url)
+          : undefined;
         const replyRefRaw = m.reply_to_id ? rawMsgById.get(String(m.reply_to_id)) : null;
         const replyRefProf = replyRefRaw ? profileById.get(String(replyRefRaw.sender_id || '')) : null;
+        const replyRefTier = String(replyRefProf?.account_tier || 'free').toLowerCase();
+        const replyRefAffOrg = replyRefProf?.affiliated_org && String(replyRefProf.affiliated_org).trim().toLowerCase() !== 'null'
+          ? String(replyRefProf.affiliated_org)
+          : undefined;
+        const replyRefAffUrl = replyRefProf?.affiliated_org_avatar_url && String(replyRefProf.affiliated_org_avatar_url).trim().toLowerCase() !== 'null'
+          ? String(replyRefProf.affiliated_org_avatar_url)
+          : undefined;
         const replyTo = replyRefRaw
           ? {
               messageId: String(replyRefRaw.id),
@@ -787,6 +802,11 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               text: replyRefRaw.unsent_at
                 ? 'Message unsent'
                 : String(replyRefRaw.body || (replyRefRaw.is_voice_note ? 'Voice note' : replyRefRaw.media_type === 'video' ? 'Video' : replyRefRaw.media_type === 'image' ? 'Photo' : 'Message')),
+              authorVerified: replyRefRaw.sender_id !== currentUserId ? (replyRefTier !== 'free' && replyRefTier !== '') : undefined,
+              authorIsOrg: replyRefRaw.sender_id !== currentUserId ? replyRefTier.startsWith('org_') : undefined,
+              authorIsGov: replyRefRaw.sender_id !== currentUserId ? replyRefTier === 'gov_school' : undefined,
+              authorAffiliatedOrg: replyRefRaw.sender_id !== currentUserId ? replyRefAffOrg : undefined,
+              authorAffiliatedOrgAvatarUrl: replyRefRaw.sender_id !== currentUserId ? replyRefAffUrl : undefined,
             }
           : undefined;
         list.push({
@@ -796,6 +816,11 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           senderName: !isMine && senderProf ? String(senderProf.display_name || senderProf.handle || '') : undefined,
           senderAvatarUrl: !isMine && senderProf?.avatar_url ? String(senderProf.avatar_url) : undefined,
           senderIsSquare: !isMine && senderTier.startsWith('org_') && senderProf?.avatar_shape === 'square',
+          senderVerified: !isMine && senderTier !== 'free' && senderTier !== '',
+          senderIsOrg: !isMine && senderTier.startsWith('org_'),
+          senderIsGov: !isMine && senderTier === 'gov_school',
+          senderAffiliatedOrg: !isMine ? senderAffOrg : undefined,
+          senderAffiliatedOrgAvatarUrl: !isMine ? senderAffUrl : undefined,
           text: isSysEvent ? sysText : rawBody,
           time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           isVoiceNote: Boolean(m.is_voice_note),
@@ -1141,68 +1166,130 @@ export async function setGroupMemberRole(
   return { ok: !error, error: error?.message };
 }
 
+export const WALLET_NOTIFICATION_KINDS = new Set([
+  'tip',
+  'transfer',
+  'subscribe',
+  'market_trade',
+  'withdrawal',
+  'kz_reward',
+]);
+
+export function allowsNotificationKind(kind: string, prefs: NotificationPrefs): boolean {
+  if (!prefs.push_enabled) return false;
+  const k = String(kind || 'system').toLowerCase();
+  if (k === 'profile_visit') return prefs.profile_visits;
+  if (['mention', 'reply', 'comment', 'comment_reply'].includes(k)) return prefs.mentions_replies;
+  if (['like', 'repost', 'quote', 'story_like', 'comment_like'].includes(k)) return prefs.likes_reposts;
+  if (k === 'follow') return prefs.new_followers;
+  if (['message', 'message_reaction', 'pinned_message', 'group_join'].includes(k)) return prefs.direct_messages;
+  if (k === 'vibe' || k === 'call') return prefs.vibe_calls;
+  if (k === 'live' || k === 'space') return prefs.live_spaces;
+  if (k === 'post') return prefs.posts && prefs.campus_highlights;
+  if (k === 'suggested_post' || k === 'suggested') return prefs.suggested_posts;
+  if (k === 'community_post') return prefs.community_posts && prefs.campus_highlights;
+  if (k === 'campus' || k === 'community_join') return prefs.campus_highlights;
+  if (WALLET_NOTIFICATION_KINDS.has(k)) return prefs.wallet_monetization;
+  if (['verification', 'affiliate', 'account'].includes(k)) return prefs.account_alerts;
+  return true;
+}
+
+export function resolveNotificationRoute(n: Pick<NotificationItem, 'type' | 'targetTab' | 'targetPostId' | 'metadata'>): {
+  kind: 'wallet' | 'verified' | 'pulse' | 'other';
+  walletSection?: 'cash' | 'kz';
+  postId?: string;
+} {
+  const txType = String(n.metadata?.tx_type || '').toLowerCase();
+  if (n.type === 'subscribe' && txType === 'org_verification') {
+    return { kind: 'verified' };
+  }
+  if (n.type === 'kz_reward') {
+    return { kind: 'wallet', walletSection: 'kz' };
+  }
+  if (n.type === 'withdrawal' || n.type === 'tip' || n.type === 'transfer' || n.type === 'subscribe') {
+    return { kind: 'wallet', walletSection: 'cash' };
+  }
+  if (n.type === 'market_trade') {
+    if (n.targetPostId) return { kind: 'pulse', postId: n.targetPostId };
+    return { kind: 'wallet', walletSection: 'kz' };
+  }
+  return { kind: 'other' };
+}
+
 export function mapNotificationRows(rows: any[]): NotificationItem[] {
   const allowedKinds: NotificationItem['type'][] = [
     'like', 'reply', 'comment', 'comment_reply', 'comment_like', 'mention', 'quote',
     'follow', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
     'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
-    'call', 'vibe', 'space', 'live', 'repost', 'post', 'campus', 'verification', 'affiliate', 'system',
+    'withdrawal', 'kz_reward',
+    'call', 'vibe', 'space', 'live', 'repost', 'post', 'suggested_post', 'suggested',
+    'community_post', 'campus', 'verification', 'affiliate', 'system',
   ];
-  return (rows || []).map((n: any) => {
-    const actor = n.actor ? mapProfileRow(n.actor) : null;
-    const rawKind = String(n.kind || 'system').toLowerCase();
-    const kind = (allowedKinds.includes(rawKind as NotificationItem['type']) ? rawKind : 'system') as NotificationItem['type'];
-    const cat: NotificationItem['category'] =
-      kind === 'profile_visit'
-        ? 'visit'
-        : kind === 'mention' || kind === 'quote'
-          ? 'mention'
-          : kind === 'reply' || kind === 'comment' || kind === 'comment_reply'
-            ? 'reply'
-            : kind === 'follow'
-              ? 'follow'
-              : kind === 'space' || kind === 'live'
-                ? 'space'
-                : kind === 'post' || kind === 'campus' || kind === 'community_join'
-                  ? 'campus'
-                  : kind === 'tip' || kind === 'transfer' || kind === 'subscribe' || kind === 'market_trade'
-                    ? 'wallet'
-                    : kind === 'verification' || kind === 'affiliate' || kind === 'system'
-                      ? 'account'
-                      : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
-                        ? 'chat'
-                        : 'like';
-    return {
-      id: n.id,
-      type: kind,
-      category: cat,
-      actorName: actor?.name || 'Kruz',
-      actorHandle: actor?.handle || 'kruz',
-      actorInitials: actor?.initials || 'K',
-      actorAvatarUrl: actor?.avatarUrl,
-      actorIsSquare: actor?.avatarShape === 'square',
-      actorVerified: Boolean(actor?.verified),
-      actorIsGov: Boolean(actor?.isGov),
-      affiliatedOrg: actor?.affiliatedOrg,
-      affiliatedOrgAvatarUrl: actor?.affiliatedOrgAvatarUrl,
-      actorColor: actor?.accentColor || (cat === 'account' ? '#FF4F04' : '#2E323B'),
-      title: n.title || '',
-      body: n.body || '',
-      timeAgo: relativeTime(n.created_at),
-      read: Boolean(n.read_at),
-      actorId: n.actor_id || actor?.id || undefined,
-      targetTab: (n.target_tab || (kind === 'message' || kind === 'call' ? 'chat' : 'pulse')) as NotificationItem['targetTab'],
-      targetPostId: n.target_post_id || undefined,
-      targetConversationId: n.target_conversation_id || undefined,
-      targetCommunitySlug: n.target_community_slug || undefined,
-    };
-  });
+  return (rows || [])
+    .filter((n): n is Record<string, any> => Boolean(n && typeof n === 'object'))
+    .map((n: any) => {
+      const actor = n.actor ? mapProfileRow(n.actor) : null;
+      const rawKind = String(n.kind || 'system').toLowerCase();
+      const kind = (allowedKinds.includes(rawKind as NotificationItem['type']) ? rawKind : 'system') as NotificationItem['type'];
+      const cat: NotificationItem['category'] =
+        kind === 'profile_visit'
+          ? 'visit'
+          : kind === 'mention' || kind === 'quote'
+            ? 'mention'
+            : kind === 'reply' || kind === 'comment' || kind === 'comment_reply'
+              ? 'reply'
+              : kind === 'follow'
+                ? 'follow'
+                : kind === 'space' || kind === 'live'
+                  ? 'space'
+                  : kind === 'post' || kind === 'suggested_post' || kind === 'suggested' || kind === 'community_post' || kind === 'campus' || kind === 'community_join'
+                    ? 'campus'
+                    : WALLET_NOTIFICATION_KINDS.has(kind)
+                      ? 'wallet'
+                      : kind === 'verification' || kind === 'affiliate' || kind === 'system'
+                        ? 'account'
+                        : kind === 'message' || kind === 'message_reaction' || kind === 'pinned_message' || kind === 'group_join' || kind === 'call' || kind === 'vibe'
+                          ? 'chat'
+                          : 'like';
+      const defaultTab: NotificationItem['targetTab'] =
+        kind === 'message' || kind === 'call'
+          ? 'chat'
+          : kind === 'withdrawal' || kind === 'kz_reward' || kind === 'tip' || kind === 'transfer' || kind === 'subscribe'
+            ? 'wallet'
+            : 'pulse';
+      const meta = n.metadata && typeof n.metadata === 'object' ? n.metadata : undefined;
+      return {
+        id: String(n.id || `n-${Math.random()}`),
+        type: kind,
+        category: cat,
+        actorName: actor?.name || (meta?.actor_name ? String(meta.actor_name) : 'Kruz'),
+        actorHandle: actor?.handle || (meta?.actor_handle ? String(meta.actor_handle) : 'kruz'),
+        actorInitials: actor?.initials || String(meta?.actor_name || 'K').slice(0, 2).toUpperCase() || 'K',
+        actorAvatarUrl: actor?.avatarUrl || (meta?.actor_avatar_url ? String(meta.actor_avatar_url) : undefined),
+        actorIsSquare: actor?.avatarShape === 'square',
+        actorVerified: Boolean(actor?.verified),
+        actorIsGov: Boolean(actor?.isGov),
+        affiliatedOrg: actor?.affiliatedOrg,
+        affiliatedOrgAvatarUrl: actor?.affiliatedOrgAvatarUrl,
+        actorColor: actor?.accentColor || (cat === 'account' ? '#FF4F04' : '#2E323B'),
+        title: String(n.title || ''),
+        body: String(n.body || ''),
+        timeAgo: relativeTime(n.created_at),
+        read: Boolean(n.read_at),
+        actorId: n.actor_id || actor?.id || undefined,
+        targetTab: (n.target_tab || defaultTab) as NotificationItem['targetTab'],
+        targetPostId: n.target_post_id || undefined,
+        targetConversationId: n.target_conversation_id || undefined,
+        targetCommunitySlug: n.target_community_slug || undefined,
+        metadata: meta,
+      };
+    });
 }
 
 export async function fetchNotificationsWeb(userId: string, limit = 60): Promise<any[]> {
   const { data, error } = await supabase
     .from('notifications')
-    .select('id,actor_id,kind,title,body,target_post_id,target_tab,target_conversation_id,target_community_slug,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+    .select('id,actor_id,kind,title,body,target_post_id,target_tab,target_conversation_id,target_community_slug,metadata,read_at,created_at,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(limit);
@@ -1872,6 +1959,120 @@ export async function saveSpaceRecording(
     p_duration_sec: typeof durationSec === 'number' ? Math.round(durationSec) : null,
   });
   return !error;
+}
+
+export type CallVisualKindWeb = 'direct' | 'group' | 'multi';
+
+export function resolveCallVisualKind(call: {
+  group_name?: string | null;
+  conversation_id?: string | null;
+  mode?: string | null;
+  participants?: Array<unknown> | null;
+}): CallVisualKindWeb {
+  if (call?.group_name && String(call.group_name).trim().length > 0) return 'group';
+  if (call?.conversation_id && call.mode !== 'direct') return 'group';
+  const count = Array.isArray(call?.participants) ? call.participants.length : 0;
+  if (
+    call?.mode === 'multi' ||
+    (call?.mode !== 'direct' && count >= 3) ||
+    (call?.mode === 'group' && count >= 2)
+  ) {
+    return 'multi';
+  }
+  return 'direct';
+}
+
+export function filterInvitableFriends<T extends { id: string }>(
+  friends: T[],
+  participants: Array<{ user_id: string; status: string }>,
+): T[] {
+  const activeIds = new Set(
+    (participants || [])
+      .filter((p) => p && p.status !== 'left' && p.status !== 'declined')
+      .map((p) => p.user_id),
+  );
+  return (friends || []).filter((f) => Boolean(f?.id) && !activeIds.has(f.id));
+}
+
+export interface ParsedVibeJoinResult {
+  matched: boolean;
+  queued: boolean;
+  sessionId: string | null;
+  roomKey: string | null;
+  peer: VibePeer | null;
+}
+
+const DEFAULT_VIBE_ICEBREAKERS = [
+  'What are you working on or listening to right now?',
+  'Best spot on your campus or city?',
+  'Hot take you genuinely stand by?',
+];
+
+export function mapVibePeerPayload(raw: unknown): VibePeer | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, any>;
+  const id = String(r.id || '').trim();
+  if (!id) return null;
+  const handle = String(r.handle || 'kruz_user').replace(/^@+/, '');
+  const name = String(r.display_name || r.name || handle || 'Kruz User');
+  const initials =
+    name
+      .split(/\s+/)
+      .map((w) => w[0] || '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'K';
+  const tier = String(r.account_tier || 'free').toLowerCase();
+  const affOrg =
+    r.affiliated_org && String(r.affiliated_org).trim().toLowerCase() !== 'null'
+      ? String(r.affiliated_org)
+      : undefined;
+  const affUrl =
+    r.affiliated_org_avatar_url && String(r.affiliated_org_avatar_url).trim().toLowerCase() !== 'null'
+      ? String(r.affiliated_org_avatar_url)
+      : undefined;
+  return {
+    id,
+    name,
+    handle,
+    campus: String(r.campus || 'ALL'),
+    course: String(r.department || r.course || ''),
+    level: String(r.academic_level || r.level || ''),
+    initials,
+    videoPosterUrl: String(r.avatar_url || ''),
+    avatarUrl: String(r.avatar_url || ''),
+    accentColor: '#FF4F04',
+    verifiedEdu: Boolean(r.verified_edu || (tier !== 'free' && tier !== '')),
+    kycVerified: tier !== 'free' && tier !== '',
+    affiliatedOrg: affOrg,
+    affiliatedOrgAvatarUrl: affUrl,
+    onlineStatus: 'Live now',
+    interests: Array.isArray(r.interests) ? r.interests.map(String) : [],
+    icebreakers: DEFAULT_VIBE_ICEBREAKERS,
+    vibeTag: String(r.topic || 'VibeMatch'),
+  };
+}
+
+export function parseJoinVibeQueueResult(data: unknown): ParsedVibeJoinResult {
+  if (!data || typeof data !== 'object') {
+    return { matched: false, queued: false, sessionId: null, roomKey: null, peer: null };
+  }
+  const d = data as Record<string, any>;
+  const sessionId = d.session_id ? String(d.session_id) : d.id ? String(d.id) : null;
+  const roomKey = d.room_key
+    ? String(d.room_key)
+    : sessionId
+      ? `vibe:${sessionId.replace(/-/g, '')}`
+      : null;
+  const peer = mapVibePeerPayload(d.peer);
+  const matched = Boolean(d.matched && sessionId && peer);
+  return {
+    matched,
+    queued: Boolean(d.queued ?? !matched),
+    sessionId,
+    roomKey,
+    peer,
+  };
 }
 
 export { uploadKruzMedia };

@@ -1,4 +1,4 @@
-import { Bell, MagnifyingGlass, Plus } from '@phosphor-icons/react';
+import { Bell, Broadcast, MagnifyingGlass, MapPin, Plus } from '@phosphor-icons/react';
 import type { AppTab, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { KruzWordmark } from './Icons';
@@ -6,6 +6,7 @@ import { KruzWordmark } from './Icons';
 interface TopBarProps {
   activeTab: AppTab;
   user: UserProfile;
+  campus?: string;
   unreadNotifs: number;
   autoHide?: boolean;
   hidden?: boolean;
@@ -16,11 +17,14 @@ interface TopBarProps {
   onOpenCompose: () => void;
   onOpenSearch?: () => void;
   onToggleSquadSearch?: () => void;
+  onOpenCampusPicker?: () => void;
+  onOpenSpaces?: () => void;
 }
 
 export function TopBar({
   activeTab,
   user,
+  campus,
   unreadNotifs,
   autoHide = false,
   hidden = false,
@@ -31,6 +35,8 @@ export function TopBar({
   onOpenCompose,
   onOpenSearch,
   onToggleSquadSearch,
+  onOpenCampusPicker,
+  onOpenSpaces,
 }: TopBarProps) {
   const linked = autoHide && offsetPx !== undefined;
   return (
@@ -39,7 +45,12 @@ export function TopBar({
       style={linked ? { transform: `translateY(${-offsetPx}px)` } : undefined}
     >
       <div className="top-bar-left">
-        {activeTab === 'pulse' && <KruzWordmark />}
+        {activeTab === 'pulse' && (
+          <>
+            <span className="top-bar-mobile-only"><KruzWordmark /></span>
+            <span className="top-bar-desktop-title">Home</span>
+          </>
+        )}
         {activeTab === 'squads' && <span className="top-bar-title">Squads</span>}
         {activeTab === 'chat' && <span className="top-bar-title">Messages</span>}
       </div>
@@ -47,13 +58,25 @@ export function TopBar({
       <div className="top-bar-right">
         {activeTab === 'pulse' && (
           <>
-            <button className="top-circle-btn" onClick={onOpenSearch} aria-label="Search Kruz">
+            {onOpenSpaces && (
+              <button type="button" className="top-bar-desktop-pill" onClick={onOpenSpaces} aria-label="Live Spaces">
+                <Broadcast size={14} weight="bold" color="var(--brand)" />
+                <span>Spaces</span>
+              </button>
+            )}
+            {onOpenCampusPicker && campus && (
+              <button type="button" className="top-bar-desktop-pill" onClick={onOpenCampusPicker} aria-label="Switch Campus">
+                <MapPin size={14} weight="bold" color="var(--brand)" />
+                <span>{campus}</span>
+              </button>
+            )}
+            <button className="top-circle-btn top-bar-mobile-only" onClick={onOpenSearch} aria-label="Search Kruz">
               <MagnifyingGlass size={16} weight="bold" />
             </button>
-            <button className="top-circle-btn" onClick={onOpenCompose} aria-label="Create post">
+            <button className="top-circle-btn top-bar-mobile-only" onClick={onOpenCompose} aria-label="Create post">
               <Plus size={18} weight="bold" />
             </button>
-            <button className="top-circle-btn" onClick={onOpenNotifications} aria-label="Notifications">
+            <button className="top-circle-btn top-bar-mobile-only" onClick={onOpenNotifications} aria-label="Notifications">
               <span style={{ position: 'relative', display: 'inline-flex', width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}>
                 <Bell size={18} weight="regular" />
                 {unreadNotifs > 0 && <span className="badge-dot" />}
@@ -63,7 +86,7 @@ export function TopBar({
         )}
         {activeTab === 'squads' && (
           <>
-            <button className="top-circle-btn" onClick={onOpenCompose} aria-label="Create thread">
+            <button className="top-circle-btn top-bar-mobile-only" onClick={onOpenCompose} aria-label="Create thread">
               <Plus size={18} weight="bold" />
             </button>
             <button className="top-circle-btn" onClick={onToggleSquadSearch} aria-label="Search communities">
@@ -72,9 +95,10 @@ export function TopBar({
           </>
         )}
         <button
+          className="top-bar-mobile-only"
           onClick={onOpenDrawer}
           aria-label="Open menu"
-          style={{ display: 'inline-flex', borderRadius: '50%' }}
+          style={{ borderRadius: '50%' }}
         >
           <Avatar
             initials={user.initials}

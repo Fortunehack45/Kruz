@@ -25,7 +25,6 @@ import {
   Pause,
   PencilSimpleLine,
   Phone,
-  PhoneDisconnect,
   Play,
   Plus,
   PushPin,
@@ -69,6 +68,106 @@ function resolveThreadHandle(name: string): string {
 const SNOOZE_CYCLE = ['Off', '1 hour', '8 hours', '24 hours'];
 const QUICK_REACTIONS = ['❤️', '😂', '🔥', '😮', '😢', '👍'];
 
+interface ChatReplyRef {
+  author: string;
+  text: string;
+  messageId?: string;
+  authorVerified?: boolean;
+  authorIsOrg?: boolean;
+  authorIsGov?: boolean;
+  authorAffiliatedOrg?: string;
+  authorAffiliatedOrgAvatarUrl?: string;
+}
+
+interface ChatSenderBadge {
+  verified: boolean;
+  isOrg: boolean;
+  isGov: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+}
+
+function resolveChatSenderBadge(
+  m: ChatMessage | undefined,
+  openThread: ChatThread | null | undefined,
+  selfBadge: ChatSenderBadge,
+): ChatSenderBadge {
+  if (!m) return { verified: false, isOrg: false, isGov: false };
+  if (m.sender === 'me') {
+    return {
+      verified: Boolean(m.senderVerified || selfBadge.verified),
+      isOrg: Boolean(m.senderIsOrg || selfBadge.isOrg),
+      isGov: Boolean(m.senderIsGov || selfBadge.isGov),
+      affiliatedOrg: m.senderAffiliatedOrg || selfBadge.affiliatedOrg,
+      affiliatedOrgAvatarUrl: m.senderAffiliatedOrgAvatarUrl || selfBadge.affiliatedOrgAvatarUrl,
+    };
+  }
+  const dmFallback = openThread?.type === 'dm' ? openThread : undefined;
+  return {
+    verified: Boolean(m.senderVerified || dmFallback?.verified),
+    isOrg: Boolean(m.senderIsOrg || dmFallback?.avatarShape === 'square'),
+    isGov: Boolean(m.senderIsGov),
+    affiliatedOrg: m.senderAffiliatedOrg || dmFallback?.affiliatedOrg,
+    affiliatedOrgAvatarUrl: m.senderAffiliatedOrgAvatarUrl || dmFallback?.affiliatedOrgAvatarUrl,
+  };
+}
+
+function buildChatReplyRef(
+  author: string,
+  text: string,
+  m: ChatMessage,
+  openThread: ChatThread | null | undefined,
+  selfBadge: ChatSenderBadge,
+): ChatReplyRef {
+  const b = resolveChatSenderBadge(m, openThread, selfBadge);
+  return {
+    author,
+    text,
+    messageId: m.id,
+    authorVerified: b.verified,
+    authorIsOrg: b.isOrg,
+    authorIsGov: b.isGov,
+    authorAffiliatedOrg: b.affiliatedOrg,
+    authorAffiliatedOrgAvatarUrl: b.affiliatedOrgAvatarUrl,
+  };
+}
+
+function resolveReplyQuoteBadge(
+  reply: ChatReplyRef,
+  messages: ChatMessage[],
+  openThread: ChatThread | null | undefined,
+  selfBadge: ChatSenderBadge,
+): ChatSenderBadge {
+  const matched = reply.messageId ? messages.find((x) => x.id === reply.messageId) : undefined;
+  if (matched) {
+    const mb = resolveChatSenderBadge(matched, openThread, selfBadge);
+    return {
+      verified: Boolean(reply.authorVerified || mb.verified),
+      isOrg: Boolean(reply.authorIsOrg || mb.isOrg),
+      isGov: Boolean(reply.authorIsGov || mb.isGov),
+      affiliatedOrg: reply.authorAffiliatedOrg || mb.affiliatedOrg,
+      affiliatedOrgAvatarUrl: reply.authorAffiliatedOrgAvatarUrl || mb.affiliatedOrgAvatarUrl,
+    };
+  }
+  if (reply.author.toLowerCase() === 'you') {
+    return {
+      verified: Boolean(reply.authorVerified || selfBadge.verified),
+      isOrg: Boolean(reply.authorIsOrg || selfBadge.isOrg),
+      isGov: Boolean(reply.authorIsGov || selfBadge.isGov),
+      affiliatedOrg: reply.authorAffiliatedOrg || selfBadge.affiliatedOrg,
+      affiliatedOrgAvatarUrl: reply.authorAffiliatedOrgAvatarUrl || selfBadge.affiliatedOrgAvatarUrl,
+    };
+  }
+  const dmFallback = openThread?.type === 'dm' ? openThread : undefined;
+  return {
+    verified: Boolean(reply.authorVerified || dmFallback?.verified),
+    isOrg: Boolean(reply.authorIsOrg || dmFallback?.avatarShape === 'square'),
+    isGov: Boolean(reply.authorIsGov),
+    affiliatedOrg: reply.authorAffiliatedOrg || dmFallback?.affiliatedOrg,
+    affiliatedOrgAvatarUrl: reply.authorAffiliatedOrgAvatarUrl || dmFallback?.affiliatedOrgAvatarUrl,
+  };
+}
+
 interface ChatHubViewProps {
   threads: ChatThread[];
   servers: DiscordServer[];
@@ -76,8 +175,13 @@ interface ChatHubViewProps {
   initialThreadId?: string | null;
   currentUserHandle?: string;
   currentUserTier?: SubscriptionTier;
-  onSendMessage: (threadId: string, text: string, replyTo?: { author: string; text: string; messageId?: string }) => void;
-  onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: { author: string; text: string; messageId?: string }) => void;
+  currentUserVerified?: boolean;
+  currentUserIsOrg?: boolean;
+  currentUserIsGov?: boolean;
+  currentUserAffiliatedOrg?: string;
+  currentUserAffiliatedOrgAvatarUrl?: string;
+  onSendMessage: (threadId: string, text: string, replyTo?: ChatReplyRef) => void;
+  onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: ChatReplyRef) => void;
   onMarkRead: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
   onDeleteThread?: (threadId: string) => void;
@@ -113,6 +217,7 @@ interface ChatHubViewProps {
   onOpenMedia?: (items: PostMediaItem[], initialIndex: number, meta: any) => void;
   onOpenSharedPost?: (postId: string, postKind: string) => void;
   onSendMoneyInChat?: (thread: ChatThread) => void;
+  onStartConversationCall?: (thread: ChatThread, callType: 'voice' | 'video') => void;
   onOpenWallet?: () => void;
   onToast?: (msg: string) => void;
 }
@@ -128,6 +233,11 @@ export function ChatHubView({
   initialThreadId = null,
   currentUserHandle = '',
   currentUserTier = 'free',
+  currentUserVerified = false,
+  currentUserIsOrg = false,
+  currentUserIsGov = false,
+  currentUserAffiliatedOrg,
+  currentUserAffiliatedOrgAvatarUrl,
   onSendMessage,
   onSendServerMessage,
   onMarkRead,
@@ -155,6 +265,7 @@ export function ChatHubView({
   onOpenMedia,
   onOpenSharedPost,
   onSendMoneyInChat,
+  onStartConversationCall,
   onOpenWallet,
   onToast,
 }: ChatHubViewProps) {
@@ -174,7 +285,14 @@ export function ChatHubView({
   const [query, setQuery] = useState('');
   const [dmFilter, setDmFilter] = useState<'All' | 'Unread' | 'Groups'>('All');
   const [draft, setDraft] = useState('');
-  const [replyTarget, setReplyTarget] = useState<{ author: string; text: string; messageId?: string } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<ChatReplyRef | null>(null);
+  const selfBadge: ChatSenderBadge = {
+    verified: Boolean(currentUserVerified || (currentUserTier && currentUserTier !== 'free')),
+    isOrg: Boolean(currentUserIsOrg || currentUserTier?.startsWith('org_')),
+    isGov: Boolean(currentUserIsGov || currentUserTier === 'gov_school'),
+    affiliatedOrg: currentUserAffiliatedOrg,
+    affiliatedOrgAvatarUrl: currentUserAffiliatedOrgAvatarUrl,
+  };
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [activePinnedIdx, setActivePinnedIdx] = useState(0);
   const [showPinnedSheet, setShowPinnedSheet] = useState(false);
@@ -283,7 +401,6 @@ export function ChatHubView({
   const [showVoiceCh, setShowVoiceCh] = useState(true);
   const [showAttach, setShowAttach] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
-  const [activeCall, setActiveCall] = useState<{ name: string; mode: 'audio' | 'video' } | null>(null);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [actionMsgId, setActionMsgId] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<{ id: string; text: string } | null>(null);
@@ -495,7 +612,26 @@ export function ChatHubView({
     );
   }
 
+  const handleSend = () => {
+    const txt = draft.trim();
+    if (!txt) return;
+    if (openThread && editingMsg) {
+      onEditMessage?.(openThread.id, editingMsg.id, txt);
+      setEditingMsg(null);
+      setDraft('');
+      return;
+    }
+    if (openThread) {
+      onSendMessage(openThread.id, txt, replyTarget || undefined);
+    } else if (activeServer && openChannel) {
+      onSendServerMessage(activeServer.id, openChannel.id, txt, replyTarget || undefined);
+    }
+    setDraft('');
+    setReplyTarget(null);
+  };
+
   // ─── X-STYLE CONVERSATION / CHANNEL INFO PAGE ──────────────────────────────
+  const renderDetailPane = () => {
   if (showRoomInfo && (openThread || (activeServer && openChannel))) {
     const roomKey = openThread ? openThread.id : openChannel!.id;
     const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
@@ -842,24 +978,6 @@ export function ChatHubView({
     );
   }
 
-  const handleSend = () => {
-    const txt = draft.trim();
-    if (!txt) return;
-    if (openThread && editingMsg) {
-      onEditMessage?.(openThread.id, editingMsg.id, txt);
-      setEditingMsg(null);
-      setDraft('');
-      return;
-    }
-    if (openThread) {
-      onSendMessage(openThread.id, txt, replyTarget || undefined);
-    } else if (activeServer && openChannel) {
-      onSendServerMessage(activeServer.id, openChannel.id, txt, replyTarget || undefined);
-    }
-    setDraft('');
-    setReplyTarget(null);
-  };
-
   // ─── FULL-SCREEN KRUZ MESSAGE ROOM ──────────────────────────────────────────
   if (openThread || (activeServer && openChannel)) {
     const isDmRoom = Boolean(openThread);
@@ -909,10 +1027,26 @@ export function ChatHubView({
             </button>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="kchat-icon-btn" onClick={() => setActiveCall({ name: roomTitle, mode: 'audio' })} aria-label="Voice call">
+            <button
+              type="button"
+              className="kchat-icon-btn"
+              onClick={() => {
+                if (openThread && onStartConversationCall) onStartConversationCall(openThread, 'voice');
+                else onToast?.('Open a direct or group chat to start a call');
+              }}
+              aria-label="Voice call"
+            >
               <Phone size={16} />
             </button>
-            <button type="button" className="kchat-icon-btn" onClick={() => setActiveCall({ name: roomTitle, mode: 'video' })} aria-label="Video call">
+            <button
+              type="button"
+              className="kchat-icon-btn"
+              onClick={() => {
+                if (openThread && onStartConversationCall) onStartConversationCall(openThread, 'video');
+                else onToast?.('Open a direct or group chat to start a call');
+              }}
+              aria-label="Video call"
+            >
               <VideoCamera size={17} />
             </button>
           </div>
@@ -964,7 +1098,11 @@ export function ChatHubView({
                   <Hash size={26} weight="bold" color="var(--brand)" />
                 </span>
               )}
-              <strong style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.025em', color: 'var(--ink-primary)' }}>{roomTitle}</strong>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, justifyContent: 'center' }}>
+                <strong style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.025em', color: 'var(--ink-primary)' }}>{roomTitle}</strong>
+                {openThread?.verified && <VerifiedSeal size={15} variant={openThread.avatarShape === 'square' ? 'org' : 'premium'} />}
+                {openThread?.affiliatedOrg && <AffiliateBadge orgName={openThread.affiliatedOrg} avatarUrl={openThread.affiliatedOrgAvatarUrl} size={15} />}
+              </div>
               <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
                 {openThread ? `Private conversation with ${openThread.name}` : openChannel!.topic}
               </span>
@@ -1079,7 +1217,7 @@ export function ChatHubView({
                         if (dragState?.id === m.id && dragState.dx >= 48) {
                           navigator.vibrate?.(12);
                           setEditingMsg(null);
-                          setReplyTarget({ author: authorName, text: chatReplyLabel(m), messageId: m.id });
+                          setReplyTarget(buildChatReplyRef(authorName, chatReplyLabel(m), m, openThread, selfBadge));
                         }
                         setDragState(null);
                       }}
@@ -1116,11 +1254,16 @@ export function ChatHubView({
                           </div>
                         )}
                         <div className={`kchat-dm-col ${isMine ? 'mine' : 'theirs'}`}>
-                          {isGroupDm && !isMine && !groupedPrev && (
-                            <span style={{ fontSize: 11.5, fontWeight: 700, color: ROLE_COLORS[authorName] || 'var(--brand)', marginLeft: 4, marginBottom: 3 }}>
-                              {authorName}
-                            </span>
-                          )}
+                          {isGroupDm && !isMine && !groupedPrev && (() => {
+                            const sb = resolveChatSenderBadge(m, openThread, selfBadge);
+                            return (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5, fontWeight: 700, color: ROLE_COLORS[authorName] || 'var(--brand)', marginLeft: 4, marginBottom: 3 }}>
+                                <span>{authorName}</span>
+                                {sb.verified && <VerifiedSeal size={11.5} variant={sb.isGov ? 'gov' : sb.isOrg ? 'org' : 'premium'} />}
+                                {sb.affiliatedOrg && <AffiliateBadge orgName={sb.affiliatedOrg} avatarUrl={sb.affiliatedOrgAvatarUrl} size={11.5} />}
+                              </span>
+                            );
+                          })()}
                           {(() => {
                             const sr = m.storyReply;
                             const isLegacyStory = !sr && m.text.toLowerCase().startsWith('story reply:');
@@ -1284,25 +1427,32 @@ export function ChatHubView({
                                       return;
                                     }
                                     setEditingMsg(null);
-                                    setReplyTarget({ author: authorName, text: chatReplyLabel(m, displayText), messageId: m.id });
+                                    setReplyTarget(buildChatReplyRef(authorName, chatReplyLabel(m, displayText), m, openThread, selfBadge));
                                   }}
                                 >
-                                  {m.replyTo && (
-                                    <div
-                                      className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        jumpToMessage(m.replyTo?.messageId, m.replyTo?.text);
-                                      }}
-                                      style={{ cursor: 'pointer' }}
-                                    >
-                                      <span className="kchat-reply-bar" />
-                                      <div>
-                                        <strong>{m.replyTo.author}</strong>
-                                        <span>{m.replyTo.text}</span>
+                                  {m.replyTo && (() => {
+                                    const rb = resolveReplyQuoteBadge(m.replyTo, messages, openThread, selfBadge);
+                                    return (
+                                      <div
+                                        className={`kchat-reply-quote ${isMine ? 'mine' : ''}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          jumpToMessage(m.replyTo?.messageId, m.replyTo?.text);
+                                        }}
+                                        style={{ cursor: 'pointer' }}
+                                      >
+                                        <span className="kchat-reply-bar" />
+                                        <div style={{ minWidth: 0 }}>
+                                          <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%' }}>
+                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.replyTo.author}</span>
+                                            {rb.verified && <VerifiedSeal size={11.5} variant={rb.isGov ? 'gov' : rb.isOrg ? 'org' : 'premium'} />}
+                                            {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11.5} />}
+                                          </strong>
+                                          <span>{m.replyTo.text}</span>
+                                        </div>
                                       </div>
-                                    </div>
-                                  )}
+                                    );
+                                  })()}
                                   {m.isVoiceNote ? (
                                     <div
                                       className="kchat-voice"
@@ -1503,21 +1653,29 @@ export function ChatHubView({
                   ref={(el) => { if (el) msgRefs.current.set(m.id, el); else msgRefs.current.delete(m.id); }}
                   className={`kchat-channel-card ${highlightedMsgId === m.id ? 'kchat-msg-flash' : ''}`}
                   style={{ marginTop: groupedPrev ? 0 : 4 }}
-                  onClick={() => setReplyTarget({ author: authorName, text: chatReplyLabel(m), messageId: m.id })}
+                  onClick={() => setReplyTarget(buildChatReplyRef(authorName, chatReplyLabel(m), m, openThread, selfBadge))}
                 >
-                  {m.replyTo && (
-                    <div
-                      className="kchat-ch-reply"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        jumpToMessage(m.replyTo?.messageId, m.replyTo?.text);
-                      }}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      <span className="kchat-reply-bar" />
-                      <span>{m.replyTo.author}: {m.replyTo.text}</span>
-                    </div>
-                  )}
+                  {m.replyTo && (() => {
+                    const rb = resolveReplyQuoteBadge(m.replyTo, messages, openThread, selfBadge);
+                    return (
+                      <div
+                        className="kchat-ch-reply"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          jumpToMessage(m.replyTo?.messageId, m.replyTo?.text);
+                        }}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <span className="kchat-reply-bar" />
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
+                          <strong style={{ flexShrink: 0 }}>{m.replyTo.author}</strong>
+                          {rb.verified && <VerifiedSeal size={11} variant={rb.isGov ? 'gov' : rb.isOrg ? 'org' : 'premium'} />}
+                          {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11} />}
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>: {m.replyTo.text}</span>
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                     <Avatar initials={initials} color="#2E323B" src={avatarSrc} shape="circle" size={32} />
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -1758,24 +1916,29 @@ export function ChatHubView({
           </div>
         )}
 
-        {!editingMsg && replyTarget && (
-          <div className="kchat-reply-banner" style={{ borderRadius: 14, padding: '8px 12px', border: '1px solid var(--border-hairline)', margin: '5px 12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
-              <span className="kchat-reply-bar" style={{ height: 28, width: 2.5, borderRadius: 99, flexShrink: 0 }} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 11.5, color: 'var(--brand)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  Replying to {replyTarget.author}
-                </div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {replyTarget.text}
+        {!editingMsg && replyTarget && (() => {
+          const rb = resolveReplyQuoteBadge(replyTarget, messages, openThread, selfBadge);
+          return (
+            <div className="kchat-reply-banner" style={{ borderRadius: 14, padding: '8px 12px', border: '1px solid var(--border-hairline)', margin: '5px 12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+                <span className="kchat-reply-bar" style={{ height: 28, width: 2.5, borderRadius: 99, flexShrink: 0 }} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%', fontSize: 11.5, color: 'var(--brand)', fontWeight: 700 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Replying to {replyTarget.author}</span>
+                    {rb.verified && <VerifiedSeal size={11.5} variant={rb.isGov ? 'gov' : rb.isOrg ? 'org' : 'premium'} />}
+                    {rb.affiliatedOrg && <AffiliateBadge orgName={rb.affiliatedOrg} avatarUrl={rb.affiliatedOrgAvatarUrl} size={11.5} />}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {replyTarget.text}
+                  </div>
                 </div>
               </div>
+              <button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" style={{ width: 24, height: 24, borderRadius: '50%', background: 'var(--bg-input)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <X size={12} weight="bold" color="var(--ink-muted)" />
+              </button>
             </div>
-            <button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" style={{ width: 24, height: 24, borderRadius: '50%', background: 'var(--bg-input)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <X size={12} weight="bold" color="var(--ink-muted)" />
-            </button>
-          </div>
-        )}
+          );
+        })()}
 
         {actionMsgId && openThread && (() => {
           const target = openThread.messages.find((msg) => msg.id === actionMsgId);
@@ -1806,7 +1969,7 @@ export function ChatHubView({
                   className="kchat-action-row"
                   onClick={() => {
                     setEditingMsg(null);
-                    setReplyTarget({ author: targetAuthor, text: chatReplyLabel(target), messageId: target.id });
+                    setReplyTarget(buildChatReplyRef(targetAuthor, chatReplyLabel(target), target, openThread, selfBadge));
                     setActionMsgId(null);
                   }}
                 >
@@ -2055,24 +2218,29 @@ export function ChatHubView({
             </div>
           </div>
         )}
-
-        {activeCall && (
-          <div className="kchat-call-overlay">
-            <div style={{ textAlign: 'center' }}>
-              {openThread && <Avatar initials={openThread.initials} color={openThread.accentColor} src={openThread.avatarUrl} size={84} />}
-              <h2 style={{ margin: '14px 0 4px', color: '#FFFFFF', fontSize: 22, fontWeight: 800 }}>{activeCall.name}</h2>
-              <p style={{ margin: 0, color: '#9CA3AF', fontSize: 14 }}>
-                {activeCall.mode === 'video' ? 'Video call · Connecting…' : 'Voice call · Connected'}
-              </p>
-            </div>
-            <button type="button" className="kchat-end-call" onClick={() => setActiveCall(null)} aria-label="End call">
-              <PhoneDisconnect size={24} weight="fill" />
-            </button>
-          </div>
-        )}
       </div>
     );
   }
+
+  return (
+    <div className="kchat-empty-detail">
+      <div style={{ width: 64, height: 64, borderRadius: 20, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+        <ChatCircleDots size={28} weight="fill" color="var(--brand)" />
+      </div>
+      <strong style={{ fontSize: 18, fontWeight: 800, color: 'var(--ink-primary)' }}>Select a conversation</strong>
+      <span style={{ fontSize: 13.5, color: 'var(--ink-muted)', maxWidth: 280, textAlign: 'center', lineHeight: 1.45 }}>
+        Pick a thread on the left to read and reply, or start a new DM or group chat.
+      </span>
+      <button
+        type="button"
+        onClick={() => setShowNewSheet(true)}
+        style={{ height: 40, padding: '0 20px', borderRadius: 999, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 13.5, fontWeight: 700, marginTop: 4 }}
+      >
+        New message
+      </button>
+    </div>
+  );
+  };
 
   // ─── FULL-WIDTH KRUZ BREATHE MESSAGES HUB (No left vertical server rail!) ───
   const filteredThreads = threads
@@ -2086,8 +2254,11 @@ export function ChatHubView({
   const activeNow = threads.filter((t) => t.online);
   const totalDmUnread = threads.reduce((acc, t) => acc + t.unread, 0);
 
+  const hasOpenRoom = Boolean(openThread || (activeServer && openChannel));
+
   return (
-    <div className="kchat-hub">
+    <div className={`kchat-split-shell ${hasOpenRoom ? 'has-room' : ''}`}>
+    <div className="kchat-hub kchat-hub-list-pane">
       <div className="kchat-hub-header">
         <span className="kchat-hub-title">Messages</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -2422,6 +2593,10 @@ export function ChatHubView({
           </div>
         </div>
       )}
+    </div>
+    <div className="kchat-hub-detail-pane">
+      {renderDetailPane()}
+    </div>
     </div>
   );
 }

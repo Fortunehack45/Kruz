@@ -1,25 +1,41 @@
 import SwiftUI
+import PhotosUI
 
-/// Kruz Breathe Chat & Messaging UI — primarily Kruz's rounded card-based style
-/// with subtle Discord touches (hub pill switcher, reaction pills, reply quotes).
+/// Kruz Breathe Chat & Messaging UI — DMs, Public/Private Groups, Voice Notes,
+/// Rich Attachments, Pinned Messages, Seen-by Readers, Mute/Snooze, iPad 2-Pane Split, and Real DM/Group Calls.
 struct ChatHubView: View {
     let palette: KruzPalette
     @Binding var threads: [ChatThreadItem]
+    let campus: String
+    @Binding var openThreadId: String?
     var onOpenProfile: ((String, String) -> Void)? = nil
+    var onOpenPost: ((String, String) -> Void)? = nil
+    var onStartCallInConversation: ((_ thread: ChatThreadItem, _ callType: String) -> Void)? = nil
     var onThreadOpenChange: ((Bool) -> Void)? = nil
-    @State private var selectedHub = "dm"
+    var onRefreshChats: (() -> Void)? = nil
+    var onToast: ((String) -> Void)? = nil
+
+    @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var filter = "All"
     @State private var query = ""
-    @State private var openThreadId: String? = nil
     @State private var showRoomInfo = false
-    @State private var mutedIds: Set<String> = []
-    @State private var pinnedIds: Set<String> = []
     @State private var draft = ""
-    @State private var replyTarget: (author: String, text: String)? = nil
+    @State private var replyTarget: (id: String, author: String, text: String)? = nil
     @State private var editingMsgId: String? = nil
     @State private var dragOffsets: [String: CGFloat] = [:]
 
-    private let hubs = [("dm", "Direct")]
+    @State private var showDiscoverGroups = false
+    @State private var showCreateGroup = false
+    @State private var editingGroup: ChatThreadItem? = nil
+    @State private var readersMsgId: String? = nil
+    @State private var showNewDmSheet = false
+    @State private var dmSearch = ""
+    @State private var dmPeople: [(id: String, name: String, handle: String, avatarUrl: String?)] = []
+    @State private var photoPickerItem: PhotosPickerItem? = nil
+    @State private var recordingVoice = false
+    @State private var voiceSeconds = 0
+    @State private var voiceTimer: Timer? = nil
+
     private let quickReactions = ["❤️", "😂", "🔥", "😮", "😢", "👍"]
 
     private func setRoom(_ id: String?) {
@@ -29,29 +45,148 @@ struct ChatHubView: View {
         editingMsgId = nil
         dragOffsets = [:]
         onThreadOpenChange?(id != nil)
-    }
-
-    var body: some View {
-        if let activeId = openThreadId, let idx = threads.firstIndex(where: { $0.id == activeId }) {
-            if showRoomInfo {
-                conversationInfoView(thread: threads[idx])
-            } else {
-                chatRoomView(thread: $threads[idx])
-            }
-        } else {
-            inboxView
+        if let id {
+            Task { _ = await KruzBackendClient.shared.markConversationRead(conversationId: id) }
         }
     }
 
-    private func resolveHandle(_ name: String) -> String {
-        let cleaned = name.lowercased().replacingOccurrences(of: " ", with: "_")
-        return cleaned.isEmpty ? "kruz_user" : cleaned
+    var body: some View {
+        Group {
+            if layoutMode.isTabletOrWide {
+                HStack(spacing: 0) {
+                    inboxView
+                        .frame(width: 340)
+                        .overlay(alignment: .trailing) { Rectangle().fill(palette.borderHairline).frame(width: 1) }
+
+                    if let activeId = openThreadId, let idx = threads.firstIndex(where: { $0.id == activeId }) {
+                        if showRoomInfo {
+                            conversationInfoView(thread: $threads[idx])
+                        } else {
+                            chatRoomView(thread: $threads[idx])
+                        }
+                    } else {
+                        VStack(spacing: 10) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.system(size: 36))
+                                .foregroundColor(palette.brand)
+                            Text("Select a conversation")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                            Text("Choose a DM or campus group on the left, or start a new chat.")
+                                .font(.system(size: 13))
+                                .foregroundColor(palette.inkMuted)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(palette.bgCanvas)
+                    }
+                }
+            } else {
+                if let activeId = openThreadId, let idx = threads.firstIndex(where: { $0.id == activeId }) {
+                    if showRoomInfo {
+                        conversationInfoView(thread: $threads[idx])
+                    } else {
+                        chatRoomView(thread: $threads[idx])
+                    }
+                } else {
+                    inboxView
+                }
+            }
+        }
+        .sheet(isPresented: $showDiscoverGroups) {
+            DiscoverGroupsSheet(
+                palette: palette,
+                onJoined: { cid in
+                    onRefreshChats?()
+                    if let cid { setRoom(cid) }
+                },
+                onToast: { onToast?($0) }
+            )
+        }
+        .sheet(isPresented: $showCreateGroup) {
+            EntityEditorView(
+                palette: palette,
+                campus: campus,
+                mode: .createGroup,
+                onSaved: { onRefreshChats?() },
+                onToast: { onToast?($0) }
+            )
+        }
+        .sheet(item: $editingGroup) { grp in
+            EntityEditorView(
+                palette: palette,
+                campus: campus,
+                mode: .editGroup(grp),
+                onSaved: { onRefreshChats?() },
+                onToast: { onToast?($0) }
+            )
+        }
+        .sheet(isPresented: Binding(get: { readersMsgId != nil }, set: { if !$0 { readersMsgId = nil } })) {
+            if let mid = readersMsgId {
+                MessageReadersSheet(palette: palette, messageId: mid)
+            }
+        }
+        .sheet(isPresented: $showNewDmSheet) {
+            NavigationStack {
+                VStack(spacing: 10) {
+                    TextField("Search people by @handle...", text: $dmSearch)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                        .padding(.horizontal, 16)
+                        .onChange(of: dmSearch) { q in loadPeople(query: q) }
+                    List(dmPeople, id: \.id) { person in
+                        Button {
+                            showNewDmSheet = false
+                            Task {
+                                if let cid = await KruzBackendClient.shared.startOrGetDm(otherUserId: person.id) {
+                                    onRefreshChats?()
+                                    await MainActor.run { setRoom(cid) }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 36)
+                                VStack(alignment: .leading) {
+                                    Text(person.name).font(.system(size: 14.5, weight: .bold))
+                                    Text("@\(person.handle)").font(.system(size: 12)).foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+                .navigationTitle("New Message")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showNewDmSheet = false } } }
+                .onAppear { loadPeople(query: "") }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 
-    private func conversationInfoView(thread t: ChatThreadItem) -> some View {
-        let handle = resolveHandle(t.name)
-        let isMuted = mutedIds.contains(t.id)
-        let isPinned = pinnedIds.contains(t.id)
+    private func loadPeople(query: String) {
+        let q = query.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        Task {
+            let qs: String
+            if q.isEmpty {
+                qs = "select=id,handle,display_name,avatar_url&order=followers_count.desc&limit=20"
+            } else {
+                let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+                qs = "select=id,handle,display_name,avatar_url&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&limit=20"
+            }
+            let rows = await KruzBackendClient.shared.fetchTable("profiles", query: qs)
+            let parsed: [(String, String, String, String?)] = rows.compactMap { r in
+                guard let id = r["id"] as? String, id != KruzBackendClient.shared.currentUserId else { return nil }
+                let h = (r["handle"] as? String) ?? "user"
+                let n = (r["display_name"] as? String) ?? h
+                return (id, n, h, r["avatar_url"] as? String)
+            }
+            await MainActor.run { dmPeople = parsed }
+        }
+    }
+
+    private func conversationInfoView(thread: Binding<ChatThreadItem>) -> some View {
+        let t = thread.wrappedValue
+        let handle = t.peerHandle ?? t.name.lowercased().replacingOccurrences(of: " ", with: "_")
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button { showRoomInfo = false } label: {
@@ -62,10 +197,15 @@ struct ChatHubView: View {
                         .background(Circle().fill(palette.bgCard))
                 }
                 .buttonStyle(.plain)
-                Text("Conversation info")
+                Text(t.type == "group" ? "Group info" : "Conversation info")
                     .font(.system(size: 18, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
                 Spacer()
+                if t.type == "group" && t.isAdmin {
+                    Button("Edit") { editingGroup = t }
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundColor(palette.brand)
+                }
             }
             .padding(.horizontal, 14)
             .frame(height: 56)
@@ -73,50 +213,67 @@ struct ChatHubView: View {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 14) {
                     VStack(spacing: 6) {
-                        KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, size: 76, isSquare: t.isSquareAvatar)
+                        KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, avatarUrl: t.avatarUrl, size: 76, isSquare: t.isSquareAvatar)
                         HStack(spacing: 4) {
                             Text(t.name).font(.system(size: 20, weight: .heavy)).foregroundColor(palette.inkPrimary)
-                            if t.verified {
-                                Image(systemName: "checkmark.seal.fill").font(.system(size: 14)).foregroundColor(palette.brand)
-                            }
+                            if t.verified { KruzVerifiedBadge(size: 14, isOrg: t.isOrg, isGov: t.isGov, palette: palette) }
                         }
-                        Text("@\(handle)").font(.system(size: 13.5)).foregroundColor(palette.inkMuted)
+                        if t.type == "group" {
+                            Text("\(t.memberCount) members\(t.inviteCode.map { " · Code \($0)" } ?? "")")
+                                .font(.system(size: 13)).foregroundColor(palette.inkMuted)
+                        } else {
+                            Text("@\(handle)").font(.system(size: 13.5)).foregroundColor(palette.inkMuted)
+                        }
                     }
                     .padding(.vertical, 8)
 
                     HStack(spacing: 10) {
-                        Button {
+                        if t.type == "dm" {
+                            infoButton(icon: "person", label: "Profile") {
+                                showRoomInfo = false
+                                onOpenProfile?(handle, t.name)
+                            }
+                        }
+                        infoButton(icon: "phone.fill", label: "Voice") {
                             showRoomInfo = false
-                            onOpenProfile?(handle, t.name)
+                            onStartCallInConversation?(t, "voice")
+                        }
+                        infoButton(icon: "video.fill", label: "Video") {
+                            showRoomInfo = false
+                            onStartCallInConversation?(t, "video")
+                        }
+                        Menu {
+                            Button(t.muted ? "Unmute" : "Mute always") {
+                                thread.wrappedValue.muted.toggle()
+                                let m = thread.wrappedValue.muted
+                                Task { _ = await KruzBackendClient.shared.setConversationMuted(conversationId: t.id, muted: m) }
+                            }
+                            Button("Snooze 1 hour") {
+                                thread.wrappedValue.muted = true
+                                Task { _ = await KruzBackendClient.shared.setConversationMuted(conversationId: t.id, muted: true, snoozeHours: 1) }
+                            }
+                            Button("Snooze 8 hours") {
+                                thread.wrappedValue.muted = true
+                                Task { _ = await KruzBackendClient.shared.setConversationMuted(conversationId: t.id, muted: true, snoozeHours: 8) }
+                            }
                         } label: {
                             VStack(spacing: 5) {
-                                Image(systemName: "person").font(.system(size: 19))
-                                Text("Profile").font(.system(size: 12, weight: .semibold))
+                                Image(systemName: t.muted ? "bell.slash" : "bell").font(.system(size: 19))
+                                Text(t.muted ? "Muted" : "Mute").font(.system(size: 12, weight: .semibold))
                             }
-                            .foregroundColor(palette.inkPrimary)
+                            .foregroundColor(t.muted ? palette.brand : palette.inkPrimary)
                             .frame(maxWidth: .infinity).frame(height: 68)
-                            .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                            .background(RoundedRectangle(cornerRadius: 16).fill(t.muted ? palette.brand.opacity(0.14) : palette.bgSubtle))
                         }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            if isMuted { mutedIds.remove(t.id) } else { mutedIds.insert(t.id) }
-                        } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: isMuted ? "bell.slash" : "bell").font(.system(size: 19))
-                                Text(isMuted ? "Muted" : "Mute").font(.system(size: 12, weight: .semibold))
-                            }
-                            .foregroundColor(isMuted ? palette.brand : palette.inkPrimary)
-                            .frame(maxWidth: .infinity).frame(height: 68)
-                            .background(RoundedRectangle(cornerRadius: 16).fill(isMuted ? palette.brand.opacity(0.14) : palette.bgSubtle))
-                        }
-                        .buttonStyle(.plain)
                     }
 
                     VStack(spacing: 0) {
                         Toggle(isOn: Binding(
-                            get: { isPinned },
-                            set: { v in if v { pinnedIds.insert(t.id) } else { pinnedIds.remove(t.id) } }
+                            get: { t.pinned },
+                            set: { v in
+                                thread.wrappedValue.pinned = v
+                                Task { _ = await KruzBackendClient.shared.togglePinConversation(conversationId: t.id) }
+                            }
                         )) {
                             Label("Pin conversation", systemImage: "pin")
                                 .font(.system(size: 14.5, weight: .medium))
@@ -127,17 +284,36 @@ struct ChatHubView: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("End-to-end encrypted", systemImage: "lock.fill")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundColor(palette.emerald)
-                        Text("Secured between you and \(t.name)")
-                            .font(.system(size: 12))
-                            .foregroundColor(palette.inkMuted)
+                    if !t.description.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Description").font(.system(size: 12, weight: .bold)).foregroundColor(palette.inkMuted)
+                            Text(t.description).font(.system(size: 13.5)).foregroundColor(palette.inkPrimary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+
+                    if t.type == "group" {
+                        Button(role: .destructive) {
+                            Task {
+                                _ = await KruzBackendClient.shared.leaveGroupChat(conversationId: t.id)
+                                await MainActor.run {
+                                    threads.removeAll { $0.id == t.id }
+                                    setRoom(nil)
+                                    onToast?("Left group")
+                                }
+                            }
+                        } label: {
+                            Text("Leave Group")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundColor(palette.crimson)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 48)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(palette.crimsonBg))
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
                 .padding(.horizontal, 16)
             }
@@ -145,57 +321,58 @@ struct ChatHubView: View {
         .background(palette.bgCanvas)
     }
 
+    private func infoButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 19))
+                Text(label).font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundColor(palette.inkPrimary)
+            .frame(maxWidth: .infinity).frame(height: 68)
+            .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var inboxView: some View {
         VStack(spacing: 0) {
-            // Borderless Kruz Header
             HStack {
                 Text("Messages")
                     .font(.system(size: 23, weight: .heavy))
                     .tracking(-0.8)
                     .foregroundColor(palette.inkPrimary)
                 Spacer()
-                Button {
-                    if let first = threads.first {
-                        setRoom(first.id)
+                HStack(spacing: 8) {
+                    Button { showDiscoverGroups = true } label: {
+                        Image(systemName: "person.3")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(palette.bgCard))
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus").font(.system(size: 12, weight: .bold))
-                        Text("New").font(.system(size: 13, weight: .bold))
+                    .buttonStyle(.plain)
+
+                    Menu {
+                        Button("New Direct Message") { showNewDmSheet = true }
+                        Button("Create Group Chat") { showCreateGroup = true }
+                        Button("Join Public / Invite Group") { showDiscoverGroups = true }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus").font(.system(size: 12, weight: .bold))
+                            Text("New").font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundColor(palette.inkPrimary)
+                        .padding(.horizontal, 13)
+                        .frame(height: 34)
+                        .background(Capsule().fill(palette.bgCard))
                     }
-                    .foregroundColor(palette.inkPrimary)
-                    .padding(.horizontal, 13)
-                    .frame(height: 34)
-                    .background(Capsule().fill(palette.bgCard))
                 }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
             .frame(height: 56)
 
-            // Horizontal Kruz Hub Switcher Pills (subtle Discord touch)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(hubs, id: \.0) { hub in
-                        let active = selectedHub == hub.0
-                        Button { selectedHub = hub.0 } label: {
-                            Text(hub.1)
-                                .font(.system(size: 13, weight: active ? .bold : .semibold))
-                                .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
-                                .padding(.horizontal, 14)
-                                .frame(height: 36)
-                                .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 14)
-            }
-            .padding(.bottom, 10)
-
             ScrollView {
                 VStack(spacing: 10) {
-                    // Rounded search capsule
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass").font(.system(size: 14)).foregroundColor(palette.inkMuted)
                         TextField("Search conversations...", text: $query)
@@ -206,7 +383,6 @@ struct ChatHubView: View {
                     .frame(height: 42)
                     .background(Capsule().fill(palette.bgSubtle))
 
-                    // Active Now strip
                     let onlinePeers = threads.filter { $0.online }
                     if !onlinePeers.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -215,7 +391,7 @@ struct ChatHubView: View {
                                     Button { setRoom(t.id) } label: {
                                         VStack(spacing: 5) {
                                             ZStack(alignment: .bottomTrailing) {
-                                                KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, size: 50)
+                                                KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, avatarUrl: t.avatarUrl, size: 50)
                                                 Circle()
                                                     .fill(palette.emerald)
                                                     .frame(width: 12, height: 12)
@@ -233,7 +409,6 @@ struct ChatHubView: View {
                         }
                     }
 
-                    // Filter Pills
                     HStack(spacing: 8) {
                         ForEach(["All", "Unread", "Groups"], id: \.self) { mode in
                             let active = filter == mode
@@ -250,108 +425,120 @@ struct ChatHubView: View {
                         Spacer()
                     }
 
-                    // Kruz Breathe Rounded Conversation Cards
-                    ForEach($threads) { $thread in
+                    let sortedThreads = threads.sorted { ($0.pinned ? 0 : 1) < ($1.pinned ? 0 : 1) }
+                    let visible = sortedThreads.filter { t in
                         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-                        let matchQ = q.isEmpty || thread.name.lowercased().contains(q) || thread.subtitle.lowercased().contains(q)
-                        let matchF = filter == "All" || (filter == "Unread" && thread.unread > 0) || (filter == "Groups" && thread.type != "dm")
-                        if matchQ && matchF {
-                            Button {
-                                thread.unread = 0
-                                setRoom(thread.id)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    ZStack(alignment: .bottomTrailing) {
-                                        KruzAvatar(
-                                            initials: thread.initials,
-                                            colorHex: thread.accentHex,
-                                            imageName: thread.avatarImage,
-                                            size: 46,
-                                            isSquare: thread.isSquareAvatar
-                                        )
-                                        if thread.online {
-                                            Circle()
-                                                .fill(palette.emerald)
-                                                .frame(width: 12, height: 12)
-                                                .overlay(Circle().stroke(palette.bgSubtle, lineWidth: 2))
+                        let matchQ = q.isEmpty || t.name.lowercased().contains(q) || t.subtitle.lowercased().contains(q)
+                        let matchF = filter == "All" || (filter == "Unread" && t.unread > 0) || (filter == "Groups" && t.type != "dm")
+                        return matchQ && matchF
+                    }
+
+                    if visible.isEmpty {
+                        VStack(spacing: 8) {
+                            Text("No conversations yet")
+                                .font(.system(size: 15.5, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                            Text("Tap + New to start a DM or discover public campus groups.")
+                                .font(.system(size: 13))
+                                .foregroundColor(palette.inkMuted)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding(32)
+                    } else {
+                        ForEach(visible) { item in
+                            if let tIdx = threads.firstIndex(where: { $0.id == item.id }) {
+                                Button {
+                                    threads[tIdx].unread = 0
+                                    setRoom(item.id)
+                                } label: {
+                                    HStack(spacing: 12) {
+                                        ZStack(alignment: .bottomTrailing) {
+                                            KruzAvatar(
+                                                initials: item.initials,
+                                                colorHex: item.accentHex,
+                                                imageName: item.avatarImage,
+                                                avatarUrl: item.avatarUrl,
+                                                size: 46,
+                                                isSquare: item.isSquareAvatar
+                                            )
+                                            if item.online {
+                                                Circle()
+                                                    .fill(palette.emerald)
+                                                    .frame(width: 12, height: 12)
+                                                    .overlay(Circle().stroke(palette.bgSubtle, lineWidth: 2))
+                                            }
                                         }
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        HStack(spacing: 4) {
-                                            Text(thread.name)
-                                                .font(.system(size: 14.5, weight: .bold))
-                                                .foregroundColor(palette.inkPrimary)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 4) {
+                                                Text(item.name)
+                                                    .font(.system(size: 14.5, weight: .bold))
+                                                    .foregroundColor(palette.inkPrimary)
+                                                    .lineLimit(1)
+                                                if item.verified { KruzVerifiedBadge(size: 12, isOrg: item.isOrg, isGov: item.isGov, palette: palette) }
+                                                if item.pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(palette.brand) }
+                                                if item.muted { Image(systemName: "bell.slash").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
+                                            }
+                                            Text(item.subtitle)
+                                                .font(.system(size: 13))
+                                                .foregroundColor(item.unread > 0 ? palette.inkPrimary : palette.inkSecondary)
                                                 .lineLimit(1)
-                                            if thread.verified {
-                                                Image(systemName: "checkmark.seal.fill")
-                                                    .font(.system(size: 12))
-                                                    .foregroundColor(palette.brand)
-                                            }
-                                            if thread.encrypted {
-                                                Image(systemName: "lock.fill")
-                                                    .font(.system(size: 10))
-                                                    .foregroundColor(palette.inkMuted)
+                                        }
+                                        Spacer()
+                                        VStack(alignment: .trailing, spacing: 5) {
+                                            Text(item.lastTime)
+                                                .font(.system(size: 11.5, weight: item.unread > 0 ? .bold : .regular))
+                                                .foregroundColor(item.unread > 0 ? palette.brand : palette.inkMuted)
+                                            if item.unread > 0 {
+                                                Text("\(item.unread)")
+                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .foregroundColor(.white)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Capsule().fill(palette.brand))
                                             }
                                         }
-                                        Text(thread.subtitle)
-                                            .font(.system(size: 13))
-                                            .foregroundColor(thread.unread > 0 ? palette.inkPrimary : palette.inkSecondary)
-                                            .lineLimit(1)
                                     }
-                                    Spacer()
-                                    VStack(alignment: .trailing, spacing: 5) {
-                                        Text(thread.lastTime)
-                                            .font(.system(size: 11.5, weight: thread.unread > 0 ? .bold : .regular))
-                                            .foregroundColor(thread.unread > 0 ? palette.brand : palette.inkMuted)
-                                        if thread.unread > 0 {
-                                            Text("\(thread.unread)")
-                                                .font(.system(size: 10.5, weight: .bold))
-                                                .foregroundColor(.white)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(Capsule().fill(palette.brand))
-                                        }
-                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 12)
+                                    .background(RoundedRectangle(cornerRadius: 18).fill(openThreadId == item.id && layoutMode.isTabletOrWide ? palette.bgCard : palette.bgSubtle))
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 12)
-                                .background(RoundedRectangle(cornerRadius: 18).fill(palette.bgSubtle))
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                     Spacer().frame(height: 80)
                 }
                 .padding(.horizontal, 14)
             }
+            .refreshable { onRefreshChats?() }
         }
         .background(palette.bgCanvas)
     }
 
     private func chatRoomView(thread: Binding<ChatThreadItem>) -> some View {
         let t = thread.wrappedValue
+        let pinnedPreview = t.pinnedMessageIds.first.flatMap { pid in t.messages.first(where: { $0.id == pid }) }
         return VStack(spacing: 0) {
-            // Borderless Kruz Room Header
             HStack(spacing: 10) {
-                Button { setRoom(nil) } label: {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(palette.inkPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(palette.bgCard))
+                if !layoutMode.isTabletOrWide {
+                    Button { setRoom(nil) } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 Button { showRoomInfo = true } label: {
                     HStack(spacing: 10) {
-                        KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, size: 36, isSquare: t.isSquareAvatar)
+                        KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, avatarUrl: t.avatarUrl, size: 36, isSquare: t.isSquareAvatar)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 4) {
-                                Text(t.name).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                if t.verified {
-                                    Image(systemName: "checkmark.seal.fill").font(.system(size: 12)).foregroundColor(palette.brand)
-                                }
+                                Text(t.name).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary).lineLimit(1)
+                                if t.verified { KruzVerifiedBadge(size: 12, isOrg: t.isOrg, isGov: t.isGov, palette: palette) }
                             }
-                            Text(t.online ? "Active now · Encrypted" : "Encrypted · Kruz")
+                            Text(t.type == "group" ? "\(t.memberCount) members" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz"))
                                 .font(.system(size: 11.5))
                                 .foregroundColor(t.online ? palette.emerald : palette.inkMuted)
                         }
@@ -359,278 +546,326 @@ struct ChatHubView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
+                HStack(spacing: 8) {
+                    Button { onStartCallInConversation?(t, "voice") } label: {
+                        Image(systemName: "phone.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    Button { onStartCallInConversation?(t, "video") } label: {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                }
             }
             .padding(.horizontal, 14)
             .frame(height: 56)
             .background(palette.bgCanvas)
 
-            ZStack(alignment: .bottomTrailing) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: 8) {
-                            Button { showRoomInfo = true } label: {
-                                VStack(spacing: 6) {
-                                    KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, size: 56, isSquare: t.isSquareAvatar)
-                                    Text(t.name).font(.system(size: 19, weight: .heavy)).foregroundColor(palette.inkPrimary)
-                                    Text("Private conversation with \(t.name)").font(.system(size: 13)).foregroundColor(palette.inkMuted)
-                                }
-                                .padding(.vertical, 12)
-                            }
-                            .buttonStyle(.plain)
+            if let pinned = pinnedPreview {
+                HStack(spacing: 8) {
+                    Image(systemName: "pin.fill").font(.system(size: 12)).foregroundColor(palette.brand)
+                    Text("Pinned: \(pinned.text)").font(.system(size: 12.5, weight: .medium)).foregroundColor(palette.inkPrimary).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(palette.bgSubtle)
+                .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
+            }
 
-                            ForEach(t.messages) { m in
-                                let isMine = m.isMe
-                                let isLastMine = isMine && (t.messages.last(where: { $0.isMe })?.id == m.id)
-                                let offsetX = dragOffsets[m.id] ?? 0
-                                if m.unsent {
-                                    HStack {
-                                        if isMine { Spacer(minLength: 48) }
-                                        Text(isMine ? "You unsent a message" : "\(m.sender.split(separator: " ").first.map(String.init) ?? "User") unsent a message")
-                                            .font(.system(size: 12.5))
-                                            .italic()
-                                            .foregroundColor(palette.inkMuted)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 7)
-                                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
-                                        if !isMine { Spacer(minLength: 48) }
-                                    }
-                                } else {
-                                    ZStack(alignment: .leading) {
-                                        Image(systemName: "arrowshape.turn.up.left.fill")
-                                            .font(.system(size: 13))
-                                            .foregroundColor(palette.brand)
-                                            .frame(width: 28, height: 28)
-                                            .background(Circle().fill(palette.bgSubtle))
-                                            .opacity(min(1, Double(abs(offsetX) / 48.0)))
-                                            .padding(.leading, 8)
-                                        VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
-                                            HStack {
-                                                if isMine { Spacer(minLength: 48) }
-                                                Text(m.text)
-                                                    .font(.system(size: 14.5))
-                                                    .foregroundColor(isMine ? .white : palette.inkPrimary)
-                                                    .padding(.horizontal, 14)
-                                                    .padding(.vertical, 10)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: 18)
-                                                            .fill(isMine ? palette.brand : palette.bgSubtle)
-                                                    )
-                                                    .contextMenu {
-                                                        ForEach(quickReactions, id: \.self) { em in
-                                                            Button(em) {
-                                                                if let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == m.id }) {
-                                                                    if thread.wrappedValue.messages[mi].reactions.contains(em) {
-                                                                        thread.wrappedValue.messages[mi].reactions.removeAll { $0 == em }
-                                                                    } else {
-                                                                        thread.wrappedValue.messages[mi].reactions.append(em)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                        Button {
-                                                            editingMsgId = nil
-                                                            replyTarget = (isMine ? "You" : t.name, m.text)
-                                                        } label: {
-                                                            Label("Reply", systemImage: "arrowshape.turn.up.left")
-                                                        }
-                                                        if isMine {
-                                                            Button {
-                                                                replyTarget = nil
-                                                                editingMsgId = m.id
-                                                                draft = m.text
-                                                            } label: {
-                                                                Label("Edit message", systemImage: "pencil")
-                                                            }
-                                                            Button(role: .destructive) {
-                                                                if let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == m.id }) {
-                                                                    thread.wrappedValue.messages[mi].unsent = true
-                                                                    thread.wrappedValue.messages[mi].text = ""
-                                                                    thread.wrappedValue.messages[mi].reactions = []
-                                                                }
-                                                            } label: {
-                                                                Label("Unsend", systemImage: "trash")
-                                                            }
-                                                        }
-                                                    }
-                                                if !isMine { Spacer(minLength: 48) }
-                                            }
-                                            HStack(spacing: 5) {
-                                                if !m.reactions.isEmpty {
-                                                    ForEach(m.reactions, id: \.self) { em in
-                                                        Text(em)
-                                                            .font(.system(size: 11))
-                                                            .padding(.horizontal, 6)
-                                                            .padding(.vertical, 2)
-                                                            .background(Capsule().fill(palette.bgSubtle))
-                                                    }
-                                                }
-                                                if m.edited {
-                                                    Text("Edited")
-                                                        .font(.system(size: 10))
-                                                        .foregroundColor(palette.inkMuted)
-                                                }
-                                                if isLastMine {
-                                                    if m.status == "sent" {
-                                                        Image(systemName: "checkmark")
-                                                            .font(.system(size: 10, weight: .bold))
-                                                            .foregroundColor(palette.inkMuted)
-                                                    } else {
-                                                        HStack(spacing: -5) {
-                                                            Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold))
-                                                            Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold))
-                                                        }
-                                                        .foregroundColor(m.status == "seen" ? palette.brand : palette.inkMuted)
-                                                        if m.status == "seen" {
-                                                            KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, size: 13)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            .padding(.horizontal, 4)
-                                        }
-                                        .offset(x: offsetX)
-                                        .gesture(
-                                            DragGesture(minimumDistance: 12)
-                                                .onChanged { val in
-                                                    if val.translation.width > 0 && abs(val.translation.width) > abs(val.translation.height) {
-                                                        dragOffsets[m.id] = min(72, val.translation.width)
-                                                    }
-                                                }
-                                                .onEnded { val in
-                                                    if val.translation.width >= 48 {
-                                                        editingMsgId = nil
-                                                        replyTarget = (isMine ? "You" : t.name, m.text)
-                                                    }
-                                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                                                        dragOffsets[m.id] = 0
-                                                    }
-                                                }
-                                        )
-                                    }
-                                }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 8) {
+                        Button { showRoomInfo = true } label: {
+                            VStack(spacing: 6) {
+                                KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, avatarUrl: t.avatarUrl, size: 56, isSquare: t.isSquareAvatar)
+                                Text(t.name).font(.system(size: 19, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                                Text(t.type == "group" ? "Group conversation · \(t.memberCount) members" : "Private conversation with \(t.name)")
+                                    .font(.system(size: 13)).foregroundColor(palette.inkMuted)
                             }
-                            Color.clear.frame(height: 1).id("chat-bottom")
-                        }
-                        .padding(14)
-                        .padding(.bottom, 10)
-                    }
-                    .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
-                    .onChange(of: t.messages.count) { _ in
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            proxy.scrollTo("chat-bottom", anchor: .bottom)
-                        }
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.22)) {
-                                proxy.scrollTo("chat-bottom", anchor: .bottom)
-                            }
-                        } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(palette.inkPrimary)
-                                .frame(width: 38, height: 38)
-                                .background(Circle().fill(palette.sheetBg))
-                                .overlay(Circle().stroke(palette.borderStrong, lineWidth: 1))
-                                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                            .padding(.vertical, 12)
                         }
                         .buttonStyle(.plain)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 12)
+
+                        ForEach(t.messages) { m in
+                            let isMine = m.isMe
+                            let isLastMine = isMine && (t.messages.last(where: { $0.isMe })?.id == m.id)
+                            let offsetX = dragOffsets[m.id] ?? 0
+                            if m.isSystem {
+                                Text(m.text)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(palette.inkMuted)
+                                    .padding(.vertical, 4)
+                            } else if m.unsent {
+                                HStack {
+                                    if isMine { Spacer(minLength: 48) }
+                                    Text(isMine ? "You unsent a message" : "\(m.sender.split(separator: " ").first.map(String.init) ?? "User") unsent a message")
+                                        .font(.system(size: 12.5)).italic().foregroundColor(palette.inkMuted)
+                                        .padding(.horizontal, 14).padding(.vertical, 7)
+                                        .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                                    if !isMine { Spacer(minLength: 48) }
+                                }
+                            } else {
+                                ZStack(alignment: .leading) {
+                                    Image(systemName: "arrowshape.turn.up.left.fill")
+                                        .font(.system(size: 13)).foregroundColor(palette.brand)
+                                        .frame(width: 28, height: 28)
+                                        .background(Circle().fill(palette.bgSubtle))
+                                        .opacity(min(1, Double(abs(offsetX) / 48.0)))
+                                        .padding(.leading, 8)
+
+                                    VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
+                                        if let rep = m.replyTo {
+                                            Text("Replying to \(rep.author): \(rep.text)")
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(palette.inkMuted)
+                                                .lineLimit(1)
+                                                .padding(.horizontal, 8)
+                                        }
+                                        HStack {
+                                            if isMine { Spacer(minLength: 48) }
+                                            ChatRichBubbleContent(
+                                                palette: palette,
+                                                message: m,
+                                                isMine: isMine,
+                                                onOpenPost: { kind, pid in onOpenPost?(kind, pid) }
+                                            )
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .background(RoundedRectangle(cornerRadius: 18).fill(isMine ? palette.brand : palette.bgSubtle))
+                                            .contextMenu {
+                                                ForEach(quickReactions, id: \.self) { em in
+                                                    Button(em) {
+                                                        if let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == m.id }) {
+                                                            if thread.wrappedValue.messages[mi].reactions.contains(em) {
+                                                                thread.wrappedValue.messages[mi].reactions.removeAll { $0 == em }
+                                                            } else {
+                                                                thread.wrappedValue.messages[mi].reactions.append(em)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Button {
+                                                    editingMsgId = nil
+                                                    replyTarget = (m.id, isMine ? "You" : (m.senderName ?? t.name), m.text)
+                                                } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                                                Button {
+                                                    Task { _ = await KruzBackendClient.shared.togglePinMessage(conversationId: t.id, messageId: m.id) }
+                                                    if thread.wrappedValue.pinnedMessageIds.contains(m.id) {
+                                                        thread.wrappedValue.pinnedMessageIds.removeAll { $0 == m.id }
+                                                    } else {
+                                                        thread.wrappedValue.pinnedMessageIds.insert(m.id, at: 0)
+                                                    }
+                                                } label: {
+                                                    Label(t.pinnedMessageIds.contains(m.id) ? "Unpin message" : "Pin message", systemImage: "pin")
+                                                }
+                                                Button { readersMsgId = m.id } label: { Label("Seen by", systemImage: "eye") }
+                                                if isMine {
+                                                    Button {
+                                                        replyTarget = nil
+                                                        editingMsgId = m.id
+                                                        draft = m.text
+                                                    } label: { Label("Edit message", systemImage: "pencil") }
+                                                    Button(role: .destructive) {
+                                                        if let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == m.id }) {
+                                                            thread.wrappedValue.messages[mi].unsent = true
+                                                            thread.wrappedValue.messages[mi].text = ""
+                                                        }
+                                                        Task { _ = await KruzBackendClient.shared.unsendMessage(messageId: m.id) }
+                                                    } label: { Label("Unsend", systemImage: "trash") }
+                                                }
+                                            }
+                                            if !isMine { Spacer(minLength: 48) }
+                                        }
+                                        HStack(spacing: 5) {
+                                            ForEach(m.reactions, id: \.self) { em in
+                                                Text(em).font(.system(size: 11)).padding(.horizontal, 6).padding(.vertical, 2)
+                                                    .background(Capsule().fill(palette.bgSubtle))
+                                            }
+                                            if m.edited { Text("Edited").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
+                                            if isLastMine {
+                                                Text(m.status == "seen" ? "Seen" : (m.status == "delivered" ? "Delivered" : "Sent"))
+                                                    .font(.system(size: 10))
+                                                    .foregroundColor(m.status == "seen" ? palette.brand : palette.inkMuted)
+                                            }
+                                        }
+                                        .padding(.horizontal, 4)
+                                    }
+                                    .offset(x: offsetX)
+                                    .gesture(
+                                        DragGesture(minimumDistance: 12)
+                                            .onChanged { val in
+                                                if val.translation.width > 0 && abs(val.translation.width) > abs(val.translation.height) {
+                                                    dragOffsets[m.id] = min(72, val.translation.width)
+                                                }
+                                            }
+                                            .onEnded { val in
+                                                if val.translation.width >= 48 {
+                                                    editingMsgId = nil
+                                                    replyTarget = (m.id, isMine ? "You" : (m.senderName ?? t.name), m.text)
+                                                }
+                                                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { dragOffsets[m.id] = 0 }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                        Color.clear.frame(height: 1).id("chat-bottom")
                     }
+                    .padding(14)
+                }
+                .onAppear { proxy.scrollTo("chat-bottom", anchor: .bottom) }
+                .onChange(of: t.messages.count) { _ in
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("chat-bottom", anchor: .bottom) }
                 }
             }
 
-            // Inline Edit or Reply banner
             if let editId = editingMsgId, let orig = t.messages.first(where: { $0.id == editId }) {
-                HStack {
-                    Image(systemName: "pencil").font(.system(size: 13, weight: .bold)).foregroundColor(palette.brand)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Editing message").font(.system(size: 11.5, weight: .bold)).foregroundColor(palette.brand)
-                        Text(orig.text).font(.system(size: 12)).foregroundColor(palette.inkSecondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Button { editingMsgId = nil; draft = "" } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(palette.inkMuted)
-                            .frame(width: 24, height: 24).background(Circle().fill(palette.bgCard))
-                    }.buttonStyle(.plain)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                .padding(.horizontal, 12)
+                bannerBar(icon: "pencil", title: "Editing message", preview: orig.text) { editingMsgId = nil; draft = "" }
             } else if let rt = replyTarget {
-                HStack {
-                    RoundedRectangle(cornerRadius: 2).fill(palette.brand).frame(width: 3, height: 26)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Replying to \(rt.author)").font(.system(size: 11.5, weight: .bold)).foregroundColor(palette.brand)
-                        Text(rt.text).font(.system(size: 12)).foregroundColor(palette.inkSecondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Button { replyTarget = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(palette.inkMuted)
-                            .frame(width: 24, height: 24).background(Circle().fill(palette.bgCard))
-                    }.buttonStyle(.plain)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                .padding(.horizontal, 12)
+                bannerBar(icon: "arrowshape.turn.up.left", title: "Replying to \(rt.author)", preview: rt.text) { replyTarget = nil }
             }
 
-            // Floating Kruz Capsule Composer
+            // Composer Bar with Media, Location, Voice Note & Send
             HStack(spacing: 8) {
-                TextField("Message \(t.name.split(separator: " ").first.map(String.init) ?? t.name)", text: $draft)
+                PhotosPicker(selection: $photoPickerItem, matching: .images) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(palette.inkSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(palette.bgCard))
+                }
+                .onChange(of: photoPickerItem) { item in
+                    Task {
+                        if let data = try? await item?.loadTransferable(type: Data.self),
+                           let url = await KruzBackendClient.shared.uploadMedia(folder: "chat", fileName: "chat.jpg", data: data, contentType: "image/jpeg") {
+                            _ = await KruzBackendClient.shared.sendMessage(conversationId: t.id, body: "", mediaUrl: url, mediaType: "image")
+                            await MainActor.run {
+                                thread.wrappedValue.messages.append(
+                                    ChatMessageItem(id: UUID().uuidString, sender: "me", text: "", time: "now", isMe: true, mediaUrl: url, mediaType: "image", status: "sent")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button {
+                    let att: [String: Any] = ["kind": "location", "label": "\(campus) Campus", "address": "Shared location"]
+                    let msg = ChatMessageItem(
+                        id: UUID().uuidString,
+                        sender: "me",
+                        text: "",
+                        time: "now",
+                        isMe: true,
+                        attachment: ChatAttachment(kind: "location", label: "\(campus) Campus", address: "Shared location"),
+                        status: "sent"
+                    )
+                    thread.wrappedValue.messages.append(msg)
+                    Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: t.id, body: "", attachment: att) }
+                } label: {
+                    Image(systemName: "mappin.and.ellipse")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(palette.inkSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(palette.bgCard))
+                }
+
+                TextField(recordingVoice ? "Recording voice \(voiceSeconds)s..." : "Message \(t.name.split(separator: " ").first.map(String.init) ?? t.name)", text: $draft)
                     .font(.system(size: 14.5))
                     .foregroundColor(palette.inkPrimary)
                     .padding(.horizontal, 14)
                     .frame(height: 40)
                     .background(Capsule().fill(palette.bgCard))
-                Button {
-                    let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { return }
-                    if let editId = editingMsgId, let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == editId }) {
-                        thread.wrappedValue.messages[mi].text = trimmed
-                        thread.wrappedValue.messages[mi].edited = true
-                        editingMsgId = nil
-                        draft = ""
-                        return
-                    }
-                    let msgId = "m-\(Date().timeIntervalSince1970)"
-                    let isOnline = thread.wrappedValue.online
-                    let targetThreadId = thread.wrappedValue.id
-                    thread.wrappedValue.messages.append(
-                        ChatMessageItem(id: msgId, sender: "me", text: trimmed, time: "now", isMe: true, status: "sent")
-                    )
-                    draft = ""
-                    replyTarget = nil
-                    if isOnline {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
-                            if let ti = threads.firstIndex(where: { $0.id == targetThreadId }),
-                               let mi = threads[ti].messages.firstIndex(where: { $0.id == msgId }),
-                               !threads[ti].messages[mi].unsent {
-                                threads[ti].messages[mi].status = "delivered"
-                            }
+
+                if draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button {
+                        if recordingVoice {
+                            voiceTimer?.invalidate()
+                            let dur = max(1, voiceSeconds)
+                            recordingVoice = false
+                            voiceSeconds = 0
+                            let durLabel = String(format: "0:%02d", dur)
+                            thread.wrappedValue.messages.append(
+                                ChatMessageItem(id: UUID().uuidString, sender: "me", text: "", time: "now", isMe: true, isVoiceNote: true, voiceDuration: durLabel, status: "sent")
+                            )
+                            Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: t.id, body: "", isVoiceNote: true, voiceDuration: durLabel) }
+                        } else {
+                            recordingVoice = true
+                            voiceSeconds = 0
+                            voiceTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in voiceSeconds += 1 }
                         }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
-                            if let ti = threads.firstIndex(where: { $0.id == targetThreadId }),
-                               let mi = threads[ti].messages.firstIndex(where: { $0.id == msgId }),
-                               !threads[ti].messages[mi].unsent {
-                                threads[ti].messages[mi].status = "seen"
-                            }
-                        }
+                    } label: {
+                        Image(systemName: recordingVoice ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(recordingVoice ? .white : palette.inkPrimary)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(recordingVoice ? palette.crimson : palette.bgCard))
                     }
-                } label: {
-                    Image(systemName: draft.trimmingCharacters(in: .whitespaces).isEmpty ? "mic.fill" : "paperplane.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(draft.trimmingCharacters(in: .whitespaces).isEmpty ? palette.inkPrimary : .white)
-                        .frame(width: 38, height: 38)
-                        .background(Circle().fill(draft.trimmingCharacters(in: .whitespaces).isEmpty ? palette.bgCard : palette.brand))
+                    .buttonStyle(.plain)
+                } else {
+                    Button {
+                        sendTextMessage(thread: thread)
+                    } label: {
+                        Image(systemName: "paperplane.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(palette.brand))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(palette.bgCanvas)
         }
         .background(palette.bgCanvas)
+    }
+
+    private func bannerBar(icon: String, title: String, preview: String, onClear: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundColor(palette.brand)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 11.5, weight: .bold)).foregroundColor(palette.brand)
+                Text(preview).font(.system(size: 12)).foregroundColor(palette.inkSecondary).lineLimit(1)
+            }
+            Spacer()
+            Button(action: onClear) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(palette.inkMuted)
+                    .frame(width: 24, height: 24).background(Circle().fill(palette.bgCard))
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+        .padding(.horizontal, 12)
+    }
+
+    private func sendTextMessage(thread: Binding<ChatThreadItem>) {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let tid = thread.wrappedValue.id
+        if let editId = editingMsgId, let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == editId }) {
+            thread.wrappedValue.messages[mi].text = trimmed
+            thread.wrappedValue.messages[mi].edited = true
+            editingMsgId = nil
+            draft = ""
+            Task { _ = await KruzBackendClient.shared.editMessage(messageId: editId, newBody: trimmed) }
+            return
+        }
+        let replyId = replyTarget?.id
+        let replyObj = replyTarget.map { ReplyRef(author: $0.author, text: $0.text, messageId: $0.id) }
+        thread.wrappedValue.messages.append(
+            ChatMessageItem(id: UUID().uuidString, sender: "me", text: trimmed, time: "now", isMe: true, replyTo: replyObj, status: "sent")
+        )
+        thread.wrappedValue.subtitle = trimmed
+        draft = ""
+        replyTarget = nil
+        Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: tid, body: trimmed, replyToId: replyId) }
     }
 }

@@ -26,6 +26,8 @@ class KruzRealtimeClient(
     private val onMessageInsert: (JSONObject) -> Unit,
     private val onCallChange: (JSONObject) -> Unit,
     private val onProfileChange: (JSONObject) -> Unit,
+    private val onVibeSessionChange: (JSONObject) -> Unit = {},
+    private val onVibeMessageInsert: (JSONObject) -> Unit = {},
 ) {
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -110,6 +112,18 @@ class KruzRealtimeClient(
                                 .put("table", "profiles")
                                 .put("filter", "id=eq.$userId"),
                         )
+                        .put(
+                            JSONObject()
+                                .put("event", "*")
+                                .put("schema", "public")
+                                .put("table", "vibe_sessions"),
+                        )
+                        .put(
+                            JSONObject()
+                                .put("event", "INSERT")
+                                .put("schema", "public")
+                                .put("table", "vibe_messages"),
+                        )
                     val config = JSONObject()
                         .put("broadcast", JSONObject().put("self", false))
                         .put("presence", JSONObject().put("key", ""))
@@ -140,6 +154,8 @@ class KruzRealtimeClient(
                             "messages" -> handler.post { onMessageInsert(record) }
                             "call_participants" -> handler.post { onCallChange(record) }
                             "profiles" -> handler.post { onProfileChange(record) }
+                            "vibe_sessions" -> handler.post { onVibeSessionChange(record) }
+                            "vibe_messages" -> handler.post { onVibeMessageInsert(record) }
                         }
                     }
                 }

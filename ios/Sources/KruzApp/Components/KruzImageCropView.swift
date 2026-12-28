@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum KruzCropAspect {
     case avatarCircle

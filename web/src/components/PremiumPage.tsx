@@ -5,6 +5,7 @@ import { supabase } from '../services/supabase';
 import { formatNgnCompact, payKruzPremiumWallet } from '../services/monetizationApi';
 import { KruzDirectCheckoutModal } from './MonetizationModals';
 import { VerifiedSeal } from './Icons';
+import { friendlyError } from '../utils/friendlyError';
 
 interface PremiumPageProps {
   currentTier: SubscriptionTier;
@@ -258,7 +259,7 @@ export function PremiumPage({
       setPayingKey(activePlan.id);
       const res = await payKruzPremiumWallet(activePlan.id, billing, walletPin);
       setPayingKey(null);
-      if (!res.ok) { onToast(res.error || 'Wallet payment failed'); return; }
+      if (!res.ok) { onToast(friendlyError(res.error, 'Wallet payment failed')); return; }
       onSelectTier(activePlan.id);
       onToast(`Activated ${activePlan.name} from Cash Wallet!`);
       onClose();
@@ -326,7 +327,7 @@ export function PremiumPage({
     });
     setSubmitting(false);
     if (error) {
-      onToast(error.message || 'Could not submit request');
+      onToast(friendlyError(error, 'Could not submit request'));
       return;
     }
     setShowApplyForm(false);
@@ -404,6 +405,7 @@ export function PremiumPage({
           </div>
         )}
 
+        <div className={tab === 'individual' ? 'desktop-three-col' : tab === 'organizations' ? 'desktop-two-col' : 'desktop-col-stack'}>
         {plans.map((plan) => {
           const selected = activePlan.id === plan.id;
           const isPlanCurrent = currentTier === plan.id;
@@ -473,6 +475,7 @@ export function PremiumPage({
             </button>
           );
         })}
+        </div>
 
         {showApplyForm && isApplicationTier && (
           <div style={{ padding: 16, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 10 }}>

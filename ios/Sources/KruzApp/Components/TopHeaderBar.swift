@@ -4,7 +4,10 @@ import SwiftUI
 struct TopHeaderBar: View {
     let palette: KruzPalette
     let activeTab: KruzTab
-    var unreadNotifs: Int = 3
+    var userName: String = "Kruz"
+    var userAvatarUrl: String? = nil
+    var isSquareAvatar: Bool = false
+    var unreadNotifs: Int = 0
     var isScrolled: Bool = false
     let onOpenDrawer: () -> Void
     let onCompose: () -> Void
@@ -74,7 +77,13 @@ struct TopHeaderBar: View {
                 }
 
                 Button(action: onOpenDrawer) {
-                    KruzAvatar(initials: "K", colorHex: 0x2E323B, imageName: nil, size: 34)
+                    KruzAvatar(
+                        initials: String((userName.isEmpty ? "K" : userName).prefix(2)).uppercased(),
+                        colorHex: 0x2E323B,
+                        avatarUrl: userAvatarUrl,
+                        size: 34,
+                        isSquare: isSquareAvatar
+                    )
                 }
                 .accessibilityLabel("Open menu")
             }

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -41,16 +42,25 @@ import com.kruz.app.R
 import android.os.Build
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.VibePeerItem
+import com.kruz.app.push.KruzCallCapsuleBus
+import com.kruz.app.push.KruzCallCapsuleEvent
+import com.kruz.app.push.KruzLiveCapsuleHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzSwitch
+import com.kruz.app.ui.components.KruzTabletopSplitLayout
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
+import com.kruz.app.util.KruzErrorFormatter
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -62,23 +72,97 @@ private val VIBE_REGIONS = listOf("All Regions", "Lagos", "Abuja", "UNILAG", "OA
 private fun formatCallTimer(sec: Int): String =
     String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
 
+data class VibeMatchResponse(
+    val matched: Boolean = false,
+    val queued: Boolean = false,
+    val sessionId: String = "",
+    val roomKey: String = "",
+    val peer: VibePeerItem? = null,
+)
+
+fun parseVibePeerJson(obj: JSONObject?): VibePeerItem? {
+    if (obj == null) return null
+    val id = KruzSupabaseClient.optClean(obj, "id") ?: return null
+    val handle = KruzSupabaseClient.optClean(obj, "handle").orEmpty()
+    val name = KruzSupabaseClient.optClean(obj, "display_name")
+        ?: KruzSupabaseClient.optClean(obj, "name")
+        ?: handle.ifBlank { "Kruz Member" }
+    val tier = (KruzSupabaseClient.optClean(obj, "account_tier") ?: "free").lowercase()
+    val avatarUrl = KruzSupabaseClient.optClean(obj, "avatar_url")
+    val initials = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "KV" }
+    return VibePeerItem(
+        id = id,
+        name = name,
+        handle = handle,
+        campus = KruzSupabaseClient.optClean(obj, "campus") ?: "Nigeria",
+        course = KruzSupabaseClient.optClean(obj, "department") ?: "Campus",
+        level = KruzSupabaseClient.optClean(obj, "academic_level").orEmpty(),
+        initials = initials,
+        accentHex = 0xFF2E323B,
+        avatarUrl = avatarUrl,
+        posterUrl = avatarUrl,
+        interest = KruzSupabaseClient.optClean(obj, "topic") ?: "Any",
+        icebreaker = "What's keeping you up tonight?",
+        verified = tier != "free" && tier.isNotBlank(),
+        affiliatedOrg = KruzSupabaseClient.optClean(obj, "affiliated_org"),
+        affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(obj, "affiliated_org_avatar_url"),
+    )
+}
+
+fun parseVibeMatchResponse(obj: JSONObject?): VibeMatchResponse {
+    if (obj == null) return VibeMatchResponse()
+    val matched = obj.optBoolean("matched", false)
+    val queued = obj.optBoolean("queued", !matched)
+    val sessionId = KruzSupabaseClient.optClean(obj, "session_id").orEmpty()
+    val rawRoomKey = KruzSupabaseClient.optClean(obj, "room_key").orEmpty()
+    val roomKey = when {
+        rawRoomKey.isNotBlank() -> rawRoomKey
+        sessionId.isNotBlank() -> "vibe:${sessionId.replace("-", "")}"
+        else -> ""
+    }
+    val peer = parseVibePeerJson(obj.optJSONObject("peer"))
+    return VibeMatchResponse(
+        matched = matched && peer != null,
+        queued = queued,
+        sessionId = sessionId,
+        roomKey = roomKey,
+        peer = peer,
+    )
+}
+
 /**
  * Full-bleed editorial VibeMatch v26 (ZERO Liquid Glass / RenderEffect, ZERO radar rings,
  * ZERO glowing orange shield box, ZERO AI sparkle icons).
  */
+internal fun shouldApplyVibeMatchAttempt(capturedAttemptId: Int, currentAttemptId: Int): Boolean =
+    capturedAttemptId == currentAttemptId
+
 @Composable
 fun VibeMatchScreen(
     campus: String,
     peers: List<VibePeerItem> = emptyList(),
     initialPhase: String = "lobby", // "lobby" | "matching" | "connected"
     initialMode: String = "video",  // "video" | "voice"
+    incomingSessionEvent: JSONObject? = null,
+    incomingSessionNonce: Int = 0,
+    incomingVibeMessage: JSONObject? = null,
+    incomingVibeMessageNonce: Int = 0,
     onAddFriend: (VibePeerItem) -> Unit = {},
+    onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
+    val layout = LocalKruzLayoutInfo.current
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
     var phase by remember { mutableStateOf(initialPhase) }
     var voiceOnly by remember { mutableStateOf(initialMode == "voice") }
     var peerIdx by remember { mutableIntStateOf(0) }
+    var liveMatchedPeer by remember { mutableStateOf<VibePeerItem?>(null) }
+    var activeSessionId by remember { mutableStateOf<String?>(null) }
+    var activeRoomKey by remember { mutableStateOf<String?>(null) }
+    var isQueued by remember { mutableStateOf(false) }
+    var matchAttemptId by remember { mutableIntStateOf(0) }
     var privacyVeil by remember { mutableStateOf(false) }
     var frontCamera by remember { mutableStateOf(true) }
     var splitScreen by remember { mutableStateOf(false) }
@@ -92,20 +176,73 @@ fun VibeMatchScreen(
     var selectedTopic by remember { mutableStateOf("Any") }
     var filterRegion by remember { mutableStateOf("All Regions") }
     var verifiedOnly by remember { mutableStateOf(true) }
-    var callSeconds by remember(phase, peerIdx) { mutableIntStateOf(if (initialPhase == "connected") 84 else 0) }
+    var callSeconds by remember(phase, peerIdx, activeSessionId) { mutableIntStateOf(if (initialPhase == "connected") 84 else 0) }
 
-    val peer = if (peers.isEmpty()) null else peers[peerIdx % peers.size]
+    val peer = liveMatchedPeer ?: if (peers.isEmpty()) null else peers[peerIdx % peers.size]
     val alreadyAdded = peer != null && addedIds.contains(peer.id)
     val hasCustomFilter = filterRegion != "All Regions" || !verifiedOnly
+    val vibeCapsuleId = activeSessionId?.takeIf { it.isNotBlank() }?.let { "vibe_$it" }
+        ?: peer?.id?.takeIf { it.isNotBlank() }?.let { "vibe_$it" }
+        ?: "vibe_active"
+    val capsuleStartedAtMs = remember(activeSessionId, peer?.id) { System.currentTimeMillis() }
 
-    LaunchedEffect(phase, peerIdx) {
-        if (phase == "matching") {
-            delay(550)
-            phase = "connected"
+    // 20s queue heartbeat while waiting for a match
+    LaunchedEffect(isQueued) {
+        if (!isQueued || isRobolectric || !KruzSupabaseClient.isSignedIn) return@LaunchedEffect
+        while (isQueued) {
+            delay(20_000)
+            if (isQueued) {
+                runCatching { KruzSupabaseClient.heartbeatVibeQueue() }
+            }
         }
     }
 
-    LaunchedEffect(phase, peerIdx) {
+    // Sync active VibeMatch Live Capsule with connected session & mute state
+    LaunchedEffect(phase, peer?.id, vibeCapsuleId, voiceOnly, micMuted) {
+        if (phase == "connected" && peer != null) {
+            KruzLiveCapsuleHelper.startOrUpdateOngoingCall(
+                context = ctx,
+                callId = vibeCapsuleId,
+                displayName = peer.name,
+                isVideo = !voiceOnly,
+                isMuted = micMuted,
+                startedAtMs = capsuleStartedAtMs,
+            )
+        } else {
+            KruzLiveCapsuleHelper.stopOngoingCall(ctx, vibeCapsuleId)
+        }
+    }
+
+    // Leave queue / end active session / stop Live Capsule cleanly on dispose
+    DisposableEffect(Unit) {
+        onDispose {
+            matchAttemptId += 1
+            val sid = activeSessionId
+            val wasQueued = isQueued
+            val capId = sid?.takeIf { it.isNotBlank() }?.let { "vibe_$it" }
+                ?: peer?.id?.takeIf { it.isNotBlank() }?.let { "vibe_$it" }
+                ?: "vibe_active"
+            KruzLiveCapsuleHelper.stopOngoingCall(ctx, capId)
+            if (!isRobolectric && KruzSupabaseClient.isSignedIn && (wasQueued || sid != null)) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    if (wasQueued) runCatching { KruzSupabaseClient.leaveVibeQueue() }
+                    if (sid != null) runCatching { KruzSupabaseClient.endVibeSession(sid, "ended") }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(phase, peerIdx, activeSessionId, matchAttemptId) {
+        if (phase == "matching" && !KruzSupabaseClient.isSignedIn) {
+            val captured = matchAttemptId
+            delay(550)
+            if (shouldApplyVibeMatchAttempt(captured, matchAttemptId) && phase == "matching") {
+                phase = "connected"
+            }
+        }
+    }
+
+    LaunchedEffect(phase, peerIdx, activeSessionId) {
         if (phase == "connected" && peer != null) {
             while (true) {
                 delay(1000)
@@ -114,25 +251,167 @@ fun VibeMatchScreen(
         }
     }
 
+    fun leaveOrEndToLobby() {
+        matchAttemptId += 1
+        val sid = activeSessionId
+        val wasQueued = isQueued
+        val capId = vibeCapsuleId
+        KruzLiveCapsuleHelper.stopOngoingCall(ctx, capId)
+        isQueued = false
+        activeSessionId = null
+        activeRoomKey = null
+        liveMatchedPeer = null
+        whispers = emptyList()
+        chatOpen = false
+        phase = "lobby"
+        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+            scope.launch {
+                if (wasQueued) runCatching { KruzSupabaseClient.leaveVibeQueue() }
+                if (sid != null) runCatching { KruzSupabaseClient.endVibeSession(sid, "ended") }
+            }
+        }
+    }
+
+    // Bidirectional Live Capsule controls (Mute / End) -> VibeMatch
+    LaunchedEffect(vibeCapsuleId, phase) {
+        if (phase != "connected") return@LaunchedEffect
+        KruzCallCapsuleBus.events.collect { ev ->
+            if (ev.callId != vibeCapsuleId) return@collect
+            when (ev) {
+                is KruzCallCapsuleEvent.ToggleMute -> micMuted = !micMuted
+                is KruzCallCapsuleEvent.EndCall -> leaveOrEndToLobby()
+            }
+        }
+    }
+
     fun startMatch(nextPeer: Boolean = false) {
-        if (nextPeer && peers.isNotEmpty()) {
-            peerIdx = (peerIdx + 1) % peers.size
+        val attempt = ++matchAttemptId
+        val prevSid = activeSessionId
+        val prevCapId = vibeCapsuleId
+        if (nextPeer) {
+            KruzLiveCapsuleHelper.stopOngoingCall(ctx, prevCapId)
+            if (peers.isNotEmpty()) peerIdx = (peerIdx + 1) % peers.size
+            liveMatchedPeer = null
+            activeSessionId = null
+            activeRoomKey = null
             whispers = emptyList()
             chatOpen = false
         }
         phase = "matching"
-        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true) && KruzSupabaseClient.isSignedIn) {
+        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+            isQueued = true
             scope.launch {
-                runCatching {
-                    KruzSupabaseClient.rpc(
-                        "join_vibe_queue",
-                        JSONObject()
-                            .put("p_mode", if (voiceOnly) "voice" else "video")
-                            .put("p_campus", if (filterRegion == "All Regions") campus else filterRegion)
-                            .put("p_topic", selectedTopic),
-                    )
+                if (nextPeer && prevSid != null) {
+                    runCatching { KruzSupabaseClient.endVibeSession(prevSid, "skipped") }
+                }
+                val regionArg = if (filterRegion == "All Regions") campus.ifBlank { "ALL" } else filterRegion
+                KruzSupabaseClient.joinVibeQueue(
+                    mode = if (voiceOnly) "voice" else "video",
+                    campus = regionArg,
+                    topic = selectedTopic,
+                    verifiedOnly = verifiedOnly,
+                ).onSuccess { obj ->
+                    val parsed = parseVibeMatchResponse(obj)
+                    if (!shouldApplyVibeMatchAttempt(attempt, matchAttemptId)) {
+                        // User tapped Cancel or Next while joinVibeQueue was in flight — undo stale match/queue
+                        runCatching { KruzSupabaseClient.leaveVibeQueue() }
+                        if (parsed.matched && parsed.sessionId.isNotBlank()) {
+                            runCatching { KruzSupabaseClient.endVibeSession(parsed.sessionId, "cancelled") }
+                        }
+                        return@onSuccess
+                    }
+                    if (parsed.matched && parsed.peer != null) {
+                        isQueued = false
+                        activeSessionId = parsed.sessionId.ifBlank { null }
+                        activeRoomKey = parsed.roomKey.ifBlank { null }
+                        liveMatchedPeer = parsed.peer
+                        whispers = emptyList()
+                        phase = "connected"
+                    } else {
+                        isQueued = true
+                        phase = "connected"
+                    }
+                }.onFailure { err ->
+                    if (!shouldApplyVibeMatchAttempt(attempt, matchAttemptId)) return@onFailure
+                    isQueued = false
+                    phase = "lobby"
+                    onToast(KruzErrorFormatter.friendly(err, "Could not start VibeMatch."))
                 }
             }
+        }
+    }
+
+    // Handle Realtime vibe_sessions INSERT/UPDATE events (instant pairing + partner Next/disconnect teardown)
+    LaunchedEffect(incomingSessionNonce) {
+        val ev = incomingSessionEvent ?: return@LaunchedEffect
+        if (incomingSessionNonce == 0) return@LaunchedEffect
+        val myUid = KruzSupabaseClient.currentUserId.orEmpty()
+        val userA = KruzSupabaseClient.optClean(ev, "user_a").orEmpty()
+        val userB = KruzSupabaseClient.optClean(ev, "user_b").orEmpty()
+        if (myUid.isNotBlank() && userA != myUid && userB != myUid) return@LaunchedEffect
+
+        val sid = KruzSupabaseClient.optClean(ev, "id").orEmpty()
+        val status = (KruzSupabaseClient.optClean(ev, "status") ?: "active").lowercase()
+        val rKey = KruzSupabaseClient.optClean(ev, "room_key")
+            ?: sid.takeIf { it.isNotBlank() }?.let { "vibe:${it.replace("-", "")}" }.orEmpty()
+
+        if (status == "active" && sid.isNotBlank()) {
+            if (activeSessionId != sid && (isQueued || phase == "matching" || (phase == "connected" && peer == null))) {
+                val partnerId = if (userA == myUid) userB else userA
+                var resolvedPeer: VibePeerItem? = null
+                if (partnerId.isNotBlank() && !isRobolectric) {
+                    val arr = runCatching { KruzSupabaseClient.fetchProfilesByIds(listOf(partnerId)) }.getOrNull()
+                    resolvedPeer = parseVibePeerJson(arr?.optJSONObject(0))
+                }
+                if (resolvedPeer == null && partnerId.isNotBlank()) {
+                    resolvedPeer = VibePeerItem(
+                        id = partnerId,
+                        name = "Kruz Match",
+                        campus = filterRegion,
+                        course = "Campus",
+                        level = "",
+                        initials = "KM",
+                        accentHex = 0xFF2E323B,
+                        interest = selectedTopic,
+                        icebreaker = "What's keeping you up tonight?",
+                    )
+                }
+                if (resolvedPeer != null) {
+                    isQueued = false
+                    activeSessionId = sid
+                    activeRoomKey = rKey.ifBlank { null }
+                    liveMatchedPeer = resolvedPeer
+                    whispers = emptyList()
+                    phase = "connected"
+                }
+            }
+        } else if (status in setOf("ended", "skipped", "reported") && sid == activeSessionId) {
+            activeSessionId = null
+            activeRoomKey = null
+            liveMatchedPeer = null
+            whispers = emptyList()
+            chatOpen = false
+            if (status == "skipped") {
+                onToast("Partner moved to next — finding a new match")
+                startMatch(nextPeer = false)
+            } else {
+                isQueued = false
+                phase = "lobby"
+                onToast("VibeMatch ended")
+            }
+        }
+    }
+
+    // Handle Realtime vibe_messages INSERT events for live ephemeral whispers
+    LaunchedEffect(incomingVibeMessageNonce) {
+        val msgObj = incomingVibeMessage ?: return@LaunchedEffect
+        if (incomingVibeMessageNonce == 0) return@LaunchedEffect
+        val sid = KruzSupabaseClient.optClean(msgObj, "session_id").orEmpty()
+        val senderId = KruzSupabaseClient.optClean(msgObj, "sender_id").orEmpty()
+        val body = KruzSupabaseClient.optClean(msgObj, "body").orEmpty()
+        val myUid = KruzSupabaseClient.currentUserId.orEmpty()
+        if (sid.isNotBlank() && sid == activeSessionId && body.isNotBlank() && senderId != myUid) {
+            whispers = whispers + (false to body)
         }
     }
 
@@ -479,7 +758,7 @@ fun VibeMatchScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                .clickable { phase = "lobby" }
+                                .clickable { leaveOrEndToLobby() }
                                 .padding(horizontal = 24.dp, vertical = 10.dp),
                         ) {
                             Text("Cancel", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
@@ -518,7 +797,7 @@ fun VibeMatchScreen(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                    .clickable { phase = "lobby" }
+                                    .clickable { leaveOrEndToLobby() }
                                     .padding(horizontal = 26.dp, vertical = 10.dp),
                             ) {
                                 Text("Back to lobby", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
@@ -526,13 +805,42 @@ fun VibeMatchScreen(
                         }
                     }
                 } else {
-                Box(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
-                    val myUid = com.kruz.app.data.KruzSupabaseClient.currentUserId.orEmpty()
-                    val vibeRoomId = remember(myUid, peer.id) {
+                val myUid = com.kruz.app.data.KruzSupabaseClient.currentUserId.orEmpty()
+                val vibeRoomId = remember(myUid, peer.id, activeRoomKey) {
+                    activeRoomKey?.takeIf { it.isNotBlank() } ?: run {
                         val ids = listOf(myUid.ifBlank { "local" }, peer.id).sorted()
                         val raw = "vibe:${ids[0]}_${ids[1]}".replace(Regex("[^A-Za-z0-9:_-]"), "")
                         raw.take(72)
                     }
+                }
+                val sendWhisper: (String) -> Unit = { text ->
+                    val clean = text.trim()
+                    if (clean.isNotEmpty()) {
+                        whispers = whispers + (true to clean)
+                        val sid = activeSessionId
+                        if (!sid.isNullOrBlank() && !isRobolectric && KruzSupabaseClient.isSignedIn) {
+                            scope.launch { runCatching { KruzSupabaseClient.sendVibeMessage(sid, clean) } }
+                        }
+                    }
+                }
+                val reportAndLeave: () -> Unit = {
+                    matchAttemptId += 1
+                    KruzLiveCapsuleHelper.stopOngoingCall(ctx, vibeCapsuleId)
+                    val sid = activeSessionId
+                    if (!sid.isNullOrBlank() && !isRobolectric && KruzSupabaseClient.isSignedIn) {
+                        scope.launch { runCatching { KruzSupabaseClient.reportVibeSession(sid, "reported") } }
+                    }
+                    activeSessionId = null
+                    activeRoomKey = null
+                    liveMatchedPeer = null
+                    isQueued = false
+                    whispers = emptyList()
+                    chatOpen = false
+                    phase = "lobby"
+                    onToast("Report submitted")
+                }
+
+                val stageContent: @Composable BoxScope.() -> Unit = {
                     com.kruz.app.ui.components.KruzRtcBridge(
                         roomKey = vibeRoomId,
                         mode = "call",
@@ -571,7 +879,7 @@ fun VibeMatchScreen(
                                             .border(2.dp, VIBE_BRAND, CircleShape)
                                             .padding(4.dp),
                                     ) {
-                                        KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, size = 88.dp)
+                                        KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, size = 88.dp)
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(peer.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -580,7 +888,7 @@ fun VibeMatchScreen(
                                 }
                             }
                             Spacer(Modifier.height(22.dp))
-                            Text("${peer.campus} · ${peer.course} ${peer.level}", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                            Text("${peer.campus} · ${peer.course} ${peer.level}".trim(), color = Color(0xFF9CA3AF), fontSize = 13.sp)
                             Text(
                                 formatCallTimer(callSeconds),
                                 color = Color.White,
@@ -640,7 +948,7 @@ fun VibeMatchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, size = 36.dp)
+                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, size = 36.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(peer.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)
@@ -680,7 +988,7 @@ fun VibeMatchScreen(
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(Color(0x9912141A))
-                                    .clickable { phase = "lobby" },
+                                    .clickable { reportAndLeave() },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(KruzIcons.FlagFill, contentDescription = "Report", tint = Color.White, modifier = Modifier.size(15.dp))
@@ -703,134 +1011,159 @@ fun VibeMatchScreen(
                             Box(modifier = Modifier.fillMaxSize().background(Color(0xFF151821)))
                         }
                     }
+                }
 
-                    // Bottom Prompt + Ephemeral Chat + Control Dock
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .kruzImeNavPadding()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (whispers.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                whispers.takeLast(3).forEach { (isMe, msg) ->
-                                    Box(
-                                        modifier = Modifier
-                                            .align(if (isMe) Alignment.End else Alignment.Start)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(if (isMe) VIBE_BRAND else Color(0xD9151821))
-                                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    ) {
-                                        Text(msg, color = Color.White, fontSize = 13.sp)
-                                    }
+                val controlsContent: @Composable ColumnScope.() -> Unit = {
+                    if (whispers.isNotEmpty()) {
+                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            whispers.takeLast(3).forEach { (isMe, msg) ->
+                                Box(
+                                    modifier = Modifier
+                                        .align(if (isMe) Alignment.End else Alignment.Start)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(if (isMe) VIBE_BRAND else Color(0xD9151821))
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                ) {
+                                    Text(msg, color = Color.White, fontSize = 13.sp)
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xCC12141A))
-                                    .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                                    .clickable { whispers = whispers + (true to peer.icebreaker) }
-                                    .padding(horizontal = 13.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(KruzIcons.ChatCircle, contentDescription = null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(13.dp))
-                                Text("Prompt: ${peer.icebreaker}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            }
                         }
-
-                        if (chatOpen) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xE812141A))
-                                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                BasicTextField(
-                                    value = draft,
-                                    onValueChange = { draft = it },
-                                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
-                                    cursorBrush = SolidColor(VIBE_BRAND),
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f),
-                                    decorationBox = { inner ->
-                                        if (draft.isEmpty()) Text("Send ephemeral message...", color = Color(0xFF9CA3AF), fontSize = 13.5.sp)
-                                        inner()
-                                    },
-                                )
-                                Icon(
-                                    KruzIcons.PaperPlaneRightFill,
-                                    contentDescription = "Send",
-                                    tint = if (draft.isNotBlank()) VIBE_BRAND else Color(0xFF6B7280),
-                                    modifier = Modifier.size(18.dp).clickable(enabled = draft.isNotBlank()) {
-                                        whispers = whispers + (true to draft.trim())
-                                        draft = ""
-                                    },
-                                )
-                            }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC12141A))
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                                .clickable { sendWhisper(peer.icebreaker) }
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(KruzIcons.ChatCircle, contentDescription = null, tint = Color(0xFFD1D5DB), modifier = Modifier.size(13.dp))
+                            Text("Prompt: ${peer.icebreaker}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
+                    }
 
+                    if (chatOpen) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(58.dp)
-                                .clip(RoundedCornerShape(29.dp))
+                                .height(44.dp)
+                                .clip(CircleShape)
                                 .background(Color(0xE812141A))
-                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(29.dp))
-                                .padding(horizontal = 10.dp),
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CallControlButton(
-                                icon = if (micMuted) KruzIcons.MicrophoneSlashFill else KruzIcons.MicrophoneFill,
-                                active = micMuted,
-                                onClick = { micMuted = !micMuted },
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { draft = it },
+                                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                                cursorBrush = SolidColor(VIBE_BRAND),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                decorationBox = { inner ->
+                                    if (draft.isEmpty()) Text("Send ephemeral message...", color = Color(0xFF9CA3AF), fontSize = 13.5.sp)
+                                    inner()
+                                },
                             )
-                            CallControlButton(
-                                icon = KruzIcons.VideoCameraFill,
-                                active = camOff || voiceOnly,
-                                onClick = { if (!voiceOnly) camOff = !camOff },
+                            Icon(
+                                KruzIcons.PaperPlaneRightFill,
+                                contentDescription = "Send",
+                                tint = if (draft.isNotBlank()) VIBE_BRAND else Color(0xFF6B7280),
+                                modifier = Modifier.size(18.dp).clickable(enabled = draft.isNotBlank()) {
+                                    sendWhisper(draft)
+                                    draft = ""
+                                },
                             )
-                            CallControlButton(
-                                icon = KruzIcons.ChatCircleFill,
-                                active = chatOpen,
-                                activeBg = Color(0x38FF4F04),
-                                activeTint = VIBE_BRAND,
-                                onClick = { chatOpen = !chatOpen },
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFEF4444))
-                                    .clickable { phase = "lobby"; whispers = emptyList() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(KruzIcons.PhoneDisconnectFill, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(19.dp))
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                                    .clickable { startMatch(true) }
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Text("Next", color = VIBE_BG, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
-                                Icon(KruzIcons.ArrowRightBold, contentDescription = null, tint = VIBE_BG, modifier = Modifier.size(14.dp))
-                            }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(29.dp))
+                            .background(Color(0xE812141A))
+                            .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(29.dp))
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        CallControlButton(
+                            icon = if (micMuted) KruzIcons.MicrophoneSlashFill else KruzIcons.MicrophoneFill,
+                            active = micMuted,
+                            onClick = { micMuted = !micMuted },
+                        )
+                        CallControlButton(
+                            icon = KruzIcons.VideoCameraFill,
+                            active = camOff || voiceOnly,
+                            onClick = { if (!voiceOnly) camOff = !camOff },
+                        )
+                        CallControlButton(
+                            icon = KruzIcons.ChatCircleFill,
+                            active = chatOpen,
+                            activeBg = Color(0x38FF4F04),
+                            activeTint = VIBE_BRAND,
+                            onClick = { chatOpen = !chatOpen },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444))
+                                .clickable { leaveOrEndToLobby() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.PhoneDisconnectFill, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(19.dp))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable { startMatch(true) }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text("Next", color = VIBE_BG, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                            Icon(KruzIcons.ArrowRightBold, contentDescription = null, tint = VIBE_BG, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+
+                if (layout.posture == KruzPosture.TABLETOP) {
+                    KruzTabletopSplitLayout(
+                        topBackground = VIBE_BG,
+                        bottomBackground = VIBE_BG,
+                        topPane = stageContent,
+                        bottomPane = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .kruzImeNavPadding()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.Bottom,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                content = controlsContent,
+                            )
+                        },
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize().background(VIBE_BG)) {
+                        stageContent()
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .kruzImeNavPadding()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            content = controlsContent,
+                        )
                     }
                 }
                 }

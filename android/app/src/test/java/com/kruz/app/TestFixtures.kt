@@ -405,7 +405,7 @@ object TestFixtures {
                     id = "ch-general", name = "general", type = "text",
                     topic = "Campus gist, study links & night class updates", unread = 3,
                     messages = listOf(
-                        ChatMessageItem("dm1", "them", "Adaeze Okafor", "Anyone crossing Moremi walkway before 7pm?", "20:38"),
+                        ChatMessageItem("dm1", "them", senderName = "Adaeze Okafor", text = "Anyone crossing Moremi walkway before 7pm?", time = "20:38"),
                     ),
                 ),
             ),

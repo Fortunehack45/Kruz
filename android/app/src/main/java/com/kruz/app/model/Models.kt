@@ -335,6 +335,7 @@ data class SquadThreadItem(
 data class VibePeerItem(
     val id: String,
     val name: String,
+    val handle: String = "",
     val campus: String,
     val course: String,
     val level: String,
@@ -468,6 +469,11 @@ data class ReplyRef(
     val author: String,
     val text: String,
     val messageId: String = "",
+    val authorVerified: Boolean = false,
+    val authorIsOrg: Boolean = false,
+    val authorIsGov: Boolean = false,
+    val authorAffiliatedOrg: String? = null,
+    val authorAffiliatedOrgAvatarUrl: String? = null,
 )
 
 @Immutable
@@ -545,6 +551,11 @@ data class ChatMessageItem(
     val senderName: String? = null,
     val senderAvatarUrl: String? = null,
     val senderIsSquare: Boolean = false,
+    val senderVerified: Boolean = false,
+    val senderIsOrg: Boolean = false,
+    val senderIsGov: Boolean = false,
+    val senderAffiliatedOrg: String? = null,
+    val senderAffiliatedOrgAvatarUrl: String? = null,
     val text: String,
     val time: String,
     val isVoiceNote: Boolean = false,
@@ -710,6 +721,7 @@ data class ChatThreadItem(
     val lastTime: String,
     val memberCount: Int = 0,
     val pinned: Boolean = false,
+    val muted: Boolean = false,
     val pinnedMessageIds: List<String> = emptyList(),
     val messages: List<ChatMessageItem> = emptyList(),
 )
@@ -734,6 +746,9 @@ data class AiAgentSwitchItem(
 
 data class NotificationPrefs(
     val pushEnabled: Boolean = true,
+    val posts: Boolean = true,
+    val suggestedPosts: Boolean = true,
+    val communityPosts: Boolean = true,
     val mentionsReplies: Boolean = true,
     val likesReposts: Boolean = true,
     val newFollowers: Boolean = true,
@@ -753,14 +768,20 @@ data class NotificationPrefs(
         "message", "message_reaction", "pinned_message", "group_join" -> directMessages
         "vibe", "call" -> vibeCalls
         "live", "space" -> liveSpaces
-        "post", "campus", "community_join" -> campusHighlights
-        "tip", "transfer", "subscribe", "market_trade" -> walletMonetization
+        "post" -> posts && campusHighlights
+        "suggested_post", "suggested" -> suggestedPosts
+        "community_post" -> communityPosts && campusHighlights
+        "campus", "community_join" -> campusHighlights
+        "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> walletMonetization
         "verification", "affiliate", "account" -> accountAlerts
         else -> true
     }
 
     fun toJson(): org.json.JSONObject = org.json.JSONObject()
         .put("push_enabled", pushEnabled)
+        .put("posts", posts)
+        .put("suggested_posts", suggestedPosts)
+        .put("community_posts", communityPosts)
         .put("mentions_replies", mentionsReplies)
         .put("likes_reposts", likesReposts)
         .put("new_followers", newFollowers)
@@ -777,6 +798,12 @@ data class NotificationPrefs(
             if (obj == null) return NotificationPrefs()
             return NotificationPrefs(
                 pushEnabled = obj.optBoolean("push_enabled", true),
+                posts = obj.optBoolean("posts", true),
+                suggestedPosts = obj.optBoolean(
+                    "suggested_posts",
+                    obj.optBoolean("suggested", true),
+                ),
+                communityPosts = obj.optBoolean("community_posts", true),
                 mentionsReplies = obj.optBoolean("mentions_replies", true),
                 likesReposts = obj.optBoolean("likes_reposts", true),
                 newFollowers = obj.optBoolean("new_followers", true),

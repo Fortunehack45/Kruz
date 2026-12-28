@@ -1,43 +1,96 @@
 import SwiftUI
 
 public struct KruzRootView: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     @State private var activeTab: KruzTab = .pulse
     @State private var themeMode: KruzThemeMode = .dark
     @State private var campus = DesignTokens.defaultCampus
-    @State private var dataSaver = true
+    @State private var dataSaver = false
+    @State private var isSquareAvatar = false
+
     @State private var showDrawer = false
     @State private var showProfile = false
+    @State private var viewingProfileHandle: String? = nil
     @State private var showSettings = false
     @State private var showCompose = false
+    @State private var composeInitialMode = "Post"
+    @State private var quotedPostTarget: PulsePostItem? = nil
     @State private var showSearch = false
     @State private var searchInitialTab = 0
     @State private var showPremium = false
-    @State private var showKzWallet = false
+    @State private var showWallet = false
+    @State private var walletInitialSection = "cash"
+    @State private var showCreatorStudio = false
+    @State private var showBookmarks = false
+    @State private var showNotifications = false
+    @State private var showCallsHub = false
     @State private var showCampusPicker = false
     @State private var campusQuery = ""
     @State private var campusCategory = "All"
-    @State private var authStage: String? = "welcome"
+
+    @State private var authStage: String? = KruzBackendClient.shared.isSignedIn ? nil : "welcome"
     @State private var showSplash = false
     @State private var showColdLaunchSplash = true
     @State private var navBarHidden = false
-    @State private var kzBalance: Double = 0.0
     @State private var toastMsg: String? = nil
 
-    @State private var userName: String = ""
-    @State private var userHandle: String = ""
+    // Hydrated Live State
+    @State private var profile: KruzUserProfile = KruzUserProfile()
     @State private var posts: [PulsePostItem] = []
     @State private var threads: [SquadThreadItem] = []
     @State private var reels: [ReelCardItem] = []
+    @State private var stories: [StoryUserGroup] = []
+    @State private var selfStory: StoryUserGroup? = nil
+    @State private var spaces: [SpaceItem] = []
+    @State private var communities: [CommunityItem] = []
     @State private var chats: [ChatThreadItem] = []
+    @State private var notifications: [NotificationItem] = []
+    @State private var calls: [KruzCallItem] = []
+    @State private var mutuals: [MutualFriendEntry] = []
+    @State private var walletTxs: [WalletTransactionItem] = []
+    @State private var monetizationStatus: MonetizationStatusModel = MonetizationStatusModel()
+    @State private var marketAssets: [PostMarketAssetItem] = []
+    @State private var bookmarkedComments: [BookmarkedCommentItem] = []
+    @State private var notifPrefs: NotificationPrefs = NotificationPrefs()
+    @State private var aiSwitches: [AiAgentSwitchItem] = KruzConfig.defaultAiSwitches
 
+    @State private var kzBalance: Double = 0.0
+    @State private var streakCount: Int = 0
+    @State private var claimedToday: Bool = false
+
+    // Active Overlays
     @State private var openPulsePostId: String? = nil
     @State private var openSquadPostId: String? = nil
+    @State private var openChatThreadId: String? = nil
     @State private var chatRoomOpen = false
+
+    @State private var storyViewerGroupIndex: Int? = nil
+    @State private var showStoryComposer = false
+
+    @State private var showCreateSpace = false
+    @State private var activeSpace: SpaceItem? = nil
+    @State private var showSpaceRoom = false
+    @State private var replaySpace: SpaceItem? = nil
+    @State private var spacePlaying = true
+
+    @State private var activeMarketAsset: PostMarketAssetItem? = nil
+    @State private var shareTarget: (title: String, url: String, preview: String)? = nil
+    @State private var tipTarget: (creatorId: String, handle: String, postId: String?)? = nil
+
+    @State private var activeCall: KruzCallItem? = nil
+    @State private var activeCallMuted: Bool = false
+    @State private var incomingCall: KruzCallItem? = nil
+    @State private var activeVibeSession: VibeSessionModel? = nil
+    @State private var activeVibeWhispers: [VibeMessageItem] = []
+
+    @State private var realtimeService: KruzRealtimeService? = nil
 
     public init() {}
 
     private var palette: KruzPalette { DesignTokens.palette(for: themeMode) }
     private var unreadChats: Int { chats.reduce(0) { $0 + $1.unread } }
+    private var unreadNotifs: Int { notifications.filter { !$0.read }.count }
     private var isFullBleed: Bool { !showProfile && (activeTab == .vibe || activeTab == .reels) }
     private var isThreadOpen: Bool {
         !showProfile && (
@@ -61,7 +114,7 @@ public struct KruzRootView: View {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
             toastMsg = msg
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
             if toastMsg == msg {
                 withAnimation(.easeOut(duration: 0.18)) { toastMsg = nil }
             }
@@ -69,6 +122,37 @@ public struct KruzRootView: View {
     }
 
     public var body: some View {
+        GeometryReader { geo in
+            let layoutMode = resolveKruzLayoutMode(width: geo.size.width, horizontalSizeClass: horizontalSizeClass)
+            rootContent(layoutMode: layoutMode)
+                .environment(\.kruzLayoutMode, layoutMode)
+        }
+        .onOpenURL { url in
+            handleIncomingURL(url)
+        }
+        .task {
+            KruzPushManager.shared.configure()
+            KruzPushManager.shared.onDeepLink = { target in
+                applyDeepLink(target)
+            }
+            KruzPushManager.shared.onSilentCallDismiss = { callId, _ in
+                if incomingCall?.id == callId { incomingCall = nil }
+                if activeCall?.id == callId { activeCall = nil }
+            }
+            KruzLiveActivityManager.shared.cleanupStaleActivities()
+            if KruzBackendClient.shared.isSignedIn {
+                let valid = await KruzBackendClient.shared.validateSession()
+                if valid {
+                    await hydrateAndConnect()
+                } else {
+                    authStage = "welcome"
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rootContent(layoutMode: KruzLayoutMode) -> some View {
         Group {
             if let curAuthStage = authStage {
                 KruzOnboardingAuthView(
@@ -87,490 +171,1282 @@ public struct KruzRootView: View {
                         activeTab = .pulse
                         if isNew { showSplash = true }
                         authStage = nil
+                        Task { await hydrateAndConnect() }
                     }
                 )
             } else {
-        ZStack(alignment: .leading) {
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 0) {
-                    if showTopBar {
-                        TopHeaderBar(
+                HStack(spacing: 0) {
+                    if layoutMode.isTabletOrWide {
+                        KruzAdaptiveNavigationRail(
                             palette: palette,
-                            activeTab: activeTab,
-                            onOpenDrawer: { withAnimation(.easeOut(duration: 0.18)) { showDrawer = true } },
-                            onCompose: { showCompose = true },
-                            onSearch: {
-                                searchInitialTab = 0
-                                showSearch = true
+                            mode: layoutMode,
+                            activeTab: $activeTab,
+                            userName: profile.displayName,
+                            userHandle: profile.handle,
+                            userAvatarUrl: profile.avatarUrl,
+                            isSquareAvatar: isSquareAvatar,
+                            campus: campus,
+                            unreadChats: unreadChats,
+                            unreadNotifs: unreadNotifs,
+                            kzBalance: kzBalance,
+                            onSelectTab: { tab in
+                                showProfile = false
+                                viewingProfileHandle = nil
+                                openPulsePostId = nil
+                                openSquadPostId = nil
+                                chatRoomOpen = false
+                                activeTab = tab
                             },
-                            onRightAction: {
-                                if activeTab == .pulse {
-                                    showToast("Notifications opened")
-                                } else if activeTab == .squads {
-                                    searchInitialTab = 3
-                                    showSearch = true
-                                }
-                            }
+                            onCompose: {
+                                composeInitialMode = activeTab == .squads ? "Squad" : (activeTab == .reels ? "Reel" : "Post")
+                                showCompose = true
+                            },
+                            onOpenSearch: { searchInitialTab = 0; showSearch = true },
+                            onOpenNotifications: { showNotifications = true },
+                            onOpenCalls: { showCallsHub = true },
+                            onOpenWallet: { walletInitialSection = "cash"; showWallet = true },
+                            onOpenBookmarks: { showBookmarks = true },
+                            onOpenCreatorStudio: { showCreatorStudio = true },
+                            onOpenPremium: { showPremium = true },
+                            onOpenPostMarket: {
+                                if let first = marketAssets.first { activeMarketAsset = first }
+                                else { showCreatorStudio = true }
+                            },
+                            onOpenProfile: {
+                                viewingProfileHandle = nil
+                                showProfile = true
+                            },
+                            onOpenSettings: { showSettings = true },
+                            onOpenCampusPicker: { showCampusPicker = true }
                         )
                     }
 
-                    Group {
-                        if showProfile {
-                            ProfileView(
-                                palette: palette,
-                                campus: campus,
-                                userName: userName,
-                                userHandle: userHandle,
-                                posts: posts.filter { !userHandle.isEmpty && $0.handle == userHandle },
-                                onBack: {
-                                    navBarHidden = false
-                                    showProfile = false
-                                },
-                                onOpenPremium: { showPremium = true },
-                                onNavScroll: { hidden in
-                                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) {
-                                        navBarHidden = hidden
-                                    }
-                                },
-                                onToast: showToast
-                            )
-                        } else {
-                            switch activeTab {
-                            case .pulse: PulseFeedView(palette: palette, posts: $posts, campus: campus, userHandle: userHandle, openPostId: $openPulsePostId)
-                            case .squads: SquadsView(palette: palette, threads: $threads, openPostId: $openSquadPostId)
-                            case .vibe: VibeMatchView(palette: palette, campus: campus)
-                            case .reels: ReelsView(palette: palette, reels: $reels, dataSaver: dataSaver)
-                            case .chat:
-                                ChatHubView(
+                    ZStack(alignment: .leading) {
+                        ZStack(alignment: .bottom) {
+                            VStack(spacing: 0) {
+                                if showTopBar && !layoutMode.isTabletOrWide {
+                                    TopHeaderBar(
+                                        palette: palette,
+                                        activeTab: activeTab,
+                                        userName: profile.displayName,
+                                        userAvatarUrl: profile.avatarUrl,
+                                        isSquareAvatar: isSquareAvatar,
+                                        unreadNotifs: unreadNotifs,
+                                        onOpenDrawer: { withAnimation(.easeOut(duration: 0.18)) { showDrawer = true } },
+                                        onCompose: {
+                                            composeInitialMode = activeTab == .squads ? "Squad" : "Post"
+                                            showCompose = true
+                                        },
+                                        onSearch: { searchInitialTab = 0; showSearch = true },
+                                        onRightAction: {
+                                            if activeTab == .pulse {
+                                                showNotifications = true
+                                            } else if activeTab == .squads {
+                                                searchInitialTab = 3
+                                                showSearch = true
+                                            }
+                                        }
+                                    )
+                                }
+
+                                mainTabCanvas
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            .background(palette.bgCanvas)
+
+                            if let space = activeSpace, !showSpaceRoom {
+                                SpaceMiniPlayer(
                                     palette: palette,
-                                    threads: $chats,
-                                    onOpenProfile: { _, _ in showProfile = true },
-                                    onThreadOpenChange: { open in
-                                        chatRoomOpen = open
-                                        if open { showDrawer = false }
+                                    space: space,
+                                    isPlaying: spacePlaying,
+                                    onTogglePlay: { spacePlaying.toggle() },
+                                    onOpen: { showSpaceRoom = true },
+                                    onClose: {
+                                        KruzLiveActivityManager.shared.endSpace(spaceId: space.id)
+                                        activeSpace = nil
                                     }
                                 )
+                                .padding(.bottom, (!layoutMode.isTabletOrWide && showBottomBar && !navBarHidden) ? (DesignTokens.bottomBarHeight + 8) : 12)
                             }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .background(palette.bgCanvas)
 
-                // Floating borderless BottomTabBar (slides out on Profile scroll)
-                if showBottomBar {
-                    BottomTabBar(
-                        palette: palette,
-                        activeTab: $activeTab,
-                        unreadMessages: unreadChats,
-                        onSelectTab: { tab in
-                            showProfile = false
-                            openPulsePostId = nil
-                            openSquadPostId = nil
-                            chatRoomOpen = false
-                            withAnimation(.easeOut(duration: 0.2)) { navBarHidden = false }
-                            activeTab = tab
-                            if !drawerAllowed { showDrawer = false }
-                        }
-                    )
-                    .offset(y: navBarHidden ? 110 : 0)
-                }
-
-                // Bottom snackbar toast anchored cleanly above BottomTabBar
-                if let msg = toastMsg {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 17))
-                            .foregroundColor(palette.brand)
-                        Text(msg)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(.white)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 14)
-                            .fill(Color(hex: 0x1A1B20))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
-                    )
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, (showBottomBar && !navBarHidden) ? (DesignTokens.bottomBarHeight + 12) : 14)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { toastMsg = nil } }
-                }
-            }
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 20, coordinateSpace: .local)
-                    .onEnded { value in
-                        if drawerAllowed && !showDrawer && value.startLocation.x <= 28 &&
-                            value.translation.width >= 56 && abs(value.translation.height) < 40 {
-                            withAnimation(.easeOut(duration: 0.18)) { showDrawer = true }
-                        }
-                    }
-            )
-            .onChange(of: activeTab) { _ in
-                if !drawerAllowed && showDrawer { showDrawer = false }
-            }
-            .onChange(of: showProfile) { _ in
-                if showProfile && showDrawer { showDrawer = false }
-            }
-
-            // X-Style Slide-Out Left Drawer (v18.1 menu, zero Escrow/SOS/Quick Hide)
-            if showDrawer && drawerAllowed {
-                Color.black.opacity(0.6)
-                    .ignoresSafeArea()
-                    .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { showDrawer = false } }
-
-                VStack(alignment: .leading, spacing: 0) {
-                    Button {
-                        showDrawer = false
-                        navBarHidden = false
-                        showProfile = true
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            KruzAvatar(initials: String((userName.isEmpty ? "K" : userName).prefix(2)).uppercased(), colorHex: 0x2E323B, imageName: nil, size: 46)
-                            HStack(spacing: 4) {
-                                Text(userName.isEmpty ? "Kruz User" : userName)
-                                    .font(.system(size: 17, weight: .bold))
-                                    .foregroundColor(palette.inkPrimary)
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(palette.brand)
-                            }
-                            .padding(.top, 8)
-                            Text(userHandle.isEmpty ? campus : "@\(userHandle) · \(campus)")
-                                .font(.system(size: 13))
-                                .foregroundColor(palette.inkMuted)
-                            HStack(spacing: 12) {
-                                (Text("0 ").fontWeight(.bold).foregroundColor(palette.inkPrimary) + Text("Following").foregroundColor(palette.inkMuted))
-                                (Text("0 ").fontWeight(.bold).foregroundColor(palette.inkPrimary) + Text("Followers").foregroundColor(palette.inkMuted))
-                            }
-                            .font(.system(size: 13))
-                            .padding(.top, 4)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(22)
-                    }
-                    .buttonStyle(.plain)
-
-                    Divider().overlay(palette.borderHairline)
-
-                    VStack(alignment: .leading, spacing: 0) {
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "person", title: "Profile") { showDrawer = false; navBarHidden = false; showProfile = true }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "checkmark.seal", title: "Premium", trailing: "Active", trailingColor: palette.brand) {
-                            showDrawer = false; showPremium = true
-                        }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio") {
-                            showDrawer = false; showToast("Creator Studio opened")
-                        }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "chart.bar", title: "Post Market") {
-                            showDrawer = false; showToast("Post Market (KZ) opened")
-                        }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "wallet.pass", title: "Wallet", trailing: String(format: "%.0f KZ", kzBalance)) {
-                            showDrawer = false; showKzWallet = true
-                        }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "bookmark", title: "Bookmarks") {
-                            showDrawer = false; showProfile = true
-                        }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "person.3", title: "Squads") {
-                            showDrawer = false; showProfile = false; activeTab = .squads
-                        }
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "mappin.and.ellipse", title: "Campus", trailing: "\(campus) ›") {
-                            showDrawer = false
-                            showCampusPicker = true
-                        }
-                        Spacer(minLength: 4)
-                        Divider().overlay(palette.borderHairline)
-                        Spacer(minLength: 4)
-                        drawerRow(icon: "gearshape", title: "Settings & Privacy") { showDrawer = false; showSettings = true }
-                        Spacer(minLength: 4)
-                    }
-                    .padding(.horizontal, 22)
-                    .frame(maxHeight: .infinity)
-
-                    Divider().overlay(palette.borderHairline)
-                    HStack {
-                        // Clean icon-only monochrome 3-mode theme switcher (Black -> Dim -> Light)
-                        Button {
-                            let all = KruzThemeMode.allCases
-                            let idx = (all.firstIndex(of: themeMode) ?? 0) + 1
-                            withAnimation(.easeInOut(duration: 0.15)) {
-                                themeMode = all[idx % all.count]
-                            }
-                            showToast("Theme: \(themeMode.rawValue)")
-                        } label: {
-                            Image(systemName: themeMode == .light ? "sun.max" : "moon")
-                                .font(.system(size: 16, weight: .regular))
-                                .foregroundColor(themeMode == .oled ? palette.inkSecondary : palette.inkPrimary)
-                                .frame(width: 36, height: 36)
-                                .background(Circle().fill(palette.bgCard))
-                        }
-                        .accessibilityLabel("Switch theme (\(themeMode.rawValue))")
-                        .buttonStyle(.plain)
-
-                        Spacer()
-                        HStack(spacing: 8) {
-                            Text("Data Saver")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(palette.inkSecondary)
-                            Toggle("Data Saver", isOn: $dataSaver)
-                                .labelsHidden()
-                                .tint(palette.brand)
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
-                }
-                .foregroundColor(palette.inkPrimary)
-                .frame(width: 288)
-                .frame(maxHeight: .infinity)
-                .background(palette.bgCanvas)
-            }
-        }
-        .fullScreenCover(isPresented: $showSearch) {
-            SearchView(
-                palette: palette,
-                posts: posts,
-                reels: reels,
-                squads: threads,
-                initialTab: searchInitialTab,
-                onOpenPost: { id in
-                    showSearch = false
-                    activeTab = .pulse
-                    openPulsePostId = id
-                },
-                onOpenReel: {
-                    showSearch = false
-                    activeTab = .reels
-                },
-                onOpenSquad: { id in
-                    showSearch = false
-                    activeTab = .squads
-                    openSquadPostId = id
-                },
-                onClose: { showSearch = false }
-            )
-        }
-        .fullScreenCover(isPresented: $showCompose) {
-            ComposeView(palette: palette, campus: campus)
-        }
-        .sheet(isPresented: $showPremium) {
-            NavigationStack {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Kruz Premium")
-                        .font(.system(size: 24, weight: .heavy))
-                        .foregroundColor(palette.inkPrimary)
-                    Text("Verified coral seal, creator monetization tools, and priority campus discovery.")
-                        .font(.system(size: 14.5))
-                        .foregroundColor(palette.inkSecondary)
-                    Spacer()
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.bgCanvas)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showPremium = false } } }
-            }
-        }
-        .sheet(isPresented: $showKzWallet) {
-            NavigationStack {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Kruz Points (KZ)")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(palette.inkMuted)
-                    Text(String(format: "%.2f KZ", kzBalance))
-                        .font(.system(size: 32, weight: .heavy))
-                        .foregroundColor(palette.inkPrimary)
-                    Text("Non-cash in-app points · No cash conversion yet")
-                        .font(.system(size: 13))
-                        .foregroundColor(palette.inkMuted)
-                    Spacer()
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.bgCanvas)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showKzWallet = false } } }
-            }
-        }
-        .sheet(isPresented: $showCampusPicker) {
-            NavigationStack {
-                let allCount = NIGERIAN_UNIVERSITIES.filter { $0.code.uppercased() != "ALL" }.count
-                let fedCount = NIGERIAN_UNIVERSITIES.filter { $0.category == "Federal" }.count
-                let stateCount = NIGERIAN_UNIVERSITIES.filter { $0.category == "State" }.count
-                let privCount = NIGERIAN_UNIVERSITIES.filter { $0.category == "Private" }.count
-                let q = campusQuery.trimmingCharacters(in: .whitespaces).lowercased()
-                let filtered = NIGERIAN_UNIVERSITIES.filter { item in
-                    let catOk = campusCategory == "All" || item.category == campusCategory
-                    let qOk = q.isEmpty ||
-                        item.code.lowercased().contains(q) ||
-                        item.fullName.lowercased().contains(q) ||
-                        item.city.lowercased().contains(q) ||
-                        item.category.lowercased().contains(q)
-                    return catOk && qOk
-                }
-                VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(palette.inkMuted)
-                        TextField("Search university, acronym, or state...", text: $campusQuery)
-                            .font(.system(size: 14))
-                            .foregroundColor(palette.inkPrimary)
-                        if !campusQuery.isEmpty {
-                            Button { campusQuery = "" } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(palette.inkMuted)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(Capsule().fill(palette.bgSubtle))
-                    .padding(.horizontal, 16)
-
-                    HStack(spacing: 6) {
-                        ForEach([("All", allCount), ("Federal", fedCount), ("State", stateCount), ("Private", privCount)], id: \.0) { pair in
-                            let active = campusCategory == pair.0
-                            Button { campusCategory = pair.0 } label: {
-                                Text("\(pair.0) (\(pair.1))")
-                                    .font(.system(size: 11, weight: active ? .bold : .semibold))
-                                    .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgSubtle))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-
-                    ScrollView(showsIndicators: false) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(filtered) { item in
-                                let selected = campus.caseInsensitiveCompare(item.code) == .orderedSame
-                                Button {
-                                    campus = item.code
-                                    showCampusPicker = false
-                                    showToast("Switched campus to \(item.code)")
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
-                                                Text(item.code)
-                                                    .font(.system(size: 14.5, weight: .bold))
-                                                    .foregroundColor(palette.inkPrimary)
-                                                if !item.studentsCount.isEmpty {
-                                                    Text(item.studentsCount)
-                                                        .font(.system(size: 11.5))
-                                                        .foregroundColor(palette.inkMuted)
-                                                }
-                                                if item.category != "All" {
-                                                    Text(item.category)
-                                                        .font(.system(size: 10, weight: .semibold))
-                                                        .foregroundColor(palette.inkSecondary)
-                                                        .padding(.horizontal, 6)
-                                                        .padding(.vertical, 2)
-                                                        .background(Capsule().fill(palette.bgSubtle))
-                                                }
-                                            }
-                                            Text("\(item.fullName) · \(item.city)")
-                                                .font(.system(size: 12.5))
-                                                .foregroundColor(palette.inkSecondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                        if selected {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 13, weight: .bold))
-                                                .foregroundColor(palette.brand)
-                                        }
+                            if !layoutMode.isTabletOrWide && showBottomBar {
+                                BottomTabBar(
+                                    palette: palette,
+                                    activeTab: $activeTab,
+                                    unreadMessages: unreadChats,
+                                    onSelectTab: { tab in
+                                        showProfile = false
+                                        viewingProfileHandle = nil
+                                        openPulsePostId = nil
+                                        openSquadPostId = nil
+                                        chatRoomOpen = false
+                                        withAnimation(.easeOut(duration: 0.2)) { navBarHidden = false }
+                                        activeTab = tab
+                                        if !drawerAllowed { showDrawer = false }
                                     }
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 11)
-                                }
-                                .buttonStyle(.plain)
-                                Divider().overlay(palette.borderHairline)
+                                )
+                                .offset(y: navBarHidden ? 110 : 0)
                             }
+
+                            if let msg = toastMsg {
+                                toastBanner(msg: msg, layoutMode: layoutMode)
+                            }
+                        }
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 20, coordinateSpace: .local)
+                                .onEnded { value in
+                                    if !layoutMode.isTabletOrWide && drawerAllowed && !showDrawer &&
+                                        value.startLocation.x <= 28 &&
+                                        value.translation.width >= 56 &&
+                                        abs(value.translation.height) < 40 {
+                                        withAnimation(.easeOut(duration: 0.18)) { showDrawer = true }
+                                    }
+                                }
+                        )
+
+                        if !layoutMode.isTabletOrWide && showDrawer && drawerAllowed {
+                            drawerOverlay
                         }
                     }
                 }
-                .padding(.top, 8)
-                .background(palette.bgCanvas)
-                .navigationTitle("Switch campus (\(allCount))")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { showCampusPicker = false }
+                .overlay {
+                    if let gIdx = storyViewerGroupIndex {
+                        storyViewerOverlay(groupIndex: gIdx)
                     }
                 }
-            }
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                Form {
-                    Picker("Appearance", selection: $themeMode) {
-                        ForEach(KruzThemeMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
-                    }
-                    Toggle("Data Saver Mode", isOn: $dataSaver)
-                    Button("Log out", role: .destructive) {
-                        showSettings = false
-                        showProfile = false
-                        showDrawer = false
-                        authStage = "welcome"
+                .overlay {
+                    if let inc = incomingCall {
+                        IncomingCallOverlay(
+                            call: inc,
+                            currentUserId: KruzBackendClient.shared.currentUserId ?? "",
+                            onAccept: {
+                                incomingCall = nil
+                                activeCallMuted = false
+                                activeCall = inc
+                                Task { _ = await KruzBackendClient.shared.respondToCall(callId: inc.id, action: "join") }
+                            },
+                            onDecline: {
+                                incomingCall = nil
+                                Task { _ = await KruzBackendClient.shared.respondToCall(callId: inc.id, action: "decline") }
+                            }
+                        )
                     }
                 }
-                .navigationTitle("Settings")
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showSettings = false } } }
-            }
-        }
-        .overlay {
-            if showSplash {
-                KruzSplashOverlayView(palette: palette) {
-                    showSplash = false
+                .overlay {
+                    if let call = activeCall {
+                        ActiveCallOverlay(
+                            call: call,
+                            friends: mutuals,
+                            currentUserId: KruzBackendClient.shared.currentUserId ?? "",
+                            displayName: profile.displayName,
+                            muted: $activeCallMuted,
+                            onInviteFriend: { fid in
+                                Task { _ = await KruzBackendClient.shared.inviteToCall(callId: call.id, inviteeId: fid) }
+                            },
+                            onEndOrLeave: {
+                                activeCall = nil
+                                activeCallMuted = false
+                                Task { _ = await KruzBackendClient.shared.respondToCall(callId: call.id, action: "end") }
+                            },
+                            onToast: showToast
+                        )
+                    }
                 }
-            }
-        }
+                .fullScreenCover(isPresented: $showSearch) {
+                    SearchView(
+                        palette: palette,
+                        posts: posts,
+                        reels: reels,
+                        squads: threads,
+                        initialTab: searchInitialTab,
+                        onOpenPost: { id in showSearch = false; activeTab = .pulse; openPulsePostId = id },
+                        onOpenReel: { showSearch = false; activeTab = .reels },
+                        onOpenSquad: { id in showSearch = false; activeTab = .squads; openSquadPostId = id },
+                        onOpenProfile: { h in showSearch = false; openProfileFor(handle: h) },
+                        onClose: { showSearch = false }
+                    )
+                }
+                .fullScreenCover(isPresented: $showCompose) {
+                    ComposeView(
+                        palette: palette,
+                        campus: campus,
+                        initialMode: composeInitialMode,
+                        communities: communities,
+                        quotedPost: quotedPostTarget,
+                        userHandle: profile.handle,
+                        userAvatarUrl: profile.avatarUrl,
+                        onPublished: {
+                            quotedPostTarget = nil
+                            Task { await refreshHydration() }
+                        },
+                        onOpenCreateSpace: { showCreateSpace = true },
+                        onToast: showToast
+                    )
+                }
+                .fullScreenCover(isPresented: $showNotifications) {
+                    NotificationsView(
+                        palette: palette,
+                        notifications: $notifications,
+                        onSelectNotification: { item in
+                            showNotifications = false
+                            handleNotificationSelection(item)
+                        },
+                        onOpenSettings: {
+                            showNotifications = false
+                            showSettings = true
+                        },
+                        onBack: { showNotifications = false }
+                    )
+                }
+                .fullScreenCover(isPresented: $showBookmarks) {
+                    BookmarksView(
+                        palette: palette,
+                        posts: $posts,
+                        squads: $threads,
+                        reels: $reels,
+                        savedComments: $bookmarkedComments,
+                        userHandle: profile.handle,
+                        onOpenPulsePost: { id in showBookmarks = false; activeTab = .pulse; openPulsePostId = id },
+                        onOpenSquadPost: { id in showBookmarks = false; activeTab = .squads; openSquadPostId = id },
+                        onOpenReels: { showBookmarks = false; activeTab = .reels },
+                        onOpenProfile: { h in showBookmarks = false; openProfileFor(handle: h) },
+                        onBack: { showBookmarks = false },
+                        onToast: showToast
+                    )
+                }
+                .fullScreenCover(isPresented: $showCallsHub) {
+                    CallsHubView(
+                        calls: calls,
+                        friends: mutuals,
+                        onStartCall: { type, title, friendIds, schedDate in
+                            startCall(type: type, title: title, inviteeIds: friendIds, scheduledFor: schedDate, conversationId: nil)
+                        },
+                        onJoinByCode: { code in joinCallByCode(code) },
+                        onRejoinCall: { c in
+                            showCallsHub = false
+                            activeCallMuted = false
+                            activeCall = c
+                            Task { _ = await KruzBackendClient.shared.respondToCall(callId: c.id, action: "join") }
+                        },
+                        onCancelScheduledCall: { c in
+                            let uid = KruzBackendClient.shared.currentUserId ?? ""
+                            guard !uid.isEmpty && c.hostId == uid else {
+                                showToast("Only the host can cancel a scheduled call")
+                                return
+                            }
+                            calls.removeAll { $0.id == c.id }
+                            Task { _ = await KruzBackendClient.shared.respondToCall(callId: c.id, action: "end") }
+                            showToast("Scheduled call cancelled")
+                        },
+                        onBack: { showCallsHub = false }
+                    )
+                }
+                .sheet(isPresented: $showPremium) {
+                    PremiumView(
+                        palette: palette,
+                        currentTier: $profile.tier,
+                        availableWalletKobo: monetizationStatus.availableKobo,
+                        hasWalletPin: monetizationStatus.hasPin,
+                        campus: campus,
+                        onNeedPin: { showPremium = false; walletInitialSection = "cash"; showWallet = true },
+                        onRefreshMonetization: { Task { await refreshHydration() } },
+                        onToast: showToast
+                    )
+                }
+                .sheet(isPresented: $showWallet) {
+                    WalletView(
+                        palette: palette,
+                        section: walletInitialSection,
+                        kzBalance: $kzBalance,
+                        lifetimeEarnedKz: profile.lifetimeEarnedKz,
+                        streakCount: $streakCount,
+                        claimedToday: $claimedToday,
+                        positions: marketAssets,
+                        kzTransactions: walletTxs,
+                        monetizationStatus: $monetizationStatus,
+                        onRefreshMonetization: { Task { await refreshHydration() } },
+                        onOpenPostMarket: {
+                            if let first = marketAssets.first { activeMarketAsset = first }
+                            else { showCreatorStudio = true }
+                        },
+                        onOpenPremium: { showPremium = true },
+                        onOpenAsset: { aid in
+                            if let found = marketAssets.first(where: { $0.id == aid }) { activeMarketAsset = found }
+                        },
+                        onToast: showToast
+                    )
+                }
+                .sheet(isPresented: $showCreatorStudio) {
+                    CreatorStudioView(
+                        palette: palette,
+                        currentTier: profile.tier,
+                        posts: posts.filter { $0.handle == profile.handle },
+                        followersCount: profile.followersCount,
+                        marketAssets: $marketAssets,
+                        kzBalance: $kzBalance,
+                        monetizationStatus: monetizationStatus,
+                        onOpenWallet: { walletInitialSection = "cash"; showWallet = true },
+                        onOpenPremium: { showPremium = true },
+                        onOpenMarketAsset: { asset in
+                            showCreatorStudio = false
+                            activeMarketAsset = asset
+                        },
+                        onToast: showToast
+                    )
+                }
+                .sheet(item: $activeMarketAsset) { asset in
+                    PostMarketSheet(
+                        palette: palette,
+                        asset: asset,
+                        kzBalance: $kzBalance,
+                        onTradeSuccess: { sup, owned, newBal in
+                            kzBalance = newBal
+                            if let idx = marketAssets.firstIndex(where: { $0.id == asset.id }) {
+                                marketAssets[idx].sharesSupply = sup
+                                marketAssets[idx].ownedShares = owned
+                            }
+                        },
+                        onToast: showToast
+                    )
+                }
+                .sheet(isPresented: $showStoryComposer) {
+                    KruzStoryComposerView(
+                        palette: palette,
+                        campus: campus,
+                        onPublished: { Task { await refreshHydration() } },
+                        onToast: showToast
+                    )
+                }
+                .sheet(isPresented: $showCreateSpace) {
+                    KruzCreateSpaceSheet(
+                        palette: palette,
+                        campus: campus,
+                        onCreated: { sp in
+                            if let sp {
+                                spaces.insert(sp, at: 0)
+                                if sp.status == "live" {
+                                    activeSpace = sp
+                                    showSpaceRoom = true
+                                }
+                            }
+                            Task { await refreshHydration() }
+                        },
+                        onToast: showToast
+                    )
+                }
+                .sheet(isPresented: $showSpaceRoom) {
+                    if let sp = activeSpace {
+                        KruzSpaceRoomSheet(
+                            palette: palette,
+                            space: Binding(
+                                get: { activeSpace ?? sp },
+                                set: { activeSpace = $0 }
+                            ),
+                            currentUserId: KruzBackendClient.shared.currentUserId ?? "",
+                            displayName: profile.displayName,
+                            onEndOrLeave: {
+                                activeSpace = nil
+                                showSpaceRoom = false
+                                Task { await refreshHydration() }
+                            },
+                            onToast: showToast
+                        )
+                    }
+                }
+                .sheet(item: $replaySpace) { sp in
+                    KruzSpaceReplaySheet(palette: palette, space: sp)
+                }
+                .sheet(isPresented: $showCampusPicker) {
+                    campusPickerSheet
+                }
+                .sheet(isPresented: $showSettings) {
+                    SettingsPrivacyView(
+                        palette: palette,
+                        campus: campus,
+                        profile: profile,
+                        userEmail: KruzBackendClient.shared.currentEmail ?? "",
+                        themeMode: $themeMode,
+                        dataSaver: $dataSaver,
+                        isSquareAvatar: $isSquareAvatar,
+                        aiSwitches: $aiSwitches,
+                        notifPrefs: $notifPrefs,
+                        onOpenPremium: { showPremium = true },
+                        onSwitchAccount: { acc in
+                            if KruzBackendClient.shared.switchAccount(userId: acc.userId) {
+                                Task { await hydrateAndConnect() }
+                                showToast("Switched to @\(acc.handle)")
+                            }
+                        },
+                        onLogout: {
+                            realtimeService?.stop()
+                            realtimeService = nil
+                            KruzBackendClient.shared.signOut()
+                            showProfile = false
+                            showDrawer = false
+                            authStage = "welcome"
+                        },
+                        onToast: showToast
+                    )
+                }
+                .sheet(isPresented: Binding(get: { shareTarget != nil }, set: { if !$0 { shareTarget = nil } })) {
+                    if let st = shareTarget {
+                        KruzShareSheet(
+                            palette: palette,
+                            title: st.title,
+                            shareURL: st.url,
+                            previewText: st.preview,
+                            chats: chats,
+                            onSendToChat: { cid in
+                                Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: cid, body: "\(st.preview)\n\(st.url)") }
+                            },
+                            onToast: showToast
+                        )
+                    }
+                }
+                .sheet(isPresented: Binding(get: { tipTarget != nil }, set: { if !$0 { tipTarget = nil } })) {
+                    if let tt = tipTarget {
+                        TipCreatorSheet(
+                            palette: palette,
+                            creatorId: tt.creatorId,
+                            creatorHandle: tt.handle,
+                            postId: tt.postId,
+                            onSuccess: { Task { await refreshHydration() } },
+                            onToast: showToast
+                        )
+                    }
+                }
+                .overlay {
+                    if showSplash {
+                        KruzSplashOverlayView(palette: palette) { showSplash = false }
+                    }
+                }
             }
         }
         .overlay {
             if showColdLaunchSplash {
-                KruzSplashOverlay(palette: palette) {
-                    showColdLaunchSplash = false
-                }
+                KruzSplashOverlay(palette: palette) { showColdLaunchSplash = false }
             }
         }
+    }
+
+    @ViewBuilder
+    private var mainTabCanvas: some View {
+        if showProfile {
+            let target = viewingProfileHandle ?? profile.handle
+            ProfileView(
+                palette: palette,
+                campus: campus,
+                userProfile: profile,
+                targetHandle: viewingProfileHandle,
+                isSelf: viewingProfileHandle == nil || viewingProfileHandle?.caseInsensitiveCompare(profile.handle) == .orderedSame,
+                posts: posts.filter { !target.isEmpty && $0.handle.caseInsensitiveCompare(target) == .orderedSame },
+                marketAssets: marketAssets,
+                onBack: {
+                    navBarHidden = false
+                    showProfile = false
+                    viewingProfileHandle = nil
+                },
+                onOpenPremium: { showPremium = true },
+                onOpenBookmarks: { showBookmarks = true },
+                onOpenMarketAsset: { activeMarketAsset = $0 },
+                onOpenDmWithUser: { cid in
+                    showProfile = false
+                    activeTab = .chat
+                    openChatThreadId = cid
+                },
+                onProfileUpdated: { Task { await refreshHydration() } },
+                onNavScroll: { hidden in
+                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { navBarHidden = hidden }
+                },
+                onToast: showToast
+            )
+        } else {
+            switch activeTab {
+            case .pulse:
+                PulseFeedView(
+                    palette: palette,
+                    posts: $posts,
+                    stories: $stories,
+                    selfStory: selfStory,
+                    spaces: spaces,
+                    campus: campus,
+                    userHandle: profile.handle,
+                    userAvatarUrl: profile.avatarUrl,
+                    isSelfSquare: isSquareAvatar,
+                    openPostId: $openPulsePostId,
+                    onOpenProfile: { openProfileFor(handle: $0) },
+                    onOpenPostMarket: { p in
+                        if let asset = marketAssets.first(where: { $0.id == "pm-\(p.id)" }) {
+                            activeMarketAsset = asset
+                        } else {
+                            let newAsset = PostMarketAssetItem(
+                                id: "pm-\(p.id)",
+                                ticker: p.cashtag?.symbol ?? "$\(p.handle.prefix(6).uppercased())",
+                                postSnippet: p.body,
+                                authorName: p.authorName,
+                                authorHandle: p.handle,
+                                authorInitials: p.initials,
+                                authorAvatarUrl: p.avatarUrl,
+                                authorIsSquare: p.isSquareAvatar,
+                                authorColorHex: p.accentHex,
+                                authorTier: .free,
+                                campus: p.campus,
+                                sharesSupply: 1,
+                                heatScore: p.likes + p.reposts,
+                                ageHours: 1,
+                                change24hPct: 0,
+                                volumeKz: 0,
+                                holders: 1,
+                                ownedShares: 0,
+                                avgEntryKz: 0,
+                                sparkline: [0.4, 0.5, 0.6],
+                                views: p.views,
+                                category: "early"
+                            )
+                            activeMarketAsset = newAsset
+                        }
+                    },
+                    onOpenStory: { idx in storyViewerGroupIndex = idx },
+                    onOpenStoryComposer: { showStoryComposer = true },
+                    onOpenSpace: { sp in
+                        activeSpace = sp
+                        showSpaceRoom = true
+                    },
+                    onOpenSpaceReplay: { sp in replaySpace = sp },
+                    onOpenCreateSpace: { showCreateSpace = true },
+                    onQuotePost: { p in
+                        quotedPostTarget = p
+                        composeInitialMode = "Post"
+                        showCompose = true
+                    },
+                    onSharePost: { p in
+                        shareTarget = ("Share Post", KruzBackendClient.shared.postShareURL(p.id), "\(p.authorName): \(p.body)")
+                    },
+                    onUnlockSubscriber: { p in openProfileFor(handle: p.handle) },
+                    onRefreshFeed: { Task { await refreshHydration() } },
+                    onToast: showToast
+                )
+            case .squads:
+                SquadsView(
+                    palette: palette,
+                    threads: $threads,
+                    communitiesList: $communities,
+                    openPostId: $openSquadPostId,
+                    campus: campus,
+                    onOpenProfile: { openProfileFor(handle: $0) },
+                    onOpenPostMarket: { _ in showCreatorStudio = true },
+                    onShareThread: { sq in
+                        shareTarget = ("Share Thread", KruzBackendClient.shared.postShareURL(sq.id), sq.title)
+                    },
+                    onRefresh: { Task { await refreshHydration() } },
+                    onToast: showToast
+                )
+            case .vibe:
+                VibeMatchView(
+                    palette: palette,
+                    campus: campus,
+                    currentUserId: KruzBackendClient.shared.currentUserId ?? "",
+                    displayName: profile.displayName,
+                    externalSession: $activeVibeSession,
+                    externalWhispers: $activeVibeWhispers,
+                    onAddFriend: { peer in
+                        Task {
+                            _ = await KruzBackendClient.shared.toggleFollow(handle: peer.handle)
+                            _ = await KruzBackendClient.shared.startOrGetDm(otherUserId: peer.id)
+                            await MainActor.run { showToast("Added @\(peer.handle)!") }
+                        }
+                    },
+                    onToast: showToast
+                )
+            case .reels:
+                ReelsView(
+                    palette: palette,
+                    reels: $reels,
+                    dataSaver: dataSaver,
+                    onOpenProfile: { openProfileFor(handle: $0) },
+                    onOpenPostMarket: { r in
+                        if let asset = marketAssets.first(where: { $0.id == "pm-\(r.id)" }) {
+                            activeMarketAsset = asset
+                        } else {
+                            showCreatorStudio = true
+                        }
+                    },
+                    onTipCreator: { r in
+                        if !r.creatorId.isEmpty {
+                            tipTarget = (r.creatorId, r.creatorHandle, r.id)
+                        } else {
+                            showToast("Tipping available on verified creators")
+                        }
+                    },
+                    onShareReel: { r in
+                        shareTarget = ("Share Reel", KruzBackendClient.shared.postShareURL(r.id), "@\(r.creatorHandle): \(r.caption)")
+                    },
+                    onToast: showToast
+                )
+            case .chat:
+                ChatHubView(
+                    palette: palette,
+                    threads: $chats,
+                    campus: campus,
+                    openThreadId: $openChatThreadId,
+                    onOpenProfile: { handle, _ in openProfileFor(handle: handle) },
+                    onOpenPost: { kind, pid in
+                        activeTab = kind == "squad" ? .squads : .pulse
+                        if kind == "squad" { openSquadPostId = pid } else { openPulsePostId = pid }
+                    },
+                    onStartCallInConversation: { thread, callType in
+                        let ids = thread.peerUserId.map { [$0] } ?? []
+                        startCall(type: callType, title: thread.name, inviteeIds: ids, scheduledFor: nil, conversationId: thread.id)
+                    },
+                    onThreadOpenChange: { open in
+                        chatRoomOpen = open
+                        if open { showDrawer = false }
+                    },
+                    onRefreshChats: { Task { await refreshHydration() } },
+                    onToast: showToast
+                )
+            }
+        }
+    }
+
+    private var drawerOverlay: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(0.6)
+                .ignoresSafeArea()
+                .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { showDrawer = false } }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    showDrawer = false
+                    navBarHidden = false
+                    viewingProfileHandle = nil
+                    showProfile = true
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        KruzAvatar(
+                            initials: KruzSupabaseDataService.initials(from: profile.displayName),
+                            colorHex: 0x2E323B,
+                            avatarUrl: profile.avatarUrl,
+                            size: 46,
+                            isSquare: isSquareAvatar
+                        )
+                        HStack(spacing: 4) {
+                            Text(profile.displayName.isEmpty ? "Kruz User" : profile.displayName)
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                            if profile.tier.isVerified {
+                                KruzVerifiedBadge(size: 13, isOrg: profile.tier.isOrg, isGov: profile.tier.isGov, palette: palette)
+                            }
+                        }
+                        .padding(.top, 8)
+                        Text(profile.handle.isEmpty ? campus : "@\(profile.handle) · \(campus)")
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.inkMuted)
+                        HStack(spacing: 12) {
+                            (Text("\(profile.followingCount) ").fontWeight(.bold).foregroundColor(palette.inkPrimary) + Text("Following").foregroundColor(palette.inkMuted))
+                            (Text("\(profile.followersCount) ").fontWeight(.bold).foregroundColor(palette.inkPrimary) + Text("Followers").foregroundColor(palette.inkMuted))
+                        }
+                        .font(.system(size: 13))
+                        .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(22)
+                }
+                .buttonStyle(.plain)
+
+                Divider().overlay(palette.borderHairline)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        drawerRow(icon: "person", title: "Profile") { showDrawer = false; viewingProfileHandle = nil; showProfile = true }
+                        drawerRow(icon: "checkmark.seal", title: "Premium", trailing: profile.tier.label, trailingColor: palette.brand) {
+                            showDrawer = false; showPremium = true
+                        }
+                        drawerRow(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio") {
+                            showDrawer = false; showCreatorStudio = true
+                        }
+                        drawerRow(icon: "chart.bar", title: "Post Market") {
+                            showDrawer = false
+                            if let first = marketAssets.first { activeMarketAsset = first } else { showCreatorStudio = true }
+                        }
+                        drawerRow(icon: "wallet.pass", title: "Wallet", trailing: String(format: "₦%.0f · %.0f KZ", Double(monetizationStatus.availableKobo) / 100.0, kzBalance)) {
+                            showDrawer = false; walletInitialSection = "cash"; showWallet = true
+                        }
+                        drawerRow(icon: "phone", title: "Calls") {
+                            showDrawer = false; showCallsHub = true
+                        }
+                        drawerRow(icon: "dot.radiowaves.left.and.right", title: "Live Spaces") {
+                            showDrawer = false; showCreateSpace = true
+                        }
+                        drawerRow(icon: "bookmark", title: "Bookmarks") {
+                            showDrawer = false; showBookmarks = true
+                        }
+                        drawerRow(icon: "person.3", title: "Squads") {
+                            showDrawer = false; showProfile = false; activeTab = .squads
+                        }
+                        drawerRow(icon: "mappin.and.ellipse", title: "Campus", trailing: "\(campus) ›") {
+                            showDrawer = false; showCampusPicker = true
+                        }
+                        Divider().overlay(palette.borderHairline)
+                        drawerRow(icon: "gearshape", title: "Settings & Privacy") {
+                            showDrawer = false; showSettings = true
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
+                }
+
+                Divider().overlay(palette.borderHairline)
+                HStack {
+                    Button {
+                        let all = KruzThemeMode.allCases
+                        let idx = (all.firstIndex(of: themeMode) ?? 0) + 1
+                        withAnimation(.easeInOut(duration: 0.15)) { themeMode = all[idx % all.count] }
+                        showToast("Theme: \(themeMode.rawValue)")
+                    } label: {
+                        Image(systemName: themeMode == .light ? "sun.max" : "moon")
+                            .font(.system(size: 16))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Text("Data Saver")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(palette.inkSecondary)
+                        Toggle("Data Saver", isOn: $dataSaver)
+                            .labelsHidden()
+                            .tint(palette.brand)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+            }
+            .foregroundColor(palette.inkPrimary)
+            .frame(width: 288)
+            .frame(maxHeight: .infinity)
+            .background(palette.bgCanvas)
+        }
+    }
+
+    @ViewBuilder
+    private func storyViewerOverlay(groupIndex: Int) -> some View {
+        let allGroups: [StoryUserGroup] = (groupIndex == -1)
+            ? ([selfStory].compactMap { $0 } + stories)
+            : stories
+        let startIdx = groupIndex == -1 ? 0 : min(max(0, groupIndex), max(0, allGroups.count - 1))
+        KruzStoryViewerOverlay(
+            palette: palette,
+            groups: Binding(
+                get: { allGroups },
+                set: { updated in
+                    if groupIndex == -1 {
+                        selfStory = updated.first
+                        stories = Array(updated.dropFirst())
+                    } else {
+                        stories = updated
+                    }
+                }
+            ),
+            groupIndex: startIdx,
+            currentUserHandle: profile.handle,
+            onRecordView: { sid in
+                Task { _ = await KruzBackendClient.shared.recordStoryView(storyId: sid) }
+            },
+            onToggleLike: { _, sid in
+                Task { _ = await KruzBackendClient.shared.toggleStoryLike(storyId: sid) }
+            },
+            onSendReply: { group, slide, txt in
+                Task {
+                    if let cid = await KruzBackendClient.shared.startOrGetDm(otherUserId: group.id) {
+                        let sr = StoryReplyAttachment(
+                            storyId: slide.id,
+                            authorName: group.authorName,
+                            authorHandle: group.handle,
+                            slideType: slide.type,
+                            mediaUrl: slide.mediaUrl,
+                            caption: slide.caption,
+                            textOverlay: slide.textOverlay
+                        )
+                        _ = await KruzBackendClient.shared.sendMessage(conversationId: cid, body: txt, storyReply: sr)
+                        await MainActor.run { showToast("Replied to \(group.authorName)") }
+                    }
+                }
+            },
+            onDeleteSlide: { _, sid in
+                Task {
+                    _ = await KruzBackendClient.shared.deleteOwnStory(storyId: sid)
+                    await refreshHydration()
+                }
+            },
+            onOpenSharedPost: { kind, pid in
+                storyViewerGroupIndex = nil
+                activeTab = kind == "squad" ? .squads : .pulse
+                if kind == "squad" { openSquadPostId = pid } else { openPulsePostId = pid }
+            },
+            onClose: { storyViewerGroupIndex = nil }
+        )
+    }
+
+    private var campusPickerSheet: some View {
+        NavigationStack {
+            let allCount = NIGERIAN_UNIVERSITIES.filter { $0.code.uppercased() != "ALL" }.count
+            let fedCount = NIGERIAN_UNIVERSITIES.filter { $0.category == "Federal" }.count
+            let stateCount = NIGERIAN_UNIVERSITIES.filter { $0.category == "State" }.count
+            let privCount = NIGERIAN_UNIVERSITIES.filter { $0.category == "Private" }.count
+            let q = campusQuery.trimmingCharacters(in: .whitespaces).lowercased()
+            let filtered = NIGERIAN_UNIVERSITIES.filter { item in
+                let catOk = campusCategory == "All" || item.category == campusCategory
+                let qOk = q.isEmpty ||
+                    item.code.lowercased().contains(q) ||
+                    item.fullName.lowercased().contains(q) ||
+                    item.city.lowercased().contains(q)
+                return catOk && qOk
+            }
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkMuted)
+                    TextField("Search university, acronym, or state...", text: $campusQuery)
+                        .font(.system(size: 14)).foregroundColor(palette.inkPrimary)
+                }
+                .padding(.horizontal, 14).frame(height: 40)
+                .background(Capsule().fill(palette.bgSubtle))
+                .padding(.horizontal, 16)
+
+                HStack(spacing: 6) {
+                    ForEach([("All", allCount), ("Federal", fedCount), ("State", stateCount), ("Private", privCount)], id: \.0) { pair in
+                        let active = campusCategory == pair.0
+                        Button { campusCategory = pair.0 } label: {
+                            Text("\(pair.0) (\(pair.1))")
+                                .font(.system(size: 11, weight: active ? .bold : .semibold))
+                                .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgSubtle))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(filtered) { item in
+                            Button {
+                                campus = item.code
+                                showCampusPicker = false
+                                Task { _ = await KruzBackendClient.shared.updateProfile(["campus": item.code]) }
+                                showToast("Switched campus to \(item.code)")
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.code).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                        Text("\(item.fullName) · \(item.city)").font(.system(size: 12.5)).foregroundColor(palette.inkSecondary).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if campus.caseInsensitiveCompare(item.code) == .orderedSame {
+                                        Image(systemName: "checkmark").foregroundColor(palette.brand)
+                                    }
+                                }
+                                .padding(.horizontal, 18).padding(.vertical, 11)
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(palette.borderHairline)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 8)
+            .background(palette.bgCanvas)
+            .navigationTitle("Switch campus (\(allCount))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showCampusPicker = false } } }
+        }
+    }
+
+    private func toastBanner(msg: String, layoutMode: KruzLayoutMode) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 17))
+                .foregroundColor(palette.brand)
+            Text(msg)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(hex: 0x1A1B20))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        )
+        .frame(maxWidth: layoutMode.isTabletOrWide ? 420 : .infinity)
+        .padding(.horizontal, 16)
+        .padding(.bottom, (!layoutMode.isTabletOrWide && showBottomBar && !navBarHidden) ? (DesignTokens.bottomBarHeight + 12) : 14)
+        .onTapGesture { withAnimation(.easeOut(duration: 0.16)) { toastMsg = nil } }
     }
 
     private func drawerRow(icon: String, title: String, trailing: String? = nil, trailingColor: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 18))
-                    .foregroundColor(palette.inkPrimary)
-                    .frame(width: 24)
-                Text(title)
-                    .font(.system(size: 15.5, weight: .semibold))
-                    .foregroundColor(palette.inkPrimary)
+                Image(systemName: icon).font(.system(size: 18)).foregroundColor(palette.inkPrimary).frame(width: 24)
+                Text(title).font(.system(size: 15.5, weight: .semibold)).foregroundColor(palette.inkPrimary)
                 Spacer()
-                if let trailing = trailing {
-                    Text(trailing)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(trailingColor ?? palette.inkMuted)
+                if let trailing {
+                    Text(trailing).font(.system(size: 12.5, weight: .semibold)).foregroundColor(trailingColor ?? palette.inkMuted)
                 }
             }
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Hydration, Realtime, Calls & Deep Links
+
+    private func hydrateAndConnect() async {
+        await refreshHydration()
+        await MainActor.run {
+            startRealtime()
+            KruzPushManager.shared.requestAuthorizationAndRegister()
+        }
+    }
+
+    private func refreshHydration() async {
+        let bundle = await KruzSupabaseDataService.hydrateAll()
+        await MainActor.run {
+            if let p = bundle.profile {
+                profile = p
+                if !p.campus.isEmpty && p.campus != "ALL" { campus = p.campus }
+                isSquareAvatar = p.isSquareAvatar
+                kzBalance = p.kzBalance
+                streakCount = p.streakCount
+                let todayStr = String(ISO8601DateFormatter().string(from: Date()).prefix(10))
+                claimedToday = p.lastKzClaimDate == todayStr
+            }
+            posts = bundle.posts
+            threads = bundle.threads
+            reels = bundle.reels
+            stories = bundle.stories
+            selfStory = bundle.selfStory
+            spaces = bundle.spaces
+            communities = bundle.communities
+            chats = bundle.chats
+            notifications = bundle.notifications
+            calls = bundle.calls
+            mutuals = bundle.mutuals
+            walletTxs = bundle.walletTransactions
+            monetizationStatus = bundle.monetizationStatus
+            marketAssets = bundle.marketAssets
+            notifPrefs = bundle.notifPrefs
+            aiSwitches = bundle.aiSwitches
+            bookmarkedComments = bundle.bookmarkedComments
+            let uid = KruzBackendClient.shared.currentUserId ?? ""
+            if incomingCall == nil && activeCall == nil && !uid.isEmpty {
+                if let pendingInc = bundle.calls.first(where: {
+                    $0.hostId != uid &&
+                    ($0.status == "ringing" || $0.status == "invited" || $0.status == "active") &&
+                    ($0.myStatus == "ringing" || $0.myStatus == "invited")
+                }) {
+                    incomingCall = pendingInc
+                }
+            }
+        }
+    }
+
+    private func startRealtime() {
+        guard let uid = KruzBackendClient.shared.currentUserId,
+              let token = KruzBackendClient.shared.accessToken else { return }
+        realtimeService?.stop()
+        let rt = KruzRealtimeService(
+            userId: uid,
+            accessToken: token,
+            onNotificationInsert: { _ in Task { await refreshHydration() } },
+            onMessageInsert: { _ in Task { await refreshHydration() } },
+            onCallChange: { record in
+                let cid = (record["call_id"] as? String) ?? ""
+                let status = ((record["status"] as? String) ?? "").lowercased()
+                if (status == "ringing" || status == "invited") && activeCall == nil && !cid.isEmpty {
+                    Task {
+                        let rows = await KruzBackendClient.shared.listMyCalls()
+                        let parsed = KruzSupabaseDataService.parseCalls(rows)
+                        await MainActor.run {
+                            calls = parsed
+                            if let inc = parsed.first(where: { $0.id == cid && ($0.status == "ringing" || $0.status == "invited" || $0.status == "active") }) {
+                                incomingCall = inc
+                            }
+                        }
+                    }
+                } else if status == "ended" || status == "declined" || status == "missed" || status == "left" {
+                    if incomingCall?.id == cid { incomingCall = nil }
+                    if activeCall?.id == cid {
+                        activeCall = nil
+                        activeCallMuted = false
+                        KruzLiveActivityManager.shared.endCall(callId: cid)
+                    }
+                }
+            },
+            onProfileChange: { _ in Task { await refreshHydration() } },
+            onVibeSessionChange: { record in
+                let status = ((record["status"] as? String) ?? "").lowercased()
+                let sid = (record["id"] as? String) ?? ""
+                let userA = (record["user_a"] as? String) ?? ""
+                let userB = (record["user_b"] as? String) ?? ""
+                guard userA == uid || userB == uid else { return }
+                if status == "ended" || status == "skipped" || status == "reported" {
+                    if activeVibeSession?.id == sid {
+                        KruzLiveActivityManager.shared.endCall(callId: sid)
+                        activeVibeSession = nil
+                        activeVibeWhispers = []
+                    }
+                } else if status == "active" && activeVibeSession == nil {
+                    let partnerId = (userA == uid) ? userB : userA
+                    Task {
+                        if let pRow = await KruzBackendClient.shared.fetchTable("profiles", query: "select=*&id=eq.\(partnerId)&limit=1").first {
+                            let prof = KruzSupabaseDataService.parseProfile(pRow)
+                            let peer = VibePeerItem(
+                                id: prof.id,
+                                name: prof.displayName,
+                                handle: prof.handle,
+                                campus: prof.campus,
+                                course: prof.department,
+                                level: prof.academicLevel,
+                                initials: KruzSupabaseDataService.initials(from: prof.displayName),
+                                avatarUrl: prof.avatarUrl,
+                                verified: prof.tier.isVerified,
+                                isOrg: prof.tier.isOrg,
+                                isGov: prof.tier.isGov,
+                                affiliatedOrg: prof.affiliatedOrg,
+                                affiliatedOrgAvatarUrl: prof.affiliatedOrgAvatarUrl
+                            )
+                            await MainActor.run {
+                                activeVibeSession = VibeSessionModel(
+                                    id: sid,
+                                    roomKey: (record["room_key"] as? String) ?? "vibe:\(sid)",
+                                    mode: (record["mode"] as? String) ?? "video",
+                                    campus: (record["campus"] as? String) ?? "ALL",
+                                    topic: (record["topic"] as? String) ?? "Any",
+                                    status: "active",
+                                    peer: peer
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            onVibeMessageInsert: { record in
+                guard let sess = activeVibeSession,
+                      (record["session_id"] as? String) == sess.id,
+                      (record["sender_id"] as? String) != uid else { return }
+                let msg = VibeMessageItem(
+                    id: (record["id"] as? String) ?? UUID().uuidString,
+                    sessionId: sess.id,
+                    senderId: (record["sender_id"] as? String) ?? "",
+                    isMe: false,
+                    body: (record["body"] as? String) ?? "",
+                    createdAt: "now"
+                )
+                activeVibeWhispers.append(msg)
+            }
+        )
+        rt.start()
+        realtimeService = rt
+    }
+
+    private func openProfileFor(handle: String) {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        viewingProfileHandle = clean.caseInsensitiveCompare(profile.handle) == .orderedSame ? nil : clean
+        showProfile = true
+    }
+
+    private func startCall(type: String, title: String, inviteeIds: [String], scheduledFor: Date?, conversationId: String?) {
+        let schedIso = scheduledFor.map { ISO8601DateFormatter().string(from: $0) }
+        Task {
+            let res = await KruzBackendClient.shared.createCall(
+                callType: type,
+                title: title.isEmpty ? "Kruz \(type.capitalized) Call" : title,
+                inviteeIds: inviteeIds,
+                scheduledForIso: schedIso,
+                conversationId: conversationId
+            )
+            await MainActor.run {
+                switch res {
+                case .success(let obj):
+                    let rows = KruzSupabaseDataService.parseCalls([obj])
+                    if let call = rows.first {
+                        calls.insert(call, at: 0)
+                        if scheduledFor == nil {
+                            showCallsHub = false
+                            activeCallMuted = false
+                            activeCall = call
+                        } else {
+                            showToast("Call scheduled · Code \(call.inviteCode)")
+                        }
+                    }
+                case .failure(let err):
+                    showToast(KruzErrorFormatter.friendly(error: err))
+                }
+            }
+        }
+    }
+
+    private func joinCallByCode(_ code: String) {
+        Task {
+            let res = await KruzBackendClient.shared.joinCallByCode(code)
+            let refreshedRows = await KruzBackendClient.shared.listMyCalls()
+            let parsedCalls = KruzSupabaseDataService.parseCalls(refreshedRows)
+            await MainActor.run {
+                if !parsedCalls.isEmpty {
+                    calls = parsedCalls
+                }
+                switch res {
+                case .success(let obj):
+                    if let call = KruzSupabaseDataService.parseCalls([obj]).first {
+                        showCallsHub = false
+                        activeCallMuted = false
+                        activeCall = call
+                    }
+                case .failure(let err):
+                    showToast(KruzErrorFormatter.friendly(error: err))
+                }
+            }
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        let target = KruzPushManager.parseDeepLinkURL(url)
+        if let code = target.oauthCode {
+            Task {
+                let res = await KruzBackendClient.shared.exchangeOAuthCode(code)
+                await MainActor.run {
+                    switch res {
+                    case .success:
+                        authStage = nil
+                        Task { await hydrateAndConnect() }
+                    case .failure(let err):
+                        showToast(KruzErrorFormatter.friendly(error: err))
+                    }
+                }
+            }
+            return
+        }
+        if let token = target.oauthAccessToken {
+            Task {
+                let res = await KruzBackendClient.shared.completeOAuthImplicit(token: token, refresh: target.oauthRefreshToken)
+                await MainActor.run {
+                    switch res {
+                    case .success:
+                        authStage = nil
+                        Task { await hydrateAndConnect() }
+                    case .failure(let err):
+                        showToast(KruzErrorFormatter.friendly(error: err))
+                    }
+                }
+            }
+            return
+        }
+        if let ref = target.paystackReference {
+            Task {
+                let res = await KruzBackendClient.shared.verifyPaystackPayment(reference: ref)
+                await refreshHydration()
+                await MainActor.run {
+                    let ok = (res?["ok"] as? Bool) ?? false
+                    showToast(ok ? "Payment confirmed!" : "Checking payment status...")
+                }
+            }
+        }
+        applyDeepLink(target)
+    }
+
+    private func handleNotificationSelection(_ item: NotificationItem) {
+        switch item.type.lowercased() {
+        case "market_trade":
+            activeTab = .pulse
+            openPulsePostId = item.targetPostId
+        case "kz_reward":
+            walletInitialSection = "kz"
+            showWallet = true
+        case "tip", "transfer", "withdrawal":
+            walletInitialSection = "cash"
+            showWallet = true
+        case "subscribe":
+            if item.txType == "org_verification" { showPremium = true }
+            else { walletInitialSection = "cash"; showWallet = true }
+        case "message", "message_reaction", "pinned_message", "group_join":
+            activeTab = .chat
+            openChatThreadId = item.targetConversationId
+        case "call":
+            showCallsHub = true
+        case "profile_visit", "follow":
+            if !item.actorHandle.isEmpty { openProfileFor(handle: item.actorHandle) }
+        default:
+            if let pid = item.targetPostId {
+                activeTab = .pulse
+                openPulsePostId = pid
+            }
+        }
+    }
+
+    private func applyDeepLink(_ target: KruzDeepLinkTarget) {
+        if let callId = target.callId {
+            if target.callAction == "end" {
+                KruzLiveActivityManager.shared.endCall(callId: callId)
+                if activeCall?.id == callId {
+                    activeCall = nil
+                    activeCallMuted = false
+                }
+                Task { _ = await KruzBackendClient.shared.respondToCall(callId: callId, action: "end") }
+                return
+            } else if target.callAction == "mute" {
+                if activeCall?.id == callId || activeCall != nil {
+                    activeCallMuted.toggle()
+                    showToast(activeCallMuted ? "Call muted" : "Call unmuted")
+                }
+                return
+            }
+            if let found = calls.first(where: { $0.id == callId }) {
+                activeCallMuted = false
+                activeCall = found
+            } else {
+                showCallsHub = true
+            }
+            return
+        }
+        if let spaceId = target.spaceId {
+            if target.spaceAction == "stop" {
+                KruzLiveActivityManager.shared.endSpace(spaceId: spaceId)
+                activeSpace = nil
+                showSpaceRoom = false
+                return
+            } else if target.spaceAction == "toggle" {
+                spacePlaying.toggle()
+                return
+            } else if let sp = spaces.first(where: { $0.id == spaceId }) {
+                activeSpace = sp
+                showSpaceRoom = true
+            }
+            return
+        }
+        if target.openWallet {
+            walletInitialSection = target.walletSection ?? "cash"
+            showWallet = true
+            return
+        }
+        if target.openNotifications { showNotifications = true; return }
+        if target.openCallsHub { showCallsHub = true; return }
+        if target.openPremium { showPremium = true; return }
+        if let handle = target.profileHandle { openProfileFor(handle: handle); return }
+        if let tab = target.tab {
+            showProfile = false
+            activeTab = tab
+            if let pid = target.postId {
+                if tab == .squads { openSquadPostId = pid } else { openPulsePostId = pid }
+            }
+            if let cid = target.conversationId {
+                openChatThreadId = cid
+            }
+        }
     }
 }

@@ -663,6 +663,7 @@ object KruzSupabaseClient {
         fileName: String,
         contentType: String,
         contentLength: Long = -1L,
+        onProgress: ((Int) -> Unit)? = null,
         openStream: () -> java.io.InputStream?,
     ): String? = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext null
@@ -702,15 +703,30 @@ object KruzSupabaseClient {
                     }
                 }
                 try {
+                    var sentBytes = 0L
+                    var lastReportedPct = 0
                     conn.outputStream.use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = input.read(buf)
                             if (n <= 0) break
                             out.write(buf, 0, n)
+                            sentBytes += n
+                            if (onProgress != null) {
+                                val pct = if (contentLength > 0L) {
+                                    ((sentBytes * 95L) / contentLength).toInt().coerceIn(5, 95)
+                                } else {
+                                    ((lastReportedPct + 12).coerceAtMost(90))
+                                }
+                                if (pct >= lastReportedPct + 8 || (lastReportedPct == 0 && pct > 0)) {
+                                    lastReportedPct = pct
+                                    onProgress(pct)
+                                }
+                            }
                         }
                         out.flush()
                     }
+                    onProgress?.invoke(98)
                     if (conn.responseCode in 200..299) {
                         "$SUPABASE_URL/storage/v1/object/public/kruz-media/$path"
                     } else null
@@ -721,8 +737,44 @@ object KruzSupabaseClient {
         }.getOrNull()
     }
 
-    suspend fun uploadMedia(folder: String, fileName: String, bytes: ByteArray, contentType: String = "image/jpeg"): String? =
-        uploadMediaStream(folder, fileName, contentType, bytes.size.toLong()) { java.io.ByteArrayInputStream(bytes) }
+    suspend fun uploadMedia(
+        folder: String,
+        fileName: String,
+        bytes: ByteArray,
+        contentType: String = "image/jpeg",
+        context: Context? = null,
+        uploadLabel: String? = null,
+    ): String? {
+        val uploadId = if (context != null) "${folder}_${System.currentTimeMillis()}_${fileName.hashCode()}" else null
+        val label = uploadLabel ?: if (folder == "voice-notes") "Sending voice note..." else "Uploading media..."
+        if (context != null && uploadId != null) {
+            com.kruz.app.push.KruzLiveCapsuleHelper.updateUploadProgress(context, uploadId, label, 10)
+        }
+        var uploaded: String? = null
+        return try {
+            uploaded = uploadMediaStream(
+                folder = folder,
+                fileName = fileName,
+                contentType = contentType,
+                contentLength = bytes.size.toLong(),
+                onProgress = { pct ->
+                    if (context != null && uploadId != null) {
+                        com.kruz.app.push.KruzLiveCapsuleHelper.updateUploadProgress(context, uploadId, label, pct)
+                    }
+                },
+            ) { java.io.ByteArrayInputStream(bytes) }
+            uploaded
+        } finally {
+            if (context != null && uploadId != null) {
+                com.kruz.app.push.KruzLiveCapsuleHelper.finishUpload(
+                    context = context,
+                    uploadId = uploadId,
+                    title = if (uploaded != null) "Upload complete" else "Upload failed",
+                    success = uploaded != null,
+                )
+            }
+        }
+    }
 
     suspend fun checkCommunitySlugAvailable(slug: String): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
@@ -1199,12 +1251,37 @@ object KruzSupabaseClient {
                 .put("p_kind", kind),
         ).mapCatching { JSONObject(it) }
 
+    suspend fun likeComment(commentId: String): Boolean = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(commentId)) return@withContext false
+        runCatching {
+            val payload = JSONObject()
+                .put("comment_id", commentId)
+                .put("user_id", uid)
+                .put("kind", "like")
+            val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
+            val res = request(
+                "POST",
+                "$SUPABASE_URL/rest/v1/comment_engagements?on_conflict=comment_id,user_id,kind",
+                payload.toString(),
+                accessToken,
+                headers,
+            )
+            res.first in 200..299
+        }.getOrDefault(false)
+    }
+
     suspend fun listBookmarkedComments(limit: Int = 50): JSONArray =
         rpc("list_bookmarked_comments", JSONObject().put("p_limit", limit))
             .mapCatching { JSONArray(it) }
             .getOrDefault(JSONArray())
 
-    suspend fun togglePostEngagement(postId: String, kind: String, active: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun togglePostEngagement(
+        postId: String,
+        kind: String,
+        active: Boolean,
+        note: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext false
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) return@withContext false
         runCatching {
@@ -1213,6 +1290,9 @@ object KruzSupabaseClient {
                     .put("post_id", postId)
                     .put("user_id", uid)
                     .put("kind", kind)
+                if (note != null) {
+                    payload.put("note", note.trim().take(280))
+                }
                 val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
                 val res = request("POST", "$SUPABASE_URL/rest/v1/post_engagements?on_conflict=post_id,user_id,kind", payload.toString(), accessToken, headers)
                 res.first in 200..299
@@ -1266,7 +1346,7 @@ object KruzSupabaseClient {
     suspend fun fetchMyConversations(): ConversationHydration = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap())
         runCatching {
-            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned&user_id=eq.$uid")
+            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,muted,snoozed_until&user_id=eq.$uid")
             val ids = buildList {
                 for (i in 0 until memberships.length()) {
                     memberships.optJSONObject(i)?.optString("conversation_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -1410,6 +1490,32 @@ object KruzSupabaseClient {
             )
             res.first in 200..299
         }.getOrDefault(false)
+    }
+
+    suspend fun setConversationMuted(
+        conversationId: String,
+        muted: Boolean = true,
+        snoozeHours: Int? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!isSignedIn) return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
+        val params = JSONObject()
+            .put("p_conversation_id", conversationId)
+            .put("p_muted", muted)
+        if (snoozeHours != null) {
+            params.put("p_snooze_hours", snoozeHours)
+        } else {
+            params.put("p_snooze_hours", JSONObject.NULL)
+        }
+        rpc("set_conversation_muted", params).isSuccess
+    }
+
+    suspend fun updateNotificationPreferences(prefsJson: JSONObject): Boolean = withContext(Dispatchers.IO) {
+        if (!isSignedIn) return@withContext false
+        rpc(
+            "update_notification_preferences",
+            JSONObject().put("p_prefs", prefsJson),
+        ).isSuccess
     }
 
     suspend fun togglePinMessage(conversationId: String, messageId: String): Result<JSONObject> =
@@ -1587,17 +1693,19 @@ object KruzSupabaseClient {
         title: String,
         inviteeIds: List<String>,
         scheduledForIso: String? = null,
+        conversationId: String? = null,
     ): Result<JSONObject> {
         val arr = JSONArray()
         inviteeIds.forEach { arr.put(it) }
-        return rpc(
-            "create_call",
-            JSONObject()
-                .put("p_call_type", callType)
-                .put("p_title", title)
-                .put("p_invitee_ids", arr)
-                .put("p_scheduled_for", scheduledForIso ?: JSONObject.NULL),
-        ).mapCatching { JSONObject(it) }
+        val payload = JSONObject()
+            .put("p_call_type", callType)
+            .put("p_title", title)
+            .put("p_invitee_ids", arr)
+            .put("p_scheduled_for", scheduledForIso ?: JSONObject.NULL)
+        if (!conversationId.isNullOrBlank()) {
+            payload.put("p_conversation_id", conversationId)
+        }
+        return rpc("create_call", payload).mapCatching { JSONObject(it) }
     }
 
     suspend fun inviteToCall(callId: String, inviteeId: String): Result<JSONObject> = rpc(
@@ -1615,48 +1723,127 @@ object KruzSupabaseClient {
         JSONObject().put("p_invite_code", code),
     ).mapCatching { JSONObject(it) }
 
+    suspend fun cancelCall(callId: String): Result<JSONObject> =
+        rpc("cancel_call", JSONObject().put("p_call_id", callId))
+            .mapCatching { JSONObject(it) }
+            .recoverCatching { respondToCall(callId, "end").getOrThrow() }
+
+    suspend fun joinVibeQueue(
+        mode: String,
+        campus: String = "ALL",
+        topic: String = "Any",
+        verifiedOnly: Boolean = false,
+    ): Result<JSONObject> = rpc(
+        "join_vibe_queue",
+        JSONObject()
+            .put("p_mode", mode)
+            .put("p_campus", campus)
+            .put("p_topic", topic)
+            .put("p_verified_only", verifiedOnly),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun heartbeatVibeQueue(): Result<JSONObject> =
+        rpc("heartbeat_vibe_queue", JSONObject()).mapCatching {
+            if (it.isBlank()) JSONObject().put("ok", true) else JSONObject(it)
+        }
+
+    suspend fun leaveVibeQueue(): Result<JSONObject> =
+        rpc("leave_vibe_queue", JSONObject()).mapCatching {
+            if (it.isBlank()) JSONObject().put("ok", true) else JSONObject(it)
+        }
+
+    suspend fun endVibeSession(sessionId: String, reason: String = "ended"): Result<JSONObject> = rpc(
+        "end_vibe_session",
+        JSONObject().put("p_session_id", sessionId).put("p_reason", reason),
+    ).mapCatching {
+        if (it.isBlank()) JSONObject().put("ok", true) else JSONObject(it)
+    }
+
+    suspend fun reportVibeSession(sessionId: String, reason: String = "inappropriate"): Result<JSONObject> = rpc(
+        "report_vibe_session",
+        JSONObject().put("p_session_id", sessionId).put("p_reason", reason),
+    ).mapCatching {
+        if (it.isBlank()) JSONObject().put("ok", true) else JSONObject(it)
+    }
+
+    suspend fun sendVibeMessage(sessionId: String, body: String): Result<JSONObject> = rpc(
+        "send_vibe_message",
+        JSONObject().put("p_session_id", sessionId).put("p_body", body),
+    ).mapCatching {
+        if (it.isBlank()) JSONObject().put("ok", true) else JSONObject(it)
+    }
+
     suspend fun uploadMediaUri(
         context: Context,
         folder: String,
         uriString: String,
         isVideo: Boolean,
+        uploadLabel: String? = null,
     ): String? = withContext(Dispatchers.IO) {
         if (uriString.startsWith("http://") || uriString.startsWith("https://")) return@withContext uriString
-        runCatching {
-            val uri = android.net.Uri.parse(uriString)
-            val rawMime = context.contentResolver.getType(uri)
-                ?: when {
-                    uriString.lowercase().endsWith(".webm") -> if (isVideo) "video/webm" else "image/webp"
-                    uriString.lowercase().endsWith(".mov") -> "video/quicktime"
-                    uriString.lowercase().endsWith(".png") -> "image/png"
-                    uriString.lowercase().endsWith(".webp") -> "image/webp"
-                    isVideo -> "video/mp4"
-                    else -> "image/jpeg"
+        val uploadId = "${folder}_${System.currentTimeMillis()}_${uriString.hashCode()}"
+        val label = uploadLabel ?: when (folder) {
+            "reels" -> "Uploading reel..."
+            "stories" -> "Uploading story..."
+            "squads" -> if (isVideo) "Uploading squad video..." else "Uploading squad media..."
+            "chat" -> if (isVideo) "Sending video..." else "Sending photo..."
+            else -> if (isVideo) "Uploading video..." else "Uploading media..."
+        }
+        com.kruz.app.push.KruzLiveCapsuleHelper.updateUploadProgress(context, uploadId, label, 5)
+        var uploadedUrl: String? = null
+        try {
+            uploadedUrl = runCatching {
+                val uri = android.net.Uri.parse(uriString)
+                val rawMime = context.contentResolver.getType(uri)
+                    ?: when {
+                        uriString.lowercase().endsWith(".webm") -> if (isVideo) "video/webm" else "image/webp"
+                        uriString.lowercase().endsWith(".mov") -> "video/quicktime"
+                        uriString.lowercase().endsWith(".png") -> "image/png"
+                        uriString.lowercase().endsWith(".webp") -> "image/webp"
+                        isVideo -> "video/mp4"
+                        else -> "image/jpeg"
+                    }
+                val mime = rawMime.substringBefore(';').trim().lowercase()
+                val ext = when {
+                    mime.contains("webm") -> "webm"
+                    mime.contains("quicktime") -> "mov"
+                    mime.contains("mp4") -> "mp4"
+                    mime.contains("png") -> "png"
+                    mime.contains("webp") -> "webp"
+                    isVideo -> "mp4"
+                    else -> "jpg"
                 }
-            val mime = rawMime.substringBefore(';').trim().lowercase()
-            val ext = when {
-                mime.contains("webm") -> "webm"
-                mime.contains("quicktime") -> "mov"
-                mime.contains("mp4") -> "mp4"
-                mime.contains("png") -> "png"
-                mime.contains("webp") -> "webp"
-                isVideo -> "mp4"
-                else -> "jpg"
-            }
-            val isFileUri = uri.scheme.equals("file", ignoreCase = true) || uriString.startsWith("/")
-            val localFile = if (isFileUri) {
-                val fPath = if (uri.scheme.equals("file", ignoreCase = true)) uri.path else uriString
-                fPath?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 0L }
-            } else null
-            val contentLength = localFile?.length() ?: runCatching {
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getLong(0) else -1L
-                } ?: -1L
-            }.getOrDefault(-1L)
-            uploadMediaStream(folder, "media.$ext", mime, contentLength) {
-                localFile?.inputStream() ?: context.contentResolver.openInputStream(uri)
-            }
-        }.getOrNull()
+                val isFileUri = uri.scheme.equals("file", ignoreCase = true) || uriString.startsWith("/")
+                val localFile = if (isFileUri) {
+                    val fPath = if (uri.scheme.equals("file", ignoreCase = true)) uri.path else uriString
+                    fPath?.let { java.io.File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                } else null
+                val contentLength = localFile?.length() ?: runCatching {
+                    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getLong(0) else -1L
+                    } ?: -1L
+                }.getOrDefault(-1L)
+                uploadMediaStream(
+                    folder = folder,
+                    fileName = "media.$ext",
+                    contentType = mime,
+                    contentLength = contentLength,
+                    onProgress = { pct ->
+                        com.kruz.app.push.KruzLiveCapsuleHelper.updateUploadProgress(context, uploadId, label, pct)
+                    },
+                ) {
+                    localFile?.inputStream() ?: context.contentResolver.openInputStream(uri)
+                }
+            }.getOrNull()
+            uploadedUrl
+        } finally {
+            com.kruz.app.push.KruzLiveCapsuleHelper.finishUpload(
+                context = context,
+                uploadId = uploadId,
+                title = if (uploadedUrl != null) "Upload complete" else "Upload cancelled",
+                success = uploadedUrl != null,
+            )
+        }
     }
 
     suspend fun fetchSpaces(limit: Int = 40): JSONArray =

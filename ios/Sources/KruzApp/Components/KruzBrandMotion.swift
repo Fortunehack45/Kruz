@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PhotosUI
 
 /// Exact #FF4F04 Kruz rounded-triangle mascot mark (iOS parity).
@@ -150,6 +151,7 @@ struct KruzWelcomeView: View {
     let onGetStarted: () -> Void
     let onLogin: () -> Void
 
+    @Environment(\.openURL) private var openURL
     @State private var blinkY: CGFloat = 1
     @State private var lookX: CGFloat = 0
     @State private var bobY: CGFloat = 0
@@ -232,7 +234,7 @@ struct KruzWelcomeView: View {
                         .position(x: offsetX + (57.5 + lookX) * s, y: 42.5 * s)
                 }
             }
-            .frame(height: UIScreen.main.bounds.height * 0.56)
+            .frame(maxHeight: 460)
             .rotationEffect(.degrees(tiltDeg), anchor: .bottom)
             .offset(y: 28 + bobY)
             .ignoresSafeArea(edges: .bottom)
@@ -268,7 +270,7 @@ struct KruzWelcomeView: View {
                 HStack(spacing: 10) {
                     Button {
                         if let url = KruzBackendClient.shared.googleOAuthURL() {
-                            UIApplication.shared.open(url)
+                            openURL(url)
                         } else {
                             noticeMessage = "Could not open Google sign-in."
                         }
@@ -404,6 +406,9 @@ struct KruzOnboardingAuthView: View {
     @State private var selectedInterests: Set<String> = []
     @State private var joinedSquads: Set<String> = []
     @State private var followedCreators: Set<String> = []
+    @State private var suggestedSquads: [(slug: String, name: String, members: Int)] = []
+    @State private var suggestedCreators: [(handle: String, name: String, avatarUrl: String?, campus: String)] = []
+    @State private var suggestionsLoadingStep6 = false
 
     @State private var authError: String? = nil
     @State private var authBusy = false
@@ -428,7 +433,7 @@ struct KruzOnboardingAuthView: View {
     private let interestGroups: [(String, [(String, String, String)])] = [
         ("Trending & Local", [("Trending NG", "Top talk right now", "chart.line.uptrend.xyaxis"), ("Campus Life", "Schools & gists", "graduationcap")]),
         ("Culture & Vibes", [("Afrobeats", "Music & live sets", "music.note"), ("Memes", "Daily laughs", "face.smiling"), ("Nightlife", "Events & spots", "moon"), ("Film & TV", "Reviews & clips", "play.circle")]),
-        ("Tech & Money", [("Tech & AI", "Apps & gadgets", "sparkles"), ("Startups", "Founders & builds", "lightbulb"), ("Business", "Markets & deals", "chart.bar"), ("Gaming", "Clips & streams", "bolt")]),
+        ("Tech & Money", [("Tech & AI", "Apps & gadgets", "cpu"), ("Startups", "Founders & builds", "lightbulb"), ("Business", "Markets & deals", "chart.bar"), ("Gaming", "Clips & streams", "bolt")]),
         ("Lifestyle & Sports", [("Sports", "Match talk & clips", "flame"), ("Style", "Fits & drops", "paintbrush"), ("Photography", "Frames & edits", "camera"), ("Food", "Spots & recipes", "mappin")]),
     ]
 
@@ -517,7 +522,7 @@ struct KruzOnboardingAuthView: View {
                                 authBusy = false
                                 switch res {
                                 case .failure(let e):
-                                    authError = e.localizedDescription
+                                    authError = KruzErrorFormatter.friendly(error: e, fallback: "Incorrect email or password.")
                                 case .success:
                                     onComplete("Kruz User", email.components(separatedBy: "@").first ?? "kruz_user", selectedHub, nil, false)
                                 }
@@ -919,11 +924,83 @@ struct KruzOnboardingAuthView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Start with a few favorites").font(.system(size: 26, weight: .heavy)).foregroundColor(palette.inkPrimary)
                     ScrollView(showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Communities you join will appear here.")
-                                .font(.system(size: 13.5))
-                                .foregroundColor(palette.inkMuted)
-                                .padding(.vertical, 16)
+                        VStack(alignment: .leading, spacing: 12) {
+                            if suggestionsLoadingStep6 {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text("Loading campus favorites...")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(palette.inkMuted)
+                                }
+                                .padding(.vertical, 12)
+                            }
+                            if !suggestedSquads.isEmpty {
+                                Text("SQUADS")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(palette.inkMuted)
+                                ForEach(suggestedSquads, id: \.slug) { sq in
+                                    let joined = joinedSquads.contains(sq.slug)
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(sq.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                            Text("\(sq.slug) · \(sq.members) members").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                        }
+                                        Spacer()
+                                        Button {
+                                            if joined { joinedSquads.remove(sq.slug) } else { joinedSquads.insert(sq.slug) }
+                                        } label: {
+                                            Text(joined ? "Joined" : "Join")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(joined ? palette.inkPrimary : palette.btnSolidInk)
+                                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                                .background(Capsule().fill(joined ? palette.bgCard : palette.btnSolidBg))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(12)
+                                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                                }
+                            }
+                            if !suggestedCreators.isEmpty {
+                                Text("CREATORS")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(palette.inkMuted)
+                                    .padding(.top, 4)
+                                ForEach(suggestedCreators, id: \.handle) { cr in
+                                    let followed = followedCreators.contains(cr.handle)
+                                    HStack(spacing: 10) {
+                                        KruzAvatar(initials: String(cr.name.prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: cr.avatarUrl, size: 36)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(cr.name).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                            Text("@\(cr.handle) · \(cr.campus)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                        }
+                                        Spacer()
+                                        Button {
+                                            if followed { followedCreators.remove(cr.handle) } else { followedCreators.insert(cr.handle) }
+                                        } label: {
+                                            Text(followed ? "Following" : "Follow")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(followed ? palette.inkPrimary : palette.btnSolidInk)
+                                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                                .background(Capsule().fill(followed ? palette.bgCard : palette.btnSolidBg))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(12)
+                                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                                }
+                            }
+                            if !suggestionsLoadingStep6 && suggestedSquads.isEmpty && suggestedCreators.isEmpty {
+                                Text("Communities you join will appear here.")
+                                    .font(.system(size: 13.5))
+                                    .foregroundColor(palette.inkMuted)
+                                    .padding(.vertical, 16)
+                            }
+                        }
+                    }
+                    .onAppear {
+                        if suggestedSquads.isEmpty && suggestedCreators.isEmpty {
+                            loadOnboardingSuggestions()
                         }
                     }
                     if let err = authError {
@@ -965,15 +1042,44 @@ struct KruzOnboardingAuthView: View {
                                 "interests": Array(selectedInterests),
                             ]
                             let res = await KruzBackendClient.shared.signUp(email: email, password: password, metadata: meta)
-                            await MainActor.run {
-                                authBusy = false
-                                switch res {
-                                case .failure(let e):
-                                    authError = e.localizedDescription
-                                case .success(let obj):
-                                    if (obj["access_token"] as? String)?.isEmpty == false {
+                            switch res {
+                            case .failure(let e):
+                                await MainActor.run {
+                                    authBusy = false
+                                    authError = KruzErrorFormatter.friendly(error: e, fallback: "Could not create account.")
+                                }
+                            case .success(let obj):
+                                if (obj["access_token"] as? String)?.isEmpty == false {
+                                    var avatarUrl: String? = nil
+                                    #if canImport(UIKit)
+                                    if let img = pickedAvatarImage, let jpeg = img.jpegData(compressionQuality: 0.85) {
+                                        avatarUrl = await KruzBackendClient.shared.uploadMedia(folder: "avatars", fileName: "avatar.jpg", data: jpeg, contentType: "image/jpeg")
+                                    }
+                                    #endif
+                                    let dobIso = String(format: "%04d-%02d-%02d", dobYear, dobMonthIdx + 1, min(dobDay, daysInMonth(monthIdx: dobMonthIdx, year: dobYear)))
+                                    _ = await KruzBackendClient.shared.upsertProfile(
+                                        handle: handle,
+                                        displayName: String(fullName.prefix(16)),
+                                        campus: selectedHub,
+                                        homeHub: selectedHub,
+                                        interests: Array(selectedInterests),
+                                        dobIso: dobIso,
+                                        gender: selectedGender,
+                                        avatarUrl: avatarUrl
+                                    )
+                                    for slug in joinedSquads {
+                                        _ = await KruzBackendClient.shared.joinCommunity(slug: slug)
+                                    }
+                                    for cr in followedCreators {
+                                        _ = await KruzBackendClient.shared.toggleFollow(handle: cr)
+                                    }
+                                    await MainActor.run {
+                                        authBusy = false
                                         onComplete(String(fullName.prefix(16)), handle, selectedHub, pickedAvatarImage, true)
-                                    } else {
+                                    }
+                                } else {
+                                    await MainActor.run {
+                                        authBusy = false
                                         authError = "Check your email to confirm your account, then log in."
                                         stage = "login"
                                     }
@@ -1009,6 +1115,33 @@ struct KruzOnboardingAuthView: View {
                 if res.reason == "taken" || res.reason == "reserved" {
                     loadHandleSuggestions(base: raw, exclude: raw)
                 }
+            }
+        }
+    }
+
+    private func loadOnboardingSuggestions() {
+        suggestionsLoadingStep6 = true
+        Task {
+            let obj = await KruzBackendClient.shared.fetchOnboardingSuggestions(limitSquads: 8, limitCreators: 8)
+            let squadsArr = (obj?["squads"] as? [[String: Any]]) ?? []
+            let creatorsArr = (obj?["creators"] as? [[String: Any]]) ?? []
+            let parsedSquads: [(String, String, Int)] = squadsArr.compactMap { s in
+                guard let slug = s["slug"] as? String, !slug.isEmpty else { return nil }
+                let name = (s["name"] as? String) ?? slug
+                let members = (s["members_count"] as? Int) ?? 0
+                return (slug, name, members)
+            }
+            let parsedCreators: [(String, String, String?, String)] = creatorsArr.compactMap { c in
+                guard let h = c["handle"] as? String, !h.isEmpty else { return nil }
+                let n = (c["display_name"] as? String) ?? h
+                let av = c["avatar_url"] as? String
+                let camp = (c["campus"] as? String) ?? "ALL"
+                return (h, n, av, camp)
+            }
+            await MainActor.run {
+                suggestedSquads = parsedSquads
+                suggestedCreators = parsedCreators
+                suggestionsLoadingStep6 = false
             }
         }
     }

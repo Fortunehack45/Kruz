@@ -107,50 +107,92 @@ export function StoriesRail({
         scrollbarWidth: 'none',
       }}
     >
-      <div style={{ width: 66, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-        <div style={{ position: 'relative', width: 64, height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <button
-            type="button"
-            onClick={() => (hasSelf ? onOpenStory(-1) : onOpenComposer())}
-            style={{
-              width: 64,
-              height: 64,
-              borderRadius: selfRadius,
-              padding: hasSelf ? 2.5 : 0,
-              background: hasSelf ? 'linear-gradient(135deg, #FF5A36, #FF8A50)' : 'transparent',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-            aria-label="Your story"
-          >
-            <div style={{ width: '100%', height: '100%', borderRadius: selfIsSquare ? '25%' : '50%', padding: hasSelf ? 2 : 0, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={selfAvatar} shape={selfIsSquare ? 'square' : 'circle'} size={hasSelf ? 55 : 58} />
-            </div>
-          </button>
+      <div style={{ width: hasSelf ? 78 : 66, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+        {hasSelf ? (
+          <div style={{ position: 'relative', width: 76, height: 60, display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start' }}>
+            <button
+              type="button"
+              onClick={() => onOpenStory(-1)}
+              style={{
+                width: 54,
+                height: 54,
+                borderRadius: selfRadius,
+                padding: 2.5,
+                background: 'linear-gradient(135deg, #FF5A36, #FF8A50)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+              aria-label="Your story"
+            >
+              <div style={{ width: '100%', height: '100%', borderRadius: selfIsSquare ? '25%' : '50%', padding: 2, background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={selfAvatar} shape={selfIsSquare ? 'square' : 'circle'} size={46} />
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenComposer}
+              aria-label="Add story"
+              style={{
+                position: 'absolute',
+                right: 0,
+                bottom: 2,
+                width: 20,
+                height: 20,
+                borderRadius: '50%',
+                background: 'var(--brand)',
+                border: '2px solid var(--bg-canvas)',
+                color: '#fff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Plus size={11} weight="bold" />
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
             onClick={onOpenComposer}
             aria-label="Add story"
             style={{
-              position: 'absolute',
-              right: -1,
-              bottom: -1,
-              width: 21,
-              height: 21,
-              borderRadius: '50%',
-              background: 'var(--brand)',
-              border: '2px solid var(--bg-canvas)',
-              color: '#fff',
+              position: 'relative',
+              width: 64,
+              height: 64,
+              borderRadius: selfRadius,
+              padding: 0,
+              background: 'transparent',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Plus size={11} weight="bold" />
+            <div style={{ width: '100%', height: '100%', borderRadius: selfIsSquare ? '25%' : '50%', background: 'var(--bg-canvas)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={selfAvatar} shape={selfIsSquare ? 'square' : 'circle'} size={58} />
+            </div>
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                right: -1,
+                bottom: -1,
+                width: 21,
+                height: 21,
+                borderRadius: '50%',
+                background: 'var(--brand)',
+                border: '2px solid var(--bg-canvas)',
+                color: '#fff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Plus size={11} weight="bold" />
+            </span>
           </button>
-        </div>
-        <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 66 }}>
+        )}
+        <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: hasSelf ? 78 : 66 }}>
           Your story
         </span>
       </div>
@@ -312,6 +354,7 @@ export function StoryViewerModal({
 
   return (
     <div
+      className="k-story-modal"
       style={{ position: 'absolute', inset: 0, zIndex: 90, background: '#000', color: '#fff', display: 'flex', flexDirection: 'column' }}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={() => setPaused(true)}
@@ -849,6 +892,7 @@ export function StoryComposerModal({
   return (
     <div
       ref={stageRef}
+      className="k-story-modal"
       style={{ position: 'absolute', inset: 0, zIndex: 92, background: '#000', color: '#fff', display: 'flex', flexDirection: 'column', touchAction: 'none' }}
       onClick={(e) => e.stopPropagation()}
       onPointerMove={(e) => {

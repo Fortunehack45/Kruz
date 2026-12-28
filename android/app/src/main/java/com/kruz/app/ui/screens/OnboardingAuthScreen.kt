@@ -86,6 +86,8 @@ import com.kruz.app.ui.components.KruzBrandOrange
 import com.kruz.app.ui.components.KruzCampusLogoBadge
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzLogoMark
+import com.kruz.app.ui.components.KruzWidthClass
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.campusMonoColorHex
 import com.kruz.app.ui.components.campusMonogram
@@ -586,12 +588,16 @@ fun OnboardingAuthScreen(
         }
     }
 
+    val layout = LocalKruzLayoutInfo.current
+    val isExpanded = layout.widthClass == KruzWidthClass.EXPANDED
+
     // Opaque full-screen container prevents any underlying flicker during stage transitions
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(if (stage == "welcome") Color.Black else p.bgCanvas),
     ) {
+    val authContent: @Composable () -> Unit = {
     AnimatedContent(
         targetState = stage,
         transitionSpec = {
@@ -822,6 +828,188 @@ fun OnboardingAuthScreen(
             }
         }
     }
+    }
+
+    if (isExpanded) {
+        if (stage == "welcome") {
+            Row(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                Box(modifier = Modifier.weight(1.1f).fillMaxHeight()) {
+                    WelcomeMascotHeroOnly()
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .fillMaxHeight()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 440.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xFF151518))
+                            .border(1.dp, Color(0xFF26262C), RoundedCornerShape(24.dp))
+                            .padding(28.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        KruzLogoMark(size = 34.dp)
+                        Text(
+                            "Join the conversation",
+                            color = Color.White,
+                            fontFamily = KruzFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 24.sp,
+                            letterSpacing = (-0.6).sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            "Pulses, Squads, Reels, Live Spaces, and encrypted chats across Nigeria & beyond.",
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .clickable { stage = "signup_1" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("Get Started", color = Color.Black, fontSize = 15.5.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Row(
+                            modifier = Modifier.clickable { stage = "login" }.padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Already have an account?", color = Color.White.copy(alpha = 0.85f), fontSize = 13.5.sp)
+                            Text("Log in", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, textDecoration = TextDecoration.Underline)
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+                Box(modifier = Modifier.weight(0.9f).fillMaxHeight().background(Color.Black)) {
+                    WelcomeMascotHeroOnly()
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 32.dp, vertical = 20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 520.dp)
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(1.dp, p.borderHairline, RoundedCornerShape(24.dp)),
+                    ) {
+                        authContent()
+                    }
+                }
+            }
+        }
+    } else {
+        authContent()
+    }
+    }
+}
+
+@Composable
+private fun WelcomeMascotHeroOnly() {
+    val (lookX, lookY, blinkY) = rememberMascotAnimation(4600)
+    val breathInf = rememberInfiniteTransition(label = "mascotBreathHero")
+    val breathPhase by breathInf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(3800, easing = LinearEasing), RepeatMode.Restart),
+        label = "breathPhaseHero",
+    )
+    val bobDp = sin(breathPhase) * 2.5f
+    val microTilt = sin(breathPhase + 0.6f) * 0.9f
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 32.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                Text(
+                    buildAnnotatedString {
+                        append("kruz")
+                        withStyle(SpanStyle(color = KruzBrandOrange)) { append(".") }
+                    },
+                    color = Color.White,
+                    fontFamily = KruzFontFamily,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 22.sp,
+                    letterSpacing = (-0.9).sp,
+                )
+            }
+            Spacer(Modifier.height(44.dp))
+            Box(
+                modifier = Modifier
+                    .rotate(-3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFFF5F5F7))
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text("Your crowd", color = Color.Black, fontFamily = KruzFontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 31.sp, letterSpacing = (-1.1).sp)
+            }
+            Box(
+                modifier = Modifier
+                    .offset(y = (-6).dp, x = 8.dp)
+                    .rotate(2.2f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(KruzBrandOrange)
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text("all right here", color = Color.White, fontFamily = KruzFontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 31.sp, letterSpacing = (-1.1).sp)
+            }
+        }
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.56f)
+                .graphicsLayer {
+                    translationY = bobDp.dp.toPx()
+                    rotationZ = microTilt
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1.0f)
+                },
+        ) {
+            val s = maxOf(size.width / 78f, size.height / 96f)
+            val left = (size.width - 100f * s) / 2f
+            val top = size.height * 0.01f
+            translate(left = left, top = top) {
+                scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+                    drawPath(WELCOME_MASCOT_PATH, color = KruzBrandOrange)
+                    translate(left = lookX, top = lookY) {
+                        rotate(degrees = 23f, pivot = Offset(42.5f, 43.0f)) {
+                            scale(scaleX = 1f, scaleY = blinkY, pivot = Offset(42.5f, 43.0f)) {
+                                drawRoundRect(color = Color.White, topLeft = Offset(39.7f, 36.6f), size = Size(5.6f, 12.8f), cornerRadius = CornerRadius(2.8f, 2.8f))
+                            }
+                        }
+                        rotate(degrees = -23f, pivot = Offset(57.5f, 43.0f)) {
+                            scale(scaleX = 1f, scaleY = blinkY, pivot = Offset(57.5f, 43.0f)) {
+                                drawRoundRect(color = Color.White, topLeft = Offset(54.7f, 36.6f), size = Size(5.6f, 12.8f), cornerRadius = CornerRadius(2.8f, 2.8f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

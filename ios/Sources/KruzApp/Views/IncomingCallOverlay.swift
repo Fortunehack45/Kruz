@@ -1,0 +1,83 @@
+import SwiftUI
+
+/// Full-screen incoming call overlay with caller/group avatars and Accept / Decline actions.
+struct IncomingCallOverlay: View {
+    let call: KruzCallItem
+    let currentUserId: String
+    let onAccept: () -> Void
+    let onDecline: () -> Void
+
+    private var titleText: String {
+        if let gn = call.groupName, !gn.isEmpty { return gn }
+        let peer = call.participants.first(where: { $0.id != currentUserId }) ?? call.participants.first
+        return peer?.displayName ?? call.title
+    }
+
+    private var avatarUrl: String? {
+        if let ga = call.groupAvatarUrl, !ga.isEmpty { return ga }
+        let peer = call.participants.first(where: { $0.id != currentUserId }) ?? call.participants.first
+        return peer?.avatarUrl
+    }
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0x0C0C0E).ignoresSafeArea()
+            VStack(spacing: 24) {
+                Spacer()
+                KruzAvatar(
+                    initials: String(titleText.prefix(2)).uppercased(),
+                    colorHex: 0x2E323B,
+                    avatarUrl: avatarUrl,
+                    size: 108,
+                    isSquare: call.visualKind == .group && !(call.groupAvatarUrl ?? "").isEmpty
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: call.visualKind == .group ? 26 : 54)
+                        .stroke(Color(hex: 0xFF5A36), lineWidth: 3)
+                )
+
+                VStack(spacing: 6) {
+                    Text(titleText)
+                        .font(.system(size: 26, weight: .heavy))
+                        .foregroundColor(.white)
+                    Text("Incoming Kruz \(call.callType == "video" ? "Video" : "Voice") Call")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.white.opacity(0.72))
+                }
+
+                Spacer()
+
+                HStack(spacing: 48) {
+                    Button(action: onDecline) {
+                        VStack(spacing: 8) {
+                            Image(systemName: "phone.down.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 68, height: 68)
+                                .background(Circle().fill(Color.red))
+                            Text("Decline")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(.white.opacity(0.85))
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: onAccept) {
+                        VStack(spacing: 8) {
+                            Image(systemName: call.callType == "video" ? "video.fill" : "phone.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 68, height: 68)
+                                .background(Circle().fill(Color(hex: 0x22C55E)))
+                            Text("Accept")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(.white.opacity(0.85))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.bottom, 48)
+            }
+        }
+    }
+}

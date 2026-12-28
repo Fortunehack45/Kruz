@@ -59,7 +59,7 @@ import {
 } from './ogRenderer.mjs';
 import { drainPushOutboxNow, getPushHealth, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
 
-const DEV_ERROR_RE = /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d)/i;
+const DEV_ERROR_RE = /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|invalid input syntax|\buuid\b|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d|econnrefused|enotfound|etimedout|fetch failed|socket hang up)/i;
 function sanitizeUserError(raw, fallback = 'Something went wrong. Please try again.') {
   const msg = String(raw || '').trim();
   if (!msg) return fallback;
@@ -70,6 +70,19 @@ function sanitizeUserError(raw, fallback = 'Something went wrong. Please try aga
   if (lower.includes('rate limit') || lower.includes('too many requests')) return 'Too many attempts. Please wait a moment and try again.';
   if (msg.length > 160 || DEV_ERROR_RE.test(msg)) return fallback;
   return msg;
+}
+
+function sendRpcResult(req, res, rpc, fallback = 'Something went wrong. Please try again.') {
+  if (rpc?.ok) {
+    return sendJson(req, res, 200, rpc);
+  }
+  const rawErr =
+    rpc?.error ||
+    (rpc?.data && typeof rpc.data === 'object' ? (rpc.data.message || rpc.data.error || '') : (typeof rpc?.data === 'string' ? rpc.data : ''));
+  return sendJson(req, res, rpc?.status || 400, {
+    ok: false,
+    error: sanitizeUserError(rawErr, fallback),
+  });
 }
 
 const PORT = Number(process.env.PORT || 8080);
@@ -319,7 +332,7 @@ async function fetchLinkPreview(rawUrl) {
       image: /^https?:\/\//i.test(ogImage) ? ogImage : '',
     };
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Preview unavailable' };
+    return { ok: false, error: sanitizeUserError(err instanceof Error ? err.message : '', 'Preview unavailable') };
   } finally {
     clearTimeout(timer);
   }
@@ -745,7 +758,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const postId = decodeURIComponent(url.pathname.slice('/v1/posts/'.length)).trim();
       const rpc = await callSupabaseRpc('delete_own_post', { p_post_id: postId }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not delete post.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/analytics') {
@@ -753,7 +766,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const range = url.searchParams.get('range') || '28D';
       const rpc = await callSupabaseRpc('fetch_my_analytics', { p_range: range }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load analytics.');
     }
 
     // ─── Existing Public & User API Routes ─────────────────────────────────────
@@ -815,7 +828,7 @@ const server = http.createServer(async (req, res) => {
       const postId = decodeURIComponent(url.pathname.slice('/v1/market/'.length)).trim();
       const token = (req.headers.authorization || '').startsWith('Bearer ') ? (req.headers.authorization || '').slice(7).trim() : '';
       const rpc = await callSupabaseRpc('fetch_post_market', { p_post_id: postId }, token || undefined);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load market details.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/market/trade') {
@@ -834,14 +847,14 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not complete trade.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/wallet/claim-daily') {
       const auth = await requireUser(req, res);
       if (!auth) return;
       const rpc = await callSupabaseRpc('claim_daily_kz_reward', {}, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not claim daily reward.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/polls/vote') {
@@ -849,15 +862,23 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('toggle_poll_vote', { p_post_id: body.postId, p_option_id: body.optionId }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not submit vote.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/engagements/toggle') {
       const auth = await requireUser(req, res);
       if (!auth) return;
       const body = await readJsonBody(req);
-      const rpc = await callSupabaseRpc('toggle_post_engagement', { p_post_id: body.postId, p_kind: body.kind }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      const rpc = await callSupabaseRpc(
+        'toggle_post_engagement',
+        {
+          p_post_id: body.postId,
+          p_kind: body.kind,
+          p_note: body.note ?? null,
+        },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not update engagement.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/squads/vote') {
@@ -865,7 +886,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('set_squad_vote', { p_post_id: body.postId, p_direction: Number(body.direction) }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not record vote.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/vibe/join') {
@@ -874,10 +895,78 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc(
         'join_vibe_queue',
-        { p_mode: body.mode || 'video', p_campus: body.campus || 'ALL', p_topic: body.topic || 'Any' },
+        {
+          p_mode: body.mode === 'voice' ? 'voice' : 'video',
+          p_campus: body.campus || 'ALL',
+          p_topic: body.topic || 'Any',
+          p_verified_only: Boolean(body.verifiedOnly ?? body.verified_only ?? false),
+        },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not join VibeMatch right now.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/vibe/heartbeat') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('heartbeat_vibe_queue', {}, auth.token);
+      return sendRpcResult(req, res, rpc, 'Could not refresh VibeMatch queue.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/vibe/leave') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('leave_vibe_queue', {}, auth.token);
+      return sendRpcResult(req, res, rpc, 'Could not leave VibeMatch queue.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/vibe/end') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const sessionId = String(body.sessionId || body.p_session_id || '').trim();
+      if (!isUuid(sessionId)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid VibeMatch session.' });
+      }
+      const rpc = await callSupabaseRpc(
+        'end_vibe_session',
+        { p_session_id: sessionId, p_reason: String(body.reason || 'ended') },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not end VibeMatch session.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/vibe/message') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const sessionId = String(body.sessionId || body.p_session_id || '').trim();
+      const text = String(body.body || body.text || '').trim();
+      if (!isUuid(sessionId) || !text) {
+        return sendJson(req, res, 400, { ok: false, error: 'Enter a valid message.' });
+      }
+      const rpc = await callSupabaseRpc(
+        'send_vibe_message',
+        { p_session_id: sessionId, p_body: text },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not send message.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/vibe/report') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const sessionId = String(body.sessionId || body.p_session_id || '').trim();
+      if (!isUuid(sessionId)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid VibeMatch session.' });
+      }
+      const rpc = await callSupabaseRpc(
+        'report_vibe_session',
+        { p_session_id: sessionId, p_reason: String(body.reason || 'inappropriate') },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not submit report.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/chat/dm') {
@@ -885,7 +974,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('start_or_get_dm', { p_other_user_id: body.otherUserId }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not open conversation.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/chat/status') {
@@ -897,7 +986,7 @@ const server = http.createServer(async (req, res) => {
         { p_conversation_id: body.conversationId, p_status: body.status || 'seen' },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update conversation status.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/communities') {
@@ -928,7 +1017,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not create community.');
     }
 
     if (req.method === 'PATCH' && url.pathname === '/v1/communities') {
@@ -948,7 +1037,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update community.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/communities/join') {
@@ -956,7 +1045,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('join_community', { p_slug: body.slug }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not join community.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/communities/leave') {
@@ -964,7 +1053,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('leave_community', { p_slug: body.slug }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not leave community.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/groups/discover') {
@@ -998,7 +1087,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not create group.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/groups/join') {
@@ -1013,7 +1102,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not join group.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/groups/leave') {
@@ -1021,7 +1110,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('leave_group_chat', { p_conversation_id: body.conversationId }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not leave group.');
     }
 
     if (req.method === 'PATCH' && url.pathname === '/v1/groups') {
@@ -1041,7 +1130,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update group.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/communities/members') {
@@ -1049,7 +1138,7 @@ const server = http.createServer(async (req, res) => {
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 60)));
       const token = (req.headers.authorization || '').startsWith('Bearer ') ? (req.headers.authorization || '').slice(7).trim() : '';
       const rpc = await callSupabaseRpc('list_community_members', { p_slug: slug, p_limit: limit }, token || undefined);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load community members.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/communities/role') {
@@ -1065,7 +1154,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update member role.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/groups/members') {
@@ -1074,7 +1163,7 @@ const server = http.createServer(async (req, res) => {
       const conversationId = url.searchParams.get('conversationId') || url.searchParams.get('id') || '';
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 60)));
       const rpc = await callSupabaseRpc('list_group_members', { p_conversation_id: conversationId, p_limit: limit }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load group members.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/groups/role') {
@@ -1090,7 +1179,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update member role.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/notifications/read') {
@@ -1102,7 +1191,7 @@ const server = http.createServer(async (req, res) => {
         { p_notification_id: body.notificationId || body.id || null },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not mark notifications as read.');
     }
 
     if (req.method === 'PATCH' && url.pathname === '/v1/profile') {
@@ -1131,7 +1220,13 @@ const server = http.createServer(async (req, res) => {
         },
         userBearerToken: auth.token,
       });
-      return sendJson(req, res, updated.ok ? 200 : updated.status || 400, updated);
+      if (!updated.ok) {
+        return sendJson(req, res, updated.status || 400, {
+          ok: false,
+          error: sanitizeUserError(updated.error, 'Could not update profile.'),
+        });
+      }
+      return sendJson(req, res, 200, updated);
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/onboarding/suggestions') {
@@ -1178,7 +1273,7 @@ const server = http.createServer(async (req, res) => {
       }
       const signup = await signUpWithPassword(email, password, metadata, redirectTo);
       if (!signup.ok) {
-        return sendJson(req, res, signup.status || 400, { ok: false, error: signup.error });
+        return sendJson(req, res, signup.status || 400, { ok: false, error: sanitizeUserError(signup.error, 'Could not create account.') });
       }
       return sendJson(req, res, 200, { ok: true, ...signup.data });
     }
@@ -1192,7 +1287,7 @@ const server = http.createServer(async (req, res) => {
       }
       const login = await signInWithPassword(email, password);
       if (!login.ok) {
-        return sendJson(req, res, login.status || 401, { ok: false, error: login.error });
+        return sendJson(req, res, login.status || 401, { ok: false, error: sanitizeUserError(login.error, 'Incorrect email or password.') });
       }
       return sendJson(req, res, 200, { ok: true, ...login.data });
     }
@@ -1238,21 +1333,27 @@ const server = http.createServer(async (req, res) => {
         avatarUrl: body.avatarUrl,
         userBearerToken: auth.token,
       });
-      return sendJson(req, res, synced.ok ? 200 : synced.status || 400, synced);
+      if (!synced.ok) {
+        return sendJson(req, res, synced.status || 400, {
+          ok: false,
+          error: sanitizeUserError(synced.error, 'Could not save profile.'),
+        });
+      }
+      return sendJson(req, res, 200, synced);
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/friends/mutual') {
       const auth = await requireUser(req, res);
       if (!auth) return;
       const rpc = await callSupabaseRpc('list_mutual_friends', {}, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load mutual friends.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/calls') {
       const auth = await requireUser(req, res);
       if (!auth) return;
       const rpc = await callSupabaseRpc('list_my_calls', {}, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load your calls.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/calls') {
@@ -1266,10 +1367,11 @@ const server = http.createServer(async (req, res) => {
           p_title: body.title || '',
           p_invitee_ids: Array.isArray(body.inviteeIds) ? body.inviteeIds : [],
           p_scheduled_for: body.scheduledFor || null,
+          p_conversation_id: body.conversationId || null,
         },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not start call.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/calls/invite') {
@@ -1281,7 +1383,7 @@ const server = http.createServer(async (req, res) => {
         { p_call_id: body.callId, p_invitee_id: body.inviteeId },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not invite user to call.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/calls/respond') {
@@ -1293,7 +1395,19 @@ const server = http.createServer(async (req, res) => {
         { p_call_id: body.callId, p_action: body.action },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update call.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/calls/start-scheduled') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'start_scheduled_call',
+        { p_call_id: body.callId || body.p_call_id },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not start scheduled call.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/calls/join-code') {
@@ -1305,7 +1419,7 @@ const server = http.createServer(async (req, res) => {
         { p_invite_code: body.inviteCode || '' },
         auth.token,
       );
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not join call with that code.');
     }
 
     // ─── Paystack Payments, Monetization & Payouts API ─────────────────────────
@@ -1466,8 +1580,8 @@ const server = http.createServer(async (req, res) => {
         p_metadata: { source: String(body.source || 'app').slice(0, 32) },
       });
       if (!created.ok) {
-        const msg = created.error || 'Could not record pending payment.';
-        console.error('[paystack/initialize] service_create_pending_payment failed:', created.status, msg);
+        const msg = sanitizeUserError(created.error, 'Could not record pending payment.');
+        console.error('[paystack/initialize] service_create_pending_payment failed:', created.status, created.error);
         return sendJson(req, res, created.status || 500, { ok: false, error: msg });
       }
 
@@ -1587,13 +1701,13 @@ const server = http.createServer(async (req, res) => {
         p_metadata: { source: String(body.source || 'app').slice(0, 32), channel, ussd_type: channel === 'ussd' ? ussdType : null },
       });
       if (!created.ok) {
-        return sendJson(req, res, created.status || 500, { ok: false, error: created.error || 'Could not start payment.' });
+        return sendJson(req, res, created.status || 500, { ok: false, error: sanitizeUserError(created.error, 'Could not start payment.') });
       }
       const chargeRes = channel === 'ussd'
         ? await chargeUssd({ email, amountKobo, reference, ussdType, metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId } })
         : await chargeBankTransfer({ email, amountKobo, reference, metadata: { user_id: auth.user.id, purpose, plan_id: planId, billing_cycle: billingCycle, target_creator_id: targetCreatorId } });
       if (!chargeRes.ok) {
-        return sendJson(req, res, chargeRes.status || 502, { ok: false, error: chargeRes.error || 'Could not generate payment details.' });
+        return sendJson(req, res, chargeRes.status || 502, { ok: false, error: sanitizeUserError(chargeRes.error, 'Could not generate payment details.') });
       }
       const d = chargeRes.data || {};
       return sendJson(req, res, 200, {
@@ -1635,11 +1749,11 @@ const server = http.createServer(async (req, res) => {
       }
       const txRes = await verifyTransaction(reference);
       if (!txRes.ok) {
-        return sendJson(req, res, txRes.status || 502, { ok: false, error: txRes.error || 'Could not verify payment.' });
+        return sendJson(req, res, txRes.status || 502, { ok: false, error: sanitizeUserError(txRes.error, 'Could not verify payment.') });
       }
       const tx = txRes.data || {};
       if (tx.status !== 'success') {
-        return sendJson(req, res, 200, { ok: false, status: tx.status || 'pending', error: tx.gateway_response || 'Payment not completed yet.' });
+        return sendJson(req, res, 200, { ok: false, status: tx.status || 'pending', error: sanitizeUserError(tx.gateway_response, 'Payment not completed yet.') });
       }
       const ful = await callSupabaseRpcService('service_fulfill_paystack_charge', {
         p_reference: reference,
@@ -1650,7 +1764,10 @@ const server = http.createServer(async (req, res) => {
         p_fee_kobo: Math.floor(Number(tx.fees || 0)),
       });
       if (!ful.ok) {
-        return sendJson(req, res, ful.status || 500, { ok: false, error: 'Could not fulfill verified payment.', detail: ful.data });
+        return sendJson(req, res, ful.status || 500, {
+          ok: false,
+          error: sanitizeUserError(ful.error || ful.data?.message || ful.data?.error, 'Could not fulfill verified payment.'),
+        });
       }
       return sendJson(req, res, 200, { ok: true, status: 'success', ...ful.data });
     }
@@ -1714,7 +1831,7 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireUser(req, res);
       if (!auth) return;
       const rpc = await callSupabaseRpc('get_my_monetization_status', {}, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load monetization status.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/monetization/enroll') {
@@ -1722,7 +1839,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('enroll_creator_monetization', { p_program: String(body.program || '') }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not enroll in creator monetization.');
     }
 
     // ─── v42 Wallet Deposits (Kruz-Native Transfer / USSD / DVA), PIN, P2P Send & Creator Subs ─
@@ -1756,13 +1873,13 @@ const server = http.createServer(async (req, res) => {
         p_metadata: { source: String(body.source || 'app').slice(0, 32), channel, ussd_type: channel === 'ussd' ? ussdType : null },
       });
       if (!created.ok) {
-        return sendJson(req, res, created.status || 500, { ok: false, error: created.error || 'Could not initialize deposit.' });
+        return sendJson(req, res, created.status || 500, { ok: false, error: sanitizeUserError(created.error, 'Could not initialize deposit.') });
       }
       const chargeRes = channel === 'ussd'
         ? await chargeUssd({ email, amountKobo, reference, ussdType, metadata: { user_id: auth.user.id, purpose: 'wallet_deposit' } })
         : await chargeBankTransfer({ email, amountKobo, reference, metadata: { user_id: auth.user.id, purpose: 'wallet_deposit' } });
       if (!chargeRes.ok) {
-        return sendJson(req, res, chargeRes.status || 502, { ok: false, error: chargeRes.error || 'Could not generate payment details.' });
+        return sendJson(req, res, chargeRes.status || 502, { ok: false, error: sanitizeUserError(chargeRes.error, 'Could not generate payment details.') });
       }
       const d = chargeRes.data || {};
       return sendJson(req, res, 200, {
@@ -1811,8 +1928,8 @@ const server = http.createServer(async (req, res) => {
         p_metadata: { source: String(body.source || 'app').slice(0, 32) },
       });
       if (!created.ok) {
-        const msg = created.error || 'Could not initialize deposit.';
-        console.error('[wallet/deposit/initialize] service_create_pending_payment failed:', created.status, msg);
+        const msg = sanitizeUserError(created.error, 'Could not initialize deposit.');
+        console.error('[wallet/deposit/initialize] service_create_pending_payment failed:', created.status, created.error);
         return sendJson(req, res, created.status || 500, { ok: false, error: msg });
       }
       const sep = callbackUrl.includes('?') ? '&' : '?';
@@ -1861,7 +1978,7 @@ const server = http.createServer(async (req, res) => {
       }
       const custRes = await createOrUpdateCustomer({ email, firstName, lastName, phone });
       if (!custRes.ok || !custRes.data?.customer_code) {
-        return sendJson(req, res, 200, { ok: true, available: false, fallback: 'bank_transfer_checkout', message: custRes.error || 'Could not create Paystack customer profile.' });
+        return sendJson(req, res, 200, { ok: true, available: false, fallback: 'bank_transfer_checkout', message: sanitizeUserError(custRes.error, 'Could not activate permanent virtual account right now.') });
       }
       const dvaRes = await createDedicatedVirtualAccount({ customerCode: custRes.data.customer_code });
       if (!dvaRes.ok || !dvaRes.data?.account_number) {
@@ -1869,19 +1986,26 @@ const server = http.createServer(async (req, res) => {
           ok: true,
           available: false,
           fallback: 'bank_transfer_checkout',
-          message: dvaRes.error || 'Permanent virtual accounts require a live Paystack Registered Business. Use Instant Bank Transfer Deposit right now!',
+          message: sanitizeUserError(dvaRes.error, 'Permanent virtual accounts are not available yet. Use Instant Bank Transfer Deposit right now!'),
         });
       }
       const saved = await callSupabaseRpcService('service_save_virtual_account', {
         p_user_id: auth.user.id,
         p_customer_code: String(custRes.data.customer_code),
         p_dva_id: Number(dvaRes.data.id || 0) || null,
-        p_bank_name: String(dvaRes.data.bank?.name || 'Paystack-Titan'),
+        p_bank_name: String(dvaRes.data.bank?.name || 'Kruz Virtual Bank'),
         p_bank_slug: String(dvaRes.data.bank?.slug || 'titan-paystack'),
         p_account_number: String(dvaRes.data.account_number),
         p_account_name: String(dvaRes.data.account_name || `${firstName} ${lastName}`),
       });
-      return sendJson(req, res, saved.ok ? 200 : 500, { ok: saved.ok, available: saved.ok, virtual_account: saved.data?.virtual_account || null });
+      if (!saved.ok) {
+        return sendJson(req, res, saved.status || 500, {
+          ok: false,
+          available: false,
+          error: sanitizeUserError(saved.error, 'Could not save virtual account.'),
+        });
+      }
+      return sendJson(req, res, 200, { ok: true, available: true, virtual_account: saved.data?.virtual_account || null });
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/wallet/pin') {
@@ -1892,7 +2016,7 @@ const server = http.createServer(async (req, res) => {
         p_pin: String(body.pin || ''),
         p_current_pin: body.currentPin ? String(body.currentPin) : null,
       }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update Wallet PIN.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/wallet/send') {
@@ -1907,7 +2031,7 @@ const server = http.createServer(async (req, res) => {
         p_pin: String(body.pin || ''),
         p_conversation_id: isUuid(body.conversationId) ? body.conversationId : null,
       }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not send transfer.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/wallet/tip') {
@@ -1922,7 +2046,7 @@ const server = http.createServer(async (req, res) => {
         p_post_id: isUuid(body.postId) ? body.postId : null,
         p_pin: String(body.pin || ''),
       }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not send tip.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/wallet/pay-premium') {
@@ -1934,7 +2058,7 @@ const server = http.createServer(async (req, res) => {
         p_billing_cycle: body.billingCycle === 'annual' ? 'annual' : 'monthly',
         p_pin: String(body.pin || ''),
       }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not complete subscription payment.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/creator/monetization') {
@@ -1942,7 +2066,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const handle = String(url.searchParams.get('handle') || '').trim();
       const rpc = await callSupabaseRpc('get_creator_monetization_public', { p_handle: handle }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not load creator monetization details.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/subscriptions/creator/plan') {
@@ -1956,7 +2080,7 @@ const server = http.createServer(async (req, res) => {
         p_monthly_price_kobo: Math.floor(Number(body.monthlyPriceKobo || 150000)),
         p_perks: Array.isArray(body.perks) ? body.perks : null,
       }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not update subscription plan.');
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/subscriptions/creator/subscribe') {
@@ -1967,7 +2091,7 @@ const server = http.createServer(async (req, res) => {
         p_creator_id: String(body.creatorId || ''),
         p_pin: String(body.pin || ''),
       }, auth.token);
-      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+      return sendRpcResult(req, res, rpc, 'Could not complete subscription.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/admin/p2p-transfers') {
@@ -1990,7 +2114,13 @@ const server = http.createServer(async (req, res) => {
       const auth = await requireUser(req, res);
       if (!auth) return;
       const banks = await listNigerianBanks();
-      return sendJson(req, res, banks.ok ? 200 : banks.status || 502, banks);
+      if (!banks.ok) {
+        return sendJson(req, res, banks.status || 502, {
+          ok: false,
+          error: sanitizeUserError(banks.error, 'Could not load banks right now.'),
+        });
+      }
+      return sendJson(req, res, 200, banks);
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/payouts/resolve-account') {
@@ -1998,7 +2128,13 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const resolved = await resolveBankAccount(body.accountNumber, body.bankCode);
-      return sendJson(req, res, resolved.ok ? 200 : resolved.status || 400, resolved);
+      if (!resolved.ok) {
+        return sendJson(req, res, resolved.status || 400, {
+          ok: false,
+          error: sanitizeUserError(resolved.error, 'Could not verify bank account.'),
+        });
+      }
+      return sendJson(req, res, 200, resolved);
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/payouts/bank-account') {
@@ -2016,12 +2152,12 @@ const server = http.createServer(async (req, res) => {
       }
       const resolved = await resolveBankAccount(accountNumber, bankCode);
       if (!resolved.ok || !resolved.data?.account_name) {
-        return sendJson(req, res, resolved.status || 400, { ok: false, error: resolved.error || 'Could not verify bank account name.' });
+        return sendJson(req, res, resolved.status || 400, { ok: false, error: sanitizeUserError(resolved.error, 'Could not verify bank account name.') });
       }
       const accountName = String(resolved.data.account_name).trim();
       const recipient = await createTransferRecipient({ name: accountName, accountNumber, bankCode });
       if (!recipient.ok || !recipient.data?.recipient_code) {
-        return sendJson(req, res, recipient.status || 502, { ok: false, error: recipient.error || 'Could not register payout recipient.' });
+        return sendJson(req, res, recipient.status || 502, { ok: false, error: sanitizeUserError(recipient.error, 'Could not register payout recipient.') });
       }
       const saved = await callSupabaseRpcService('service_save_payout_account', {
         p_user_id: auth.user.id,
@@ -2031,7 +2167,13 @@ const server = http.createServer(async (req, res) => {
         p_account_name: accountName,
         p_recipient_code: String(recipient.data.recipient_code),
       });
-      return sendJson(req, res, saved.ok ? 200 : saved.status || 500, saved);
+      if (!saved.ok) {
+        return sendJson(req, res, saved.status || 500, {
+          ok: false,
+          error: sanitizeUserError(saved.error, 'Could not save bank account.'),
+        });
+      }
+      return sendJson(req, res, 200, saved);
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/payouts/withdraw') {
@@ -2049,7 +2191,10 @@ const server = http.createServer(async (req, res) => {
         p_amount_kobo: amountKobo,
       }, auth.token);
       if (!rpc.ok || !rpc.data?.request) {
-        return sendJson(req, res, rpc.status || 400, { ok: false, error: rpc.data?.message || rpc.data?.error || 'Could not submit withdrawal.', detail: rpc.data });
+        return sendJson(req, res, rpc.status || 400, {
+          ok: false,
+          error: sanitizeUserError(rpc.error || rpc.data?.message || rpc.data?.error, 'Could not submit withdrawal.'),
+        });
       }
       const reqRow = rpc.data.request;
       if (reqRow.status === 'processing' && rpc.data.recipient_code && hasServiceRoleKey() && isPaystackConfigured()) {
@@ -2169,7 +2314,10 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(req, res, 404, { ok: false, error: 'Not found' });
   } catch (err) {
-    return sendJson(req, res, 400, { ok: false, error: err instanceof Error ? err.message : 'Bad request' });
+    return sendJson(req, res, 400, {
+      ok: false,
+      error: sanitizeUserError(err instanceof Error ? err.message : '', 'Invalid request.'),
+    });
   }
 });
 

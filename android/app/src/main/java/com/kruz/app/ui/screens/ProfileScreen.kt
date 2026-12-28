@@ -69,9 +69,11 @@ import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.CampusPickerSheet
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzCropAspect
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzImageCropperOverlay
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.LocalUserAvatarBitmap
 import com.kruz.app.ui.components.LocalUserBannerBitmap
 import com.kruz.app.ui.components.KruzMarketPill
@@ -1212,6 +1214,8 @@ fun ProfileScreen(
             onRefresh = { onToast("Profile refreshed") },
             modifier = Modifier.fillMaxSize(),
         ) {
+        val isWideProfileLayout = LocalKruzLayoutInfo.current.isTabletOrWide
+        KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().background(p.bgCanvas),
@@ -1746,7 +1750,8 @@ fun ProfileScreen(
                                 }
                             }
                         } else {
-                            val pairs = userReels.chunked(2)
+                            val gridCols = if (isWideProfileLayout) 3 else 2
+                            val pairs = userReels.chunked(gridCols)
                             items(pairs.size, key = { "prl-row-$it" }) { rowIdx ->
                                 val pair = pairs[rowIdx]
                                 Row(
@@ -1822,7 +1827,9 @@ fun ProfileScreen(
                                             }
                                         }
                                     }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                    repeat((gridCols - pair.size).coerceAtLeast(0)) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -2139,9 +2146,15 @@ fun ProfileScreen(
             }
             }
         }
+        }
 
         // Sticky X-style collapsing top header overlay + pinned Kruz pill tabs
-        Column(modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)) {
+        Column(
+            modifier = Modifier
+                .then(if (LocalKruzLayoutInfo.current.isTabletOrWide) Modifier.widthIn(max = 680.dp) else Modifier)
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
+        ) {
             val btnBg = lerp(Color(0x88000000), p.bgCard, headerAlpha)
             val btnTint = lerp(Color.White, p.inkPrimary, headerAlpha)
             Box(

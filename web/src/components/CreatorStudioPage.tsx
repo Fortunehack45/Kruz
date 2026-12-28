@@ -383,7 +383,8 @@ export function CreatorStudioPage({
       <div className="full-page-scroll" style={{ padding: '6px 16px 28px', display: 'flex', flexDirection: 'column', gap: 12 }}>
         {/* AIRY CREATOR STUDIO HOME */}
         {view === 'home' && (
-          <>
+          <div className="desktop-two-col">
+            <div className="desktop-col-stack">
             <button
               onClick={() => setView('analytics')}
               style={{
@@ -415,7 +416,9 @@ export function CreatorStudioPage({
                 <span><span style={{ color: 'var(--ink-muted)' }}>Followers </span><strong style={{ color: 'var(--emerald)' }}>+684</strong></span>
               </div>
             </button>
+            </div>
 
+            <div className="desktop-col-stack">
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               {[
                 { key: 'analytics', icon: <ChartLineUp size={19} />, title: 'Analytics', caption: 'Reach & posts', onClick: () => setView('analytics') },
@@ -469,7 +472,8 @@ export function CreatorStudioPage({
                 <CompactRow icon={<Headset size={19} />} title="Creator Support" onClick={() => onToast('Creator Support opens in next release')} />
               </div>
             </div>
-          </>
+            </div>
+          </div>
         )}
 
         {/* AIRY BENTO ACCOUNT ANALYTICS */}

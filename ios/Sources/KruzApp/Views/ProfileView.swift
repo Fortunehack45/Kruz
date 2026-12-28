@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 private struct ProfileScrollOffsetKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -62,7 +63,7 @@ struct VerifiedAccountSheet: View {
                 infoRow(
                     icon: "calendar",
                     tint: palette.inkSecondary,
-                    title: "Verified since \(verifiedSince)",
+                    title: "Verified since \(verifiedSince.isEmpty ? "2026" : verifiedSince)",
                     subtitle: "Identity confirmed · Active campus verification"
                 )
                 if let org = affiliatedOrg, !org.isEmpty {
@@ -123,431 +124,457 @@ struct VerifiedAccountSheet: View {
                 .frame(width: 22)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundColor(palette.inkPrimary)
-                Text(subtitle)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(palette.inkMuted)
+                Text(title).font(.system(size: 14.5, weight: .medium)).foregroundColor(palette.inkPrimary)
+                Text(subtitle).font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
             }
         }
     }
 }
 
-/// Kruz v18.1 ProfileView — X-style collapsing scroll, borderless soft top fade,
-/// sticky Kruz rounded pill tabs, clickable Verified seal & bottom-nav-only auto-hide callback.
+/// Kruz v18.1 ProfileView — X-style collapsing scroll, Tip/Subscribe/DM actions,
+/// Post Market positions tab, Media grid, Edit Profile sheet, and iPad adaptive layout.
 struct ProfileView: View {
     let palette: KruzPalette
     let campus: String
-    var userName: String = ""
-    var userHandle: String = ""
+    var userProfile: KruzUserProfile = KruzUserProfile()
+    var targetHandle: String? = nil // nil means self profile
     var isSelf: Bool = true
-    var verified: Bool = false
-    var affiliatedOrg: String? = nil
-    var affiliatedOrgAvatarUrl: String? = nil
     let posts: [PulsePostItem]
+    var marketAssets: [PostMarketAssetItem] = []
     var onBack: (() -> Void)? = nil
     var onOpenPremium: () -> Void = {}
+    var onOpenBookmarks: () -> Void = {}
+    var onOpenMarketAsset: (PostMarketAssetItem) -> Void = { _ in }
+    var onOpenDmWithUser: (_ userId: String) -> Void = { _ in }
+    var onProfileUpdated: () -> Void = {}
     var onNavScroll: ((Bool) -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
 
+    @Environment(\.kruzLayoutMode) private var layoutMode
+    @State private var remoteProfile: KruzUserProfile? = nil
     @State private var selectedTab = 0
     @State private var scrollY: CGFloat = 0
     @State private var lastScrollY: CGFloat = 0
     @State private var showVerifiedSheet = false
     @State private var showAboutAccount = false
     @State private var showNotifSheet = false
+    @State private var showEditProfile = false
+    @State private var showTipSheet = false
+    @State private var showShareSheet = false
+    @State private var creatorMon: CreatorPublicMonetization? = nil
+    @State private var subscribeBusy = false
+    @State private var subPin = ""
+    @State private var showSubscribeAlert = false
     @State private var postNotifMode: String = "off"
     @State private var isFollowing = false
     @State private var connectionsTab: String? = nil
     @State private var followedHandles: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
-    private let tabs = ["Posts", "Replies", "KZ", "Saved"]
+    private let tabs = ["Posts", "Media", "KZ", "Saved"]
 
-    private var collapseProgress: CGFloat {
-        min(1, max(0, scrollY / 100))
+    private var activeProfile: KruzUserProfile {
+        remoteProfile ?? userProfile
     }
 
-    private var headerAlpha: CGFloat {
-        min(1, max(0, (collapseProgress - 0.15) / 0.7))
+    private var collapseProgress: CGFloat { min(1, max(0, scrollY / 100)) }
+    private var headerAlpha: CGFloat { min(1, max(0, (collapseProgress - 0.15) / 0.7)) }
+    private var titleAlpha: CGFloat { min(1, max(0, (collapseProgress - 0.45) / 0.45)) }
+    private var avatarScale: CGFloat { 1 - 0.42 * collapseProgress }
+    private var avatarAlpha: CGFloat { max(0, 1 - max(0, collapseProgress - 0.72) / 0.28) }
+
+    private var mediaPosts: [PulsePostItem] {
+        posts.filter { !$0.effectiveMedia.isEmpty }
     }
 
-    private var titleAlpha: CGFloat {
-        min(1, max(0, (collapseProgress - 0.45) / 0.45))
-    }
-
-    private var avatarScale: CGFloat {
-        1 - 0.42 * collapseProgress
-    }
-
-    private var avatarAlpha: CGFloat {
-        max(0, 1 - max(0, collapseProgress - 0.72) / 0.28)
+    private var heldAssets: [PostMarketAssetItem] {
+        marketAssets.filter { $0.ownedShares > 0 }
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    // Scroll tracker
-                    GeometryReader { geo in
-                        Color.clear
-                            .preference(
-                                key: ProfileScrollOffsetKey.self,
-                                value: max(0, -geo.frame(in: .named("profileScroll")).minY)
-                            )
-                    }
-                    .frame(height: 0)
+        let prof = activeProfile
+        KruzCenteredFeedContainer(maxWidth: layoutMode.isTabletOrWide ? 740 : 660) {
+            ZStack(alignment: .top) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        GeometryReader { geo in
+                            Color.clear
+                                .preference(
+                                    key: ProfileScrollOffsetKey.self,
+                                    value: max(0, -geo.frame(in: .named("profileScroll")).minY)
+                                )
+                        }
+                        .frame(height: 0)
 
-                    // Parallax Cover Banner
-                    Color(red: 0.08, green: 0.08, blue: 0.10)
-                        .frame(height: 156)
-                        .offset(y: scrollY * 0.42)
-                        .overlay(Color.black.opacity(0.14 + collapseProgress * 0.46))
-                        .clipped()
+                        // Parallax Cover Banner
+                        KruzBannerImage(urlString: prof.bannerUrl)
+                            .frame(height: 156)
+                            .offset(y: scrollY * 0.42)
+                            .overlay(Color.black.opacity(0.14 + collapseProgress * 0.46))
+                            .clipped()
 
-                    // Decoupled circular avatar + borderless action button (clean 12pt gap below banner)
-                    ZStack(alignment: .top) {
-                        HStack {
-                            KruzAvatar(initials: "K", colorHex: 0x2E323B, imageName: nil, size: 80)
+                        // Avatar + Action Buttons
+                        ZStack(alignment: .top) {
+                            HStack {
+                                KruzAvatar(
+                                    initials: KruzSupabaseDataService.initials(from: prof.displayName),
+                                    colorHex: 0x2E323B,
+                                    avatarUrl: prof.avatarUrl,
+                                    size: 80,
+                                    isSquare: prof.isSquareAvatar
+                                )
                                 .padding(4)
-                                .background(Circle().fill(palette.bgCanvas))
+                                .background(
+                                    Group {
+                                        if prof.isSquareAvatar {
+                                            RoundedRectangle(cornerRadius: 20).fill(palette.bgCanvas)
+                                        } else {
+                                            Circle().fill(palette.bgCanvas)
+                                        }
+                                    }
+                                )
                                 .scaleEffect(avatarScale, anchor: .bottomLeading)
                                 .opacity(avatarAlpha)
                                 .offset(y: -40)
-                            Spacer()
-                        }
+                                Spacer()
+                            }
 
-                        HStack(spacing: 8) {
-                            Spacer()
-                            if isSelf {
-                                Button("Edit profile") {
-                                    onToast?("Edit profile")
-                                }
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(palette.inkPrimary)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(palette.bgCard))
-                                .padding(.top, 12)
-                            } else {
-                                Button {
-                                    showNotifSheet = true
-                                } label: {
-                                    Image(systemName: postNotifMode == "off" ? "bell.slash" : "bell.fill")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundColor(postNotifMode == "off" ? palette.inkPrimary : palette.brand)
-                                        .frame(width: 34, height: 34)
-                                        .background(Circle().fill(postNotifMode == "off" ? palette.bgCard : palette.brand.opacity(0.14)))
-                                }
-                                .buttonStyle(.plain)
-                                .padding(.top, 12)
-                                Button(isFollowing ? "Following" : "Follow") {
-                                    let prev = isFollowing
-                                    isFollowing.toggle()
-                                    Task {
-                                        if let res = await KruzBackendClient.shared.toggleFollow(handle: userHandle),
-                                           let nowFol = res["following"] as? Bool {
-                                            await MainActor.run { isFollowing = nowFol }
-                                        } else {
-                                            await MainActor.run { isFollowing = prev }
+                            HStack(spacing: 8) {
+                                Spacer()
+                                if isSelf {
+                                    Button("Edit profile") { showEditProfile = true }
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 8)
+                                        .background(Capsule().fill(palette.bgCard))
+                                        .padding(.top, 12)
+                                } else {
+                                    Button {
+                                        if !prof.id.isEmpty {
+                                            Task {
+                                                if let cid = await KruzBackendClient.shared.startOrGetDm(otherUserId: prof.id) {
+                                                    await MainActor.run { onOpenDmWithUser(cid) }
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        Image(systemName: "envelope")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(palette.inkPrimary)
+                                            .frame(width: 34, height: 34)
+                                            .background(Circle().fill(palette.bgCard))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 12)
+
+                                    if creatorMon?.tipsEnabled == true {
+                                        Button { showTipSheet = true } label: {
+                                            Image(systemName: "gift.fill")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(palette.brand)
+                                                .frame(width: 34, height: 34)
+                                                .background(Circle().fill(palette.bgCard))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.top, 12)
+                                    }
+
+                                    Button { showNotifSheet = true } label: {
+                                        Image(systemName: postNotifMode == "off" ? "bell.slash" : "bell.fill")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(postNotifMode == "off" ? palette.inkPrimary : palette.brand)
+                                            .frame(width: 34, height: 34)
+                                            .background(Circle().fill(postNotifMode == "off" ? palette.bgCard : palette.brand.opacity(0.14)))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 12)
+
+                                    if let plan = creatorMon?.subscriptionPlan, plan.enabled {
+                                        Button {
+                                            if creatorMon?.isSubscribed == true {
+                                                onToast?("Subscribed to @\(prof.handle)")
+                                            } else {
+                                                showSubscribeAlert = true
+                                            }
+                                        } label: {
+                                            Text(creatorMon?.isSubscribed == true ? "Subscribed" : "Subscribe")
+                                                .font(.system(size: 12.5, weight: .bold))
+                                                .foregroundColor(creatorMon?.isSubscribed == true ? palette.emerald : .white)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 8)
+                                                .background(Capsule().fill(creatorMon?.isSubscribed == true ? palette.emeraldBg : palette.brand))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.top, 12)
+                                    }
+
+                                    Button(isFollowing ? "Following" : "Follow") {
+                                        let prev = isFollowing
+                                        isFollowing.toggle()
+                                        Task {
+                                            if let res = await KruzBackendClient.shared.toggleFollow(handle: prof.handle),
+                                               let nowFol = res["following"] as? Bool {
+                                                await MainActor.run { isFollowing = nowFol }
+                                            } else {
+                                                await MainActor.run { isFollowing = prev }
+                                            }
                                         }
                                     }
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(isFollowing ? palette.inkPrimary : palette.btnSolidInk)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(isFollowing ? palette.bgCard : palette.btnSolidBg))
+                                    .padding(.top, 12)
                                 }
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(isFollowing ? palette.inkPrimary : palette.btnSolidInk)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .background(Capsule().fill(isFollowing ? palette.bgCard : palette.btnSolidBg))
-                                .padding(.top, 12)
                             }
                         }
-                    }
-                    .frame(height: 56)
-                    .padding(.horizontal, 16)
+                        .frame(height: 56)
+                        .padding(.horizontal, 16)
 
-                    // Identity & bio
-                    VStack(alignment: .leading, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 5) {
-                                Text(userName.isEmpty ? "Kruz User" : userName)
-                                    .font(.system(size: 21, weight: .heavy))
-                                    .foregroundColor(palette.inkPrimary)
-                                if verified {
-                                    Button { showVerifiedSheet = true } label: {
-                                        Image(systemName: "checkmark.seal.fill")
-                                            .font(.system(size: 16))
-                                            .foregroundColor(palette.brand)
+                        // Identity & bio
+                        VStack(alignment: .leading, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 5) {
+                                    Text(prof.displayName.isEmpty ? "Kruz User" : prof.displayName)
+                                        .font(.system(size: 21, weight: .heavy))
+                                        .foregroundColor(palette.inkPrimary)
+                                    if prof.tier.isVerified {
+                                        Button { showVerifiedSheet = true } label: {
+                                            KruzVerifiedBadge(size: 16, isOrg: prof.tier.isOrg, isGov: prof.tier.isGov, palette: palette)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("About this verified account")
-                                }
-                                if let org = affiliatedOrg, !org.isEmpty {
-                                    Button { showVerifiedSheet = true } label: {
-                                        KruzAffiliateBadge(orgName: org, avatarUrl: affiliatedOrgAvatarUrl, size: 16, palette: palette)
+                                    if let org = prof.affiliatedOrg, !org.isEmpty {
+                                        Button { showVerifiedSheet = true } label: {
+                                            KruzAffiliateBadge(orgName: org, avatarUrl: prof.affiliatedOrgAvatarUrl, size: 16, palette: palette)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
                                 }
-                            }
-                            Text(userHandle.isEmpty ? campus : "@\(userHandle)")
-                                .font(.system(size: 13.5))
-                                .foregroundColor(palette.inkMuted)
-                        }
-
-                        if !campus.isEmpty {
-                            Text(campus)
-                                .font(.system(size: 14.5))
-                                .foregroundColor(palette.inkSecondary)
-                        }
-
-                        HStack(spacing: 12) {
-                            Label("Lagos, Nigeria", systemImage: "mappin.and.ellipse")
-                            Label("Computer Science · 400L", systemImage: "graduationcap")
-                        }
-                        .font(.system(size: 12.5))
-                        .foregroundColor(palette.inkMuted)
-
-                        HStack(spacing: 12) {
-                            Button { showAboutAccount = true } label: {
-                                Label("Joined 2026", systemImage: "calendar")
-                                    .foregroundColor(palette.inkMuted)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .font(.system(size: 12.5))
-
-                        HStack(spacing: 16) {
-                            Button { connectionsTab = "Following" } label: { statLabel(value: "0", label: "Following") }
-                                .buttonStyle(.plain)
-                            Button { connectionsTab = "Followers" } label: { statLabel(value: "0", label: "Followers") }
-                                .buttonStyle(.plain)
-                            Button { connectionsTab = "Karma" } label: { statLabel(value: "0", label: "Karma") }
-                                .buttonStyle(.plain)
-                        }
-                        .padding(.top, 2)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-
-                    // Sticky Kruz rounded pill tabs + soft borderless 26pt vertical top fade
-                    Section {
-                        if selectedTab == 2 {
-                            VStack(spacing: 12) {
-                                HStack(spacing: 0) {
-                                    kzMetric("Balance", "0.0 KZ", palette.inkPrimary)
-                                    Divider().frame(height: 32).overlay(palette.borderHairline)
-                                    kzMetric("Invested", "0.0 KZ", palette.inkPrimary)
-                                    Divider().frame(height: 32).overlay(palette.borderHairline)
-                                    kzMetric("Profit / Loss", "0.0 KZ", palette.inkSecondary)
-                                }
-                                .padding(.vertical, 14)
-                                .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
-
-                                Text("No backed posts yet.")
+                                Text(prof.handle.isEmpty ? prof.campus : "@\(prof.handle) · \(prof.campus)")
                                     .font(.system(size: 13.5))
                                     .foregroundColor(palette.inkMuted)
-                                    .padding(.vertical, 24)
                             }
-                            .padding(.horizontal, 14)
-                        } else {
-                            ForEach(posts) { post in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack(spacing: 10) {
-                                        KruzAvatar(initials: post.initials, colorHex: post.accentHex, imageName: post.avatarImage, size: 36)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(post.authorName)
-                                                .font(.system(size: 14, weight: .bold))
-                                                .foregroundColor(palette.inkPrimary)
-                                            Text("@\(post.handle) · \(post.timeAgo)")
-                                                .font(.system(size: 12))
-                                                .foregroundColor(palette.inkMuted)
-                                        }
-                                        Spacer()
-                                    }
-                                    Text(post.body)
-                                        .font(.system(size: 14.5))
-                                        .foregroundColor(palette.inkPrimary)
+
+                            if !prof.bio.isEmpty {
+                                Text(prof.bio)
+                                    .font(.system(size: 14.5))
+                                    .foregroundColor(palette.inkPrimary)
+                            }
+
+                            HStack(spacing: 12) {
+                                if !prof.location.isEmpty {
+                                    Label(prof.location, systemImage: "mappin.and.ellipse")
                                 }
-                                .padding(16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
-                                .padding(.horizontal, 14)
-                                .padding(.bottom, 12)
+                                if !prof.department.isEmpty || !prof.academicLevel.isEmpty {
+                                    Label("\(prof.department)\(prof.academicLevel.isEmpty ? "" : " · \(prof.academicLevel)")", systemImage: "graduationcap")
+                                }
+                                Button { showAboutAccount = true } label: {
+                                    Label("Joined \(prof.joinedAt.prefix(4))", systemImage: "calendar")
+                                }
+                                .buttonStyle(.plain)
                             }
-                        }
-                        Spacer().frame(height: 84)
-                    } header: {
-                        VStack(spacing: 0) {
-                            HStack(spacing: 8) {
-                                ForEach(tabs.indices, id: \.self) { i in
-                                    let active = selectedTab == i
-                                    Button { selectedTab = i } label: {
-                                        Text(tabs[i])
-                                            .font(.system(size: 13, weight: active ? .bold : .semibold))
-                                            .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: 34)
-                                            .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
-                                    }
+                            .font(.system(size: 12.5))
+                            .foregroundColor(palette.inkMuted)
+
+                            HStack(spacing: 16) {
+                                Button { connectionsTab = "Following" } label: { statLabel(value: "\(prof.followingCount)", label: "Following") }
                                     .buttonStyle(.plain)
+                                Button { connectionsTab = "Followers" } label: { statLabel(value: "\(prof.followersCount)", label: "Followers") }
+                                    .buttonStyle(.plain)
+                                Button { connectionsTab = "Karma" } label: { statLabel(value: "\(prof.karmaCount)", label: "Karma") }
+                                    .buttonStyle(.plain)
+                            }
+                            .padding(.top, 2)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+
+                        Section {
+                            if selectedTab == 1 {
+                                mediaGridTab
+                            } else if selectedTab == 2 {
+                                kzPositionsTab(prof: prof)
+                            } else if selectedTab == 3 {
+                                savedTab
+                            } else {
+                                postsTab
+                            }
+                            Spacer().frame(height: 84)
+                        } header: {
+                            VStack(spacing: 0) {
+                                HStack(spacing: 8) {
+                                    ForEach(tabs.indices, id: \.self) { i in
+                                        let active = selectedTab == i
+                                        Button {
+                                            if i == 3 && isSelf { onOpenBookmarks() } else { selectedTab = i }
+                                        } label: {
+                                            Text(tabs[i])
+                                                .font(.system(size: 13, weight: active ? .bold : .semibold))
+                                                .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 34)
+                                                .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
                                 }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(palette.bgCanvas)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(palette.bgCanvas)
+                            .padding(.top, scrollY > 90 ? 56 : 0)
+                        }
+                    }
+                }
+                .coordinateSpace(name: "profileScroll")
+                .onPreferenceChange(ProfileScrollOffsetKey.self) { next in
+                    let delta = next - lastScrollY
+                    scrollY = next
+                    if let onNavScroll {
+                        if next <= 28 { onNavScroll(false) }
+                        else if delta > 14 && next > 56 { onNavScroll(true) }
+                        else if delta < -10 { onNavScroll(false) }
+                    }
+                    lastScrollY = next
+                }
+                .background(palette.bgCanvas)
 
-                            if scrollY > 240 {
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: palette.bgCanvas.opacity(0.94), location: 0.00),
-                                        .init(color: palette.bgCanvas.opacity(0.69), location: 0.18),
-                                        .init(color: palette.bgCanvas.opacity(0.50), location: 0.34),
-                                        .init(color: palette.bgCanvas.opacity(0.35), location: 0.48),
-                                        .init(color: palette.bgCanvas.opacity(0.23), location: 0.60),
-                                        .init(color: palette.bgCanvas.opacity(0.14), location: 0.71),
-                                        .init(color: palette.bgCanvas.opacity(0.075), location: 0.80),
-                                        .init(color: palette.bgCanvas.opacity(0.036), location: 0.88),
-                                        .init(color: palette.bgCanvas.opacity(0.012), location: 0.95),
-                                        .init(color: .clear, location: 1.00),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                                .frame(height: 22)
-                                .allowsHitTesting(false)
+                // Sticky collapsing 56pt top header
+                HStack(spacing: 12) {
+                    Button {
+                        if let onBack { onBack() } else { dismiss() }
+                    } label: {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(headerAlpha > 0.55 ? palette.inkPrimary : .white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(headerAlpha > 0.55 ? palette.bgCard : Color.black.opacity(0.54)))
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(prof.displayName.isEmpty ? "Kruz User" : prof.displayName)
+                                .font(.system(size: 16, weight: .heavy))
+                                .foregroundColor(palette.inkPrimary)
+                            if prof.tier.isVerified {
+                                KruzVerifiedBadge(size: 13, isOrg: prof.tier.isOrg, isGov: prof.tier.isGov, palette: palette)
                             }
                         }
-                        .padding(.top, scrollY > 90 ? 56 : 0)
+                        Text("\(posts.count) posts").font(.system(size: 11.5)).foregroundColor(palette.inkMuted)
+                    }
+                    .opacity(titleAlpha)
+                    Spacer()
+                    Button { showShareSheet = true } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(headerAlpha > 0.55 ? palette.inkPrimary : .white)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(headerAlpha > 0.55 ? palette.bgCard : Color.black.opacity(0.54)))
                     }
                 }
+                .padding(.horizontal, 12)
+                .frame(height: 56)
+                .background(palette.bgCanvas.opacity(headerAlpha))
             }
-            .coordinateSpace(name: "profileScroll")
-            .onPreferenceChange(ProfileScrollOffsetKey.self) { next in
-                let delta = next - lastScrollY
-                scrollY = next
-                if let onNavScroll {
-                    if next <= 28 {
-                        onNavScroll(false)
-                    } else if delta > 14 && next > 56 {
-                        onNavScroll(true)
-                    } else if delta < -10 {
-                        onNavScroll(false)
-                    }
-                }
-                lastScrollY = next
-            }
-            .background(palette.bgCanvas)
-
-            // Sticky collapsing 56pt top header (borderless)
-            HStack(spacing: 12) {
-                Button {
-                    if let onBack { onBack() } else { dismiss() }
-                } label: {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(headerAlpha > 0.55 ? palette.inkPrimary : .white)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(headerAlpha > 0.55 ? palette.bgCard : Color.black.opacity(0.54)))
-                }
-                .accessibilityLabel("Back")
-
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(userName.isEmpty ? "Kruz User" : userName)
-                            .font(.system(size: 16, weight: .heavy))
-                            .foregroundColor(palette.inkPrimary)
-                        Button { showVerifiedSheet = true } label: {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 13))
-                                .foregroundColor(palette.brand)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(titleAlpha < 0.5)
-                    }
-                    Text("\(posts.count) posts")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(palette.inkMuted)
-                }
-                .opacity(titleAlpha)
-                .offset(y: (1 - titleAlpha) * 14)
-
-                Spacer()
-
-                Button { onToast?("Profile link copied") } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(headerAlpha > 0.55 ? palette.inkPrimary : .white)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(headerAlpha > 0.55 ? palette.bgCard : Color.black.opacity(0.54)))
-                }
-                .accessibilityLabel("Share profile")
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 56)
-            .background(palette.bgCanvas.opacity(headerAlpha))
         }
         .background(palette.bgCanvas)
+        .task(id: targetHandle ?? userProfile.handle) {
+            await hydrateProfileAndRelations()
+        }
         .sheet(isPresented: $showVerifiedSheet) {
             VerifiedAccountSheet(
                 palette: palette,
-                accountName: userName.isEmpty ? "Kruz User" : userName,
-                handle: userHandle,
-                tierLabel: "Kruz Premium Pro",
-                isOrg: false,
+                accountName: prof.displayName,
+                handle: prof.handle,
+                tierLabel: prof.tier.label,
+                isOrg: prof.tier.isOrg,
+                isGov: prof.tier.isGov,
                 isSelf: isSelf,
-                affiliatedOrg: affiliatedOrg,
-                affiliatedOrgAvatarUrl: affiliatedOrgAvatarUrl,
+                affiliatedOrg: prof.affiliatedOrg,
+                affiliatedOrgAvatarUrl: prof.affiliatedOrgAvatarUrl,
+                verifiedSince: prof.verifiedSince,
                 onOpenPremium: onOpenPremium
             )
         }
+        .sheet(isPresented: $showEditProfile) {
+            EditProfileSheet(
+                palette: palette,
+                profile: prof,
+                onSaved: {
+                    onProfileUpdated()
+                    onToast?("Profile updated!")
+                },
+                onToast: { onToast?($0) }
+            )
+        }
+        .sheet(isPresented: $showTipSheet) {
+            TipCreatorSheet(
+                palette: palette,
+                creatorId: prof.id,
+                creatorHandle: prof.handle,
+                postId: nil,
+                onSuccess: {},
+                onToast: { onToast?($0) }
+            )
+        }
+        .sheet(isPresented: $showShareSheet) {
+            KruzShareSheet(
+                palette: palette,
+                title: "Share Profile",
+                shareURL: KruzBackendClient.shared.profileShareURL(prof.handle),
+                previewText: "\(prof.displayName) (@\(prof.handle)) on Kruz",
+                onToast: onToast
+            )
+        }
+        .alert("Subscribe to @\(prof.handle)", isPresented: $showSubscribeAlert) {
+            SecureField("4-digit Wallet PIN", text: $subPin)
+            Button("Cancel", role: .cancel) { subPin = "" }
+            Button("Subscribe") {
+                let pin = String(subPin.filter(\.isNumber).prefix(4))
+                subPin = ""
+                guard pin.count == 4 else { onToast?("Enter your 4-digit PIN"); return }
+                Task {
+                    let res = await KruzBackendClient.shared.subscribeToCreatorFromWallet(creatorId: prof.id, pin: pin)
+                    await MainActor.run {
+                        switch res {
+                        case .success:
+                            creatorMon?.isSubscribed = true
+                            onToast?("Subscribed to @\(prof.handle)!")
+                        case .failure(let err):
+                            onToast?(KruzErrorFormatter.friendly(error: err))
+                        }
+                    }
+                }
+            }
+        } message: {
+            let price = (creatorMon?.subscriptionPlan?.monthlyPriceKobo ?? 150_000) / 100
+            Text("₦\(price)/month for subscriber-only posts and supporter badge.")
+        }
         .sheet(isPresented: $showNotifSheet) {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Don't miss a thing")
-                        .font(.system(size: 20, weight: .heavy))
-                        .foregroundColor(palette.inkPrimary)
-                    Text("Get notified when @\(userHandle) posts.")
-                        .font(.system(size: 13.5))
-                        .foregroundColor(palette.inkMuted)
-                }
+                Text("Don't miss a thing").font(.system(size: 20, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                Text("Get notified when @\(prof.handle) posts.").font(.system(size: 13.5)).foregroundColor(palette.inkMuted)
                 Divider().overlay(palette.borderHairline)
                 ForEach([
-                    ("all_posts", "All Posts", "Receive notifications for all new posts"),
-                    ("all_posts_and_replies", "All Posts & Replies", "Receive notifications for posts and replies"),
-                    ("live_only", "Only live video", "Receive notifications only when going live"),
-                    ("off", "Off", "Turn off post notifications"),
-                ], id: \.0) { mode, label, desc in
-                    let selected = postNotifMode == mode
+                    ("all_posts", "All Posts"),
+                    ("all_posts_and_replies", "All Posts & Replies"),
+                    ("live_only", "Only live video"),
+                    ("off", "Off"),
+                ], id: \.0) { mode, label in
                     Button {
-                        let prev = postNotifMode
                         postNotifMode = mode
                         showNotifSheet = false
-                        Task {
-                            let ok = await KruzBackendClient.shared.setPostNotificationMode(handle: userHandle, mode: mode)
-                            if !ok {
-                                await MainActor.run { postNotifMode = prev }
-                            }
-                        }
+                        Task { _ = await KruzBackendClient.shared.setPostNotificationMode(handle: prof.handle, mode: mode) }
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(label).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                Text(desc).font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
-                            }
+                        HStack {
+                            Text(label).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
                             Spacer()
-                            ZStack {
-                                Circle()
-                                    .fill(selected ? palette.brand : Color.clear)
-                                    .frame(width: 22, height: 22)
-                                    .overlay(Circle().stroke(selected ? palette.brand : palette.borderStrong, lineWidth: 2))
-                                if selected {
-                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundColor(.white)
-                                }
-                            }
+                            if postNotifMode == mode { Image(systemName: "checkmark").foregroundColor(palette.brand) }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(selected ? palette.bgCard : Color.clear))
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(postNotifMode == mode ? palette.bgCard : Color.clear))
                     }
                     .buttonStyle(.plain)
                 }
@@ -556,11 +583,11 @@ struct ProfileView: View {
             .padding(20)
             .background(palette.sheetBg.ignoresSafeArea())
             .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showAboutAccount) {
             AboutAccountView(
                 palette: palette,
+                profile: prof,
                 campus: campus,
                 onOpenPremium: {
                     showAboutAccount = false
@@ -575,10 +602,132 @@ struct ProfileView: View {
             ConnectionsView(
                 palette: palette,
                 campus: campus,
+                handle: prof.handle,
+                karmaCount: prof.karmaCount,
                 initialTab: connectionsTab ?? "Followers",
                 followedHandles: $followedHandles,
                 onToast: onToast
             )
+        }
+    }
+
+    private var postsTab: some View {
+        Group {
+            if posts.isEmpty {
+                Text("No posts yet.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else {
+                ForEach(posts) { post in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            KruzAvatar(initials: post.initials, colorHex: post.accentHex, avatarUrl: post.avatarUrl, size: 36, isSquare: post.isSquareAvatar)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(post.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                Text("@\(post.handle) · \(post.timeAgo)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                            }
+                            Spacer()
+                        }
+                        Text(post.body).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 12)
+                }
+            }
+        }
+    }
+
+    private var mediaGridTab: some View {
+        let cols = layoutMode.isTabletOrWide ? [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())] : [GridItem(.flexible()), GridItem(.flexible())]
+        return Group {
+            if mediaPosts.isEmpty {
+                Text("No photos or videos yet.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else {
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(mediaPosts) { p in
+                        if let m = p.effectiveMedia.first {
+                            KruzMediaFrame(imageName: m.imageName.isEmpty ? nil : m.imageName, urlString: m.url, isVideo: m.isVideo)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+        }
+    }
+
+    private func kzPositionsTab(prof: KruzUserProfile) -> some View {
+        VStack(spacing: 12) {
+            let invested = heldAssets.reduce(0.0) { $0 + ($1.avgEntryKz * $1.ownedShares) }
+            let currentVal = heldAssets.reduce(0.0) { $0 + ($1.spotPriceKz * $1.ownedShares) }
+            let pnl = currentVal - invested
+            HStack(spacing: 0) {
+                kzMetric("Balance", String(format: "%.1f KZ", prof.kzBalance), palette.inkPrimary)
+                Divider().frame(height: 32).overlay(palette.borderHairline)
+                kzMetric("Invested", String(format: "%.1f KZ", invested), palette.inkPrimary)
+                Divider().frame(height: 32).overlay(palette.borderHairline)
+                kzMetric("P/L", String(format: "%+.1f KZ", pnl), pnl >= 0 ? palette.emerald : palette.crimson)
+            }
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+
+            if heldAssets.isEmpty {
+                Text("No backed posts yet.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .padding(.vertical, 24)
+            } else {
+                ForEach(heldAssets) { asset in
+                    Button { onOpenMarketAsset(asset) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(asset.ticker).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                Text(asset.postSnippet).font(.system(size: 12.5)).foregroundColor(palette.inkSecondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Text(String(format: "%.2f sh", asset.ownedShares))
+                                .font(.system(size: 13, weight: .heavy))
+                                .foregroundColor(palette.brand)
+                        }
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var savedTab: some View {
+        let saved = posts.filter { $0.bookmarked }
+        return Group {
+            if saved.isEmpty {
+                Text("No saved posts yet.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else {
+                ForEach(saved) { p in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(p.authorName) · @\(p.handle)").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                        Text(p.body).font(.system(size: 14)).foregroundColor(palette.inkSecondary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                    .padding(.horizontal, 14)
+                }
+            }
         }
     }
 
@@ -597,39 +746,134 @@ struct ProfileView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func kzBackedCard(code: String, author: String, handle: String, snippet: String, shares: String, value: String, pnl: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("\(author) · @\(handle)").font(.system(size: 13, weight: .bold)).foregroundColor(palette.inkPrimary)
-                Spacer()
-                Text(code)
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundColor(palette.brand)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(palette.bgCard))
+    private func hydrateProfileAndRelations() async {
+        let h = (targetHandle ?? userProfile.handle).trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        guard !h.isEmpty else { return }
+        if !isSelf {
+            let enc = h.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? h
+            if let row = await KruzBackendClient.shared.fetchTable("profiles", query: "select=*&handle=ilike.\(enc)&limit=1").first {
+                let parsed = KruzSupabaseDataService.parseProfile(row)
+                await MainActor.run { remoteProfile = parsed }
             }
-            Text(snippet).font(.system(size: 13.5)).foregroundColor(palette.inkSecondary).lineLimit(2)
-            HStack {
-                Text(shares).font(.system(size: 12)).foregroundColor(palette.inkMuted)
-                Spacer()
-                Text(value).font(.system(size: 13.5, weight: .heavy)).foregroundColor(palette.inkPrimary)
-                Text(pnl)
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundColor(palette.emerald)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(palette.emerald.opacity(0.14)))
+            if let rel = await KruzBackendClient.shared.getProfileRelationship(handle: h) {
+                await MainActor.run {
+                    isFollowing = (rel["following"] as? Bool) ?? false
+                    postNotifMode = (rel["post_notification_mode"] as? String) ?? "off"
+                }
+            }
+            if let mon = await KruzBackendClient.shared.getCreatorMonetizationPublic(handle: h) {
+                await MainActor.run {
+                    var cm = CreatorPublicMonetization(
+                        creatorId: (mon["creator_id"] as? String) ?? activeProfile.id,
+                        handle: h,
+                        tipsEnabled: (mon["tips_enabled"] as? Bool) ?? true,
+                        isSubscribed: (mon["is_subscribed"] as? Bool) ?? false
+                    )
+                    if let sp = mon["subscription_plan"] as? [String: Any] {
+                        cm.subscriptionPlan = CreatorSubPlanModel(
+                            enabled: (sp["enabled"] as? Bool) ?? false,
+                            title: (sp["title"] as? String) ?? "Supporter Tier",
+                            description: (sp["description"] as? String) ?? "",
+                            monthlyPriceKobo: (sp["monthly_price_kobo"] as? Int64) ?? 150_000
+                        )
+                    }
+                    creatorMon = cm
+                }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
     }
 }
 
-/// Full-Screen X-style "About this account" transparency page (Kruz style, iOS).
+struct EditProfileSheet: View {
+    let palette: KruzPalette
+    let profile: KruzUserProfile
+    let onSaved: () -> Void
+    let onToast: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var displayName = ""
+    @State private var bio = ""
+    @State private var department = ""
+    @State private var academicLevel = ""
+    @State private var location = ""
+    @State private var website = ""
+    @State private var avatarPicker: PhotosPickerItem? = nil
+    @State private var avatarData: Data? = nil
+    @State private var saving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Photo") {
+                    PhotosPicker("Change profile photo", selection: $avatarPicker, matching: .images)
+                        .onChange(of: avatarPicker) { item in
+                            Task {
+                                if let data = try? await item?.loadTransferable(type: Data.self) {
+                                    await MainActor.run { avatarData = data }
+                                }
+                            }
+                        }
+                }
+                Section("Profile Info") {
+                    TextField("Display name", text: $displayName)
+                    TextField("Bio", text: $bio, axis: .vertical).lineLimit(3...5)
+                    TextField("Department", text: $department)
+                    TextField("Level (e.g. 400L)", text: $academicLevel)
+                    TextField("Location", text: $location)
+                    TextField("Website", text: $website).textInputAutocapitalization(.never)
+                }
+            }
+            .navigationTitle("Edit Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving..." : "Save") { save() }.disabled(saving)
+                }
+            }
+            .onAppear {
+                displayName = profile.displayName
+                bio = profile.bio
+                department = profile.department
+                academicLevel = profile.academicLevel
+                location = profile.location
+                website = profile.website
+            }
+        }
+    }
+
+    private func save() {
+        saving = true
+        Task {
+            var fields: [String: Any] = [
+                "display_name": String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16)),
+                "bio": String(bio.prefix(160)),
+                "department": department,
+                "academic_level": academicLevel,
+                "location": location,
+                "website": website,
+            ]
+            if let avatarData,
+               let url = await KruzBackendClient.shared.uploadMedia(folder: "avatars", fileName: "avatar.jpg", data: avatarData, contentType: "image/jpeg") {
+                fields["avatar_url"] = url
+            }
+            let ok = await KruzBackendClient.shared.updateProfile(fields)
+            await MainActor.run {
+                saving = false
+                if ok {
+                    onSaved()
+                    dismiss()
+                } else {
+                    onToast("Could not update profile.")
+                }
+            }
+        }
+    }
+}
+
 struct AboutAccountView: View {
     let palette: KruzPalette
+    let profile: KruzUserProfile
     let campus: String
     var onOpenPremium: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
@@ -655,19 +899,13 @@ struct AboutAccountView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 12) {
-                        KruzAvatar(initials: "K", colorHex: 0x2E323B, imageName: nil, size: 52)
+                        KruzAvatar(initials: KruzSupabaseDataService.initials(from: profile.displayName), colorHex: 0x2E323B, avatarUrl: profile.avatarUrl, size: 52, isSquare: profile.isSquareAvatar)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
-                                Text("Kruz User")
-                                    .font(.system(size: 16.5, weight: .heavy))
-                                    .foregroundColor(palette.inkPrimary)
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundColor(palette.brand)
+                                Text(profile.displayName).font(.system(size: 16.5, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                                if profile.tier.isVerified { KruzVerifiedBadge(size: 14, isOrg: profile.tier.isOrg, isGov: profile.tier.isGov, palette: palette) }
                             }
-                            Text(campus)
-                                .font(.system(size: 13.5))
-                                .foregroundColor(palette.inkMuted)
+                            Text("@\(profile.handle) · \(campus)").font(.system(size: 13.5)).foregroundColor(palette.inkMuted)
                         }
                         Spacer()
                     }
@@ -675,15 +913,11 @@ struct AboutAccountView: View {
                     .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
 
                     VStack(spacing: 0) {
-                        aboutRow(icon: "calendar", label: "Date joined", value: "March 2026")
+                        aboutRow(icon: "calendar", label: "Date joined", value: String(profile.joinedAt.prefix(10)))
                         Divider().overlay(palette.borderHairline)
-                        aboutRow(icon: "mappin.and.ellipse", label: "Account based in", value: "Lagos, Nigeria")
+                        aboutRow(icon: "mappin.and.ellipse", label: "Home hub", value: profile.homeHub.isEmpty ? campus : profile.homeHub)
                         Divider().overlay(palette.borderHairline)
                         aboutRow(icon: "iphone", label: "Connected via", value: "Kruz for iOS")
-                        Divider().overlay(palette.borderHairline)
-                        aboutRow(icon: "clock", label: "Username changes", value: "0 changes · Never renamed")
-                        Divider().overlay(palette.borderHairline)
-                        aboutRow(icon: "graduationcap", label: "Campus verification", value: "\(campus) · Computer Science · 400L")
                         Divider().overlay(palette.borderHairline)
                         Button { onOpenPremium() } label: {
                             HStack(spacing: 14) {
@@ -693,17 +927,11 @@ struct AboutAccountView: View {
                                     .frame(width: 36, height: 36)
                                     .background(Circle().fill(palette.bgCard))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Subscription & Verification")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(palette.inkMuted)
-                                    Text("Kruz Premium Pro")
-                                        .font(.system(size: 14.5, weight: .bold))
-                                        .foregroundColor(palette.inkPrimary)
+                                    Text("Subscription & Verification").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                    Text(profile.tier.label).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
                                 }
                                 Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(palette.inkMuted)
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundColor(palette.inkMuted)
                             }
                             .padding(.vertical, 14)
                         }
@@ -711,11 +939,6 @@ struct AboutAccountView: View {
                     }
                     .padding(.horizontal, 16)
                     .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
-
-                    Text("To help keep Kruz transparent, account details such as join date, region, and app platform are shown based on recent verified campus activity and account settings.")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(palette.inkMuted)
-                        .padding(.horizontal, 4)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -741,33 +964,32 @@ struct AboutAccountView: View {
     }
 }
 
-/// Full-Screen X-style Connections Page (Followers / Following / Verified / Karma, iOS).
 struct ConnectionsView: View {
     let palette: KruzPalette
     let campus: String
+    let handle: String
+    let karmaCount: Int
     @State var activeTab: String
     @Binding var followedHandles: Set<String>
     var onToast: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
-    init(palette: KruzPalette, campus: String, initialTab: String, followedHandles: Binding<Set<String>>, onToast: ((String) -> Void)? = nil) {
+    @State private var people: [(name: String, handle: String, avatarUrl: String?, verified: Bool)] = []
+    @State private var loading = false
+
+    init(palette: KruzPalette, campus: String, handle: String, karmaCount: Int, initialTab: String, followedHandles: Binding<Set<String>>, onToast: ((String) -> Void)? = nil) {
         self.palette = palette
         self.campus = campus
+        self.handle = handle
+        self.karmaCount = karmaCount
         self._activeTab = State(initialValue: initialTab)
         self._followedHandles = followedHandles
         self.onToast = onToast
     }
 
     private let tabs = ["Followers", "Following", "Verified", "Karma"]
-    private let directory: [(name: String, handle: String, initials: String, color: UInt32, img: String?, bio: String, verified: Bool, isOrg: Bool)] = []
 
     var body: some View {
-        let people = activeTab == "Following"
-            ? directory.filter { followedHandles.contains($0.handle) }
-            : activeTab == "Verified"
-                ? directory.filter { $0.verified }
-                : directory
-
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Button { dismiss() } label: {
@@ -808,32 +1030,35 @@ struct ConnectionsView: View {
                     if activeTab == "Karma" {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Total Karma").font(.system(size: 13)).foregroundColor(palette.inkMuted)
-                            Text("1,920").font(.system(size: 32, weight: .heavy)).foregroundColor(palette.inkPrimary)
-                            Text("Top 6% of contributors at \(campus)").font(.system(size: 13, weight: .semibold)).foregroundColor(palette.brand)
+                            Text("\(karmaCount)").font(.system(size: 32, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                            Text("Earned from Squads discussions & upvotes at \(campus)").font(.system(size: 13, weight: .semibold)).foregroundColor(palette.brand)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(18)
                         .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+                    } else if loading {
+                        ProgressView().padding(32)
+                    } else if people.isEmpty {
+                        Text("No \(activeTab.lowercased()) yet.")
+                            .font(.system(size: 14))
+                            .foregroundColor(palette.inkMuted)
+                            .padding(32)
                     } else {
                         ForEach(people, id: \.handle) { person in
                             let isFol = followedHandles.contains(person.handle)
-                            HStack(alignment: .top, spacing: 12) {
-                                KruzAvatar(initials: person.initials, colorHex: person.color, imageName: person.img, size: 44, isSquare: person.isOrg)
-                                VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 12) {
+                                KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42)
+                                VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 4) {
                                         Text(person.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                        if person.verified {
-                                            Image(systemName: "checkmark.seal.fill")
-                                                .font(.system(size: 12.5))
-                                                .foregroundColor(palette.brand)
-                                        }
+                                        if person.verified { KruzVerifiedBadge(size: 12, palette: palette) }
                                     }
                                     Text("@\(person.handle)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
-                                    Text(person.bio).font(.system(size: 13)).foregroundColor(palette.inkSecondary).lineLimit(2)
                                 }
                                 Spacer()
                                 Button {
                                     if isFol { followedHandles.remove(person.handle) } else { followedHandles.insert(person.handle) }
+                                    Task { _ = await KruzBackendClient.shared.toggleFollow(handle: person.handle) }
                                     onToast?(isFol ? "Unfollowed @\(person.handle)" : "Following @\(person.handle)")
                                 } label: {
                                     Text(isFol ? "Following" : "Follow")
@@ -855,5 +1080,25 @@ struct ConnectionsView: View {
             }
         }
         .background(palette.bgCanvas)
+        .task(id: activeTab) {
+            guard activeTab != "Karma" && !handle.isEmpty else { return }
+            loading = true
+            let rows = await KruzBackendClient.shared.callRPCArray("list_profile_connections", body: [
+                "p_handle": handle,
+                "p_kind": activeTab.lowercased() == "following" ? "following" : "followers",
+                "p_limit": 60,
+            ])
+            let parsed = rows.compactMap { r -> (String, String, String?, Bool)? in
+                guard let h = r["handle"] as? String else { return nil }
+                let n = (r["display_name"] as? String) ?? h
+                let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                if activeTab == "Verified" && !tier.isVerified { return nil }
+                return (n, h, r["avatar_url"] as? String, tier.isVerified)
+            }
+            await MainActor.run {
+                people = parsed
+                loading = false
+            }
+        }
     }
 }

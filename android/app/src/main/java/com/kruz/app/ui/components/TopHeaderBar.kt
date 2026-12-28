@@ -224,13 +224,5 @@ fun TopHeaderBar(
             }
         }
         }
-        if (isScrolled) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .background(p.borderHairline),
-            )
-        }
     }
 }

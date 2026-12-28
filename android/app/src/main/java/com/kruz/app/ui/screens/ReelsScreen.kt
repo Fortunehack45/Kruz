@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,8 +55,11 @@ import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMentionSuggestions
+import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzRichText
+import com.kruz.app.ui.components.KruzTabletopSplitLayout
 import com.kruz.app.ui.components.KzCoinMark
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.activeMentionQuery
 import com.kruz.app.ui.components.insertMentionHandle
@@ -131,6 +135,8 @@ fun ReelsScreen(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val pipHost = com.kruz.app.media.LocalKruzPipHost.current
     val inPip = pipHost.isInPipMode
+    val layout = LocalKruzLayoutInfo.current
+    val isTabletop = layout.posture == KruzPosture.TABLETOP && !inPip
     var heartBursts by remember { mutableStateOf<List<Triple<Long, Offset, Float>>>(emptyList()) }
     var tipsEnabledByHandle by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -241,7 +247,18 @@ fun ReelsScreen(
                     }
                 }
             }
-            VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+            VerticalPager(
+                state = pagerState,
+                modifier = if (layout.isTabletOrWide && !isTabletop) {
+                    Modifier.widthIn(max = 520.dp).fillMaxSize()
+                } else {
+                    Modifier.fillMaxSize()
+                },
+            ) { page ->
                 val reel = visibleReels[page]
                 val rLiked = reel.liked
                 val rReposted = repostedReelNotes.containsKey(reel.id)
@@ -328,60 +345,7 @@ fun ReelsScreen(
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onSizeChanged { if (it.width > 0) boxWidthPx = it.width.toFloat() }
-                        .pointerInput(reel.id, rLiked, rPaused) {
-                            detectTapGestures(
-                                onTap = {
-                                    pausedReels = if (pausedReels.contains(reel.id)) pausedReels - reel.id else pausedReels + reel.id
-                                },
-                                onDoubleTap = { tapOffset ->
-                                    if (!rLiked) onToggleLike(reel.id)
-                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                    val bId = System.nanoTime()
-                                    val tilt = ((kotlin.random.Random.nextFloat() * 24f) - 12f)
-                                    heartBursts = (heartBursts + Triple(bId, tapOffset, tilt)).takeLast(6)
-                                    commentScope.launch {
-                                        delay(720L)
-                                        heartBursts = heartBursts.filterNot { it.first == bId }
-                                    }
-                                },
-                            )
-                        }
-                        .pointerInput(reel.id, reelDurationMs) {
-                            if (reelDurationMs <= 0L) return@pointerInput
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    isScrubbing = true
-                                    scrubPreviewMs = reelPositionMs.coerceIn(0L, reelDurationMs)
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val spanMs = reelDurationMs.coerceAtMost(60_000L).toFloat()
-                                    val deltaMs = (dragAmount / boxWidthPx.coerceAtLeast(1f)) * spanMs
-                                    val nextMs = (scrubPreviewMs + deltaMs.toLong()).coerceIn(0L, reelDurationMs)
-                                    scrubPreviewMs = nextMs
-                                    reelProgress = (nextMs.toFloat() / reelDurationMs.toFloat()).coerceIn(0f, 1f)
-                                    val nowClock = android.os.SystemClock.elapsedRealtime()
-                                    if (nowClock - lastDragSeekClockMs >= 140L) {
-                                        lastDragSeekClockMs = nowClock
-                                        reelSeekTargetMs = nextMs
-                                        reelSeekNonce += 1
-                                    }
-                                },
-                                onDragEnd = {
-                                    val target = scrubPreviewMs
-                                    isScrubbing = false
-                                    performSeek(target)
-                                },
-                                onDragCancel = {
-                                    isScrubbing = false
-                                },
-                            )
-                        },
-                ) {
+                val videoStageContent: @Composable BoxScope.() -> Unit = {
                 if (reel.isLivePk && (reel.opponentPosterRes != null || !reel.opponentPosterUrl.isNullOrBlank())) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         com.kruz.app.ui.components.KruzVideoPlayer(
@@ -506,11 +470,160 @@ fun ReelsScreen(
                         }
                     }
                 }
+                }
+
+                val stageMod = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { if (it.width > 0) boxWidthPx = it.width.toFloat() }
+                    .pointerInput(reel.id, rLiked, rPaused) {
+                        detectTapGestures(
+                            onTap = {
+                                pausedReels = if (pausedReels.contains(reel.id)) pausedReels - reel.id else pausedReels + reel.id
+                            },
+                            onDoubleTap = { tapOffset ->
+                                if (!rLiked) onToggleLike(reel.id)
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                val bId = System.nanoTime()
+                                val tilt = ((kotlin.random.Random.nextFloat() * 24f) - 12f)
+                                heartBursts = (heartBursts + Triple(bId, tapOffset, tilt)).takeLast(6)
+                                commentScope.launch {
+                                    delay(720L)
+                                    heartBursts = heartBursts.filterNot { it.first == bId }
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(reel.id, reelDurationMs) {
+                        if (reelDurationMs <= 0L) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                isScrubbing = true
+                                scrubPreviewMs = reelPositionMs.coerceIn(0L, reelDurationMs)
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                val spanMs = reelDurationMs.coerceAtMost(60_000L).toFloat()
+                                val deltaMs = (dragAmount / boxWidthPx.coerceAtLeast(1f)) * spanMs
+                                val nextMs = (scrubPreviewMs + deltaMs.toLong()).coerceIn(0L, reelDurationMs)
+                                scrubPreviewMs = nextMs
+                                reelProgress = (nextMs.toFloat() / reelDurationMs.toFloat()).coerceIn(0f, 1f)
+                                val nowClock = android.os.SystemClock.elapsedRealtime()
+                                if (nowClock - lastDragSeekClockMs >= 140L) {
+                                    lastDragSeekClockMs = nowClock
+                                    reelSeekTargetMs = nextMs
+                                    reelSeekNonce += 1
+                                }
+                            },
+                            onDragEnd = {
+                                val target = scrubPreviewMs
+                                isScrubbing = false
+                                performSeek(target)
+                            },
+                            onDragCancel = {
+                                isScrubbing = false
+                            },
+                        )
+                    }
+
+                if (isTabletop) {
+                    KruzTabletopSplitLayout(
+                        topBackground = Color.Black,
+                        bottomBackground = Color(0xFF0C0C0E),
+                        topPane = {
+                            Box(modifier = stageMod, content = videoStageContent)
+                        },
+                        bottomPane = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.clickable { onOpenProfile(reel.creatorHandle) },
+                                    ) {
+                                        KruzAvatar(
+                                            initials = reel.creatorInitials,
+                                            colorHex = reel.creatorColor,
+                                            drawableRes = reel.creatorAvatarRes,
+                                            avatarUrl = reel.creatorAvatarUrl ?: if (isSelfReel) userAvatarUrl else null,
+                                            isSelfAvatar = isSelfReel,
+                                            isSquare = reel.creatorIsSquare && reel.creatorIsOrg,
+                                            size = 34.dp,
+                                        )
+                                        Text(reel.creatorName.ifBlank { "@${reel.creatorHandle}" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                                        if (reel.creatorVerified || reel.creatorIsOrg || reel.creatorIsGov) {
+                                            VerifiedBadge(size = 13.dp, isOrg = reel.creatorIsOrg, isGov = reel.creatorIsGov)
+                                        }
+                                        Text(reel.campus, color = Color(0xFF9CA3AF), fontSize = 11.5.sp)
+                                    }
+                                    KruzRichText(
+                                        text = reel.caption,
+                                        color = Color(0xFFF5F5F7),
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 19.sp,
+                                        onMentionClick = onOpenProfile,
+                                        onHashtagClick = { onSearchHashtag("#$it") },
+                                        onCommunityClick = onOpenCommunity,
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceAround,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleLike(reel.id) }) {
+                                            Icon(KruzIcons.HeartFill, contentDescription = "Like", tint = if (rLiked) p.brand else Color.White, modifier = Modifier.size(24.dp))
+                                            Text(fmtReel(reel.likes), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { commentReelIdx = reels.indexOfFirst { it.id == reel.id }.coerceAtLeast(0) }) {
+                                            Icon(KruzIcons.ChatCircleDotsFill, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(24.dp))
+                                            Text(fmtReel(if (reel.commentCount > 0) reel.commentCount else reel.comments.size), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onToggleBookmark(reel.id) }) {
+                                            Icon(KruzIcons.BookmarkSimpleFill, contentDescription = "Save", tint = if (rSaved) p.brand else Color.White, modifier = Modifier.size(23.dp))
+                                            Text(if (rSaved) "Saved" else "Save", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenPostMarket(reel) }) {
+                                            KzCoinMark(size = 22.dp)
+                                            Text("KZ", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenShareSheet(reel) }) {
+                                            Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(22.dp))
+                                            Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                            .onSizeChanged { if (it.width > 0) barWidthPx = it.width.toFloat() },
+                                        contentAlignment = Alignment.BottomStart,
+                                    ) {
+                                        ReelsScrubBarVisual(
+                                            progress = reelProgress,
+                                            isScrubbing = isScrubbing,
+                                            barWidthPx = barWidthPx,
+                                            activeColor = p.brand,
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                } else {
+                Box(modifier = stageMod) {
+                videoStageContent()
 
                 if (!inPip) {
                 // Creator caption + sound pill bottom-left
                 Column(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 22.dp),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 78.dp, bottom = 26.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     if (rReposted) {
@@ -757,7 +870,7 @@ fun ReelsScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 34.dp)
+                            .padding(bottom = 38.dp)
                             .clip(CircleShape)
                             .background(Color(0xD4101217))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
@@ -787,7 +900,7 @@ fun ReelsScreen(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .height(28.dp)
+                        .height(32.dp)
                         .onSizeChanged { if (it.width > 0) barWidthPx = it.width.toFloat() }
                         .pointerInput(reel.id, reelDurationMs) {
                             if (reelDurationMs <= 0L) return@pointerInput
@@ -831,35 +944,17 @@ fun ReelsScreen(
                         },
                     contentAlignment = Alignment.BottomStart,
                 ) {
-                    val trackHeight = if (isScrubbing) 6.dp else 2.5.dp
-                    val clampedProg = reelProgress.coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(trackHeight)
-                            .background(Color(0x47FFFFFF)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(clampedProg)
-                                .background(if (isScrubbing) p.brand else Color.White),
-                        )
-                    }
-                    if (isScrubbing) {
-                        val dens = androidx.compose.ui.platform.LocalDensity.current
-                        val thumbOffsetDp = with(dens) { (clampedProg * barWidthPx).toDp() } - 6.5.dp
-                        Box(
-                            modifier = Modifier
-                                .offset(x = thumbOffsetDp.coerceAtLeast(0.dp), y = 3.5.dp)
-                                .size(13.dp)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                        )
-                    }
+                    ReelsScrubBarVisual(
+                        progress = reelProgress,
+                        isScrubbing = isScrubbing,
+                        barWidthPx = barWidthPx,
+                        activeColor = p.brand,
+                    )
                 }
                 } // end !inPip
             }
+            }
+        }
         }
         }
         }
@@ -1145,6 +1240,56 @@ fun ReelsScreen(
                     onQuoteComment(targetReel, targetComment)
                 },
                 onDismiss = { repostSheetReelComment = null },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ReelsScrubBarVisual(
+    progress: Float,
+    isScrubbing: Boolean,
+    barWidthPx: Float,
+    activeColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val trackHeight = if (isScrubbing) 6.dp else 2.5.dp
+    val clampedProg = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .height(13.dp)
+            .testTag("reels_scrub_container"),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .clip(CircleShape)
+                .background(Color(0x47FFFFFF)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(clampedProg)
+                    .background(if (isScrubbing) activeColor else Color.White),
+            )
+        }
+        if (isScrubbing) {
+            val dens = androidx.compose.ui.platform.LocalDensity.current
+            val barWidthDp = with(dens) { barWidthPx.toDp() }
+            val maxThumbOffsetDp = (barWidthDp - 13.dp).coerceAtLeast(0.dp)
+            val thumbOffsetDp = (with(dens) { (clampedProg * barWidthPx).toDp() } - 6.5.dp)
+                .coerceIn(0.dp, maxThumbOffsetDp)
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffsetDp)
+                    .size(13.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .testTag("reels_scrub_thumb"),
             )
         }
     }

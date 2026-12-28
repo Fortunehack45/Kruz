@@ -484,7 +484,21 @@ export interface ChatMessage {
   senderId?: string;
   senderAvatarUrl?: string;
   senderIsSquare?: boolean;
-  replyTo?: { author: string; text: string; messageId?: string };
+  senderVerified?: boolean;
+  senderIsOrg?: boolean;
+  senderIsGov?: boolean;
+  senderAffiliatedOrg?: string;
+  senderAffiliatedOrgAvatarUrl?: string;
+  replyTo?: {
+    author: string;
+    text: string;
+    messageId?: string;
+    authorVerified?: boolean;
+    authorIsOrg?: boolean;
+    authorIsGov?: boolean;
+    authorAffiliatedOrg?: string;
+    authorAffiliatedOrgAvatarUrl?: string;
+  };
   storyReply?: StoryReplyAttachment;
   edited?: boolean;
   unsent?: boolean;
@@ -678,6 +692,9 @@ export interface AiAgentSwitch {
 
 export interface NotificationPrefs {
   push_enabled: boolean;
+  posts: boolean;
+  suggested_posts: boolean;
+  community_posts: boolean;
   mentions_replies: boolean;
   likes_reposts: boolean;
   new_followers: boolean;
@@ -692,6 +709,9 @@ export interface NotificationPrefs {
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   push_enabled: true,
+  posts: true,
+  suggested_posts: true,
+  community_posts: true,
   mentions_replies: true,
   likes_reposts: true,
   new_followers: true,
@@ -726,12 +746,17 @@ export interface NotificationItem {
     | 'transfer'
     | 'subscribe'
     | 'market_trade'
+    | 'withdrawal'
+    | 'kz_reward'
     | 'call'
     | 'vibe'
     | 'space'
     | 'live'
     | 'repost'
     | 'post'
+    | 'suggested_post'
+    | 'suggested'
+    | 'community_post'
     | 'campus'
     | 'verification'
     | 'affiliate'
@@ -752,10 +777,11 @@ export interface NotificationItem {
   timeAgo: string;
   read: boolean;
   actorId?: string;
-  targetTab?: AppTab;
+  targetTab?: AppTab | 'wallet';
   targetPostId?: string;
   targetConversationId?: string;
   targetCommunitySlug?: string;
+  metadata?: Record<string, any>;
 }
 
 export interface MonetizationGate {

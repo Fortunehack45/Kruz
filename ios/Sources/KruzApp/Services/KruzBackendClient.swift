@@ -1,4 +1,6 @@
 import Foundation
+import CryptoKit
+import Security
 
 /// Kruz iOS Backend & Supabase client pointing to the live Kruz Supabase project.
 /// Uses the publishable key ONLY — never embed service_role secrets in client apps.
@@ -10,38 +12,181 @@ public final class KruzBackendClient {
     public var railwayBaseURL: String = "https://kruz-production.up.railway.app"
     public var publicAppURL: String = "https://app.kruzsocial.xyz"
 
-    public func postShareURL(_ id: String) -> String {
-        "\(publicAppURL)/post/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)"
-    }
-    public func profileShareURL(_ handle: String) -> String {
-        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
-        return "\(publicAppURL)/u/\(clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean)"
-    }
-    public func communityShareURL(_ slug: String) -> String {
-        let clean = slug.hasPrefix("k/") ? String(slug.dropFirst(2)) : slug
-        return "\(publicAppURL)/k/\(clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean)"
-    }
-    public func groupShareURL(_ codeOrId: String) -> String {
-        "\(publicAppURL)/g/\(codeOrId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? codeOrId)"
-    }
+    private let sessionDefaultsKey = "kruz_auth_session_v2"
+    private let pkceVerifierKey = "kruz_pkce_verifier_v1"
+    private let savedAccountsKey = "kruz_saved_accounts_v2"
+    private let keychainService = "xyz.kruzsocial.auth"
 
     public var accessToken: String? = nil
+    public var refreshToken: String? = nil
     public var currentUserId: String? = nil
+    public var currentEmail: String? = nil
 
     public var isSignedIn: Bool {
         !(accessToken ?? "").isEmpty && !(currentUserId ?? "").isEmpty
     }
 
-    private init() {}
+    private init() {
+        _ = restoreSession()
+    }
+
+    // MARK: - Share URLs
+
+    public func postShareURL(_ id: String) -> String {
+        "\(publicAppURL)/post/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)"
+    }
+
+    public func profileShareURL(_ handle: String) -> String {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        return "\(publicAppURL)/u/\(clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean)"
+    }
+
+    public func communityShareURL(_ slug: String) -> String {
+        let clean = slug.hasPrefix("k/") ? String(slug.dropFirst(2)) : slug
+        return "\(publicAppURL)/k/\(clean.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? clean)"
+    }
+
+    public func groupShareURL(_ codeOrId: String) -> String {
+        "\(publicAppURL)/g/\(codeOrId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? codeOrId)"
+    }
+
+    // MARK: - Session Persistence (Keychain + UserDefaults fallback)
+
+    private struct StoredSession: Codable {
+        let accessToken: String
+        let refreshToken: String?
+        let userId: String
+        let email: String?
+    }
+
+    @discardableResult
+    public func restoreSession() -> Bool {
+        if let kcData = readKeychain(account: sessionDefaultsKey),
+           let s = try? JSONDecoder().decode(StoredSession.self, from: kcData),
+           !s.accessToken.isEmpty, !s.userId.isEmpty {
+            accessToken = s.accessToken
+            refreshToken = s.refreshToken
+            currentUserId = s.userId
+            currentEmail = s.email
+            return true
+        }
+        if let udData = UserDefaults.standard.data(forKey: sessionDefaultsKey),
+           let s = try? JSONDecoder().decode(StoredSession.self, from: udData),
+           !s.accessToken.isEmpty, !s.userId.isEmpty {
+            accessToken = s.accessToken
+            refreshToken = s.refreshToken
+            currentUserId = s.userId
+            currentEmail = s.email
+            return true
+        }
+        return false
+    }
+
+    private func persistSession(access: String, refresh: String?, userId: String, email: String?) {
+        accessToken = access
+        refreshToken = refresh
+        currentUserId = userId
+        if let email, !email.isEmpty { currentEmail = email }
+        let stored = StoredSession(accessToken: access, refreshToken: refresh, userId: userId, email: email ?? currentEmail)
+        if let data = try? JSONEncoder().encode(stored) {
+            writeKeychain(data: data, account: sessionDefaultsKey)
+            UserDefaults.standard.set(data, forKey: sessionDefaultsKey)
+        }
+    }
+
+    public func signOut() {
+        accessToken = nil
+        refreshToken = nil
+        currentUserId = nil
+        currentEmail = nil
+        deleteKeychain(account: sessionDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: sessionDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: pkceVerifierKey)
+    }
+
+    private func writeKeychain(data: Data, account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(attrs as CFDictionary, nil)
+    }
+
+    private func readKeychain(account: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { return nil }
+        return data
+    }
+
+    private func deleteKeychain(account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
+    // MARK: - Core HTTP Helpers
+
+    private func buildRequest(
+        method: String,
+        urlString: String,
+        body: Any? = nil,
+        bearer: String? = nil,
+        extraHeaders: [String: String] = [:],
+        timeout: TimeInterval = 18
+    ) -> URLRequest? {
+        guard let url = URL(string: urlString) else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(bearer ?? accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
+        for (k, v) in extraHeaders {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let body {
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        return req
+    }
+
+    private func performWithRefresh(_ req: URLRequest, isAuthEndpoint: Bool = false) async throws -> (Data, HTTPURLResponse) {
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw NSError(domain: "KruzNet", code: -1, userInfo: [NSLocalizedDescriptionKey: "Network error"])
+        }
+        if http.statusCode == 401 && !isAuthEndpoint && !(refreshToken ?? "").isEmpty {
+            if await refreshSession() {
+                var retried = req
+                retried.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
+                let (d2, r2) = try await URLSession.shared.data(for: retried)
+                if let h2 = r2 as? HTTPURLResponse {
+                    return (d2, h2)
+                }
+            }
+        }
+        return (data, http)
+    }
 
     public func fetchTable(_ table: String, query: String = "") async -> [[String: Any]] {
         let qs = query.isEmpty ? "" : "?\(query.trimmingCharacters(in: CharacterSet(charactersIn: "?")))"
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/\(table)\(qs)") else { return [] }
-        var req = URLRequest(url: url)
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
+        guard let req = buildRequest(method: "GET", urlString: "\(supabaseURL)/rest/v1/\(table)\(qs)") else { return [] }
+        guard let (data, http) = try? await performWithRefresh(req),
               (200...299).contains(http.statusCode),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             return []
@@ -49,102 +194,320 @@ public final class KruzBackendClient {
         return arr
     }
 
-    public func callRPC(_ fnName: String, body: [String: Any] = [:]) async -> [String: Any]? {
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/\(fnName)") else { return nil }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
+    public func insertRow(_ table: String, payload: [String: Any]) async -> [String: Any]? {
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/\(table)",
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
+        ) else { return nil }
+        guard let (data, http) = try? await performWithRefresh(req),
               (200...299).contains(http.statusCode),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             return nil
         }
-        return obj
+        return arr.first
     }
 
-    public func signIn(email: String, password: String) async -> Result<[String: Any], Error> {
-        guard let url = URL(string: "\(supabaseURL)/auth/v1/token?grant_type=password") else {
-            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
+    public func patchTable(_ table: String, query: String, payload: [String: Any]) async -> Bool {
+        let qs = query.isEmpty ? "" : "?\(query.trimmingCharacters(in: CharacterSet(charactersIn: "?")))"
+        guard let req = buildRequest(
+            method: "PATCH",
+            urlString: "\(supabaseURL)/rest/v1/\(table)\(qs)",
+            body: payload,
+            extraHeaders: ["Prefer": "return=minimal"]
+        ) else { return false }
+        guard let (_, http) = try? await performWithRefresh(req) else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
+    public func deleteRow(_ table: String, query: String) async -> Bool {
+        let cleanQ = query.trimmingCharacters(in: CharacterSet(charactersIn: "?"))
+        guard !cleanQ.isEmpty,
+              let req = buildRequest(method: "DELETE", urlString: "\(supabaseURL)/rest/v1/\(table)?\(cleanQ)") else { return false }
+        guard let (_, http) = try? await performWithRefresh(req) else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
+    public func callRPC(_ fnName: String, body: [String: Any] = [:]) async -> [String: Any]? {
+        guard let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/rest/v1/rpc/\(fnName)", body: body) else { return nil }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode) else {
+            return nil
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return obj
+        }
+        if let str = try? JSONSerialization.jsonObject(with: data) as? String {
+            return ["value": str]
+        }
+        if let rawStr = String(data: data, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\" \n\r")), !rawStr.isEmpty {
+            return ["value": rawStr]
+        }
+        return [:]
+    }
+
+    public func callRPCResult(_ fnName: String, body: [String: Any] = [:]) async -> Result<[String: Any], Error> {
+        guard let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/rest/v1/rpc/\(fnName)", body: body) else {
+            return .failure(NSError(domain: "KruzRPC", code: -1, userInfo: [NSLocalizedDescriptionKey: "Something went wrong. Please try again."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) {
+                let rawMsg = (obj["message"] as? String) ?? (obj["error"] as? String) ?? (obj["hint"] as? String) ?? String(data: data, encoding: .utf8)
+                return .failure(NSError(domain: "KruzRPC", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(rawMsg)]))
+            }
+            if let ok = obj["ok"] as? Bool, ok == false {
+                let rawMsg = (obj["error"] as? String) ?? (obj["message"] as? String)
+                return .failure(NSError(domain: "KruzRPC", code: 400, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(rawMsg)]))
+            }
+            return .success(obj)
+        } catch {
+            return .failure(NSError(domain: "KruzRPC", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
+    }
+
+    public func callRPCArray(_ fnName: String, body: [String: Any] = [:]) async -> [[String: Any]] {
+        guard let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/rest/v1/rpc/\(fnName)", body: body) else { return [] }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return []
+        }
+        return arr
+    }
+
+    public func railwayRequest(method: String, path: String, body: [String: Any]? = nil) async -> Result<[String: Any], Error> {
+        guard let token = accessToken, !token.isEmpty else {
+            return .failure(NSError(domain: "KruzAPI", code: 401, userInfo: [NSLocalizedDescriptionKey: "Your session expired. Please sign in again."]))
+        }
+        guard let url = URL(string: "\(railwayBaseURL)\(path)") else {
+            return .failure(NSError(domain: "KruzAPI", code: -1, userInfo: [NSLocalizedDescriptionKey: "Something went wrong. Please try again."]))
+        }
+        var req = URLRequest(url: url, timeoutInterval: 22)
+        req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email, "password": password])
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            if !(200...299).contains(code) {
-                let msg = (obj["msg"] as? String) ?? (obj["error_description"] as? String) ?? "Invalid email or password"
-                return .failure(NSError(domain: "KruzAuth", code: code, userInfo: [NSLocalizedDescriptionKey: msg]))
+            if !(200...299).contains(code) || (obj["ok"] as? Bool) == false {
+                let rawErr = (obj["error"] as? String) ?? (obj["message"] as? String)
+                return .failure(NSError(domain: "KruzAPI", code: code, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(rawErr)]))
+            }
+            return .success(obj)
+        } catch {
+            return .failure(NSError(domain: "KruzAPI", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
+    }
+
+    // MARK: - Auth & OAuth (PKCE + Implicit + Session Refresh)
+
+    public func signIn(email: String, password: String) async -> Result<[String: Any], Error> {
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/auth/v1/token?grant_type=password",
+            body: ["email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password],
+            bearer: supabasePublishableKey
+        ) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Something went wrong. Please try again."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req, isAuthEndpoint: true)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) {
+                let raw = (obj["msg"] as? String) ?? (obj["error_description"] as? String) ?? (obj["error"] as? String)
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(raw, fallback: "Incorrect email or password.")]))
             }
             if let token = obj["access_token"] as? String,
                let user = obj["user"] as? [String: Any],
                let uid = user["id"] as? String {
-                accessToken = token
-                currentUserId = uid
+                persistSession(
+                    access: token,
+                    refresh: obj["refresh_token"] as? String,
+                    userId: uid,
+                    email: user["email"] as? String
+                )
             }
             return .success(obj)
         } catch {
-            return .failure(error)
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
         }
     }
 
     public func signUp(email: String, password: String, metadata: [String: Any] = [:]) async -> Result<[String: Any], Error> {
-        guard let url = URL(string: "\(supabaseURL)/auth/v1/signup") else {
-            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
+        var body: [String: Any] = ["email": email.trimmingCharacters(in: .whitespacesAndNewlines), "password": password]
+        if !metadata.isEmpty { body["data"] = metadata }
+        let redirect = "https://app.kruzsocial.xyz".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "https://app.kruzsocial.xyz"
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/auth/v1/signup?redirect_to=\(redirect)",
+            body: body,
+            bearer: supabasePublishableKey
+        ) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Something went wrong. Please try again."]))
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        var body: [String: Any] = ["email": email, "password": password]
-        if !metadata.isEmpty {
-            body["data"] = metadata
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let (data, http) = try await performWithRefresh(req, isAuthEndpoint: true)
             let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            if !(200...299).contains(code) {
-                let msg = (obj["msg"] as? String) ?? (obj["error_description"] as? String) ?? "Sign up failed"
-                return .failure(NSError(domain: "KruzAuth", code: code, userInfo: [NSLocalizedDescriptionKey: msg]))
+            if !(200...299).contains(http.statusCode) {
+                let raw = (obj["msg"] as? String) ?? (obj["error_description"] as? String) ?? (obj["error"] as? String)
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(raw, fallback: "Could not create your account. Please try again.")]))
             }
             if let token = obj["access_token"] as? String,
                let user = obj["user"] as? [String: Any],
                let uid = user["id"] as? String {
-                accessToken = token
-                currentUserId = uid
+                persistSession(
+                    access: token,
+                    refresh: obj["refresh_token"] as? String,
+                    userId: uid,
+                    email: user["email"] as? String
+                )
             }
             return .success(obj)
         } catch {
-            return .failure(error)
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
         }
     }
 
-    public func googleOAuthURL(redirectTo: String = "kruz://auth/callback") -> URL? {
-        let encoded = redirectTo.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? redirectTo
-        return URL(string: "\(supabaseURL)/auth/v1/authorize?provider=google&redirect_to=\(encoded)")
+    public func refreshSession() async -> Bool {
+        guard let rt = refreshToken, !rt.isEmpty,
+              let req = buildRequest(
+                method: "POST",
+                urlString: "\(supabaseURL)/auth/v1/token?grant_type=refresh_token",
+                body: ["refresh_token": rt],
+                bearer: supabasePublishableKey
+              ) else { return false }
+        guard let (data, http) = try? await URLSession.shared.data(for: req),
+              let resp = http as? HTTPURLResponse,
+              (200...299).contains(resp.statusCode),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let token = obj["access_token"] as? String,
+              let user = obj["user"] as? [String: Any],
+              let uid = user["id"] as? String else {
+            return false
+        }
+        persistSession(
+            access: token,
+            refresh: (obj["refresh_token"] as? String) ?? rt,
+            userId: uid,
+            email: user["email"] as? String
+        )
+        return true
     }
 
-    public func signOut() {
-        accessToken = nil
-        currentUserId = nil
+    public func validateSession() async -> Bool {
+        guard let token = accessToken, !token.isEmpty,
+              let req = buildRequest(method: "GET", urlString: "\(supabaseURL)/auth/v1/user", bearer: token) else {
+            return false
+        }
+        guard let (data, http) = try? await performWithRefresh(req) else { return isSignedIn }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            signOut()
+            return false
+        }
+        if (200...299).contains(http.statusCode),
+           let user = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let uid = user["id"] as? String {
+            currentUserId = uid
+            if let email = user["email"] as? String { currentEmail = email }
+            return true
+        }
+        return isSignedIn
     }
+
+    public func googleOAuthURL(redirectTo: String = "kruz://auth/callback") -> URL? {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let verifier = Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        UserDefaults.standard.set(verifier, forKey: pkceVerifierKey)
+        let digest = SHA256.hash(data: Data(verifier.utf8))
+        let challenge = Data(digest).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let encodedRedirect = redirectTo.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? redirectTo
+        return URL(string: "\(supabaseURL)/auth/v1/authorize?provider=google&redirect_to=\(encodedRedirect)&code_challenge=\(challenge)&code_challenge_method=S256")
+    }
+
+    public func exchangeOAuthCode(_ code: String) async -> Result<[String: Any], Error> {
+        guard let verifier = UserDefaults.standard.string(forKey: pkceVerifierKey), !verifier.isEmpty else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Google sign-in expired. Please try again."]))
+        }
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/auth/v1/token?grant_type=pkce",
+            body: ["auth_code": code, "code_verifier": verifier],
+            bearer: supabasePublishableKey
+        ) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Something went wrong. Please try again."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req, isAuthEndpoint: true)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) {
+                let raw = (obj["msg"] as? String) ?? (obj["error_description"] as? String)
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(raw, fallback: "Google sign-in failed. Please try again.")]))
+            }
+            if let token = obj["access_token"] as? String,
+               let user = obj["user"] as? [String: Any],
+               let uid = user["id"] as? String {
+                persistSession(
+                    access: token,
+                    refresh: obj["refresh_token"] as? String,
+                    userId: uid,
+                    email: user["email"] as? String
+                )
+            }
+            UserDefaults.standard.removeObject(forKey: pkceVerifierKey)
+            return .success(obj)
+        } catch {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
+    }
+
+    public func completeOAuthImplicit(token: String, refresh: String? = nil) async -> Result<[String: Any], Error> {
+        guard let req = buildRequest(method: "GET", urlString: "\(supabaseURL)/auth/v1/user", bearer: token) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not verify Google session."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req, isAuthEndpoint: true)
+            let userObj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) {
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Could not verify Google session."]))
+            }
+            if let uid = userObj["id"] as? String {
+                persistSession(access: token, refresh: refresh, userId: uid, email: userObj["email"] as? String)
+            }
+            return .success(["access_token": token, "refresh_token": refresh ?? "", "user": userObj])
+        } catch {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
+    }
+
+    public func sendPasswordResetEmail(_ email: String) async -> Bool {
+        let clean = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.contains("@"),
+              let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/auth/v1/recover", body: ["email": clean], bearer: supabasePublishableKey) else { return false }
+        guard let (_, http) = try? await performWithRefresh(req, isAuthEndpoint: true) else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
+    // MARK: - Onboarding, Handles & Profile Sync
 
     public struct HandleCheckResult {
         public let handle: String
         public let valid: Bool
         public let available: Bool
-        public let reason: String // "available" | "taken" | "reserved" | "invalid" | "error"
+        public let reason: String
     }
 
     public func checkHandleAvailability(_ handle: String) async -> HandleCheckResult {
@@ -167,10 +530,99 @@ public final class KruzBackendClient {
         )
     }
 
+    public func suggestAvailableHandles(base: String, exclude: String? = nil, limit: Int = 5) async -> [String]? {
+        var payload: [String: Any] = ["p_base": base, "p_limit": max(1, min(8, limit))]
+        if let exclude, !exclude.isEmpty { payload["p_exclude"] = exclude.lowercased() }
+        guard let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/rest/v1/rpc/suggest_available_handles", body: payload) else { return nil }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode) else { return nil }
+        if let arr = try? JSONSerialization.jsonObject(with: data) as? [String] { return arr }
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = obj["suggestions"] as? [String] { return arr }
+        return nil
+    }
+
+    public func fetchOnboardingSuggestions(limitSquads: Int = 12, limitCreators: Int = 12) async -> [String: Any]? {
+        await callRPC("get_onboarding_suggestions", body: [
+            "p_limit_squads": limitSquads,
+            "p_limit_creators": limitCreators,
+        ])
+    }
+
+    public func upsertProfile(
+        handle: String,
+        displayName: String,
+        campus: String,
+        homeHub: String,
+        interests: [String],
+        bio: String = "",
+        website: String = "",
+        location: String = "",
+        dobIso: String? = nil,
+        gender: String? = nil,
+        avatarUrl: String? = nil
+    ) async -> Bool {
+        guard let uid = currentUserId, !uid.isEmpty else { return false }
+        let safeHandle = String(handle.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
+        var payload: [String: Any] = [
+            "id": uid,
+            "handle": safeHandle.isEmpty ? "kruz_\(uid.prefix(6))" : safeHandle,
+            "display_name": String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16)),
+            "campus": campus.isEmpty ? "ALL" : campus,
+            "home_hub": homeHub.isEmpty ? "Lagos" : homeHub,
+            "bio": String(bio.prefix(160)),
+            "website": String(website.prefix(120)),
+            "location": String(location.prefix(80)),
+            "interests": interests,
+        ]
+        if let dobIso, !dobIso.isEmpty { payload["dob"] = dobIso }
+        if let gender, !gender.isEmpty { payload["gender"] = gender.lowercased() }
+        if let avatarUrl, !avatarUrl.isEmpty { payload["avatar_url"] = avatarUrl }
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/profiles",
+            body: payload,
+            extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal"]
+        ) else { return false }
+        if let (_, http) = try? await performWithRefresh(req), (200...299).contains(http.statusCode) {
+            return true
+        }
+        // Railway sync-profile fallback
+        let fb = await railwayRequest(method: "POST", path: "/v1/auth/sync-profile", body: payload)
+        if case .success = fb { return true }
+        return false
+    }
+
+    public func updateProfile(_ fields: [String: Any]) async -> Bool {
+        guard let uid = currentUserId, !uid.isEmpty else { return false }
+        return await patchTable("profiles", query: "id=eq.\(uid)", payload: fields)
+    }
+
+    // MARK: - Media Upload (`kruz-media` Storage)
+
+    public func uploadMedia(folder: String, fileName: String, data: Data, contentType: String = "image/jpeg") async -> String? {
+        guard let uid = currentUserId, !uid.isEmpty else { return nil }
+        let safeName = fileName.replacingOccurrences(of: "[^a-zA-Z0-9._-]", with: "_", options: .regularExpression)
+        let path = "\(uid)/\(folder)/\(Int(Date().timeIntervalSince1970 * 1000))_\(safeName)"
+        guard let url = URL(string: "\(supabaseURL)/storage/v1/object/kruz-media/\(path)") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 90)
+        req.httpMethod = "POST"
+        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.setValue("true", forHTTPHeaderField: "x-upsert")
+        req.httpBody = data
+        guard let (_, http) = try? await performWithRefresh(req), (200...299).contains(http.statusCode) else {
+            return nil
+        }
+        return "\(supabaseURL)/storage/v1/object/public/kruz-media/\(path)"
+    }
+
     // MARK: - Multi-Account Vault (max 10 accounts)
+
     public static let maxSavedAccounts = 10
 
-    public struct SavedIOSAccount: Codable, Identifiable {
+    public struct SavedIOSAccount: Codable, Identifiable, Hashable {
         public var id: String { userId }
         public let userId: String
         public let email: String
@@ -179,10 +631,12 @@ public final class KruzBackendClient {
         public let avatarUrl: String?
         public let accessToken: String
         public let refreshToken: String
+        public let accountTier: String
+        public let isSquareAvatar: Bool
     }
 
     public func listSavedAccounts() -> [SavedIOSAccount] {
-        guard let data = UserDefaults.standard.data(forKey: "kruz_saved_accounts_v1"),
+        guard let data = UserDefaults.standard.data(forKey: savedAccountsKey),
               let list = try? JSONDecoder().decode([SavedIOSAccount].self, from: data) else {
             return []
         }
@@ -194,187 +648,406 @@ public final class KruzBackendClient {
         guard list.count < Self.maxSavedAccounts else { return }
         list.insert(acc, at: 0)
         if let data = try? JSONEncoder().encode(Array(list.prefix(Self.maxSavedAccounts))) {
-            UserDefaults.standard.set(data, forKey: "kruz_saved_accounts_v1")
+            UserDefaults.standard.set(data, forKey: savedAccountsKey)
         }
     }
 
-    // MARK: - v30–v32.5 Production RPCs (Delete, Analytics, Calls, Push, Pin)
+    public func switchAccount(userId: String) -> Bool {
+        guard let target = listSavedAccounts().first(where: { $0.userId == userId }) else { return false }
+        persistSession(
+            access: target.accessToken,
+            refresh: target.refreshToken.isEmpty ? nil : target.refreshToken,
+            userId: target.userId,
+            email: target.email
+        )
+        return true
+    }
+
+    public func removeSavedAccount(userId: String) {
+        let remaining = listSavedAccounts().filter { $0.userId != userId }
+        if let data = try? JSONEncoder().encode(remaining) {
+            UserDefaults.standard.set(data, forKey: savedAccountsKey)
+        }
+    }
+
+    // MARK: - Posts, Comments, Polls, Squads, Communities & Stories
+
     public func deleteOwnPost(_ postId: String) async -> Bool {
         await callRPC("delete_own_post", body: ["p_post_id": postId]) != nil
     }
 
-    public func fetchMyAnalytics(range: String = "28D") async -> [String: Any]? {
-        await callRPC("fetch_my_analytics", body: ["p_range": range])
+    public func editOwnPost(postId: String, body: String, title: String? = nil) async -> Bool {
+        var payload: [String: Any] = ["p_post_id": postId, "p_body": body]
+        if let title { payload["p_title"] = title }
+        return await callRPC("edit_own_post", body: payload) != nil
     }
 
-    public func createCall(callType: String, title: String, inviteeIds: [String], scheduledForIso: String?) async -> [String: Any]? {
+    public func setPinnedPost(_ postId: String?) async -> Bool {
+        await updateProfile(["pinned_post_id": postId ?? NSNull()])
+    }
+
+    public func setPostReplyPolicy(postId: String, policy: String) async -> Bool {
+        await patchTable("posts", query: "id=eq.\(postId)", payload: ["reply_policy": policy])
+    }
+
+    public func togglePostEngagement(postId: String, kind: String, active: Bool, note: String? = nil) async -> Bool {
+        guard let uid = currentUserId, !uid.isEmpty else { return false }
+        if active {
+            var payload: [String: Any] = ["post_id": postId, "user_id": uid, "kind": kind]
+            if let note { payload["note"] = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(280)) }
+            guard let req = buildRequest(
+                method: "POST",
+                urlString: "\(supabaseURL)/rest/v1/post_engagements?on_conflict=post_id,user_id,kind",
+                body: payload,
+                extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal"]
+            ) else { return false }
+            guard let (_, http) = try? await performWithRefresh(req) else { return false }
+            return (200...299).contains(http.statusCode)
+        } else {
+            return await deleteRow("post_engagements", query: "post_id=eq.\(postId)&user_id=eq.\(uid)&kind=eq.\(kind)")
+        }
+    }
+
+    public func togglePollVote(postId: String, optionId: String) async -> [String: Any]? {
+        await callRPC("toggle_poll_vote", body: ["p_post_id": postId, "p_option_id": optionId])
+    }
+
+    public func setSquadVote(postId: String, direction: Int) async -> [String: Any]? {
+        await callRPC("set_squad_vote", body: ["p_post_id": postId, "p_direction": max(-1, min(1, direction))])
+    }
+
+    public func insertComment(postId: String, body: String, parentId: String? = nil, anonymousMask: Bool = false) async -> [String: Any]? {
+        guard let uid = currentUserId, !uid.isEmpty else { return nil }
+        var payload: [String: Any] = [
+            "post_id": postId,
+            "author_id": uid,
+            "body": body,
+            "anonymous_mask": anonymousMask,
+        ]
+        if let parentId, !parentId.isEmpty { payload["parent_comment_id"] = parentId }
+        return await insertRow("post_comments", payload: payload)
+    }
+
+    public func editOwnComment(commentId: String, body: String) async -> Bool {
+        await callRPC("edit_own_comment", body: ["p_comment_id": commentId, "p_body": body]) != nil
+    }
+
+    public func deleteOwnCommentAny(commentId: String) async -> Bool {
+        await callRPC("delete_own_comment_any", body: ["p_comment_id": commentId]) != nil
+    }
+
+    public func toggleCommentEngagement(commentId: String, kind: String) async -> [String: Any]? {
+        await callRPC("toggle_comment_engagement", body: ["p_comment_id": commentId, "p_kind": kind])
+    }
+
+    public func joinCommunity(slug: String) async -> Bool {
+        await callRPC("join_community", body: ["p_slug": slug]) != nil
+    }
+
+    public func leaveCommunity(slug: String) async -> Bool {
+        await callRPC("leave_community", body: ["p_slug": slug]) != nil
+    }
+
+    public func createCommunity(slug: String, name: String, description: String, campus: String, accentColor: String, iconUrl: String?, bannerUrl: String?, rules: [String], isPrivate: Bool) async -> Result<[String: Any], Error> {
+        await callRPCResult("create_community", body: [
+            "p_slug": slug,
+            "p_name": name,
+            "p_description": description,
+            "p_campus": campus,
+            "p_accent_color": accentColor,
+            "p_icon_url": iconUrl ?? NSNull(),
+            "p_banner_url": bannerUrl ?? NSNull(),
+            "p_rules": rules,
+            "p_is_private": isPrivate,
+        ])
+    }
+
+    public func updateCommunity(slug: String, name: String, description: String, iconUrl: String?, bannerUrl: String?, rules: [String], isPrivate: Bool) async -> Result<[String: Any], Error> {
+        await callRPCResult("update_community", body: [
+            "p_slug": slug,
+            "p_name": name,
+            "p_description": description,
+            "p_icon_url": iconUrl ?? NSNull(),
+            "p_banner_url": bannerUrl ?? NSNull(),
+            "p_rules": rules,
+            "p_is_private": isPrivate,
+        ])
+    }
+
+    public func listCommunityMembers(slug: String, limit: Int = 60) async -> [[String: Any]] {
+        let norm = slug.hasPrefix("k/") ? slug : "k/\(slug)"
+        return await callRPCArray("list_community_members", body: ["p_slug": norm, "p_limit": limit])
+    }
+
+    public func setCommunityMemberRole(slug: String, targetUserId: String, role: String) async -> Bool {
+        await callRPC("set_community_member_role", body: ["p_slug": slug, "p_target_user_id": targetUserId, "p_role": role]) != nil
+    }
+
+    // Stories
+    public func recordStoryView(storyId: String) async -> [String: Any]? {
+        await callRPC("record_story_view", body: ["p_story_id": storyId])
+    }
+
+    public func toggleStoryLike(storyId: String) async -> [String: Any]? {
+        await callRPC("toggle_story_like", body: ["p_story_id": storyId])
+    }
+
+    public func listStoryViewers(storyId: String) async -> [[String: Any]] {
+        await callRPCArray("list_story_viewers", body: ["p_story_id": storyId])
+    }
+
+    public func deleteOwnStory(storyId: String) async -> Bool {
+        await callRPC("delete_own_story", body: ["p_story_id": storyId]) != nil
+    }
+
+    // MARK: - Spaces
+
+    public func createSpace(title: String, topic: String, campus: String, scheduledForIso: String?, recordSpace: Bool, postBody: String?) async -> Result<[String: Any], Error> {
+        await callRPCResult("create_space", body: [
+            "p_title": title,
+            "p_topic": topic,
+            "p_campus": campus,
+            "p_scheduled_for": scheduledForIso ?? NSNull(),
+            "p_record_space": recordSpace,
+            "p_post_body": postBody ?? NSNull(),
+        ])
+    }
+
+    public func startScheduledSpace(spaceId: String) async -> Bool {
+        await callRPC("start_scheduled_space", body: ["p_space_id": spaceId]) != nil
+    }
+
+    public func endSpace(spaceId: String) async -> Bool {
+        await callRPC("end_space", body: ["p_space_id": spaceId]) != nil
+    }
+
+    public func joinSpace(spaceId: String) async -> [String: Any]? {
+        await callRPC("join_space", body: ["p_space_id": spaceId])
+    }
+
+    public func leaveSpace(spaceId: String) async -> Bool {
+        await callRPC("leave_space", body: ["p_space_id": spaceId]) != nil
+    }
+
+    public func toggleSpaceReminder(spaceId: String) async -> [String: Any]? {
+        await callRPC("toggle_space_reminder", body: ["p_space_id": spaceId])
+    }
+
+    public func getSpaceRoomState(spaceId: String) async -> [String: Any]? {
+        await callRPC("get_space_room_state", body: ["p_space_id": spaceId])
+    }
+
+    public func setSpaceMute(spaceId: String, muted: Bool, targetUserId: String? = nil) async -> Bool {
+        var body: [String: Any] = ["p_space_id": spaceId, "p_muted": muted]
+        if let targetUserId { body["p_target_user_id"] = targetUserId }
+        return await callRPC("set_space_mute", body: body) != nil
+    }
+
+    public func toggleSpaceHand(spaceId: String, raised: Bool) async -> Bool {
+        await callRPC("toggle_space_hand", body: ["p_space_id": spaceId, "p_raised": raised]) != nil
+    }
+
+    public func sendSpaceMessage(spaceId: String, body: String) async -> Bool {
+        await callRPC("send_space_message", body: ["p_space_id": spaceId, "p_body": body]) != nil
+    }
+
+    public func sendSpaceReaction(spaceId: String, emoji: String) async -> Bool {
+        await callRPC("send_space_reaction", body: ["p_space_id": spaceId, "p_emoji": emoji]) != nil
+    }
+
+    public func saveSpaceRecording(spaceId: String, audioUrl: String, durationSec: Int?) async -> Bool {
+        var body: [String: Any] = ["p_space_id": spaceId, "p_audio_url": audioUrl]
+        if let durationSec { body["p_duration_sec"] = durationSec }
+        return await callRPC("save_space_recording", body: body) != nil
+    }
+
+    // MARK: - Chat, Groups, Calls & VibeMatch
+
+    public func startOrGetDm(otherUserId: String) async -> String? {
+        guard let res = await callRPC("start_or_get_dm", body: ["p_other_user_id": otherUserId]) else { return nil }
+        return (res["value"] as? String) ?? (res["id"] as? String)
+    }
+
+    public func sendMessage(
+        conversationId: String,
+        body: String,
+        replyToId: String? = nil,
+        storyReply: StoryReplyAttachment? = nil,
+        mediaUrl: String? = nil,
+        mediaType: String? = nil,
+        isVoiceNote: Bool = false,
+        voiceDuration: String? = nil,
+        attachment: [String: Any]? = nil
+    ) async -> [String: Any]? {
+        guard let uid = currentUserId, !uid.isEmpty else { return nil }
+        var payload: [String: Any] = [
+            "conversation_id": conversationId,
+            "sender_id": uid,
+            "body": body,
+            "status": "sent",
+        ]
+        if let replyToId, !replyToId.isEmpty { payload["reply_to_id"] = replyToId }
+        if let storyReply {
+            payload["story_reply"] = [
+                "story_id": storyReply.storyId,
+                "author_name": storyReply.authorName,
+                "author_handle": storyReply.authorHandle,
+                "slide_type": storyReply.slideType,
+                "media_url": storyReply.mediaUrl ?? NSNull(),
+                "caption": storyReply.caption,
+                "text_overlay": storyReply.textOverlay,
+                "bg_hex_start": storyReply.bgHexStart,
+                "bg_hex_end": storyReply.bgHexEnd,
+            ]
+        }
+        if let mediaUrl { payload["media_url"] = mediaUrl }
+        if let mediaType { payload["media_type"] = mediaType }
+        if isVoiceNote {
+            payload["is_voice_note"] = true
+            if let voiceDuration { payload["voice_duration"] = voiceDuration }
+        }
+        if let attachment { payload["attachment"] = attachment }
+        return await insertRow("messages", payload: payload)
+    }
+
+    public func editMessage(messageId: String, newBody: String) async -> Bool {
+        let iso = ISO8601DateFormatter().string(from: Date())
+        return await patchTable("messages", query: "id=eq.\(messageId)", payload: ["body": newBody, "edited_at": iso])
+    }
+
+    public func unsendMessage(messageId: String) async -> Bool {
+        let iso = ISO8601DateFormatter().string(from: Date())
+        return await patchTable("messages", query: "id=eq.\(messageId)", payload: ["body": "", "unsent_at": iso])
+    }
+
+    public func markConversationRead(conversationId: String) async -> Bool {
+        if await callRPC("mark_conversation_messages_read", body: ["p_conversation_id": conversationId]) != nil {
+            return true
+        }
+        guard let uid = currentUserId else { return false }
+        return await patchTable("conversation_members", query: "conversation_id=eq.\(conversationId)&user_id=eq.\(uid)", payload: ["unread_count": 0])
+    }
+
+    public func setConversationMuted(conversationId: String, muted: Bool, snoozeHours: Int? = nil) async -> Bool {
+        await callRPC("set_conversation_muted", body: [
+            "p_conversation_id": conversationId,
+            "p_muted": muted,
+            "p_snooze_hours": snoozeHours ?? NSNull(),
+        ]) != nil
+    }
+
+    public func togglePinConversation(conversationId: String) async -> [String: Any]? {
+        await callRPC("toggle_pin_conversation", body: ["p_conversation_id": conversationId])
+    }
+
+    public func togglePinMessage(conversationId: String, messageId: String) async -> [String: Any]? {
+        await callRPC("toggle_pin_message", body: ["p_conversation_id": conversationId, "p_message_id": messageId])
+    }
+
+    public func listMessageReaders(messageId: String) async -> [String: Any]? {
+        await callRPC("list_message_readers", body: ["p_message_id": messageId])
+    }
+
+    public func createGroupChat(title: String, description: String, rules: [String], avatarUrl: String?, bannerUrl: String?, accentColor: String, isPublic: Bool) async -> Result<[String: Any], Error> {
+        await callRPCResult("create_group_chat", body: [
+            "p_title": title,
+            "p_description": description,
+            "p_rules": rules,
+            "p_avatar_url": avatarUrl ?? NSNull(),
+            "p_banner_url": bannerUrl ?? NSNull(),
+            "p_accent_color": accentColor,
+            "p_is_public": isPublic,
+        ])
+    }
+
+    public func updateGroupChat(conversationId: String, title: String, description: String, rules: [String], avatarUrl: String?, bannerUrl: String?, isPublic: Bool) async -> Result<[String: Any], Error> {
+        await callRPCResult("update_group_chat", body: [
+            "p_conversation_id": conversationId,
+            "p_title": title,
+            "p_description": description,
+            "p_rules": rules,
+            "p_avatar_url": avatarUrl ?? NSNull(),
+            "p_banner_url": bannerUrl ?? NSNull(),
+            "p_is_public": isPublic,
+        ])
+    }
+
+    public func joinGroupChat(conversationId: String? = nil, inviteCode: String? = nil) async -> Result<[String: Any], Error> {
+        await callRPCResult("join_group_chat", body: [
+            "p_conversation_id": conversationId ?? NSNull(),
+            "p_invite_code": inviteCode ?? NSNull(),
+        ])
+    }
+
+    public func leaveGroupChat(conversationId: String) async -> Bool {
+        await callRPC("leave_group_chat", body: ["p_conversation_id": conversationId]) != nil
+    }
+
+    // Calls
+    public func listMutualFriends() async -> [[String: Any]] {
+        await callRPCArray("list_mutual_friends")
+    }
+
+    public func listMyCalls() async -> [[String: Any]] {
+        await callRPCArray("list_my_calls")
+    }
+
+    public func createCall(callType: String, title: String, inviteeIds: [String], scheduledForIso: String? = nil, conversationId: String? = nil) async -> Result<[String: Any], Error> {
         var payload: [String: Any] = [
             "p_call_type": callType,
             "p_title": title,
             "p_invitee_ids": inviteeIds,
+            "p_scheduled_for": scheduledForIso ?? NSNull(),
         ]
-        if let iso = scheduledForIso { payload["p_scheduled_for"] = iso }
-        return await callRPC("create_call", body: payload)
-    }
-
-    public func inviteToCall(callId: String, inviteeId: String) async -> [String: Any]? {
-        await callRPC("invite_to_call", body: ["p_call_id": callId, "p_invitee_id": inviteeId])
-    }
-
-    public func respondToCall(callId: String, action: String) async -> [String: Any]? {
-        await callRPC("respond_to_call", body: ["p_call_id": callId, "p_action": action])
-    }
-
-    public func joinCallByCode(_ code: String) async -> [String: Any]? {
-        await callRPC("join_call_by_code", body: ["p_invite_code": code])
-    }
-
-    // MARK: - Paystack Payments & Monetization (via Railway API)
-    public func fetchMonetizationStatus() async -> [String: Any]? {
-        await callRPC("get_my_monetization_status")
-    }
-
-    public func initializePaystackCheckout(kind: String, billingCycle: String = "monthly", verificationRequestId: String? = nil) async -> Result<[String: Any], Error> {
-        guard let token = accessToken, !token.isEmpty else {
-            return .failure(NSError(domain: "KruzPay", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign in required"]))
+        if let conversationId, !conversationId.isEmpty {
+            payload["p_conversation_id"] = conversationId
         }
-        guard let url = URL(string: "\(railwayBaseURL)/v1/payments/paystack/initialize") else {
-            return .failure(NSError(domain: "KruzPay", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid payment endpoint"]))
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        var body: [String: Any] = [
-            "kind": kind,
-            "billingCycle": billingCycle,
-            "source": "ios",
-            "callbackUrl": "kruz://payment/callback",
-        ]
-        if let vId = verificationRequestId, !vId.isEmpty {
-            body["verificationRequestId"] = vId
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            if !(200...299).contains(code) || (obj["ok"] as? Bool) == false {
-                let msg = (obj["error"] as? String) ?? "Could not start Paystack checkout"
-                return .failure(NSError(domain: "KruzPay", code: code, userInfo: [NSLocalizedDescriptionKey: msg]))
-            }
-            return .success(obj)
-        } catch {
-            return .failure(error)
-        }
+        return await callRPCResult("create_call", body: payload)
     }
 
-    public func verifyPaystackPayment(reference: String) async -> [String: Any]? {
-        guard let token = accessToken, !token.isEmpty,
-              let enc = reference.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "\(railwayBaseURL)/v1/payments/paystack/verify?reference=\(enc)") else { return nil }
-        var req = URLRequest(url: url)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return obj
+    public func inviteToCall(callId: String, inviteeId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("invite_to_call", body: ["p_call_id": callId, "p_invitee_id": inviteeId])
     }
 
-    public func initializeWalletDeposit(amountKobo: Int) async -> Result<[String: Any], Error> {
-        guard let token = accessToken, !token.isEmpty,
-              let url = URL(string: "\(railwayBaseURL)/v1/wallet/deposit/initialize") else {
-            return .failure(NSError(domain: "KruzPay", code: 401, userInfo: [NSLocalizedDescriptionKey: "Sign in required"]))
-        }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "amountKobo": amountKobo,
-            "source": "ios",
-            "callbackUrl": "kruz://payment/callback",
-        ])
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            if !(200...299).contains(code) || (obj["ok"] as? Bool) == false {
-                return .failure(NSError(domain: "KruzPay", code: code, userInfo: [NSLocalizedDescriptionKey: (obj["error"] as? String) ?? "Deposit failed"]))
-            }
-            return .success(obj)
-        } catch {
-            return .failure(error)
-        }
+    public func respondToCall(callId: String, action: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("respond_to_call", body: ["p_call_id": callId, "p_action": action])
     }
 
-    public func sendWalletP2P(recipientHandle: String, amountKobo: Int, note: String, pin: String) async -> [String: Any]? {
-        await callRPC("send_wallet_p2p", body: [
-            "p_recipient_handle": recipientHandle,
-            "p_amount_kobo": amountKobo,
-            "p_note": note,
-            "p_pin": pin,
+    public func joinCallByCode(_ code: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("join_call_by_code", body: ["p_invite_code": code])
+    }
+
+    // VibeMatch RPCs (v61 canonical 4-arg join + heartbeat + leave + end + report + whisper)
+    public func joinVibeQueue(mode: String, campus: String, topic: String, verifiedOnly: Bool) async -> Result<[String: Any], Error> {
+        await callRPCResult("join_vibe_queue", body: [
+            "p_mode": mode,
+            "p_campus": campus,
+            "p_topic": topic,
+            "p_verified_only": verifiedOnly,
         ])
     }
 
-    public func setWalletPin(pin: String, currentPin: String? = nil) async -> [String: Any]? {
-        var payload: [String: Any] = ["p_pin": pin]
-        if let currentPin, !currentPin.isEmpty { payload["p_current_pin"] = currentPin }
-        return await callRPC("set_wallet_pin", body: payload)
+    public func heartbeatVibeQueue() async {
+        _ = await callRPC("heartbeat_vibe_queue")
     }
 
-    public func suggestAvailableHandles(base: String, exclude: String? = nil, limit: Int = 5) async -> [String]? {
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/suggest_available_handles") else { return nil }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        var payload: [String: Any] = ["p_base": base, "p_limit": max(1, min(8, limit))]
-        if let exclude, !exclude.isEmpty {
-            payload["p_exclude"] = exclude.lowercased()
-        }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [String] else {
-            return nil
-        }
-        return arr
+    public func leaveVibeQueue() async {
+        _ = await callRPC("leave_vibe_queue")
     }
 
-    // MARK: - v32.5–v32.7 Public Groups, Org Affiliate Invites & 15-Min Premium Edit
-
-    public func inviteOrgAffiliate(handle: String, accessToken: String) async -> Bool {
-        await callVoidRpc(name: "invite_org_affiliate", body: ["p_handle": handle.replacingOccurrences(of: "@", with: "")], accessToken: accessToken)
+    public func endVibeSession(sessionId: String, reason: String = "ended") async -> Bool {
+        await callRPC("end_vibe_session", body: ["p_session_id": sessionId, "p_reason": reason]) != nil
     }
 
-    public func removeOrgAffiliate(handle: String, accessToken: String) async -> Bool {
-        await callVoidRpc(name: "remove_org_affiliate", body: ["p_handle": handle.replacingOccurrences(of: "@", with: "")], accessToken: accessToken)
+    public func reportVibeSession(sessionId: String, reason: String = "inappropriate") async -> Bool {
+        await callRPC("report_vibe_session", body: ["p_session_id": sessionId, "p_reason": reason]) != nil
     }
 
-    public func respondOrgAffiliateInvite(orgId: String, accept: Bool, accessToken: String) async -> Bool {
-        await callVoidRpc(name: "respond_org_affiliate_invite", body: ["p_org_id": orgId, "p_accept": accept], accessToken: accessToken)
+    public func sendVibeMessage(sessionId: String, body: String) async -> Bool {
+        await callRPC("send_vibe_message", body: ["p_session_id": sessionId, "p_body": body]) != nil
     }
 
-    public func editOwnPost(postId: String, body: String, title: String? = nil, accessToken: String) async -> Bool {
-        var payload: [String: Any] = ["p_post_id": postId, "p_body": body]
-        if let title { payload["p_title"] = title }
-        return await callVoidRpc(name: "edit_own_post", body: payload, accessToken: accessToken)
-    }
-
-    public func editOwnComment(commentId: String, body: String, accessToken: String) async -> Bool {
-        await callVoidRpc(name: "edit_own_comment", body: ["p_comment_id": commentId, "p_body": body], accessToken: accessToken)
-    }
-
-    public func deleteOwnComment(commentId: String, accessToken: String) async -> Bool {
-        await callVoidRpc(name: "delete_own_comment", body: ["p_comment_id": commentId], accessToken: accessToken)
-    }
-
-    public func deleteOwnCommentAny(commentId: String) async -> Bool {
-        guard let token = accessToken, !token.isEmpty else { return false }
-        return await callVoidRpc(name: "delete_own_comment_any", body: ["p_comment_id": commentId], accessToken: token)
-    }
+    // MARK: - Follow, Profile, Analytics, Notifications & Push
 
     public func toggleFollow(handle: String) async -> [String: Any]? {
         let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
@@ -387,116 +1060,264 @@ public final class KruzBackendClient {
     }
 
     public func setPostNotificationMode(handle: String, mode: String) async -> Bool {
-        guard let token = accessToken, !token.isEmpty else { return false }
         let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
-        return await callVoidRpc(name: "set_post_notification_mode", body: ["p_target_handle": clean, "p_mode": mode], accessToken: token)
+        return await callRPC("set_post_notification_mode", body: ["p_target_handle": clean, "p_mode": mode]) != nil
     }
 
-    public func listCommunityMembers(slug: String, limit: Int = 60) async -> [[String: Any]] {
-        let norm = slug.hasPrefix("k/") ? slug : "k/\(slug)"
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/list_community_members") else { return [] }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_slug": norm, "p_limit": limit])
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return []
-        }
-        return arr
+    public func fetchMyAnalytics(range: String = "28D") async -> [String: Any]? {
+        await callRPC("fetch_my_analytics", body: ["p_range": range])
     }
 
-    // MARK: - v34 Stories, Comment Engagements & Daily KZ Reward
-
-    public func recordStoryView(storyId: String) async -> [String: Any]? {
-        await callRPC("record_story_view", body: ["p_story_id": storyId])
+    public func markNotificationsRead(notificationId: String? = nil) async -> Bool {
+        await callRPC("mark_notifications_read", body: ["p_notification_id": notificationId ?? NSNull()]) != nil
     }
 
-    public func toggleStoryLike(storyId: String) async -> [String: Any]? {
-        await callRPC("toggle_story_like", body: ["p_story_id": storyId])
+    public func updateNotificationPreferences(_ prefs: NotificationPrefs) async -> Bool {
+        await callRPC("update_notification_preferences", body: ["p_prefs": prefs.toDictionary()]) != nil
     }
 
-    public func listStoryViewers(storyId: String) async -> [[String: Any]] {
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/list_story_viewers") else { return [] }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken ?? supabasePublishableKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_story_id": storyId])
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return []
-        }
-        return arr
+    public func sendTestPushNotification() async -> Result<[String: Any], Error> {
+        await railwayRequest(method: "POST", path: "/v1/push/test", body: [:])
     }
 
-    public func deleteOwnStory(storyId: String) async -> Bool {
-        guard let token = accessToken, !token.isEmpty else { return false }
-        return await callVoidRpc(name: "delete_own_story", body: ["p_story_id": storyId], accessToken: token)
-    }
-
-    public func toggleCommentEngagement(commentId: String, kind: String) async -> [String: Any]? {
-        await callRPC("toggle_comment_engagement", body: ["p_comment_id": commentId, "p_kind": kind])
-    }
-
-    public func claimDailyKzReward() async -> [String: Any]? {
-        await callRPC("claim_daily_kz_reward", body: [:])
-    }
-
-    public func sendStoryReplyMessage(
-        conversationId: String,
-        senderId: String,
-        body: String,
-        storyReply: StoryReplyAttachment
-    ) async -> Bool {
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/messages"),
-              let token = accessToken, !token.isEmpty else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        var sr: [String: Any] = [
-            "story_id": storyReply.storyId,
-            "author_name": storyReply.authorName,
-            "author_handle": storyReply.authorHandle,
-            "slide_type": storyReply.slideType,
-            "caption": storyReply.caption,
-            "text_overlay": storyReply.textOverlay,
-            "bg_hex_start": storyReply.bgHexStart,
-            "bg_hex_end": storyReply.bgHexEnd,
+    public func registerPushToken(token: String, deviceLabel: String = "iPhone") async -> Bool {
+        guard let uid = currentUserId, !uid.isEmpty, let access = accessToken, !access.isEmpty else { return false }
+        let iso = ISO8601DateFormatter().string(from: Date())
+        let body: [String: Any] = [
+            "user_id": uid,
+            "token": token,
+            "platform": "ios",
+            "device_label": deviceLabel,
+            "updated_at": iso,
         ]
-        if let mediaUrl = storyReply.mediaUrl { sr["media_url"] = mediaUrl }
-        let payload: [String: Any] = [
-            "conversation_id": conversationId,
-            "sender_id": senderId,
-            "body": body,
-            "status": "sent",
-            "story_reply": sr,
-        ]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-        guard let (_, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse else { return false }
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/device_push_tokens?on_conflict=user_id,token",
+            body: body,
+            bearer: access,
+            extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal"]
+        ) else { return false }
+        guard let (_, http) = try? await performWithRefresh(req) else { return false }
         return (200...299).contains(http.statusCode)
     }
 
-    private func callVoidRpc(name: String, body: [String: Any], accessToken: String) async -> Bool {
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/\(name)") else { return false }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(supabasePublishableKey, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (_, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse else { return false }
-        return (200...299).contains(http.statusCode)
+    public func inviteOrgAffiliate(handle: String) async -> Bool {
+        await callRPC("invite_org_affiliate", body: ["p_handle": handle.replacingOccurrences(of: "@", with: "")]) != nil
+    }
+
+    public func removeOrgAffiliate(handle: String) async -> Bool {
+        await callRPC("remove_org_affiliate", body: ["p_handle": handle.replacingOccurrences(of: "@", with: "")]) != nil
+    }
+
+    public func respondOrgAffiliateInvite(orgId: String, accept: Bool) async -> Bool {
+        await callRPC("respond_org_affiliate_invite", body: ["p_org_id": orgId, "p_accept": accept]) != nil
+    }
+
+    public func listOrgAffiliates() async -> [[String: Any]] {
+        await callRPCArray("list_org_affiliates")
+    }
+
+    public func submitVerificationRequest(requestedTier: String, orgName: String, category: String, officialEmail: String, websiteUrl: String, campus: String, proofUrl: String, notes: String, billingCycle: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("submit_verification_request", body: [
+            "p_requested_tier": requestedTier,
+            "p_org_name": orgName,
+            "p_category": category,
+            "p_official_email": officialEmail,
+            "p_website_url": websiteUrl,
+            "p_campus": campus,
+            "p_proof_url": proofUrl,
+            "p_notes": notes,
+            "p_billing_cycle": billingCycle,
+        ])
+    }
+
+    public func fetchMyVerificationRequests() async -> [[String: Any]] {
+        await callRPCArray("my_verification_requests")
+    }
+
+    // MARK: - Wallet, Paystack, Payouts, Post Market & KZ
+
+    public func fetchMonetizationStatus() async -> [String: Any]? {
+        await callRPC("get_my_monetization_status")
+    }
+
+    public func enrollCreatorProgram(_ program: String) async -> Result<[String: Any], Error> {
+        await railwayRequest(method: "POST", path: "/v1/monetization/enroll", body: ["program": program])
+    }
+
+    public func initializePaystackCheckout(kind: String, billingCycle: String = "monthly", verificationRequestId: String? = nil, amountKobo: Int64? = nil, recipientId: String? = nil) async -> Result<[String: Any], Error> {
+        var body: [String: Any] = [
+            "kind": kind,
+            "billingCycle": billingCycle,
+            "source": "ios",
+            "callbackUrl": "kruz://payment/callback",
+        ]
+        if let vId = verificationRequestId, !vId.isEmpty { body["verificationRequestId"] = vId }
+        if let amountKobo, amountKobo > 0 { body["amountKobo"] = amountKobo }
+        if let recipientId, !recipientId.isEmpty { body["recipientId"] = recipientId }
+        return await railwayRequest(method: "POST", path: "/v1/payments/paystack/initialize", body: body)
+    }
+
+    public func verifyPaystackPayment(reference: String) async -> [String: Any]? {
+        let enc = reference.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? reference
+        let res = await railwayRequest(method: "GET", path: "/v1/payments/paystack/verify?reference=\(enc)")
+        if case .success(let obj) = res { return obj }
+        return nil
+    }
+
+    public func initializeWalletDeposit(amountKobo: Int64) async -> Result<[String: Any], Error> {
+        await railwayRequest(method: "POST", path: "/v1/wallet/deposit/initialize", body: [
+            "amountKobo": amountKobo,
+            "source": "ios",
+            "callbackUrl": "kruz://payment/callback",
+        ])
+    }
+
+    public func chargeWalletDeposit(amountKobo: Int64, channel: String, ussdType: String? = nil) async -> Result<[String: Any], Error> {
+        var body: [String: Any] = [
+            "amountKobo": amountKobo,
+            "channel": channel,
+            "source": "ios",
+        ]
+        if let ussdType, !ussdType.isEmpty { body["ussdType"] = ussdType }
+        return await railwayRequest(method: "POST", path: "/v1/wallet/deposit/charge", body: body)
+    }
+
+    public func startDirectCharge(kind: String, channel: String, billingCycle: String = "monthly", amountKobo: Int64? = nil, recipientId: String? = nil, verificationRequestId: String? = nil, ussdType: String? = nil) async -> Result<[String: Any], Error> {
+        var body: [String: Any] = [
+            "kind": kind,
+            "channel": channel,
+            "billingCycle": billingCycle,
+            "source": "ios",
+        ]
+        if let amountKobo, amountKobo > 0 { body["amountKobo"] = amountKobo }
+        if let recipientId, !recipientId.isEmpty { body["recipientId"] = recipientId }
+        if let verificationRequestId, !verificationRequestId.isEmpty { body["verificationRequestId"] = verificationRequestId }
+        if let ussdType, !ussdType.isEmpty { body["ussdType"] = ussdType }
+        return await railwayRequest(method: "POST", path: "/v1/payments/direct-charge", body: body)
+    }
+
+    public func requestVirtualAccount(firstName: String, lastName: String, phone: String) async -> Result<[String: Any], Error> {
+        await railwayRequest(method: "POST", path: "/v1/wallet/virtual-account/request", body: [
+            "firstName": firstName,
+            "lastName": lastName,
+            "phone": phone,
+        ])
+    }
+
+    public func listNigerianBanks() async -> Result<[[String: Any]], Error> {
+        let res = await railwayRequest(method: "GET", path: "/v1/payouts/banks")
+        switch res {
+        case .success(let obj):
+            return .success((obj["data"] as? [[String: Any]]) ?? [])
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    public func resolveBankAccount(accountNumber: String, bankCode: String) async -> Result<String, Error> {
+        let res = await railwayRequest(method: "POST", path: "/v1/payouts/resolve-account", body: [
+            "accountNumber": accountNumber,
+            "bankCode": bankCode,
+        ])
+        switch res {
+        case .success(let obj):
+            let data = obj["data"] as? [String: Any]
+            return .success((data?["account_name"] as? String) ?? "")
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    public func saveBankAccount(bankCode: String, bankName: String, accountNumber: String) async -> Result<[String: Any], Error> {
+        await railwayRequest(method: "POST", path: "/v1/payouts/bank-account", body: [
+            "bankCode": bankCode,
+            "bankName": bankName,
+            "accountNumber": accountNumber,
+        ])
+    }
+
+    public func submitWithdrawal(payoutAccountId: String, amountKobo: Int64) async -> Result<[String: Any], Error> {
+        await railwayRequest(method: "POST", path: "/v1/payouts/withdraw", body: [
+            "payoutAccountId": payoutAccountId,
+            "amountKobo": amountKobo,
+        ])
+    }
+
+    public func sendWalletP2P(recipientHandle: String, amountKobo: Int64, note: String, pin: String, conversationId: String? = nil) async -> Result<[String: Any], Error> {
+        await callRPCResult("send_wallet_p2p", body: [
+            "p_recipient_handle": recipientHandle,
+            "p_amount_kobo": amountKobo,
+            "p_note": note,
+            "p_pin": pin,
+            "p_conversation_id": conversationId ?? NSNull(),
+        ])
+    }
+
+    public func setWalletPin(pin: String, currentPin: String? = nil) async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = ["p_pin": pin]
+        if let currentPin, !currentPin.isEmpty { payload["p_current_pin"] = currentPin }
+        return await callRPCResult("set_wallet_pin", body: payload)
+    }
+
+    public func tipCreatorFromWallet(creatorId: String, amountKobo: Int64, note: String, postId: String? = nil, pin: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("tip_creator_from_wallet", body: [
+            "p_creator_id": creatorId,
+            "p_amount_kobo": amountKobo,
+            "p_note": note,
+            "p_post_id": postId ?? NSNull(),
+            "p_pin": pin,
+        ])
+    }
+
+    public func getCreatorMonetizationPublic(handle: String) async -> [String: Any]? {
+        await callRPC("get_creator_monetization_public", body: ["p_handle": handle])
+    }
+
+    public func upsertMyCreatorSubPlan(enabled: Bool, title: String, description: String, monthlyPriceKobo: Int64, perks: [String]) async -> Result<[String: Any], Error> {
+        await callRPCResult("upsert_my_creator_subscription_plan", body: [
+            "p_enabled": enabled,
+            "p_title": title,
+            "p_description": description,
+            "p_monthly_price_kobo": monthlyPriceKobo,
+            "p_perks": perks,
+        ])
+    }
+
+    public func subscribeToCreatorFromWallet(creatorId: String, pin: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("subscribe_to_creator_from_wallet", body: [
+            "p_creator_id": creatorId,
+            "p_pin": pin,
+        ])
+    }
+
+    public func payKruzPremiumFromWallet(planId: String, billingCycle: String, pin: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("pay_kruz_premium_from_wallet", body: [
+            "p_plan_id": planId,
+            "p_billing_cycle": billingCycle,
+            "p_pin": pin,
+        ])
+    }
+
+    public func claimDailyKzReward() async -> Result<[String: Any], Error> {
+        await callRPCResult("claim_daily_kz_reward")
+    }
+
+    public func fetchPostMarket(postId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("fetch_post_market", body: ["p_post_id": postId])
+    }
+
+    public func getPostMarketActivity(postId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("get_post_market_activity", body: ["p_post_id": postId])
+    }
+
+    public func executeKzTradeV2(postId: String, side: String, amountKz: Double?, sharesToSell: Double?, idempotencyKey: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("execute_kz_trade_v2", body: [
+            "p_post_id": postId,
+            "p_side": side,
+            "p_amount_kz": amountKz ?? NSNull(),
+            "p_shares_to_sell": sharesToSell ?? NSNull(),
+            "p_idempotency_key": idempotencyKey,
+        ])
     }
 }

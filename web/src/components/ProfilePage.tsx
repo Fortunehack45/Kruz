@@ -1321,7 +1321,7 @@ export function ProfilePage({
           return userReels.length === 0 ? (
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>No Reels yet.</div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '4px 14px' }}>
+            <div className="desktop-media-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, padding: '4px 14px' }}>
               {userReels.map((rl) => {
                 const cover = rl.thumbnailUrl || rl.videoPosterUrl || rl.videoUrl || '';
                 const isVid = Boolean(cover && /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(cover));

@@ -934,6 +934,9 @@ internal fun ChatMessageActionAndCallOverlays(
     openChannel: DiscordChannelItem?,
     messages: List<ChatMessageItem>,
     currentUserName: String,
+    currentUserTier: SubscriptionTier = SubscriptionTier.FREE,
+    currentUserAffiliatedOrg: String? = null,
+    currentUserAffiliatedOrgAvatarUrl: String? = null,
     actionMenuMsgId: String?,
     activeCallMode: String?,
     voiceMuted: Boolean,
@@ -1027,7 +1030,17 @@ internal fun ChatMessageActionAndCallOverlays(
                                     .fillMaxWidth()
                                     .clickable {
                                         onEditingMsgChange(null)
-                                        onReplyTargetChange(ReplyRef(menuAuthor, chatReplyPreviewText(menuMsg), menuMsg.id))
+                                        onReplyTargetChange(
+                                            buildChatReplyRef(
+                                                author = menuAuthor,
+                                                text = chatReplyPreviewText(menuMsg),
+                                                message = menuMsg,
+                                                openThread = openThread,
+                                                currentUserTier = currentUserTier,
+                                                currentUserAffiliatedOrg = currentUserAffiliatedOrg,
+                                                currentUserAffiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                            ),
+                                        )
                                         onDismissActionMenu()
                                     }
                                     .padding(horizontal = 18.dp, vertical = 13.dp),

@@ -45,7 +45,10 @@ import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzAreaLineChart
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzPosture
+import com.kruz.app.ui.components.KruzTwoPaneLayout
 import com.kruz.app.ui.components.KzCoinMark
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.PostMarketSheet
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
@@ -323,13 +326,10 @@ fun CreatorStudioScreen(
                 }
             }
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                when (view) {
-                    "home" -> {
+    val layout = LocalKruzLayoutInfo.current
+    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
+
+    val studioHomeItems: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
                         // Airy Hero Impressions Overview Card
                         item {
                             Column(
@@ -464,7 +464,11 @@ fun CreatorStudioScreen(
                                 )
                             }
                         }
-                    }
+    }
+
+    val studioDetailItems: androidx.compose.foundation.lazy.LazyListScope.(String) -> Unit = { activeDetail ->
+                when (activeDetail) {
+                    "home" -> studioHomeItems()
 
                     "analytics" -> {
                         // Segmented Range Pill Bar
@@ -1146,6 +1150,42 @@ fun CreatorStudioScreen(
                             }
                         }
                     }
+                }
+    }
+
+            if (isTwoPane) {
+                KruzTwoPaneLayout(
+                    modifier = Modifier.weight(1f),
+                    pane1Weight = 0.40f,
+                    minPane1Width = 300.dp,
+                    maxPane1Width = 420.dp,
+                    pane1 = {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            studioHomeItems()
+                        }
+                    },
+                    pane2 = {
+                        val rightView = if (view == "home") "analytics" else view
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            studioDetailItems(rightView)
+                        }
+                    },
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    studioDetailItems(view)
                 }
             }
         }

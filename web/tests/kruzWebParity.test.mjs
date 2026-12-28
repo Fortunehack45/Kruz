@@ -1,0 +1,436 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const webRoot = path.resolve(__dirname, '..');
+const srcRoot = path.join(webRoot, 'src');
+
+const requireFromWeb = createRequire(path.join(webRoot, 'package.json'));
+const ts = requireFromWeb('typescript');
+
+/**
+ * Minimal in-memory TypeScript loader executing in the current Node realm
+ * so web/src/*.ts modules can be tested directly with node --test.
+ */
+function createTsLoader(stubs = {}) {
+  const cache = new Map();
+
+  function resolveTsFile(fromDir, spec) {
+    if (stubs[spec]) return `__stub__:${spec}`;
+    if (!spec.startsWith('.')) return null;
+    const base = path.resolve(fromDir, spec);
+    const candidates = [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      path.join(base, 'index.ts'),
+      path.join(base, 'index.tsx'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  function loadModule(entryPath) {
+    const absPath = path.isAbsolute(entryPath)
+      ? entryPath
+      : path.resolve(srcRoot, entryPath);
+
+    if (cache.has(absPath)) {
+      return cache.get(absPath).exports;
+    }
+
+    const mod = { exports: {} };
+    cache.set(absPath, mod);
+
+    const rawSource = fs.readFileSync(absPath, 'utf8').replace(/\bimport\.meta\b/g, '({ env: {} })');
+    const transpiled = ts.transpileModule(rawSource, {
+      fileName: absPath,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+        allowSyntheticDefaultImports: true,
+        jsx: ts.JsxEmit.ReactJSX,
+      },
+    });
+
+    const dir = path.dirname(absPath);
+    const localRequire = (spec) => {
+      if (stubs[spec]) return stubs[spec];
+      const resolved = resolveTsFile(dir, spec);
+      if (resolved && resolved.startsWith('__stub__:')) {
+        return stubs[spec];
+      }
+      if (resolved) {
+        return loadModule(resolved);
+      }
+      return requireFromWeb(spec);
+    };
+
+    const fn = vm.runInThisContext(
+      `(function (exports, require, module, __filename, __dirname) {\n${transpiled.outputText}\n})`,
+      { filename: absPath },
+    );
+
+    fn(mod.exports, localRequire, mod, absPath, dir);
+    return mod.exports;
+  }
+
+  return { loadModule };
+}
+
+const { loadModule } = createTsLoader({
+  './supabase': {
+    supabase: {
+      rpc: async () => ({ data: null, error: null }),
+      from: () => ({ select: () => ({ eq: () => ({}) }) }),
+      auth: { getUser: async () => ({ data: { user: null } }) },
+    },
+    isSupabaseConfigured: () => false,
+    SUPABASE_URL: 'https://example.invalid',
+  },
+  './kruzRtcEngine': {
+    uploadKruzMedia: async () => '',
+  },
+  '../services/supabase': {
+    supabase: { rpc: async () => ({ data: null, error: null }) },
+    isSupabaseConfigured: () => false,
+  },
+});
+
+const friendlyErrorMod = loadModule('utils/friendlyError.ts');
+const typesMod = loadModule('types/index.ts');
+const kruzApiMod = loadModule('services/kruzApi.ts');
+
+const { friendlyError, sanitizeToastMessage } = friendlyErrorMod;
+const { DEFAULT_NOTIFICATION_PREFS } = typesMod;
+const {
+  WALLET_NOTIFICATION_KINDS,
+  allowsNotificationKind,
+  resolveNotificationRoute,
+  mapNotificationRows,
+  resolveCallVisualKind,
+  filterInvitableFriends,
+  mapVibePeerPayload,
+  parseJoinVibeQueueResult,
+} = kruzApiMod;
+
+test('friendlyError & sanitizeToastMessage scrub backend leaks and preserve user messages', () => {
+  assert.equal(
+    friendlyError(new Error('PGRST204: Could not find the function public.join_vibe_queue in schema cache')),
+    'Something went wrong. Please try again.',
+  );
+  assert.equal(
+    friendlyError({ message: 'permission denied for table calls' }),
+    "You don't have permission to do that.",
+  );
+  assert.equal(
+    friendlyError({ message: 'new row violates row-level security policy for table "calls"' }),
+    'Something went wrong. Please try again.',
+  );
+  assert.equal(
+    friendlyError({ message: 'Failed to fetch from railway.app' }),
+    'Check your internet connection and try again.',
+  );
+  assert.equal(
+    friendlyError({ message: 'rpc send_wallet_p2p failed: insufficient wallet balance' }),
+    'Your wallet balance is too low for this.',
+  );
+  assert.equal(
+    friendlyError({ message: 'Invalid PIN provided to Supabase RPC' }),
+    'Incorrect wallet PIN. Please try again.',
+  );
+  assert.equal(
+    friendlyError({ message: 'PostgREST error on Paystack charge initialization' }),
+    'Something went wrong. Please try again.',
+  );
+  assert.equal(
+    friendlyError({ message: 'Cannot withdraw more than your available balance' }),
+    'Cannot withdraw more than your available balance',
+  );
+  assert.equal(
+    sanitizeToastMessage('Paystack webhook 502 for uuid 123e4567-e89b-12d3-a456-426614174000'),
+    'Something went wrong. Please try again.',
+  );
+  assert.equal(
+    sanitizeToastMessage('Call started'),
+    'Call started',
+  );
+  assert.equal(friendlyError(null, 'Custom fallback'), 'Custom fallback');
+});
+
+test('DEFAULT_NOTIFICATION_PREFS includes all 14 keys and allowsNotificationKind enforces every category', () => {
+  const expectedKeys = [
+    'push_enabled',
+    'posts',
+    'suggested_posts',
+    'community_posts',
+    'mentions_replies',
+    'likes_reposts',
+    'new_followers',
+    'profile_visits',
+    'direct_messages',
+    'vibe_calls',
+    'live_spaces',
+    'campus_highlights',
+    'wallet_monetization',
+    'account_alerts',
+  ];
+  assert.deepEqual(Object.keys(DEFAULT_NOTIFICATION_PREFS).sort(), expectedKeys.sort());
+  for (const key of expectedKeys) {
+    assert.equal(DEFAULT_NOTIFICATION_PREFS[key], true);
+  }
+
+  // Master kill-switch blocks all kinds
+  assert.equal(
+    allowsNotificationKind('tip', { ...DEFAULT_NOTIFICATION_PREFS, push_enabled: false }),
+    false,
+  );
+
+  // All 6 wallet transaction kinds obey wallet_monetization
+  for (const kind of ['tip', 'transfer', 'subscribe', 'market_trade', 'withdrawal', 'kz_reward']) {
+    assert.equal(WALLET_NOTIFICATION_KINDS.has(kind), true);
+    assert.equal(allowsNotificationKind(kind, DEFAULT_NOTIFICATION_PREFS), true);
+    assert.equal(
+      allowsNotificationKind(kind, { ...DEFAULT_NOTIFICATION_PREFS, wallet_monetization: false }),
+      false,
+    );
+  }
+
+  // Post / suggested / community notification keys
+  assert.equal(allowsNotificationKind('post', { ...DEFAULT_NOTIFICATION_PREFS, posts: false }), false);
+  assert.equal(
+    allowsNotificationKind('suggested_post', { ...DEFAULT_NOTIFICATION_PREFS, suggested_posts: false }),
+    false,
+  );
+  assert.equal(
+    allowsNotificationKind('suggested', { ...DEFAULT_NOTIFICATION_PREFS, suggested_posts: false }),
+    false,
+  );
+  assert.equal(
+    allowsNotificationKind('community_post', { ...DEFAULT_NOTIFICATION_PREFS, community_posts: false }),
+    false,
+  );
+
+  // Social / call / space / account keys
+  assert.equal(allowsNotificationKind('mention', { ...DEFAULT_NOTIFICATION_PREFS, mentions_replies: false }), false);
+  assert.equal(allowsNotificationKind('like', { ...DEFAULT_NOTIFICATION_PREFS, likes_reposts: false }), false);
+  assert.equal(allowsNotificationKind('follow', { ...DEFAULT_NOTIFICATION_PREFS, new_followers: false }), false);
+  assert.equal(allowsNotificationKind('profile_visit', { ...DEFAULT_NOTIFICATION_PREFS, profile_visits: false }), false);
+  assert.equal(allowsNotificationKind('message', { ...DEFAULT_NOTIFICATION_PREFS, direct_messages: false }), false);
+  assert.equal(allowsNotificationKind('call', { ...DEFAULT_NOTIFICATION_PREFS, vibe_calls: false }), false);
+  assert.equal(allowsNotificationKind('vibe', { ...DEFAULT_NOTIFICATION_PREFS, vibe_calls: false }), false);
+  assert.equal(allowsNotificationKind('space', { ...DEFAULT_NOTIFICATION_PREFS, live_spaces: false }), false);
+  assert.equal(allowsNotificationKind('campus', { ...DEFAULT_NOTIFICATION_PREFS, campus_highlights: false }), false);
+  assert.equal(allowsNotificationKind('verification', { ...DEFAULT_NOTIFICATION_PREFS, account_alerts: false }), false);
+  assert.equal(allowsNotificationKind('affiliate', { ...DEFAULT_NOTIFICATION_PREFS, account_alerts: false }), false);
+});
+
+test('mapNotificationRows handles transaction, post, unknown, and malformed rows safely', () => {
+  const rows = [
+    null,
+    undefined,
+    { id: 'n-unknown', kind: 'legacy_future_kind', body: 'fallback to system', created_at: new Date().toISOString() },
+    {
+      id: 'n-tip',
+      kind: 'tip',
+      title: 'Received a tip',
+      body: '@ada sent you ₦2,500',
+      actor_name: 'Ada',
+      actor_handle: 'ada',
+      created_at: new Date().toISOString(),
+      metadata: { amount: 2500 },
+    },
+    {
+      id: 'n-withdraw',
+      kind: 'withdrawal',
+      title: 'Withdrawal Completed',
+      body: '₦5,000 sent to your bank',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'n-kz',
+      kind: 'kz_reward',
+      title: 'KruzCoin Reward',
+      body: '+50 KZ earned',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'n-market',
+      kind: 'market_trade',
+      title: 'Market Vote',
+      body: 'Backed YES on your market',
+      target_post_id: 'post-42',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'n-comm',
+      kind: 'community_post',
+      body: 'New post in k/csc',
+      target_tab: 'squads',
+      created_at: new Date().toISOString(),
+    },
+    {
+      id: 'n-sug',
+      kind: 'suggested_post',
+      body: 'Trending post on campus',
+      created_at: new Date().toISOString(),
+    },
+  ];
+
+  const mapped = mapNotificationRows(rows);
+  assert.equal(mapped.length, 7);
+
+  const byId = Object.fromEntries(mapped.map((item) => [item.id, item]));
+  assert.equal(byId['n-unknown'].type, 'system');
+  assert.equal(byId['n-unknown'].category, 'account');
+
+  assert.equal(byId['n-tip'].category, 'wallet');
+  assert.equal(byId['n-tip'].targetTab, 'wallet');
+  assert.deepEqual(byId['n-tip'].metadata, { amount: 2500 });
+
+  assert.equal(byId['n-withdraw'].type, 'withdrawal');
+  assert.equal(byId['n-withdraw'].category, 'wallet');
+  assert.equal(byId['n-withdraw'].targetTab, 'wallet');
+
+  assert.equal(byId['n-kz'].type, 'kz_reward');
+  assert.equal(byId['n-kz'].category, 'wallet');
+
+  assert.equal(byId['n-market'].type, 'market_trade');
+  assert.equal(byId['n-market'].category, 'wallet');
+  assert.equal(byId['n-market'].targetPostId, 'post-42');
+
+  assert.equal(byId['n-comm'].type, 'community_post');
+  assert.equal(byId['n-comm'].category, 'campus');
+  assert.equal(byId['n-comm'].targetTab, 'squads');
+
+  assert.equal(byId['n-sug'].type, 'suggested_post');
+  assert.equal(byId['n-sug'].category, 'campus');
+  assert.equal(byId['n-sug'].targetTab, 'pulse');
+
+  assert.deepEqual(mapNotificationRows(null), []);
+});
+
+test('resolveNotificationRoute routes transaction and verification notifications cleanly', () => {
+  assert.deepEqual(resolveNotificationRoute({ type: 'withdrawal' }), {
+    kind: 'wallet',
+    walletSection: 'cash',
+  });
+  assert.deepEqual(resolveNotificationRoute({ type: 'tip' }), {
+    kind: 'wallet',
+    walletSection: 'cash',
+  });
+  assert.deepEqual(resolveNotificationRoute({ type: 'kz_reward' }), {
+    kind: 'wallet',
+    walletSection: 'kz',
+  });
+  assert.deepEqual(resolveNotificationRoute({ type: 'market_trade', targetPostId: 'p-1' }), {
+    kind: 'pulse',
+    postId: 'p-1',
+  });
+  assert.deepEqual(resolveNotificationRoute({ type: 'market_trade' }), {
+    kind: 'wallet',
+    walletSection: 'kz',
+  });
+  assert.deepEqual(
+    resolveNotificationRoute({ type: 'subscribe', metadata: { tx_type: 'org_verification' } }),
+    { kind: 'verified' },
+  );
+  assert.deepEqual(resolveNotificationRoute({ type: 'like', targetPostId: 'p-9', targetTab: 'pulse' }), {
+    kind: 'other',
+  });
+});
+
+test('resolveCallVisualKind and filterInvitableFriends support DM, Group, Multi-user, and participants: null', () => {
+  assert.equal(resolveCallVisualKind({ mode: 'direct', participants: [{}, {}] }), 'direct');
+  assert.equal(resolveCallVisualKind({ mode: 'direct', participants: null }), 'direct');
+  assert.equal(resolveCallVisualKind({ group_name: 'CSC 400 Study', mode: 'group', participants: null }), 'group');
+  assert.equal(resolveCallVisualKind({ conversation_id: 'conv-1', mode: 'group', participants: undefined }), 'group');
+  assert.equal(resolveCallVisualKind({ mode: 'multi', participants: [{}, {}] }), 'multi');
+  assert.equal(resolveCallVisualKind({ mode: 'multi', participants: null }), 'multi');
+  assert.equal(resolveCallVisualKind({ mode: 'video', participants: [{}, {}, {}] }), 'multi');
+
+  const friends = [
+    { id: 'u1', name: 'Ada' },
+    { id: 'u2', name: 'Tunde' },
+    { id: 'u3', name: 'Chidi' },
+    { id: 'u4', name: 'Zainab' },
+  ];
+  const participants = [
+    { user_id: 'u1', status: 'joined' },
+    { user_id: 'u2', status: 'ringing' },
+    { user_id: 'u3', status: 'left' },
+    { user_id: 'u4', status: 'declined' },
+  ];
+  const invitable = filterInvitableFriends(friends, participants);
+  assert.deepEqual(
+    invitable.map((f) => f.id),
+    ['u3', 'u4'],
+  );
+  assert.deepEqual(
+    filterInvitableFriends(friends, null).map((f) => f.id),
+    ['u1', 'u2', 'u3', 'u4'],
+  );
+  assert.deepEqual(filterInvitableFriends(null, null), []);
+});
+
+test('mapVibePeerPayload and parseJoinVibeQueueResult handle matched, queued, and invalid payloads', () => {
+  assert.equal(mapVibePeerPayload(null), null);
+  assert.equal(mapVibePeerPayload({}), null);
+
+  const mappedPeer = mapVibePeerPayload({
+    id: 'user-99',
+    handle: '@nina_dev',
+    display_name: 'Nina Okafor',
+    campus: 'UNILAG',
+    department: 'Computer Science',
+    academic_level: '400L',
+    account_tier: 'org_verified',
+    affiliated_org: 'Kruz',
+    affiliated_org_avatar_url: 'null',
+    interests: ['AI', 'Afrobeats'],
+    topic: 'Late Night Study',
+  });
+  assert.ok(mappedPeer);
+  assert.equal(mappedPeer.id, 'user-99');
+  assert.equal(mappedPeer.handle, 'nina_dev');
+  assert.equal(mappedPeer.initials, 'NO');
+  assert.equal(mappedPeer.affiliatedOrg, 'Kruz');
+  assert.equal(mappedPeer.affiliatedOrgAvatarUrl, undefined);
+  assert.deepEqual(mappedPeer.interests, ['AI', 'Afrobeats']);
+  assert.equal(mappedPeer.vibeTag, 'Late Night Study');
+
+  const queued = parseJoinVibeQueueResult({ queued: true, matched: false });
+  assert.equal(queued.matched, false);
+  assert.equal(queued.queued, true);
+  assert.equal(queued.peer, null);
+
+  const matched = parseJoinVibeQueueResult({
+    matched: true,
+    session_id: '11111111-2222-3333-4444-555555555555',
+    peer: {
+      id: 'user-99',
+      handle: 'nina_dev',
+      display_name: 'Nina',
+    },
+  });
+  assert.equal(matched.matched, true);
+  assert.equal(matched.queued, false);
+  assert.equal(matched.sessionId, '11111111-2222-3333-4444-555555555555');
+  assert.equal(matched.roomKey, 'vibe:11111111222233334444555555555555');
+  assert.equal(matched.peer?.id, 'user-99');
+
+  // Guard against malformed matched=true without peer
+  const corruptMatch = parseJoinVibeQueueResult({ matched: true, session_id: 'abc', peer: null });
+  assert.equal(corruptMatch.matched, false);
+});

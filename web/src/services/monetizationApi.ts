@@ -147,7 +147,7 @@ export async function initializePaystackCheckout(params: {
   });
   if (!res.ok) return res;
   if (!res.data.authorization_url) {
-    return { ok: false, error: 'Paystack did not return a checkout URL' };
+    return { ok: false, error: 'Checkout is temporarily unavailable. Please try again.' };
   }
   return {
     ok: true,
@@ -237,7 +237,7 @@ export async function initializeWalletDeposit(amountKobo: number): Promise<
     body: JSON.stringify({ amountKobo, source: 'web', callbackUrl: `${window.location.origin}/` }),
   });
   if (!res.ok) return res;
-  if (!res.data.authorization_url) return { ok: false, error: 'Paystack did not return a deposit URL' };
+  if (!res.data.authorization_url) return { ok: false, error: 'Deposit checkout is temporarily unavailable. Please try again.' };
   return { ok: true, reference: res.data.reference, authorizationUrl: res.data.authorization_url };
 }
 
@@ -264,7 +264,7 @@ export async function setWalletPinRemote(pin: string, currentPin?: string): Prom
     p_pin: pin,
     p_current_pin: currentPin || null,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: friendlyError(error, 'Could not update your wallet PIN.') } : { ok: true };
 }
 
 export async function sendWalletP2PRemote(params: {
@@ -281,7 +281,7 @@ export async function sendWalletP2PRemote(params: {
     p_pin: params.pin,
     p_conversation_id: params.conversationId || null,
   });
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: friendlyError(error, 'Could not complete transfer.') };
   const obj = (data || {}) as Record<string, any>;
   return { ok: true, reference: obj.reference, conversationId: obj.conversation_id };
 }
@@ -300,7 +300,7 @@ export async function tipCreatorFromWalletRemote(params: {
     p_post_id: params.postId || null,
     p_pin: params.pin,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: friendlyError(error, 'Could not send tip.') } : { ok: true };
 }
 
 export async function getCreatorMonetizationPublic(handle: string): Promise<CreatorPublicMonetization | null> {
@@ -325,7 +325,7 @@ export async function upsertMyCreatorSubPlan(params: {
     p_monthly_price_kobo: Math.floor(params.monthlyPriceKobo),
     p_perks: params.perks,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: friendlyError(error, 'Could not save subscription plan.') } : { ok: true };
 }
 
 export async function listMyCreatorSubscribers(): Promise<Array<{
@@ -348,7 +348,7 @@ export async function subscribeToCreatorWallet(creatorId: string, pin: string): 
     p_creator_id: creatorId,
     p_pin: pin,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: friendlyError(error, 'Could not subscribe.') } : { ok: true };
 }
 
 export async function payKruzPremiumWallet(planId: string, billingCycle: 'monthly' | 'annual', pin: string): Promise<{ ok: boolean; error?: string }> {
@@ -357,5 +357,5 @@ export async function payKruzPremiumWallet(planId: string, billingCycle: 'monthl
     p_billing_cycle: billingCycle,
     p_pin: pin,
   });
-  return error ? { ok: false, error: error.message } : { ok: true };
+  return error ? { ok: false, error: friendlyError(error, 'Wallet payment failed.') } : { ok: true };
 }

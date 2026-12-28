@@ -13,6 +13,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -301,16 +304,33 @@ fun KruzPulsePostCard(
         }
 
         if (post.body.isNotBlank()) {
-            KruzRichText(
-                text = post.body,
-                color = p.inkPrimary,
-                fontSize = 15.sp,
-                lineHeight = 22.sp,
-                onMentionClick = { onOpenProfile(it) },
-                onHashtagClick = { onSearchHashtag("#$it") },
-                onCommunityClick = onOpenCommunity,
-                onTextClick = { onOpenPost(post.id) },
-            )
+            var expanded by remember(post.id) { mutableStateOf(false) }
+            val isLongBody = post.body.length > 260 || post.body.count { it == '\n' } >= 5
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                KruzRichText(
+                    text = post.body,
+                    color = p.inkPrimary,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp,
+                    maxLines = if (isLongBody && !expanded) 5 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis,
+                    onMentionClick = { onOpenProfile(it) },
+                    onHashtagClick = { onSearchHashtag("#$it") },
+                    onCommunityClick = onOpenCommunity,
+                    onTextClick = { onOpenPost(post.id) },
+                )
+                if (isLongBody) {
+                    Text(
+                        text = if (expanded) "Show less" else "Read more",
+                        color = p.brand,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = 2.dp),
+                    )
+                }
+            }
         }
 
         val media = post.effectiveMedia
@@ -578,18 +598,33 @@ fun KruzSquadPostCard(
                 bookmarked = item.bookmarked,
             )
         } else if (item.body.isNotBlank()) {
-            KruzRichText(
-                text = item.body,
-                color = p.inkSecondary,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                onMentionClick = onOpenProfile,
-                onHashtagClick = { onSearchHashtag("#$it") },
-                onCommunityClick = onOpenCommunity,
-                onTextClick = { onOpenPost(item.id) },
-            )
+            var expanded by remember(item.id) { mutableStateOf(false) }
+            val isLongBody = item.body.length > 140 || item.body.count { it == '\n' } >= 3
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                KruzRichText(
+                    text = item.body,
+                    color = p.inkSecondary,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    maxLines = if (isLongBody && !expanded) 3 else Int.MAX_VALUE,
+                    overflow = TextOverflow.Ellipsis,
+                    onMentionClick = onOpenProfile,
+                    onHashtagClick = { onSearchHashtag("#$it") },
+                    onCommunityClick = onOpenCommunity,
+                    onTextClick = { onOpenPost(item.id) },
+                )
+                if (isLongBody) {
+                    Text(
+                        text = if (expanded) "Show less" else "Read more",
+                        color = p.brand,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clickable { expanded = !expanded }
+                            .padding(vertical = 2.dp),
+                    )
+                }
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),

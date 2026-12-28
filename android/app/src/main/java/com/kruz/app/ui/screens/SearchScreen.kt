@@ -41,9 +41,12 @@ import com.kruz.app.ui.components.KruzMediaGrid
 import com.kruz.app.ui.components.KruzMentionUser
 import com.kruz.app.ui.components.KRUZ_MENTION_USERS
 import com.kruz.app.ui.components.KruzPulsePostCard
+import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzRichText
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzSquadPostCard
+import com.kruz.app.ui.components.KruzTwoPaneLayout
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
@@ -396,135 +399,137 @@ fun SearchScreen(
         recents = (listOf(term) + recents.filterNot { it.equals(term, ignoreCase = true) }).take(6)
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Sticky top search header
-            Column(
+    val layout = LocalKruzLayoutInfo.current
+    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
+
+    val searchHeader: @Composable (Boolean) -> Unit = { showTabsInHeader ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(p.bgCanvas)
+                .statusBarsPadding(),
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(p.bgCanvas)
-                    .statusBarsPadding(),
+                    .height(58.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(19.dp))
+                }
+
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(58.dp)
-                        .padding(horizontal = 12.dp),
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .border(1.dp, p.borderHairline, CircleShape)
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(19.dp))
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(CircleShape)
-                            .background(p.bgCard)
-                            .border(1.dp, p.borderHairline, CircleShape)
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
-                            cursorBrush = SolidColor(p.brand),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                if (query.isEmpty()) {
-                                    Text(
-                                        "Search posts, reels, k/squads, people...",
-                                        color = p.inkMuted,
-                                        fontSize = 13.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                inner()
-                            },
+                    Icon(KruzIcons.MagnifyingGlassBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        textStyle = TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                        cursorBrush = SolidColor(p.brand),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (query.isEmpty()) {
+                                Text(
+                                    "Search posts, reels, k/squads, people...",
+                                    color = p.inkMuted,
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                    if (query.isNotEmpty()) {
+                        Icon(
+                            KruzIcons.XBold,
+                            contentDescription = "Clear",
+                            tint = p.inkMuted,
+                            modifier = Modifier.size(15.dp).clickable { query = "" },
                         )
-                        if (query.isNotEmpty()) {
-                            Icon(
-                                KruzIcons.XBold,
-                                contentDescription = "Clear",
-                                tint = p.inkMuted,
-                                modifier = Modifier.size(15.dp).clickable { query = "" },
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(p.bgCard)
-                            .clickable { showFilterSheet = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.SlidersHorizontal, contentDescription = "Filter", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
-                        if (filterCampus != "All" || sortBy != "Relevant") {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = (-6).dp, y = 6.dp)
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(p.brand),
-                            )
-                        }
                     }
                 }
 
-                // Flat-underline multi-vertical tabs when actively searching
-                if (q.isNotEmpty()) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-                        tabs.forEachIndexed { idx, label ->
-                            val active = activeTab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .clickable { activeTab = idx },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (active) p.inkPrimary else p.inkMuted,
-                                    fontSize = 13.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .clickable { showFilterSheet = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.SlidersHorizontal, contentDescription = "Filter", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
+                    if (filterCampus != "All" || sortBy != "Relevant") {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = (-6).dp, y = 6.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(p.brand),
+                        )
+                    }
+                }
+            }
+
+            if (showTabsInHeader && q.isNotEmpty()) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+                    tabs.forEachIndexed { idx, label ->
+                        val active = activeTab == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clickable { activeTab = idx },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (active) p.inkPrimary else p.inkMuted,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            )
+                            if (active) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth(0.55f)
+                                        .height(2.dp)
+                                        .clip(CircleShape)
+                                        .background(p.brand),
                                 )
-                                if (active) {
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .fillMaxWidth(0.55f)
-                                            .height(2.dp)
-                                            .clip(CircleShape)
-                                            .background(p.brand),
-                                    )
-                                }
                             }
                         }
                     }
                 }
-                HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
             }
+            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+        }
+    }
 
+    val searchBody: @Composable (Modifier) -> Unit = { listModifier ->
             // Results / Explore Body
             LazyColumn(
-                modifier = Modifier.weight(1f).kruzImeNavPadding(),
+                modifier = listModifier.kruzImeNavPadding(),
                 contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -983,6 +988,81 @@ fun SearchScreen(
                     }
                 }
             }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        if (isTwoPane) {
+            KruzTwoPaneLayout(
+                pane1Weight = 0.36f,
+                minPane1Width = 280.dp,
+                maxPane1Width = 390.dp,
+                pane1 = {
+                    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+                        searchHeader(false)
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).padding(horizontal = 14.dp),
+                            contentPadding = PaddingValues(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item {
+                                Text("CATEGORIES", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+                            }
+                            items(tabs.size) { idx ->
+                                val active = activeTab == idx
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (active) p.bgCard else Color.Transparent)
+                                        .clickable { activeTab = idx }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        tabs[idx],
+                                        color = if (active) p.inkPrimary else p.inkSecondary,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    )
+                                    if (active) Box(Modifier.size(7.dp).clip(CircleShape).background(p.brand))
+                                }
+                            }
+                            if (liveTrends.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("TRENDING NOW", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp)
+                                }
+                                items(liveTrends, key = { "side-tr-${it.topic}" }) { tr ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.bgSubtle)
+                                            .clickable { selectQuery(tr.topic) }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(tr.topic, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(tr.count, color = p.inkMuted, fontSize = 11.5.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                pane2 = {
+                    Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                        searchBody(Modifier.weight(1f).fillMaxWidth())
+                    }
+                },
+            )
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                searchHeader(true)
+                searchBody(Modifier.weight(1f).fillMaxWidth())
+            }
         }
 
         if (showFilterSheet) {
@@ -1113,11 +1193,12 @@ private fun ReelSearchGrid(
     onOpenReel: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val cols = if (LocalKruzLayoutInfo.current.isTabletOrWide) 3 else 2
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        reels.chunked(2).forEach { pair ->
+        reels.chunked(cols).forEach { pair ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 pair.forEach { reel ->
                     Box(
@@ -1186,7 +1267,7 @@ private fun ReelSearchGrid(
                         }
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                repeat((cols - pair.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

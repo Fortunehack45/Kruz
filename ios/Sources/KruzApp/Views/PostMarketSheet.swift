@@ -1,0 +1,265 @@
+import SwiftUI
+
+/// Minimalist borderless Kruz Post Market sheet backed by live Supabase holders & `execute_kz_trade_v2`.
+struct PostMarketSheet: View {
+    let palette: KruzPalette
+    @State var asset: PostMarketAssetItem
+    @Binding var kzBalance: Double
+    let onTradeSuccess: (_ updatedSupply: Double, _ ownedShares: Double, _ newBalance: Double) -> Void
+    let onToast: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var sheetTab = "overview" // "overview" | "holders" | "activity"
+    @State private var tradeMode = "buy"     // "buy" | "sell"
+    @State private var amountKz: Double = 25
+    @State private var sellPct: Double = 50
+    @State private var trading = false
+    @State private var holders: [(name: String, handle: String, shares: Double, pct: Double)] = []
+    @State private var trades: [(trader: String, side: String, shares: Double, kz: Double, time: String)] = []
+    @State private var pricePoints: [CGFloat] = []
+    @State private var liveSpotPriceKz: Double? = nil
+
+    private var rawPostId: String {
+        asset.id.replacingOccurrences(of: "pm-", with: "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    // Header
+                    HStack(spacing: 12) {
+                        KruzAvatar(initials: asset.authorInitials, colorHex: asset.authorColorHex, avatarUrl: asset.authorAvatarUrl, size: 44, isSquare: asset.authorIsSquare)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Text(asset.ticker).font(.system(size: 18, weight: .heavy)).foregroundColor(palette.inkPrimary)
+                                if asset.authorTier.isVerified {
+                                    KruzVerifiedBadge(size: 13, isOrg: asset.authorTier.isOrg, isGov: asset.authorTier.isGov, palette: palette)
+                                }
+                            }
+                            Text("@\(asset.authorHandle) · \(asset.campus)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(String(format: "%.2f KZ", liveSpotPriceKz ?? asset.spotPriceKz))
+                                .font(.system(size: 18, weight: .heavy))
+                                .foregroundColor(palette.inkPrimary)
+                            Text(String(format: "%+.1f%%", asset.change24hPct))
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(asset.change24hPct >= 0 ? palette.emerald : palette.crimson)
+                        }
+                    }
+
+                    Text(asset.postSnippet)
+                        .font(.system(size: 14))
+                        .foregroundColor(palette.inkSecondary)
+                        .lineLimit(3)
+
+                    // Bonding curve chart
+                    let pts = pricePoints.count >= 2 ? pricePoints : asset.sparkline
+                    GeometryReader { geo in
+                        let minV = pts.min() ?? 0
+                        let maxV = max(minV + 0.01, pts.max() ?? 1)
+                        Path { path in
+                            for (i, v) in pts.enumerated() {
+                                let x = geo.size.width * CGFloat(i) / CGFloat(max(1, pts.count - 1))
+                                let y = geo.size.height * (1 - ((v - minV) / (maxV - minV)))
+                                if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                            }
+                        }
+                        .stroke(asset.change24hPct >= 0 ? palette.emerald : palette.coral, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    }
+                    .frame(height: 110)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+
+                    // Stats Grid
+                    HStack(spacing: 0) {
+                        statCol("Your Shares", String(format: "%.2f", asset.ownedShares))
+                        statCol("Holders", "\(max(asset.holders, holders.count))")
+                        statCol("Volume", String(format: "%.1f KZ", asset.volumeKz))
+                        statCol("Balance", String(format: "%.1f KZ", kzBalance))
+                    }
+                    .padding(.vertical, 12)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+
+                    // Trade Controls
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("Side", selection: $tradeMode) {
+                            Text("Buy").tag("buy")
+                            Text("Sell").tag("sell")
+                        }
+                        .pickerStyle(.segmented)
+
+                        if tradeMode == "buy" {
+                            HStack(spacing: 8) {
+                                ForEach([10.0, 25.0, 50.0, 100.0], id: \.self) { amt in
+                                    Button("\(Int(amt)) KZ") { amountKz = amt }
+                                        .font(.system(size: 12.5, weight: amountKz == amt ? .bold : .medium))
+                                        .foregroundColor(amountKz == amt ? palette.btnSolidInk : palette.inkPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Capsule().fill(amountKz == amt ? palette.btnSolidBg : palette.bgCard))
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                ForEach([25.0, 50.0, 75.0, 100.0], id: \.self) { pct in
+                                    Button("\(Int(pct))%") { sellPct = pct }
+                                        .font(.system(size: 12.5, weight: sellPct == pct ? .bold : .medium))
+                                        .foregroundColor(sellPct == pct ? palette.btnSolidInk : palette.inkPrimary)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .background(Capsule().fill(sellPct == pct ? palette.btnSolidBg : palette.bgCard))
+                                }
+                            }
+                        }
+
+                        Button { executeTrade() } label: {
+                            let label = tradeMode == "buy"
+                                ? String(format: "Buy %@ · %.0f KZ", asset.ticker, amountKz)
+                                : String(format: "Sell %.0f%% (%.2f shares)", sellPct, asset.ownedShares * sellPct / 100.0)
+                            Text(trading ? "Executing..." : label)
+                                .font(.system(size: 14.5, weight: .heavy))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 46)
+                                .background(Capsule().fill(tradeMode == "buy" ? palette.emerald : palette.coral))
+                        }
+                        .disabled(trading || (tradeMode == "sell" && asset.ownedShares <= 0.0001))
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+
+                    // Sub-tabs: Overview | Holders | Activity
+                    Picker("Section", selection: $sheetTab) {
+                        Text("Holders").tag("holders")
+                        Text("Activity").tag("activity")
+                    }
+                    .pickerStyle(.segmented)
+
+                    if sheetTab == "holders" {
+                        if holders.isEmpty {
+                            Text("No holders loaded yet.").font(.system(size: 13)).foregroundColor(palette.inkMuted)
+                        } else {
+                            ForEach(Array(holders.enumerated()), id: \.offset) { _, h in
+                                HStack {
+                                    Text("@\(h.handle)").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                    Spacer()
+                                    Text(String(format: "%.2f shares (%.1f%%)", h.shares, h.pct))
+                                        .font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                                }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                            }
+                        }
+                    } else {
+                        if trades.isEmpty {
+                            Text("No recent trades yet.").font(.system(size: 13)).foregroundColor(palette.inkMuted)
+                        } else {
+                            ForEach(Array(trades.enumerated()), id: \.offset) { _, t in
+                                HStack {
+                                    Text("@\(t.trader) \(t.side.uppercased())")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(t.side == "buy" ? palette.emerald : palette.coral)
+                                    Spacer()
+                                    Text(String(format: "%.2f sh · %.1f KZ · %@", t.shares, t.kz, t.time))
+                                        .font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                }
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(palette.bgCanvas)
+            .navigationTitle("Post Market (KZ)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .task { await loadMarketData() }
+        }
+    }
+
+    private func statCol(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(label).font(.system(size: 11)).foregroundColor(palette.inkMuted)
+            Text(value).font(.system(size: 13.5, weight: .heavy)).foregroundColor(palette.inkPrimary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func loadMarketData() async {
+        async let mRes = KruzBackendClient.shared.fetchPostMarket(postId: rawPostId)
+        async let aRes = KruzBackendClient.shared.getPostMarketActivity(postId: rawPostId)
+        let (m, a) = await (mRes, aRes)
+        await MainActor.run {
+            if case .success(let obj) = m {
+                if let sup = obj["shares_supply"] as? Double { asset.sharesSupply = sup }
+                if let owned = obj["owned_shares"] as? Double { asset.ownedShares = owned }
+                if let vol = obj["volume_kz"] as? Double { asset.volumeKz = vol }
+                if let hc = obj["holders_count"] as? Int { asset.holders = hc }
+                if let sp = obj["spot_price_kz"] as? Double { liveSpotPriceKz = sp }
+            }
+            if case .success(let act) = a {
+                if let hArr = act["holders"] as? [[String: Any]] {
+                    holders = hArr.map {
+                        (
+                            ($0["name"] as? String) ?? ($0["display_name"] as? String) ?? "User",
+                            ($0["handle"] as? String) ?? "user",
+                            ($0["shares"] as? Double) ?? ($0["shares_owned"] as? Double) ?? 0,
+                            ($0["pct"] as? Double) ?? 0
+                        )
+                    }
+                }
+                if let tArr = (act["recent_trades"] as? [[String: Any]]) ?? (act["trades"] as? [[String: Any]]) {
+                    trades = tArr.map {
+                        (
+                            ($0["trader_handle"] as? String) ?? ($0["handle"] as? String) ?? "trader",
+                            ($0["side"] as? String) ?? "buy",
+                            ($0["shares"] as? Double) ?? ($0["shares_delta"] as? Double) ?? 0,
+                            ($0["kz_amount"] as? Double) ?? 0,
+                            KruzSupabaseDataService.relativeTime(from: $0["created_at"] as? String)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func executeTrade() {
+        guard !trading else { return }
+        trading = true
+        let key = UUID().uuidString
+        let buyAmt: Double? = tradeMode == "buy" ? amountKz : nil
+        let sellSh: Double? = tradeMode == "sell" ? max(0.0001, asset.ownedShares * sellPct / 100.0) : nil
+        Task {
+            let res = await KruzBackendClient.shared.executeKzTradeV2(
+                postId: rawPostId,
+                side: tradeMode,
+                amountKz: buyAmt,
+                sharesToSell: sellSh,
+                idempotencyKey: key
+            )
+            await MainActor.run {
+                trading = false
+                switch res {
+                case .success(let obj):
+                    let newBal = (obj["new_balance_kz"] as? Double) ?? (obj["kz_balance"] as? Double) ?? kzBalance
+                    let newSup = (obj["shares_supply"] as? Double) ?? asset.sharesSupply
+                    let newOwned = (obj["owned_shares"] as? Double) ?? asset.ownedShares
+                    if let spotAfter = obj["spot_after_kz"] as? Double { liveSpotPriceKz = spotAfter }
+                    kzBalance = newBal
+                    asset.sharesSupply = newSup
+                    asset.ownedShares = newOwned
+                    onTradeSuccess(newSup, newOwned, newBal)
+                    onToast(tradeMode == "buy" ? "Backed \(asset.ticker)!" : "Sold \(asset.ticker) shares!")
+                    Task { await loadMarketData() }
+                case .failure(let err):
+                    onToast(KruzErrorFormatter.friendly(error: err))
+                }
+            }
+        }
+    }
+}

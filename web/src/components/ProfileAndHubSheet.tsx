@@ -49,6 +49,9 @@ const TIER_LABELS: Record<string, string> = {
 
 const NOTIF_TOGGLE_ITEMS: Array<{ key: keyof NotificationPrefs; title: string; sub: string }> = [
   { key: 'push_enabled', title: 'Push notifications', sub: 'Master switch for live alerts across devices' },
+  { key: 'posts', title: 'New posts from people you follow', sub: 'Posts from accounts you have alerts enabled for' },
+  { key: 'suggested_posts', title: 'Suggested posts', sub: 'Trending posts picked for your feed' },
+  { key: 'community_posts', title: 'Squad & community posts', sub: 'Fresh threads in communities you follow' },
   { key: 'mentions_replies', title: 'Mentions & replies', sub: 'When someone mentions you or replies to your post' },
   { key: 'likes_reposts', title: 'Likes, reposts & quotes', sub: 'Reactions and quote activity on your posts' },
   { key: 'new_followers', title: 'New followers', sub: 'When someone starts following your account' },
@@ -56,8 +59,8 @@ const NOTIF_TOGGLE_ITEMS: Array<{ key: keyof NotificationPrefs; title: string; s
   { key: 'direct_messages', title: 'Direct & group messages', sub: 'Messages, reactions, pinned messages & group joins' },
   { key: 'vibe_calls', title: 'VibeMatch & calls', sub: 'Incoming voice/video calls and new matches' },
   { key: 'live_spaces', title: 'Live Spaces', sub: 'When people you follow start hosting audio' },
-  { key: 'campus_highlights', title: 'Campus highlights', sub: 'New posts, trending Squads & community joins' },
-  { key: 'wallet_monetization', title: 'Wallet, tips & subscriptions', sub: 'Transfers received, tips, subs & post investments' },
+  { key: 'campus_highlights', title: 'Campus highlights', sub: 'Campus news & community joins' },
+  { key: 'wallet_monetization', title: 'Wallet, tips & subscriptions', sub: 'Deposits, withdrawals, P2P transfers, tips, subs & KZ rewards' },
   { key: 'account_alerts', title: 'Account & verification', sub: 'Verification updates, affiliations & security alerts' },
 ];
 
@@ -189,7 +192,7 @@ export function ProfileAndHubSheet({
   ];
 
   return (
-    <div className="full-page-overlay">
+    <div className="full-page-overlay k-desktop-centered-page">
       <header className="full-page-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button

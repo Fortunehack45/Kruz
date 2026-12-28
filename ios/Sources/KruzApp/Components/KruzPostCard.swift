@@ -1,0 +1,424 @@
+import SwiftUI
+
+/// Full 1:1 Pulse Post Card & Squad Post Card matching Android `KruzPostCards.kt`:
+/// Polls, Quote posts, Cashtags -> PostMarket, Link previews, Subscriber-only lock/unlock,
+/// Pin badge, Edited badge, KruzMoreMenu (Pin, Edit 15m, Delete, Report/Share), 5-slot action bar.
+struct KruzPulsePostCard: View {
+    let palette: KruzPalette
+    @Binding var post: PulsePostItem
+    let currentUserHandle: String
+    var onOpenPost: (String) -> Void = { _ in }
+    var onOpenQuotedPost: (String) -> Void = { _ in }
+    var onOpenProfile: (String) -> Void = { _ in }
+    var onOpenPostMarket: (PulsePostItem) -> Void = { _ in }
+    var onOpenRepostMenu: (PulsePostItem) -> Void = { _ in }
+    var onOpenShareSheet: (PulsePostItem) -> Void = { _ in }
+    var onVotePoll: (String, String) -> Void = { _, _ in }
+    var onTogglePin: (PulsePostItem) -> Void = { _ in }
+    var onEditPost: (PulsePostItem) -> Void = { _ in }
+    var onDeletePost: (PulsePostItem) -> Void = { _ in }
+    var onUnlockSubscriber: (PulsePostItem) -> Void = { _ in }
+    var onOpenLink: (URL) -> Void = { _ in }
+
+    private var isMine: Bool {
+        !currentUserHandle.isEmpty && post.handle.caseInsensitiveCompare(currentUserHandle) == .orderedSame
+    }
+
+    private func fmt(_ n: Int) -> String {
+        if n >= 1000 {
+            let v = Double(n) / 1000.0
+            let s = String(format: "%.1f", v)
+            return s.hasSuffix(".0") ? "\(Int(v))K" : "\(s)K"
+        }
+        return "\(n)"
+    }
+
+    private func totalReplies(_ replies: [PulseReplyItem]) -> Int {
+        replies.reduce(0) { $0 + 1 + totalReplies($1.replies) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if post.isPinned {
+                HStack(spacing: 6) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(palette.inkMuted)
+                    Text("Pinned post")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(palette.inkMuted)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                Button { onOpenProfile(post.handle) } label: {
+                    KruzAvatar(
+                        initials: post.initials,
+                        colorHex: post.accentHex,
+                        imageName: post.avatarImage,
+                        avatarUrl: post.avatarUrl,
+                        size: 38,
+                        isSquare: post.isSquareAvatar
+                    )
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 4) {
+                        Button { onOpenProfile(post.handle) } label: {
+                            HStack(spacing: 4) {
+                                Text(post.authorName)
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                                    .lineLimit(1)
+                                if post.verified {
+                                    KruzVerifiedBadge(size: 12.5, isOrg: post.isOrg, isGov: post.isGov, palette: palette)
+                                }
+                                if let org = post.affiliatedOrg, !org.isEmpty {
+                                    KruzAffiliateBadge(orgName: org, avatarUrl: post.affiliatedOrgAvatarUrl, size: 14, palette: palette)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        Text("@\(post.handle) · \(post.timeAgo)")
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.inkMuted)
+                            .lineLimit(1)
+
+                        if post.edited {
+                            Text("· Edited")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(palette.inkMuted)
+                        }
+
+                        Spacer(minLength: 4)
+
+                        KruzMoreMenu(palette: palette, items: buildMenuActions())
+                    }
+
+                    if post.isSubscriberOnly && !post.unlockedForViewer {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(palette.brand)
+                                Text("Subscriber-only post")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                            }
+                            Text("Subscribe to @\(post.handle) to unlock this drop and supporter-only replies.")
+                                .font(.system(size: 12.5))
+                                .foregroundColor(palette.inkSecondary)
+                            Button { onUnlockSubscriber(post) } label: {
+                                Text("Subscribe to unlock")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .background(Capsule().fill(palette.brand))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                    } else {
+                        Button { onOpenPost(post.id) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if !post.body.isEmpty {
+                                    Text(post.body)
+                                        .font(.system(size: 15))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .multilineTextAlignment(.leading)
+                                }
+
+                                ForEach(post.effectiveMedia) { media in
+                                    KruzMediaFrame(
+                                        imageName: media.imageName.isEmpty ? nil : media.imageName,
+                                        urlString: media.url,
+                                        isVideo: media.isVideo,
+                                        durationLabel: media.durationLabel
+                                    )
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+
+                        if let poll = post.poll {
+                            pollBlock(poll: poll)
+                                .padding(.top, 2)
+                        }
+
+                        if let quoted = post.quotedPost {
+                            Button { onOpenQuotedPost(quoted.id) } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 6) {
+                                        KruzAvatar(
+                                            initials: quoted.initials,
+                                            colorHex: quoted.accentHex,
+                                            avatarUrl: quoted.avatarUrl,
+                                            size: 20,
+                                            isSquare: quoted.isSquareAvatar
+                                        )
+                                        Text(quoted.authorName)
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundColor(palette.inkPrimary)
+                                        if quoted.verified {
+                                            KruzVerifiedBadge(size: 11, isOrg: quoted.isOrg, isGov: quoted.isGov, palette: palette)
+                                        }
+                                        Text("@\(quoted.handle) · \(quoted.timeAgo)")
+                                            .font(.system(size: 12))
+                                            .foregroundColor(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Text(quoted.body)
+                                        .font(.system(size: 13.5))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .lineLimit(4)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if let linkStr = post.linkPreviewUrl, let url = URL(string: linkStr) {
+                            Button { onOpenLink(url) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "link")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(palette.brand)
+                                        .frame(width: 32, height: 32)
+                                        .background(Circle().fill(palette.bgCard))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(post.linkPreviewTitle ?? url.host ?? "External link")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundColor(palette.inkPrimary)
+                                            .lineLimit(1)
+                                        Text(linkStr)
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(palette.inkMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(10)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if let ct = post.cashtag {
+                            Button { onOpenPostMarket(post) } label: {
+                                cashtagCard(ct)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Exact 5-slot action bar + KZ Market chip
+                    HStack {
+                        Button { onOpenPost(post.id) } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "bubble.left")
+                                let rc = totalReplies(post.replies)
+                                if rc > 0 { Text("\(rc)") }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button { onOpenRepostMenu(post) } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.2.squarepath")
+                                Text(fmt(post.reposts))
+                            }
+                            .foregroundColor(post.reposted ? palette.emerald : palette.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button {
+                            post.liked.toggle()
+                            post.likes = max(0, post.likes + (post.liked ? 1 : -1))
+                            let liked = post.liked
+                            let pid = post.id
+                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: pid, kind: "like", active: liked) }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: post.liked ? "heart.fill" : "heart")
+                                Text(fmt(post.likes))
+                            }
+                            .foregroundColor(post.liked ? palette.coral : palette.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button { onOpenPostMarket(post) } label: {
+                            HStack(spacing: 3) {
+                                Text("KZ")
+                                    .font(.system(size: 10.5, weight: .heavy))
+                                    .foregroundColor(palette.brand)
+                                Text(fmt(post.views))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        HStack(spacing: 12) {
+                            Button {
+                                post.bookmarked.toggle()
+                                let bm = post.bookmarked
+                                let pid = post.id
+                                Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: pid, kind: "bookmark", active: bm) }
+                            } label: {
+                                Image(systemName: post.bookmarked ? "bookmark.fill" : "bookmark")
+                                    .foregroundColor(post.bookmarked ? palette.brand : palette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button { onOpenShareSheet(post) } label: {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .font(.system(size: 12.5))
+                    .foregroundColor(palette.inkSecondary)
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
+    }
+
+    private func buildMenuActions() -> [KruzMenuAction] {
+        var actions: [KruzMenuAction] = [
+            KruzMenuAction(title: "Open Post Market (KZ)", systemIcon: "chart.line.uptrend.xyaxis") {
+                onOpenPostMarket(post)
+            },
+            KruzMenuAction(title: "Share post", systemIcon: "square.and.arrow.up") {
+                onOpenShareSheet(post)
+            },
+        ]
+        if isMine {
+            actions.append(KruzMenuAction(title: post.isPinned ? "Unpin from profile" : "Pin to profile", systemIcon: "pin") {
+                onTogglePin(post)
+            })
+            actions.append(KruzMenuAction(title: "Edit post (15m window)", systemIcon: "pencil") {
+                onEditPost(post)
+            })
+            actions.append(KruzMenuAction(title: "Delete post", systemIcon: "trash", destructive: true) {
+                onDeletePost(post)
+            })
+        }
+        return actions
+    }
+
+    private func pollBlock(poll: PulsePoll) -> some View {
+        let total = max(1, poll.options.reduce(0) { $0 + $1.votes })
+        let hasVoted = poll.selectedId != nil
+        return VStack(alignment: .leading, spacing: 7) {
+            ForEach(poll.options) { opt in
+                let pct = Int(round(Double(opt.votes) * 100.0 / Double(total)))
+                let isSelected = poll.selectedId == opt.id
+                Button {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        if var p = post.poll {
+                            let prevId = p.selectedId
+                            if prevId == opt.id {
+                                if let oi = p.options.firstIndex(where: { $0.id == opt.id }) {
+                                    p.options[oi].votes = max(0, p.options[oi].votes - 1)
+                                }
+                                p.selectedId = nil
+                            } else {
+                                if let pid = prevId, let pi = p.options.firstIndex(where: { $0.id == pid }) {
+                                    p.options[pi].votes = max(0, p.options[pi].votes - 1)
+                                }
+                                if let oi = p.options.firstIndex(where: { $0.id == opt.id }) {
+                                    p.options[oi].votes += 1
+                                }
+                                p.selectedId = opt.id
+                            }
+                            post.poll = p
+                        }
+                    }
+                    onVotePoll(post.id, opt.id)
+                } label: {
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(palette.bgSubtle)
+                        if hasVoted {
+                            GeometryReader { geo in
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(isSelected ? palette.brand.opacity(0.28) : palette.borderStrong.opacity(0.5))
+                                    .frame(width: geo.size.width * CGFloat(pct) / 100.0)
+                            }
+                        }
+                        HStack {
+                            HStack(spacing: 6) {
+                                Text(opt.label)
+                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
+                                    .foregroundColor(palette.inkPrimary)
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(palette.brand)
+                                }
+                            }
+                            Spacer()
+                            if hasVoted {
+                                Text("\(pct)%")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    .frame(height: 36)
+                }
+                .buttonStyle(.plain)
+            }
+            Text("\(total.formatted()) votes · \(poll.endsIn)")
+                .font(.system(size: 12))
+                .foregroundColor(palette.inkMuted)
+        }
+    }
+
+    private func cashtagCard(_ ct: PulseCashtag) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ct.symbol).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                HStack(spacing: 6) {
+                    Text(ct.price).font(.system(size: 13, weight: .semibold)).foregroundColor(palette.inkPrimary)
+                    Text(ct.change).font(.system(size: 12, weight: .bold)).foregroundColor(ct.positive ? palette.emerald : palette.coral)
+                }
+            }
+            Spacer()
+            GeometryReader { geo in
+                Path { path in
+                    guard ct.points.count > 1 else { return }
+                    let step = geo.size.width / CGFloat(ct.points.count - 1)
+                    for (i, v) in ct.points.enumerated() {
+                        let pt = CGPoint(x: CGFloat(i) * step, y: geo.size.height * (1 - v))
+                        if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                    }
+                }
+                .stroke(ct.positive ? palette.emerald : palette.coral, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+            .frame(width: 84, height: 28)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(palette.bgSubtle)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}

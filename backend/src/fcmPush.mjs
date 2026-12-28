@@ -133,53 +133,247 @@ function normalizeAndroidChannel(channel) {
   return clean;
 }
 
+const MAX_FCM_DATA_BYTES = 3600;
+
+function jsonUtf8Bytes(obj) {
+  return Buffer.byteLength(JSON.stringify(obj), 'utf8');
+}
+
+function truncateUtf8(str, maxBytes, suffix = '…') {
+  const s = String(str || '');
+  if (Buffer.byteLength(s, 'utf8') <= maxBytes) return s;
+  const suffixBytes = suffix ? Buffer.byteLength(suffix, 'utf8') : 0;
+  const budget = Math.max(0, maxBytes - suffixBytes);
+  let out = '';
+  let used = 0;
+  for (const ch of s) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (used + chBytes > budget) break;
+    out += ch;
+    used += chBytes;
+  }
+  return suffix && budget > 0 ? `${out}${suffix}` : out;
+}
+
+function compactRecentMessages(messages, maxBodyChars, maxCount) {
+  return messages.slice(-maxCount).map((m) => {
+    if (!m || typeof m !== 'object') return m;
+    const copy = {};
+    for (const [k, v] of Object.entries(m)) {
+      if (k === 'sender_avatar_url' || v === null || v === undefined) continue;
+      if (k === 'body') {
+        const text = String(v);
+        const chars = Array.from(text);
+        copy.body = chars.length > maxBodyChars
+          ? `${chars.slice(0, Math.max(0, maxBodyChars - 1)).join('')}…`
+          : text;
+      } else {
+        copy[k] = v;
+      }
+    }
+    return copy;
+  });
+}
+
+function enforceDataBudget(stringData, rawData) {
+  if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+
+  let recentArr = null;
+  if (Array.isArray(rawData?.recent_messages)) {
+    recentArr = rawData.recent_messages;
+  } else if (typeof stringData.recent_messages === 'string') {
+    try {
+      const parsed = JSON.parse(stringData.recent_messages);
+      if (Array.isArray(parsed)) recentArr = parsed;
+    } catch {
+      recentArr = null;
+    }
+  }
+
+  if (recentArr) {
+    for (const [count, chars] of [
+      [3, 80],
+      [3, 40],
+      [2, 40],
+      [1, 40],
+      [1, 20],
+    ]) {
+      stringData.recent_messages = JSON.stringify(compactRecentMessages(recentArr, chars, count));
+      if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+    }
+    stringData.recent_messages = '[]';
+    if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+    delete stringData.recent_messages;
+    if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+  }
+
+  if (typeof stringData.repost_note === 'string' && stringData.repost_note.length > 0) {
+    const over = jsonUtf8Bytes(stringData) - MAX_FCM_DATA_BYTES;
+    const currentBytes = Buffer.byteLength(stringData.repost_note, 'utf8');
+    if (currentBytes - over >= 24) {
+      stringData.repost_note = truncateUtf8(stringData.repost_note, currentBytes - over - 8);
+    } else {
+      stringData.repost_note = '';
+    }
+    if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+  }
+
+  if (typeof stringData.body === 'string' && stringData.body.length > 0) {
+    const over = jsonUtf8Bytes(stringData) - MAX_FCM_DATA_BYTES;
+    const currentBytes = Buffer.byteLength(stringData.body, 'utf8');
+    const targetBytes = Math.max(24, currentBytes - over - 16);
+    stringData.body = truncateUtf8(stringData.body, targetBytes);
+    if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+  }
+
+  if (typeof stringData.title === 'string' && Buffer.byteLength(stringData.title, 'utf8') > 120) {
+    stringData.title = truncateUtf8(stringData.title, 120);
+    if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) return stringData;
+  }
+
+  const protectedKeys = new Set([
+    'title',
+    'body',
+    'channel',
+    'kind',
+    'notification_id',
+    'tx_type',
+    'amount_kobo',
+    'amount_kz',
+    'reference',
+    'call_id',
+    'status',
+    'silent',
+  ]);
+  const trimOrder = Object.keys(stringData)
+    .filter((k) => !protectedKeys.has(k))
+    .sort((a, b) => Buffer.byteLength(stringData[b], 'utf8') - Buffer.byteLength(stringData[a], 'utf8'));
+  for (const k of trimOrder) {
+    if (jsonUtf8Bytes(stringData) <= MAX_FCM_DATA_BYTES) break;
+    const over = jsonUtf8Bytes(stringData) - MAX_FCM_DATA_BYTES;
+    const cur = Buffer.byteLength(stringData[k], 'utf8');
+    if (cur - over > 16) {
+      stringData[k] = truncateUtf8(stringData[k], cur - over - 8);
+    } else {
+      delete stringData[k];
+    }
+  }
+
+  while (jsonUtf8Bytes(stringData) > MAX_FCM_DATA_BYTES && stringData.body) {
+    const cur = Buffer.byteLength(stringData.body, 'utf8');
+    if (cur <= 8) {
+      stringData.body = '';
+      break;
+    }
+    stringData.body = truncateUtf8(stringData.body, Math.floor(cur / 2));
+  }
+
+  return stringData;
+}
+
+/**
+ * Pure FCM HTTP v1 message builder.
+ * - Android (`platform !== 'ios'`): Data-only high-priority payload so
+ *   `KruzFirebaseMessagingService.onMessageReceived` ALWAYS runs even when killed.
+ * - iOS (`platform === 'ios'`): Preserves APNs alert payload.
+ */
+export function buildFcmMessage({
+  token,
+  title = '',
+  body = '',
+  channel = 'kruz_social_v2',
+  data = {},
+  platform = 'android',
+}) {
+  const resolvedChannel = normalizeAndroidChannel(channel);
+  const resolvedPlatform = String(platform || 'android').trim().toLowerCase();
+  const stringData = {};
+
+  for (const [k, v] of Object.entries(data || {})) {
+    if (v === null || v === undefined) continue;
+    stringData[k] = typeof v === 'object' ? JSON.stringify(v) : String(v);
+  }
+  stringData.title = title === null || title === undefined ? '' : String(title);
+  stringData.body = body === null || body === undefined ? '' : String(body);
+  stringData.channel = resolvedChannel;
+
+  enforceDataBudget(stringData, data);
+
+  if (resolvedPlatform === 'ios') {
+    const isSilentCallDismiss =
+      String(stringData.kind || '').trim().toLowerCase() === 'call' &&
+      (String(stringData.status || '').trim().toLowerCase() === 'ended' ||
+        String(stringData.status || '').trim().toLowerCase() === 'declined' ||
+        String(stringData.silent || '').trim().toLowerCase() === 'true');
+
+    if (isSilentCallDismiss) {
+      return {
+        token,
+        data: stringData,
+        apns: {
+          headers: {
+            'apns-priority': '5',
+            'apns-push-type': 'background',
+          },
+          payload: {
+            aps: {
+              'content-available': 1,
+            },
+          },
+        },
+      };
+    }
+
+    return {
+      token,
+      data: stringData,
+      apns: {
+        headers: {
+          'apns-priority': '10',
+          'apns-push-type': 'alert',
+        },
+        payload: {
+          aps: {
+            alert: {
+              title: stringData.title,
+              body: stringData.body,
+            },
+            sound: 'default',
+            'content-available': 1,
+          },
+        },
+      },
+    };
+  }
+
+  const isCallChannel = resolvedChannel === 'kruz_calls' || resolvedChannel === 'kruz_calls_v2';
+  return {
+    token,
+    data: stringData,
+    android: {
+      priority: 'HIGH',
+      ...(isCallChannel ? { ttl: '30s' } : {}),
+    },
+  };
+}
+
 /**
  * Send a high-priority FCM HTTP v1 push notification to a single device token.
  * Delivers immediately even when the Android/iOS app is killed or swiped from recent apps.
  */
-export async function sendFcmPush({ token, title, body, channel = 'kruz_social_v2', data = {} }) {
+export async function sendFcmPush({
+  token,
+  title,
+  body,
+  channel = 'kruz_social_v2',
+  data = {},
+  platform = 'android',
+}) {
   const sa = parseServiceAccount();
   if (!sa) return { ok: false, skipped: true, reason: 'FIREBASE_SERVICE_ACCOUNT_JSON not configured' };
 
   const accessToken = await getFcmAccessToken(sa);
-  const resolvedChannel = normalizeAndroidChannel(channel);
-  const stringData = {};
-  for (const [k, v] of Object.entries(data || {})) {
-    if (v !== null && v !== undefined) stringData[k] = String(v);
-  }
-  stringData.title = title;
-  stringData.body = body;
-  stringData.channel = resolvedChannel;
-
-  const message = {
-    token,
-    notification: { title, body },
-    data: stringData,
-    android: {
-      priority: 'HIGH',
-      notification: {
-        channel_id: resolvedChannel,
-        sound: 'default',
-        default_sound: true,
-        default_vibrate_timings: true,
-        visibility: 'PUBLIC',
-        notification_priority: resolvedChannel === 'kruz_calls' ? 'PRIORITY_MAX' : 'PRIORITY_HIGH',
-      },
-    },
-    apns: {
-      headers: {
-        'apns-priority': '10',
-        'apns-push-type': 'alert',
-      },
-      payload: {
-        aps: {
-          alert: { title, body },
-          sound: 'default',
-          'content-available': 1,
-        },
-      },
-    },
-  };
+  const message = buildFcmMessage({ token, title, body, channel, data, platform });
 
   const resp = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
     method: 'POST',
@@ -235,6 +429,7 @@ export async function sendTestPushForUser(userId) {
         body: 'Real-time push alerts are connected on this device.',
         channel: 'kruz_social_v2',
         data: { kind: 'account', target_tab: 'notifications' },
+        platform: t.platform || 'android',
       });
       if (r.ok) {
         sent += 1;
@@ -313,6 +508,7 @@ export async function drainPushOutboxNow() {
             body: item.body,
             channel: item.channel || 'kruz_social',
             data: item.data_json || {},
+            platform: t.platform || 'android',
           });
           if (r.ok) {
             delivered += 1;

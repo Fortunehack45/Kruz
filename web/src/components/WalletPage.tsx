@@ -104,6 +104,9 @@ export function WalletPage({
   onToast,
 }: WalletPageProps) {
   const [section, setSection] = useState<'cash' | 'kz'>(initialSection);
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
   const [kzFilter, setKzFilter] = useState<'all' | 'claims' | 'market' | 'royalties'>('all');
   const [cashFilter, setCashFilter] = useState<'all' | 'deposits' | 'transfers' | 'rewards' | 'tips' | 'withdrawals'>('all');
   const [showHowEarnings, setShowHowEarnings] = useState(false);
@@ -305,8 +308,9 @@ export function WalletPage({
 
         {/* ─── CASH WALLET (REAL NGN VIA PAYSTACK) ─── */}
         {section === 'cash' && (
-          <>
-            <div className="v11-hero-balance" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="desktop-two-col">
+            <div className="desktop-col-stack">
+              <div className="v11-hero-balance" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 700 }}>
                   <Bank size={17} weight="fill" color="var(--emerald)" /> Available Balance
@@ -415,7 +419,9 @@ export function WalletPage({
                 </span>
               </div>
             </button>
+            </div>
 
+            <div className="desktop-col-stack">
             {/* Tier 1: Creator Tips Milestones */}
             <div style={{ borderRadius: 20, background: 'var(--bg-subtle)', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
@@ -595,12 +601,14 @@ export function WalletPage({
                 );
               })}
             </div>
-          </>
+            </div>
+          </div>
         )}
 
         {/* ─── NON-CASH KZ POINTS WALLET ─── */}
         {section === 'kz' && (
-          <>
+          <div className="desktop-two-col">
+            <div className="desktop-col-stack">
             <div className="v11-hero-balance" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, fontWeight: 700 }}>
@@ -679,7 +687,9 @@ export function WalletPage({
               </span>
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand)' }}>Open →</span>
             </button>
+            </div>
 
+            <div className="desktop-col-stack">
             {heldPositions.length > 0 && (
               <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -781,7 +791,8 @@ export function WalletPage({
                 );
               })}
             </div>
-          </>
+            </div>
+          </div>
         )}
       </div>
 

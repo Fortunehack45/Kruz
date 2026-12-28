@@ -58,6 +58,8 @@ import com.kruz.app.ui.components.KruzMentionSuggestions
 import com.kruz.app.ui.components.KruzRichText
 import com.kruz.app.ui.components.KruzSquadPostCard
 import com.kruz.app.ui.components.KruzVoteArrow
+import com.kruz.app.ui.components.KruzWidthClass
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.MediaFrame
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.activeMentionQuery
@@ -288,7 +290,13 @@ fun SquadsScreen(
                 }
             }
 
-            LazyColumn(
+            val squadGridCols = when (LocalKruzLayoutInfo.current.widthClass) {
+        KruzWidthClass.EXPANDED -> 3
+        KruzWidthClass.MEDIUM -> 2
+        KruzWidthClass.COMPACT -> 1
+    }
+
+    LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 24.dp),
@@ -940,7 +948,13 @@ fun SquadsScreen(
                 }
             }
 
-            LazyColumn(
+            val squadGridCols = when (LocalKruzLayoutInfo.current.widthClass) {
+        KruzWidthClass.EXPANDED -> 3
+        KruzWidthClass.MEDIUM -> 2
+        KruzWidthClass.COMPACT -> 1
+    }
+
+    LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = bottomContentPadding + 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1331,6 +1345,12 @@ fun SquadsScreen(
             }
     }
 
+    val squadGridCols = when (LocalKruzLayoutInfo.current.widthClass) {
+        KruzWidthClass.EXPANDED -> 3
+        KruzWidthClass.MEDIUM -> 2
+        KruzWidthClass.COMPACT -> 1
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding + 20.dp),
@@ -1658,24 +1678,61 @@ fun SquadsScreen(
             }
         }
 
-        items(visible, key = { it.id }, contentType = { "squad-post" }) { item ->
-            KruzSquadPostCard(
-                item = item,
-                communities = communities,
-                showJoinButton = true,
-                canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
-                menuActions = squadMenuActions(item),
-                onOpenPost = { onOpenPost(it) },
-                onOpenCommunity = { openCommunitySlug = it },
-                onOpenProfile = onOpenProfile,
-                onSearchHashtag = onSearchHashtag,
-                onToggleJoin = onToggleJoin,
-                onVote = onVote,
-                onOpenRepostMenu = onOpenRepostMenu,
-                onOpenPostMarket = onOpenPostMarket,
-                onOpenShareSheet = onOpenShareSheet,
-                onUncrosspost = onUncrosspost,
-            )
+        if (squadGridCols > 1) {
+            val rows = visible.chunked(squadGridCols)
+            items(rows.size, key = { "sq-row-$it-${rows[it].first().id}" }, contentType = { "squad-post-row" }) { rIdx ->
+                val rowItems = rows[rIdx]
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    rowItems.forEach { item ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            KruzSquadPostCard(
+                                item = item,
+                                communities = communities,
+                                showJoinButton = true,
+                                canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
+                                menuActions = squadMenuActions(item),
+                                onOpenPost = { onOpenPost(it) },
+                                onOpenCommunity = { openCommunitySlug = it },
+                                onOpenProfile = onOpenProfile,
+                                onSearchHashtag = onSearchHashtag,
+                                onToggleJoin = onToggleJoin,
+                                onVote = onVote,
+                                onOpenRepostMenu = onOpenRepostMenu,
+                                onOpenPostMarket = onOpenPostMarket,
+                                onOpenShareSheet = onOpenShareSheet,
+                                onUncrosspost = onUncrosspost,
+                            )
+                        }
+                    }
+                    repeat((squadGridCols - rowItems.size).coerceAtLeast(0)) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            items(visible, key = { it.id }, contentType = { "squad-post" }) { item ->
+                KruzSquadPostCard(
+                    item = item,
+                    communities = communities,
+                    showJoinButton = true,
+                    canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
+                    menuActions = squadMenuActions(item),
+                    onOpenPost = { onOpenPost(it) },
+                    onOpenCommunity = { openCommunitySlug = it },
+                    onOpenProfile = onOpenProfile,
+                    onSearchHashtag = onSearchHashtag,
+                    onToggleJoin = onToggleJoin,
+                    onVote = onVote,
+                    onOpenRepostMenu = onOpenRepostMenu,
+                    onOpenPostMarket = onOpenPostMarket,
+                    onOpenShareSheet = onOpenShareSheet,
+                    onUncrosspost = onUncrosspost,
+                )
+            }
         }
     }
 }

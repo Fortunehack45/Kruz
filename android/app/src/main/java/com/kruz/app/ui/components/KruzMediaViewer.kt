@@ -124,6 +124,8 @@ fun KruzMediaLightbox(
     val activeIsVideo = activeItem?.isVideo == true
     val pipHost = com.kruz.app.media.LocalKruzPipHost.current
     val inPip = pipHost.isInPipMode
+    val layout = LocalKruzLayoutInfo.current
+    val isTabletop = layout.posture == KruzPosture.TABLETOP && !inPip
     var videoW by remember(pagerState.currentPage) { mutableIntStateOf(9) }
     var videoH by remember(pagerState.currentPage) { mutableIntStateOf(16) }
 
@@ -202,22 +204,7 @@ fun KruzMediaLightbox(
 
     val scrimAlpha = (1f - (abs(dragDismissY) / 420f)).coerceIn(0.25f, 1f)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = scrimAlpha))
-            .pointerInput(currentScale, isScrubbing) {
-                if (currentScale <= 1.02f && !isScrubbing) {
-                    detectVerticalDragGestures(
-                        onDragEnd = {
-                            if (abs(dragDismissY) > 130f) onDismiss() else dragDismissY = 0f
-                        },
-                        onDragCancel = { dragDismissY = 0f },
-                        onVerticalDrag = { _, dy -> dragDismissY += dy },
-                    )
-                }
-            },
-    ) {
+    val mediaStageContent: @Composable BoxScope.() -> Unit = {
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = currentScale <= 1.02f && !isScrubbing,
@@ -393,7 +380,7 @@ fun KruzMediaLightbox(
 
         // Top overlay chrome
         AnimatedVisibility(
-            visible = !inPip && showChrome,
+            visible = !inPip && (showChrome || isTabletop),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -477,22 +464,9 @@ fun KruzMediaLightbox(
                 }
             }
         }
+    }
 
-        // Bottom overlay chrome with video scrubber bar + live counts & synced states
-        AnimatedVisibility(
-            visible = !inPip && (showChrome || (activeIsVideo && videoPaused)),
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xC2000000))
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+    val mediaControlsContent: @Composable ColumnScope.() -> Unit = {
                 if (activeIsVideo) {
                     val liveFrac = if (isScrubbing) scrubFraction else if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
                     val displayPosMs = if (isScrubbing && durationMs > 0L) (scrubFraction * durationMs).toLong() else positionMs
@@ -724,6 +698,57 @@ fun KruzMediaLightbox(
                         )
                     }
                 }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = scrimAlpha))
+            .pointerInput(currentScale, isScrubbing) {
+                if (currentScale <= 1.02f && !isScrubbing) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (abs(dragDismissY) > 130f) onDismiss() else dragDismissY = 0f
+                        },
+                        onDragCancel = { dragDismissY = 0f },
+                        onVerticalDrag = { _, dy -> dragDismissY += dy },
+                    )
+                }
+            },
+    ) {
+        if (isTabletop) {
+            KruzTabletopSplitLayout(
+                topBackground = Color.Black,
+                bottomBackground = Color(0xFF0C0C0E),
+                topPane = mediaStageContent,
+                bottomPane = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        content = mediaControlsContent,
+                    )
+                },
+            )
+        } else {
+            mediaStageContent()
+            AnimatedVisibility(
+                visible = !inPip && (showChrome || (activeIsVideo && videoPaused)),
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xC2000000))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    content = mediaControlsContent,
+                )
             }
         }
     }

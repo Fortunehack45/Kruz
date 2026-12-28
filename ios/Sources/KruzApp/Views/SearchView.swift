@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Full-screen Unified Multi-Vertical Search: Top · Posts · Reels · Squads · People (iOS 1:1 parity).
+/// Full-screen Unified Multi-Vertical Search: Top · Posts · Reels · Squads · People (with live Supabase People search).
 struct SearchView: View {
     let palette: KruzPalette
     let posts: [PulsePostItem]
@@ -10,12 +10,14 @@ struct SearchView: View {
     let onOpenPost: (String) -> Void
     let onOpenReel: () -> Void
     let onOpenSquad: (String) -> Void
+    var onOpenProfile: (String) -> Void = { _ in }
     let onClose: () -> Void
 
+    @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var query = ""
     @State private var activeTab = 0
+    @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool)] = []
     private let tabs = ["Top", "Posts", "Reels", "Squads", "People"]
-    private let trends: [(String, String, String)] = []
 
     init(
         palette: KruzPalette,
@@ -26,6 +28,7 @@ struct SearchView: View {
         onOpenPost: @escaping (String) -> Void,
         onOpenReel: @escaping () -> Void,
         onOpenSquad: @escaping (String) -> Void,
+        onOpenProfile: @escaping (String) -> Void = { _ in },
         onClose: @escaping () -> Void
     ) {
         self.palette = palette
@@ -36,44 +39,46 @@ struct SearchView: View {
         self.onOpenPost = onOpenPost
         self.onOpenReel = onOpenReel
         self.onOpenSquad = onOpenSquad
+        self.onOpenProfile = onOpenProfile
         self.onClose = onClose
         _activeTab = State(initialValue: initialTab)
     }
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Button(action: onClose) {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(palette.inkPrimary)
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(palette.bgCard))
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(palette.inkMuted)
-                    TextField("Search posts, reels, k/squads, people...", text: $query)
-                        .font(.system(size: 14.5))
-                        .foregroundColor(palette.inkPrimary)
-                    if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundColor(palette.inkMuted)
+        KruzCenteredFeedContainer(maxWidth: layoutMode.isTabletOrWide ? 820 : 660) {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Button(action: onClose) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(palette.bgCard))
+                    }
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(palette.inkMuted)
+                        TextField("Search posts, reels, k/squads, people...", text: $query)
+                            .font(.system(size: 14.5))
+                            .foregroundColor(palette.inkPrimary)
+                            .onChange(of: query) { val in searchPeople(val) }
+                        if !query.isEmpty {
+                            Button { query = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(palette.inkMuted)
+                            }
                         }
                     }
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(palette.bgCard)
+                    .clipShape(Capsule())
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 38)
-                .background(palette.bgCard)
-                .clipShape(Capsule())
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
 
-            if !q.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(tabs.indices, id: \.self) { idx in
@@ -92,34 +97,41 @@ struct SearchView: View {
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
                 }
-            }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    if q.isEmpty {
-                        Text("Trending on Campus")
-                            .font(.system(size: 15, weight: .heavy))
-                            .foregroundColor(palette.inkPrimary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 6)
-                        ForEach(trends, id: \.0) { t in
-                            Button { query = t.0 } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(t.1).font(.system(size: 11.5)).foregroundColor(palette.inkMuted)
-                                        Text(t.0).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                        Text(t.2).font(.system(size: 12)).foregroundColor(palette.inkSecondary)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "arrow.up.right").font(.system(size: 14, weight: .semibold)).foregroundColor(palette.inkMuted)
-                                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if q.isEmpty && activeTab == 0 {
+                            Text("Explore Campus")
+                                .font(.system(size: 15, weight: .heavy))
+                                .foregroundColor(palette.inkPrimary)
                                 .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.plain)
+                                .padding(.top, 6)
                         }
-                    } else {
-                        if activeTab == 0 || activeTab == 1 {
+
+                        if activeTab == 0 || activeTab == 4 {
+                            let shownPeople = peopleResults
+                            ForEach(shownPeople, id: \.id) { person in
+                                Button { onOpenProfile(person.handle) } label: {
+                                    HStack(spacing: 12) {
+                                        KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 4) {
+                                                Text(person.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                                if person.verified { KruzVerifiedBadge(size: 12, palette: palette) }
+                                            }
+                                            Text("@\(person.handle) · \(person.campus)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(12)
+                                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                                    .padding(.horizontal, 14)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if !q.isEmpty && (activeTab == 0 || activeTab == 1) {
                             ForEach(posts.filter { $0.body.lowercased().contains(q) || $0.authorName.lowercased().contains(q) }) { p in
                                 Button { onOpenPost(p.id) } label: {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -135,19 +147,14 @@ struct SearchView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        if activeTab == 0 || activeTab == 2 {
+
+                        if !q.isEmpty && (activeTab == 0 || activeTab == 2) {
                             ForEach(reels.filter { $0.caption.lowercased().contains(q) || $0.creatorHandle.lowercased().contains(q) }) { r in
                                 Button(action: onOpenReel) {
                                     HStack(spacing: 12) {
-                                        if let poster = r.posterImage {
-                                            KruzBannerImage(name: poster)
-                                                .frame(width: 58, height: 82)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 10)
-                                                .fill(palette.bgCard)
-                                                .frame(width: 58, height: 82)
-                                        }
+                                        KruzBannerImage(name: r.posterImage, urlString: r.posterUrl ?? r.thumbnailUrl)
+                                            .frame(width: 58, height: 82)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text("@\(r.creatorHandle)").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
                                             Text(r.caption).font(.system(size: 13)).foregroundColor(palette.inkSecondary).lineLimit(2)
@@ -162,7 +169,8 @@ struct SearchView: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        if activeTab == 0 || activeTab == 3 {
+
+                        if !q.isEmpty && (activeTab == 0 || activeTab == 3) {
                             ForEach(squads.filter { $0.title.lowercased().contains(q) || $0.community.lowercased().contains(q) }) { s in
                                 Button { onOpenSquad(s.id) } label: {
                                     VStack(alignment: .leading, spacing: 4) {
@@ -179,10 +187,36 @@ struct SearchView: View {
                             }
                         }
                     }
+                    .padding(.bottom, 28)
                 }
-                .padding(.bottom, 28)
             }
+            .background(palette.bgCanvas.ignoresSafeArea())
+            .onAppear { searchPeople("") }
         }
-        .background(palette.bgCanvas.ignoresSafeArea())
+    }
+
+    private func searchPeople(_ raw: String) {
+        let q = raw.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        Task {
+            let cols = "id,handle,display_name,campus,avatar_url,account_tier"
+            let queryStr: String
+            if q.isEmpty {
+                queryStr = "select=\(cols)&order=followers_count.desc&limit=12"
+            } else {
+                let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+                queryStr = "select=\(cols)&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&order=followers_count.desc&limit=20"
+            }
+            let rows = await KruzBackendClient.shared.fetchTable("profiles", query: queryStr)
+            let parsed = rows.compactMap { r -> (String, String, String, String, String?, Bool)? in
+                guard let id = r["id"] as? String else { return nil }
+                let h = (r["handle"] as? String) ?? "user"
+                let n = (r["display_name"] as? String) ?? h
+                let c = (r["campus"] as? String) ?? "ALL"
+                let av = r["avatar_url"] as? String
+                let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                return (id, n, h, c, av, tier.isVerified)
+            }
+            await MainActor.run { peopleResults = parsed }
+        }
     }
 }

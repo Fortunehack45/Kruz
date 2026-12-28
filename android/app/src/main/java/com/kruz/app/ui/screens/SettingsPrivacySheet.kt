@@ -545,8 +545,23 @@ fun SettingsPrivacySheet(
                             notifPrefs.liveSpaces,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(liveSpaces = it)) }
                         SettingsToggleItem(
-                            "Posts & campus highlights",
-                            "Post notifications and community joins",
+                            "Posts from accounts you follow",
+                            "Alerts when accounts you subscribe to publish new posts",
+                            notifPrefs.posts,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(posts = it)) }
+                        SettingsToggleItem(
+                            "Suggested posts",
+                            "Trending posts and reels tailored to your campus",
+                            notifPrefs.suggestedPosts,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(suggestedPosts = it)) }
+                        SettingsToggleItem(
+                            "Community posts",
+                            "New posts in Squads and communities you joined",
+                            notifPrefs.communityPosts,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(communityPosts = it)) }
+                        SettingsToggleItem(
+                            "Campus highlights",
+                            "Campus highlights and community joins",
                             notifPrefs.campusHighlights,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(campusHighlights = it)) }
                         SettingsToggleItem(

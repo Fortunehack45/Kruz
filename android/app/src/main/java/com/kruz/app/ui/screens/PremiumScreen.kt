@@ -23,7 +23,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.SubscriptionTier
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzWidthClass
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.LocalOpenInAppBrowser
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
@@ -225,6 +228,15 @@ fun PremiumScreen(
     val isCurrent = currentTier == activePlan.tier
     val isApplicationTier = activePlan.tier.isOrg || activePlan.tier.isGov
 
+    val layout = LocalKruzLayoutInfo.current
+    val gridCols = when (layout.widthClass) {
+        KruzWidthClass.EXPANDED -> 3
+        KruzWidthClass.MEDIUM -> 2
+        KruzWidthClass.COMPACT -> 1
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize(), maxWidth = 1040.dp) {
     Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).navigationBarsPadding()) {
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
             Row(
@@ -304,16 +316,14 @@ fun PremiumScreen(
                 }
             }
 
-            items(plans.size) { idx ->
-                val plan = plans[idx]
+            val renderPlanCard: @Composable (PlanSpec, Modifier) -> Unit = { plan, cardMod ->
                 val selected = activePlan.tier == plan.tier
                 val isPlanCurrent = currentTier == plan.tier
                 val price = if (annual) plan.annualNgn else plan.monthlyNgn
                 val activeBorder = if (plan.tier.isGov) Color(0xFF9E8278) else p.brand
 
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
+                    modifier = cardMod
                         .clip(RoundedCornerShape(16.dp))
                         .background(if (selected) p.bgSubtle else Color.Transparent)
                         .border(if (selected) 1.5.dp else 1.dp, if (selected) activeBorder else p.borderHairline, RoundedCornerShape(16.dp))
@@ -322,7 +332,7 @@ fun PremiumScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(plan.name, color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
                                 if (plan.showSeal) VerifiedBadge(size = 15.dp, isOrg = plan.tier.isOrg, isGov = plan.tier.isGov)
@@ -376,6 +386,29 @@ fun PremiumScreen(
                             }
                         }
                     }
+                }
+            }
+
+            if (gridCols > 1 && plans.size > 1) {
+                val planRows = plans.chunked(gridCols)
+                items(planRows.size) { rowIdx ->
+                    val rowPlans = planRows[rowIdx]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        rowPlans.forEach { plan ->
+                            renderPlanCard(plan, Modifier.weight(1f))
+                        }
+                        repeat((gridCols - rowPlans.size).coerceAtLeast(0)) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else {
+                items(plans.size) { idx ->
+                    renderPlanCard(plans[idx], Modifier.fillMaxWidth())
                 }
             }
 
@@ -663,6 +696,8 @@ fun PremiumScreen(
                 )
             }
         }
+    }
+    }
     }
 
     val activeCheckout = checkoutTarget

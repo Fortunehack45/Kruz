@@ -54,12 +54,17 @@ function TypeBadge({ type }: { type: NotificationItem['type'] }) {
     transfer: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
     subscribe: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
     market_trade: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
+    withdrawal: { bg: '#22C55E', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
+    kz_reward: { bg: '#F59E0B', icon: <Coins size={10} weight="fill" color="#FFFFFF" /> },
     call: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
     repost: { bg: '#22C55E', icon: <Repeat size={10} weight="bold" color="#FFFFFF" /> },
     vibe: { bg: '#818CF8', icon: <VideoCamera size={10} weight="fill" color="#FFFFFF" /> },
     space: { bg: '#FF5A36', icon: <Broadcast size={10} weight="fill" color="#FFFFFF" /> },
     live: { bg: '#FF5A36', icon: <Broadcast size={10} weight="fill" color="#FFFFFF" /> },
     post: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
+    suggested_post: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
+    suggested: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
+    community_post: { bg: '#F59E0B', icon: <UsersThree size={10} weight="fill" color="#FFFFFF" /> },
     campus: { bg: '#F59E0B', icon: <MapPin size={10} weight="fill" color="#FFFFFF" /> },
     verification: { bg: '#FF4F04', icon: <ShieldCheck size={10} weight="fill" color="#FFFFFF" /> },
     affiliate: { bg: '#FF4F04', icon: <ShieldCheck size={10} weight="fill" color="#FFFFFF" /> },
@@ -89,8 +94,8 @@ export function NotificationsPage({
     if (filter === 'mentions') return n.category === 'mention' || n.type === 'mention' || n.type === 'quote';
     if (filter === 'replies') return n.category === 'reply' || n.type === 'reply' || n.type === 'comment' || n.type === 'comment_reply';
     if (filter === 'follows') return n.category === 'follow' || n.type === 'follow';
-    if (filter === 'wallet') return n.category === 'wallet' || ['tip', 'transfer', 'subscribe', 'market_trade'].includes(n.type);
-    return n.category === 'campus' || n.category === 'space' || ['post', 'live', 'space', 'community_join'].includes(n.type);
+    if (filter === 'wallet') return n.category === 'wallet' || ['tip', 'transfer', 'subscribe', 'market_trade', 'withdrawal', 'kz_reward'].includes(n.type);
+    return n.category === 'campus' || n.category === 'space' || ['post', 'suggested_post', 'suggested', 'community_post', 'live', 'space', 'community_join', 'campus'].includes(n.type);
   });
 
   const unreadItems = filtered.filter((n) => !n.read);
@@ -145,7 +150,7 @@ export function NotificationsPage({
   };
 
   return (
-    <div className="full-page-overlay">
+    <div className="full-page-overlay k-desktop-centered-page">
       <header className="full-page-header" style={{ borderBottom: 'none' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button className="top-circle-btn" onClick={onBack} aria-label="Back">

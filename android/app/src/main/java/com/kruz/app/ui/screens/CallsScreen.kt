@@ -2,6 +2,7 @@ package com.kruz.app.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -33,9 +34,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.data.KruzSupabaseClient
+import com.kruz.app.push.KruzCallCapsuleBus
+import com.kruz.app.push.KruzCallCapsuleEvent
+import com.kruz.app.push.KruzLiveCapsuleHelper
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzIcons
+import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzRtcBridge
+import com.kruz.app.ui.components.KruzTabletopSplitLayout
+import com.kruz.app.ui.components.KruzTwoPaneLayout
+import com.kruz.app.ui.components.LocalKruzLayoutInfo
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
 import kotlinx.coroutines.delay
@@ -70,7 +78,21 @@ data class KruzCallRecord(
     val scheduledFor: String?,
     val myStatus: String,
     val participants: List<KruzCallParticipant>,
+    val groupName: String? = null,
+    val groupAvatarUrl: String? = null,
+    val conversationId: String? = null,
 )
+
+enum class KruzCallVisualKind { DIRECT, GROUP, MULTI }
+
+fun resolveCallVisualKind(call: KruzCallRecord): KruzCallVisualKind = when {
+    !call.groupName.isNullOrBlank() ||
+        (!call.conversationId.isNullOrBlank() && call.mode != "direct") -> KruzCallVisualKind.GROUP
+    call.mode == "multi" ||
+        (call.mode != "direct" && call.participants.size >= 3) ||
+        (call.mode == "group" && call.participants.size >= 2) -> KruzCallVisualKind.MULTI
+    else -> KruzCallVisualKind.DIRECT
+}
 
 fun parseMutualFriends(arr: org.json.JSONArray): List<MutualFriendItem> = buildList {
     for (i in 0 until arr.length()) {
@@ -124,6 +146,9 @@ fun parseCallRecords(arr: org.json.JSONArray): List<KruzCallRecord> = buildList 
                 scheduledFor = KruzSupabaseClient.optClean(o, "scheduled_for"),
                 myStatus = KruzSupabaseClient.optClean(o, "my_status") ?: "invited",
                 participants = pList,
+                groupName = KruzSupabaseClient.optClean(o, "group_name"),
+                groupAvatarUrl = KruzSupabaseClient.optClean(o, "group_avatar_url"),
+                conversationId = KruzSupabaseClient.optClean(o, "conversation_id"),
             ),
         )
     }
@@ -141,11 +166,16 @@ fun KruzCallsHubScreen(
     onStartCall: (callType: String, title: String, friendIds: List<String>, scheduledForIso: String?) -> Unit,
     onJoinByCode: (String) -> Unit,
     onRejoinCall: (KruzCallRecord) -> Unit,
+    onCancelCall: (KruzCallRecord) -> Unit = {},
     onBack: () -> Unit,
     onToast: (String) -> Unit,
+    currentUserId: String? = KruzSupabaseClient.currentUserId,
 ) {
     val p = LocalKruzPalette.current
+    val layout = LocalKruzLayoutInfo.current
+    val isTwoPane = layout.isTabletOrWide || layout.posture == KruzPosture.BOOK
     var filter by remember { mutableStateOf("All") } // All | Missed | Scheduled
+    var selectedCallId by remember { mutableStateOf<String?>(null) }
     var showNewCallModal by remember { mutableStateOf(false) }
     var isScheduleMode by remember { mutableStateOf(false) }
     var showJoinCodeModal by remember { mutableStateOf(false) }
@@ -176,7 +206,11 @@ fun KruzCallsHubScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+    val selectedCall = remember(filtered, calls, selectedCallId) {
+        calls.find { it.id == selectedCallId } ?: filtered.firstOrNull()
+    }
+
+    val callsListPane: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // Top bar
             Row(
@@ -281,30 +315,41 @@ fun KruzCallsHubScreen(
                     items(filtered, key = { it.id }) { call ->
                         val isMissed = call.myStatus == "missed" || call.status == "missed"
                         val isVideo = call.callType == "video"
+                        val visualKind = resolveCallVisualKind(call)
+                        val isGroupCall = visualKind == KruzCallVisualKind.GROUP
+                        val isMultiCall = visualKind == KruzCallVisualKind.MULTI
                         val otherNames = call.participants
-                            .filter { it.userId != KruzSupabaseClient.currentUserId }
+                            .filter { it.userId != currentUserId }
                             .joinToString(", ") { it.displayName }
                             .ifBlank { call.title }
+                        val rowTitle = call.groupName?.takeIf { it.isNotBlank() } ?: otherNames
+                        val rowAvatar = call.groupAvatarUrl?.takeIf { it.isNotBlank() }
+                            ?: call.participants.firstOrNull { it.userId != currentUserId }?.avatarUrl
+                        val isSelectedRow = isTwoPane && selectedCall?.id == call.id
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
-                                .background(p.bgSubtle)
-                                .clickable { onRejoinCall(call) }
+                                .background(if (isSelectedRow) p.bgCard else p.bgSubtle)
+                                .border(1.dp, if (isSelectedRow) p.brand.copy(alpha = 0.5f) else p.borderHairline, RoundedCornerShape(18.dp))
+                                .clickable {
+                                    if (isTwoPane) selectedCallId = call.id else onRejoinCall(call)
+                                }
                                 .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             KruzAvatar(
-                                initials = otherNames.take(2).uppercase().ifBlank { "KC" },
+                                initials = rowTitle.take(2).uppercase().ifBlank { "KC" },
                                 colorHex = 0xFF2E323B,
                                 drawableRes = null,
-                                avatarUrl = call.participants.firstOrNull { it.userId != KruzSupabaseClient.currentUserId }?.avatarUrl,
+                                avatarUrl = rowAvatar,
                                 size = 44.dp,
+                                isSquare = isGroupCall && !call.groupAvatarUrl.isNullOrBlank(),
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    otherNames,
+                                    rowTitle,
                                     color = if (isMissed) p.crimson else p.inkPrimary,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold,
@@ -314,7 +359,8 @@ fun KruzCallsHubScreen(
                                 Text(
                                     buildString {
                                         append(if (isVideo) "Video" else "Voice")
-                                        if (call.mode == "group") append(" · Group (${call.participants.size})")
+                                        if (isGroupCall) append(" · Group (${call.participants.size})")
+                                        else if (isMultiCall) append(" · Multi (${call.participants.size})")
                                         if (isMissed) append(" · Missed")
                                         else if (call.status == "scheduled") append(" · Scheduled · Code ${call.inviteCode}")
                                         else if (call.status == "active") append(" · Live · Tap to join")
@@ -323,6 +369,19 @@ fun KruzCallsHubScreen(
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (call.status == "scheduled" && call.hostId == currentUserId && !isTwoPane) {
+                                Text(
+                                    "Cancel",
+                                    color = p.crimson,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(p.crimson.copy(alpha = 0.12f))
+                                        .clickable { onCancelCall(call) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
                             Box(
@@ -344,6 +403,120 @@ fun KruzCallsHubScreen(
                     }
                 }
             }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+        if (isTwoPane) {
+            KruzTwoPaneLayout(
+                pane1Weight = 0.42f,
+                minPane1Width = 300.dp,
+                maxPane1Width = 420.dp,
+                pane1 = { callsListPane() },
+                pane2 = {
+                    val detail = selectedCall
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(p.bgCanvas)
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (detail == null) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(KruzIcons.Phone, contentDescription = null, tint = p.brand, modifier = Modifier.size(32.dp))
+                                Text("Select a call", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    "Pick a call on the left to inspect participants or rejoin, or start a new voice/video call.",
+                                    color = p.inkMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            val isHost = detail.hostId == currentUserId
+                            val isVideo = detail.callType == "video"
+                            val otherNames = detail.participants
+                                .filter { it.userId != currentUserId }
+                                .joinToString(", ") { it.displayName }
+                                .ifBlank { detail.title }
+                            val detailTitle = detail.groupName?.takeIf { it.isNotBlank() } ?: otherNames
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 460.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, RoundedCornerShape(22.dp))
+                                    .padding(22.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                Text(detailTitle, color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    "${if (isVideo) "Video" else "Voice"} · ${detail.status.replaceFirstChar { it.uppercase() }}" +
+                                        if (detail.inviteCode.isNotBlank()) " · Code ${detail.inviteCode}" else "",
+                                    color = p.inkMuted,
+                                    fontSize = 13.sp,
+                                )
+                                if (detail.participants.isNotEmpty()) {
+                                    Text("Participants (${detail.participants.size})", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        detail.participants.take(6).forEach { pt ->
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                KruzAvatar(pt.displayName.take(2).uppercase(), 0xFF2E323B, null, avatarUrl = pt.avatarUrl, size = 30.dp)
+                                                Text("${pt.displayName} (@${pt.handle})", color = p.inkPrimary, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                                                Text(pt.status, color = p.inkMuted, fontSize = 11.5.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .clip(CircleShape)
+                                            .background(p.brand)
+                                            .clickable { onRejoinCall(detail) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            when (detail.status) {
+                                                "scheduled" -> if (isHost) "Start Now" else "Join Call"
+                                                "active", "ringing" -> "Join Call"
+                                                else -> "Call Again"
+                                            },
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                    if (detail.status == "scheduled" && isHost) {
+                                        Box(
+                                            modifier = Modifier
+                                                .height(44.dp)
+                                                .clip(CircleShape)
+                                                .background(p.crimson.copy(alpha = 0.14f))
+                                                .clickable { onCancelCall(detail) }
+                                                .padding(horizontal = 18.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text("Cancel", color = p.crimson, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        } else {
+            callsListPane()
         }
 
         // New Call / Schedule Call Modal (sits cleanly right above keyboard)
@@ -660,54 +833,173 @@ fun KruzActiveCallOverlay(
     val ss = elapsedSec % 60
     val timerLabel = String.format("%02d:%02d", mm, ss)
     val showVideoStage = camOn && hasCamPerm
+    val visualKind = resolveCallVisualKind(call)
+    val isGroupCall = visualKind == KruzCallVisualKind.GROUP
+    val isMultiCall = visualKind == KruzCallVisualKind.MULTI
+    val headerTitle = call.groupName?.takeIf { it.isNotBlank() } ?: call.title
+    val layout = LocalKruzLayoutInfo.current
+    val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val startedAtMs = remember(call.id) { System.currentTimeMillis() }
+    val existingParticipantIds = remember(call.participants) { call.participants.map { it.userId }.toSet() }
+    val invitableFriends = remember(friends, existingParticipantIds) {
+        friends.filterNot { it.id in existingParticipantIds }
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C0C0E))) {
-        Column(
-            modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            // Top Header
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(call.title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-                Text(
-                    "${if (call.callType == "video") "Video" else "Voice"} · $timerLabel · $rtcStatusText · Code ${call.inviteCode}",
-                    color = if (rtcConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF),
-                    fontSize = 13.sp,
-                )
+    LaunchedEffect(call.id) {
+        KruzCallCapsuleBus.events.collect { ev ->
+            if (ev.callId == call.id) {
+                when (ev) {
+                    is KruzCallCapsuleEvent.ToggleMute -> muted = !muted
+                    is KruzCallCapsuleEvent.EndCall -> onEndOrLeave()
+                }
             }
+        }
+    }
 
-            // Center Stage: live WebRTC video grid when camera is on, or native avatar tiles with audio bridge
-            if (showVideoStage) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(vertical = 18.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF151519)),
-                ) {
-                    if (hasAudioPerm) {
-                        KruzRtcBridge(
-                            roomKey = "call:${call.id}",
-                            mode = "call",
-                            role = "caller",
-                            displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
-                            muted = muted,
-                            camOn = camOn,
-                            speakerOn = speakerOn,
-                            showVideoSurface = true,
-                            onConnectionChange = { connected, _, label ->
-                                rtcConnected = connected
-                                rtcStatusText = label
-                            },
-                            onSpeakingPeersChange = { speakingIds = it },
-                            modifier = Modifier.fillMaxSize(),
+    LaunchedEffect(call.id, muted, camOn, headerTitle) {
+        if (!isRobolectric) {
+            KruzLiveCapsuleHelper.startOrUpdateOngoingCall(
+                context = ctx,
+                callId = call.id,
+                displayName = headerTitle,
+                isVideo = camOn || call.callType == "video",
+                isMuted = muted,
+                startedAtMs = startedAtMs,
+            )
+        }
+    }
+
+    DisposableEffect(call.id) {
+        onDispose {
+            KruzLiveCapsuleHelper.stopOngoingCall(ctx, call.id)
+        }
+    }
+
+    val headerCard: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF151518))
+                .border(1.dp, Color(0xFF26262C), RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (isGroupCall) {
+                KruzAvatar(
+                    initials = headerTitle.take(2).uppercase().ifBlank { "GC" },
+                    colorHex = 0xFF23232A,
+                    drawableRes = null,
+                    avatarUrl = call.groupAvatarUrl,
+                    size = 40.dp,
+                    isSquare = true,
+                )
+            } else if (isMultiCall && call.participants.size >= 2) {
+                val first = call.participants[0]
+                val second = call.participants[1]
+                Box(modifier = Modifier.width(54.dp).height(36.dp)) {
+                    KruzAvatar(
+                        initials = first.displayName.take(2).uppercase(),
+                        colorHex = 0xFF2E323B,
+                        drawableRes = null,
+                        avatarUrl = first.avatarUrl,
+                        size = 32.dp,
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .border(2.dp, Color(0xFF151518), CircleShape),
+                    ) {
+                        KruzAvatar(
+                            initials = second.displayName.take(2).uppercase(),
+                            colorHex = 0xFF3F4450,
+                            drawableRes = null,
+                            avatarUrl = second.avatarUrl,
+                            size = 32.dp,
                         )
                     }
                 }
             } else {
-                // Hidden 1dp WebRTC audio bridge keeps real-time voice audio alive with native tiles
+                val peer = call.participants.firstOrNull { it.userId != KruzSupabaseClient.currentUserId }
+                    ?: call.participants.firstOrNull()
+                KruzAvatar(
+                    initials = (peer?.displayName ?: headerTitle).take(2).uppercase().ifBlank { "KC" },
+                    colorHex = 0xFF2E323B,
+                    drawableRes = null,
+                    avatarUrl = peer?.avatarUrl,
+                    size = 40.dp,
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    headerTitle,
+                    color = Color.White,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${if (call.callType == "video") "Video" else "Voice"} · $timerLabel · $rtcStatusText",
+                    color = if (rtcConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (call.inviteCode.isNotBlank()) {
+                Text(
+                    call.inviteCode,
+                    color = Color(0xFFD1D5DB),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF222228))
+                        .border(1.dp, Color(0xFF2F2F37), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+
+    val stageContent: @Composable (Modifier) -> Unit = { stageMod ->
+        if (showVideoStage) {
+            Box(
+                modifier = stageMod
+                    .fillMaxWidth()
+                    .padding(vertical = 10.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFF151518))
+                    .border(1.dp, Color(0xFF26262C), RoundedCornerShape(20.dp)),
+            ) {
+                if (hasAudioPerm) {
+                    KruzRtcBridge(
+                        roomKey = "call:${call.id}",
+                        mode = "call",
+                        role = "caller",
+                        displayName = call.participants.firstOrNull { it.userId == KruzSupabaseClient.currentUserId }?.displayName ?: "Caller",
+                        muted = muted,
+                        camOn = camOn,
+                        speakerOn = speakerOn,
+                        showVideoSurface = true,
+                        onConnectionChange = { connected, _, label ->
+                            rtcConnected = connected
+                            rtcStatusText = label
+                        },
+                        onSpeakingPeersChange = { speakingIds = it },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        } else {
+            val participants = call.participants.ifEmpty {
+                listOf(KruzCallParticipant("me", "You", "you", null, "host", "joined"))
+            }
+            Box(modifier = stageMod.fillMaxWidth()) {
                 if (hasAudioPerm) {
                     KruzRtcBridge(
                         roomKey = "call:${call.id}",
@@ -726,11 +1018,8 @@ fun KruzActiveCallOverlay(
                         modifier = Modifier.size(1.dp).alpha(0.01f),
                     )
                 }
-                val participants = call.participants.ifEmpty {
-                    listOf(KruzCallParticipant("me", "You", "you", null, "host", "joined"))
-                }
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+                    modifier = Modifier.fillMaxSize().padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -744,15 +1033,15 @@ fun KruzActiveCallOverlay(
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(if (participants.size <= 2) 220.dp else 156.dp)
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(Color(0xFF151519))
+                                        .height(if (participants.size <= 2) 200.dp else 140.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color(0xFF151518))
                                         .border(
-                                            width = if (isSpeaking) 2.dp else 0.dp,
-                                            color = if (isSpeaking) Color(0xFFFF5A36) else Color.Transparent,
-                                            shape = RoundedCornerShape(22.dp),
+                                            width = if (isSpeaking) 1.5.dp else 1.dp,
+                                            color = if (isSpeaking) Color(0xFFFF4F04) else Color(0xFF26262C),
+                                            shape = RoundedCornerShape(20.dp),
                                         )
-                                        .padding(16.dp),
+                                        .padding(14.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
@@ -761,20 +1050,22 @@ fun KruzActiveCallOverlay(
                                         colorHex = 0xFF2E323B,
                                         drawableRes = null,
                                         avatarUrl = pt.avatarUrl,
-                                        size = 64.dp,
+                                        size = 58.dp,
                                     )
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(pt.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(pt.displayName, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
                                         when {
-                                            isSpeaking -> "Speaking..."
+                                            isSpeaking -> "Speaking"
                                             rtcConnected && pt.status == "joined" -> "Audio live"
-                                            pt.status == "joined" -> "Connecting audio..."
-                                            pt.status == "ringing" -> "Ringing..."
+                                            pt.status == "joined" -> "Connecting"
+                                            pt.status == "ringing" -> "Ringing"
                                             else -> pt.status
                                         },
-                                        color = if (isSpeaking) Color(0xFFFF5A36) else if (rtcConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF),
+                                        color = if (isSpeaking) Color(0xFFFF4F04) else if (rtcConnected) Color(0xFF22C55E) else Color(0xFF9CA3AF),
                                         fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
                                     )
                                 }
                             }
@@ -782,47 +1073,92 @@ fun KruzActiveCallOverlay(
                     }
                 }
             }
+        }
+    }
 
-            // Bottom Control Dock
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Color(0xFF17171C))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+    val controlDock: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .background(Color(0xFF151518))
+                .border(1.dp, Color(0xFF26262C), RoundedCornerShape(26.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(if (muted) Color.White else Color(0xFF23232A)).clickable { muted = !muted },
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(if (muted) Color.White else Color(0xFF26262E)).clickable { muted = !muted },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.Broadcast, contentDescription = "Mute", tint = if (muted) Color.Black else Color.White, modifier = Modifier.size(21.dp))
-                }
-                Box(
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(if (camOn) Color.White else Color(0xFF26262E)).clickable { camOn = !camOn },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.VideoCameraFill, contentDescription = "Camera", tint = if (camOn) Color.Black else Color.White, modifier = Modifier.size(21.dp))
-                }
-                Box(
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(if (speakerOn) Color.White else Color(0xFF26262E)).clickable { speakerOn = !speakerOn },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.SpeakerSimpleHigh, contentDescription = "Speaker", tint = if (speakerOn) Color.Black else Color.White, modifier = Modifier.size(21.dp))
-                }
-                Box(
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF26262E)).clickable { showInviteSheet = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.PlusBold, contentDescription = "Add friend", tint = Color.White, modifier = Modifier.size(21.dp))
-                }
-                Box(
-                    modifier = Modifier.size(52.dp).clip(CircleShape).background(Color(0xFFFF453A)).clickable(onClick = onEndOrLeave),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(KruzIcons.XBold, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(22.dp))
-                }
+                Icon(
+                    if (muted) KruzIcons.MicrophoneSlashFill else KruzIcons.MicrophoneFill,
+                    contentDescription = "Mute",
+                    tint = if (muted) Color.Black else Color.White,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            Box(
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(if (camOn) Color.White else Color(0xFF23232A)).clickable { camOn = !camOn },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.VideoCameraFill, contentDescription = "Camera", tint = if (camOn) Color.Black else Color.White, modifier = Modifier.size(21.dp))
+            }
+            Box(
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(if (speakerOn) Color.White else Color(0xFF23232A)).clickable { speakerOn = !speakerOn },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.SpeakerSimpleHigh, contentDescription = "Speaker", tint = if (speakerOn) Color.Black else Color.White, modifier = Modifier.size(21.dp))
+            }
+            Box(
+                modifier = Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF23232A)).clickable { showInviteSheet = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.PlusBold, contentDescription = "Add friend", tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+            Box(
+                modifier = Modifier.size(50.dp).clip(CircleShape).background(Color(0xFFFF453A)).clickable(onClick = onEndOrLeave),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.PhoneDisconnectFill, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C0C0E))) {
+        if (layout.posture == KruzPosture.TABLETOP) {
+            KruzTabletopSplitLayout(
+                topBackground = Color(0xFF0C0C0E),
+                bottomBackground = Color(0xFF0C0C0E),
+                topPane = {
+                    Box(modifier = Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                        stageContent(Modifier.fillMaxSize())
+                    }
+                },
+                bottomPane = {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        headerCard()
+                        controlDock()
+                    }
+                },
+            )
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                headerCard()
+                stageContent(Modifier.weight(1f))
+                controlDock()
             }
         }
 
@@ -834,19 +1170,26 @@ fun KruzActiveCallOverlay(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 520.dp)
                         .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(Color(0xFF151519))
+                        .background(Color(0xFF151518))
+                        .border(1.dp, Color(0xFF26262C), RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                         .clickable(enabled = false) {}
                         .navigationBarsPadding()
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("Add friends to call", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Call code: ${call.inviteCode}", color = Color(0xFFFF5A36), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    if (friends.isEmpty()) {
-                        Text("Only mutual followers (friends) can be invited directly.", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                    Text("Call code: ${call.inviteCode}", color = Color(0xFFFF4F04), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    if (invitableFriends.isEmpty()) {
+                        Text(
+                            if (friends.isEmpty()) "Only mutual followers (friends) can be invited directly."
+                            else "All mutual friends are already in this call.",
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 13.sp,
+                        )
                     } else {
-                        friends.forEach { fr ->
+                        invitableFriends.forEach { fr ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -864,7 +1207,7 @@ fun KruzActiveCallOverlay(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color(0xFFFF5A36))
+                                        .background(Color(0xFFFF4F04))
                                         .clickable {
                                             onInviteFriend(fr.id)
                                             showInviteSheet = false
@@ -880,7 +1223,7 @@ fun KruzActiveCallOverlay(
     }
 }
 
-/** Incoming Call Ringing Overlay */
+/** Incoming Call Ringing Overlay — solid opaque, crisp matte Kruz UI */
 @Composable
 fun KruzIncomingCallOverlay(
     call: KruzCallRecord,
@@ -888,55 +1231,213 @@ fun KruzIncomingCallOverlay(
     onDecline: () -> Unit,
 ) {
     val host = call.participants.firstOrNull { it.role == "host" } ?: call.participants.firstOrNull()
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xF50C0C0E))) {
+    val nonHostParticipants = call.participants.filterNot { it.userId == KruzSupabaseClient.currentUserId }
+    val visualKind = resolveCallVisualKind(call)
+    val isGroup = visualKind == KruzCallVisualKind.GROUP
+    val isMulti = visualKind == KruzCallVisualKind.MULTI
+    val isVideo = call.callType == "video"
+
+    val statusBadge = when {
+        isGroup && isVideo -> "Incoming group video call"
+        isGroup -> "Incoming group voice call"
+        isMulti && isVideo -> "Incoming multi-user video call"
+        isMulti -> "Incoming multi-user voice call"
+        isVideo -> "Incoming video call"
+        else -> "Incoming voice call"
+    }
+
+    val primaryTitle = when {
+        isGroup -> call.groupName?.takeIf { it.isNotBlank() } ?: call.title
+        isMulti -> {
+            val names = nonHostParticipants.ifEmpty { call.participants }.take(2).map { it.displayName }
+            if (names.size >= 2) "${names[0]} & ${names[1]}" else call.title
+        }
+        else -> host?.displayName ?: call.title
+    }
+
+    val secondaryLine = when {
+        isGroup -> {
+            val callerLabel = host?.displayName?.takeIf { it.isNotBlank() } ?: "Group member"
+            "$callerLabel · ${call.participants.size.coerceAtLeast(2)} members"
+        }
+        isMulti -> "${call.participants.size.coerceAtLeast(3)} people on call"
+        else -> host?.handle?.takeIf { it.isNotBlank() }?.let { "@$it" } ?: "Kruz Audio"
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0C0C0E))) {
         Column(
-            modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(28.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 48.dp)) {
-                KruzAvatar(
-                    initials = (host?.displayName ?: call.title).take(2).uppercase(),
-                    colorHex = 0xFF2E323B,
-                    drawableRes = null,
-                    avatarUrl = host?.avatarUrl,
-                    size = 92.dp,
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(host?.displayName ?: call.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Text(
-                    "Incoming ${if (call.callType == "video") "video" else "voice"} call on Kruz",
-                    color = Color(0xFF9CA3AF),
-                    fontSize = 14.sp,
-                )
+            // Top Status Row
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF151518))
+                        .border(1.dp, Color(0xFF26262C), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        if (isVideo) KruzIcons.VideoCameraFill else KruzIcons.Phone,
+                        contentDescription = null,
+                        tint = Color(0xFFFF4F04),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        statusBadge,
+                        color = Color(0xFFE5E7EB),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+            // Center Matte Identity Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF151518))
+                    .border(1.dp, Color(0xFF26262C), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when {
+                    isGroup -> {
+                        KruzAvatar(
+                            initials = primaryTitle.take(2).uppercase().ifBlank { "GC" },
+                            colorHex = 0xFF23232A,
+                            drawableRes = null,
+                            avatarUrl = call.groupAvatarUrl ?: host?.avatarUrl,
+                            size = 92.dp,
+                            isSquare = true,
+                        )
+                    }
+                    isMulti -> {
+                        val shown = nonHostParticipants.ifEmpty { call.participants }.take(2)
+                        val first = shown.getOrNull(0)
+                        val second = shown.getOrNull(1)
+                        Box(modifier = Modifier.width(126.dp).height(88.dp)) {
+                            KruzAvatar(
+                                initials = (first?.displayName ?: "A").take(2).uppercase(),
+                                colorHex = 0xFF2E323B,
+                                drawableRes = null,
+                                avatarUrl = first?.avatarUrl,
+                                size = 78.dp,
+                                modifier = Modifier.align(Alignment.CenterStart),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .border(3.dp, Color(0xFF151518), CircleShape),
+                            ) {
+                                KruzAvatar(
+                                    initials = (second?.displayName ?: "B").take(2).uppercase(),
+                                    colorHex = 0xFF3F4450,
+                                    drawableRes = null,
+                                    avatarUrl = second?.avatarUrl,
+                                    size = 78.dp,
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        KruzAvatar(
+                            initials = primaryTitle.take(2).uppercase().ifBlank { "KC" },
+                            colorHex = 0xFF2E323B,
+                            drawableRes = null,
+                            avatarUrl = host?.avatarUrl,
+                            size = 92.dp,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    primaryTitle,
+                    color = Color.White,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    secondaryLine,
+                    color = Color(0xFF9CA3AF),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (call.inviteCode.isNotBlank()) {
+                    Text(
+                        "Code ${call.inviteCode}",
+                        color = Color(0xFFD1D5DB),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF202026))
+                            .border(1.dp, Color(0xFF2D2D35), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+            }
+
+            // Bottom Solid Action Dock
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color(0xFFFF453A)).clickable(onClick = onDecline),
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF453A))
+                            .clickable(onClick = onDecline),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(KruzIcons.XBold, contentDescription = "Decline", tint = Color.White, modifier = Modifier.size(26.dp))
+                        Icon(KruzIcons.PhoneDisconnectFill, contentDescription = "Decline", tint = Color.White, modifier = Modifier.size(26.dp))
                     }
-                    Text("Decline", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                    Text("Decline", color = Color(0xFFD1D5DB), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF22C55E)).clickable(onClick = onAccept),
+                        modifier = Modifier
+                            .size(66.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E))
+                            .clickable(onClick = onAccept),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            if (call.callType == "video") KruzIcons.VideoCameraFill else KruzIcons.Phone,
+                            if (isVideo) KruzIcons.VideoCameraFill else KruzIcons.Phone,
                             contentDescription = "Accept",
                             tint = Color.White,
                             modifier = Modifier.size(26.dp),
                         )
                     }
-                    Text("Accept", color = Color(0xFF9CA3AF), fontSize = 13.sp)
+                    Text("Accept", color = Color(0xFFD1D5DB), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

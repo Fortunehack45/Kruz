@@ -1,10 +1,11 @@
+import Foundation
 import SwiftUI
 
-enum KruzTab: String, CaseIterable, Identifiable {
+public enum KruzTab: String, CaseIterable, Identifiable {
     case pulse, squads, vibe, reels, chat
-    var id: String { rawValue }
+    public var id: String { rawValue }
 
-    var label: String {
+    public var label: String {
         switch self {
         case .pulse: return "Home"
         case .squads: return "Squads"
@@ -14,7 +15,7 @@ enum KruzTab: String, CaseIterable, Identifiable {
         }
     }
 
-    var systemIcon: String {
+    public var systemIcon: String {
         switch self {
         case .pulse: return "house"
         case .squads: return "person.3"
@@ -25,285 +26,1300 @@ enum KruzTab: String, CaseIterable, Identifiable {
     }
 }
 
-struct PulsePollOption: Identifiable {
-    let id: String
-    let label: String
-    var votes: Int
+public enum SubscriptionTier: String, CaseIterable, Codable, Hashable {
+    case free = "free"
+    case premium = "premium"
+    case premiumPro = "premium_pro"
+    case govSchool = "gov_school"
+    case orgStarter = "org_starter"
+    case orgGrowth = "org_growth"
+    case orgScale = "org_scale"
+    case orgCustom = "org_custom"
+
+    public var label: String {
+        switch self {
+        case .free: return "Free"
+        case .premium: return "Premium"
+        case .premiumPro: return "Premium Pro"
+        case .govSchool: return "Campus & SUG Official"
+        case .orgStarter: return "Starter Org"
+        case .orgGrowth: return "Growth Business"
+        case .orgScale: return "Scale Enterprise"
+        case .orgCustom: return "Custom Enterprise"
+        }
+    }
+
+    public var isOrg: Bool {
+        switch self {
+        case .orgStarter, .orgGrowth, .orgScale, .orgCustom: return true
+        default: return false
+        }
+    }
+
+    public var isGov: Bool { self == .govSchool }
+    public var isVerified: Bool { self != .free }
+
+    public var maxPinnedMessages: Int {
+        switch self {
+        case .free: return 5
+        case .premium: return 8
+        default: return 12
+        }
+    }
+
+    public var maxPinnedChats: Int {
+        switch self {
+        case .free: return 3
+        case .premium: return 5
+        default: return 10
+        }
+    }
+
+    public static func parse(_ raw: String?) -> SubscriptionTier {
+        switch (raw ?? "free").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "premium", "basic": return .premium
+        case "premium_pro": return .premiumPro
+        case "gov", "gov_school": return .govSchool
+        case "org_starter": return .orgStarter
+        case "org_growth": return .orgGrowth
+        case "org_scale", "org_enterprise": return .orgScale
+        case "org_custom": return .orgCustom
+        default: return .free
+        }
+    }
 }
 
-struct PulsePoll: Identifiable {
-    let id: String
-    var options: [PulsePollOption]
-    let endsIn: String
-    var selectedId: String? = nil
+public struct KruzUserProfile: Identifiable, Hashable {
+    public let id: String
+    public var handle: String
+    public var displayName: String
+    public var bio: String
+    public var campus: String
+    public var homeHub: String
+    public var department: String
+    public var academicLevel: String
+    public var location: String
+    public var website: String
+    public var avatarUrl: String?
+    public var bannerUrl: String?
+    public var isSquareAvatar: Bool
+    public var tier: SubscriptionTier
+    public var affiliatedOrg: String?
+    public var affiliatedOrgAvatarUrl: String?
+    public var followersCount: Int
+    public var followingCount: Int
+    public var karmaCount: Int
+    public var kzBalance: Double
+    public var lifetimeEarnedKz: Double
+    public var streakCount: Int
+    public var lastKzClaimDate: String?
+    public var pinnedPostId: String?
+    public var joinedAt: String
+    public var verifiedSince: String
+    public var isOnline: Bool
+
+    public init(
+        id: String = "",
+        handle: String = "",
+        displayName: String = "Kruz User",
+        bio: String = "",
+        campus: String = "UNILAG",
+        homeHub: String = "Lagos",
+        department: String = "",
+        academicLevel: String = "",
+        location: String = "",
+        website: String = "",
+        avatarUrl: String? = nil,
+        bannerUrl: String? = nil,
+        isSquareAvatar: Bool = false,
+        tier: SubscriptionTier = .free,
+        affiliatedOrg: String? = nil,
+        affiliatedOrgAvatarUrl: String? = nil,
+        followersCount: Int = 0,
+        followingCount: Int = 0,
+        karmaCount: Int = 0,
+        kzBalance: Double = 0,
+        lifetimeEarnedKz: Double = 0,
+        streakCount: Int = 0,
+        lastKzClaimDate: String? = nil,
+        pinnedPostId: String? = nil,
+        joinedAt: String = "2026",
+        verifiedSince: String = "",
+        isOnline: Bool = false
+    ) {
+        self.id = id
+        self.handle = handle
+        self.displayName = displayName
+        self.bio = bio
+        self.campus = campus
+        self.homeHub = homeHub
+        self.department = department
+        self.academicLevel = academicLevel
+        self.location = location
+        self.website = website
+        self.avatarUrl = avatarUrl
+        self.bannerUrl = bannerUrl
+        self.isSquareAvatar = isSquareAvatar
+        self.tier = tier
+        self.affiliatedOrg = affiliatedOrg
+        self.affiliatedOrgAvatarUrl = affiliatedOrgAvatarUrl
+        self.followersCount = followersCount
+        self.followingCount = followingCount
+        self.karmaCount = karmaCount
+        self.kzBalance = kzBalance
+        self.lifetimeEarnedKz = lifetimeEarnedKz
+        self.streakCount = streakCount
+        self.lastKzClaimDate = lastKzClaimDate
+        self.pinnedPostId = pinnedPostId
+        self.joinedAt = joinedAt
+        self.verifiedSince = verifiedSince
+        self.isOnline = isOnline
+    }
 }
 
-struct PulseCashtag {
-    let symbol: String
-    let price: String
-    let change: String
-    let positive: Bool
-    let points: [CGFloat]
+public struct PostMediaItem: Identifiable, Hashable {
+    public var id: String { "\(type)-\(url ?? imageName)-\(durationLabel ?? "")" }
+    public var imageName: String = ""
+    public var url: String? = nil
+    public var thumbnailUrl: String? = nil
+    public var type: String = "image" // "image" | "video"
+    public var isVideo: Bool { type == "video" }
+    public var durationLabel: String? = nil
+    public var altText: String = ""
+
+    public init(
+        imageName: String = "",
+        url: String? = nil,
+        thumbnailUrl: String? = nil,
+        type: String = "image",
+        durationLabel: String? = nil,
+        altText: String = ""
+    ) {
+        self.imageName = imageName
+        self.url = url
+        self.thumbnailUrl = thumbnailUrl
+        self.type = type
+        self.durationLabel = durationLabel
+        self.altText = altText
+    }
 }
 
-struct PulseReplyItem: Identifiable {
-    let id: String
-    let authorName: String
-    let handle: String
-    let initials: String
-    var avatarImage: String? = nil
-    let accentHex: UInt32
-    let verified: Bool
-    let timeAgo: String
-    let body: String
-    var likes: Int
-    var liked: Bool = false
-    var reposts: Int = 0
-    var views: Int = 120
-    var replies: [PulseReplyItem] = []
+// MARK: - Stories
+
+public struct StoryViewerItem: Identifiable, Hashable {
+    public let id: String
+    public let handle: String
+    public let displayName: String
+    public let avatarUrl: String?
+    public let isSquareAvatar: Bool
+    public let verified: Bool
+    public let isOrg: Bool
+    public let isGov: Bool
+    public let affiliatedOrg: String?
+    public let affiliatedOrgAvatarUrl: String?
+    public let liked: Bool
+    public let viewedAt: String
 }
 
-struct PostMediaItem: Identifiable, Hashable {
-    var id: String { "\(type)-\(imageName)-\(durationLabel ?? "")" }
-    let imageName: String
-    var type: String = "image" // "image" | "video"
-    var durationLabel: String? = nil
+public struct StorySharedPostData: Hashable {
+    public let postId: String
+    public let postKind: String // "pulse" | "squad" | "reel"
+    public let authorName: String
+    public let authorHandle: String
+    public let authorAvatarUrl: String?
+    public let authorIsSquare: Bool
+    public let authorVerified: Bool
+    public let authorIsGov: Bool
+    public let authorAffiliatedOrg: String?
+    public let authorAffiliatedOrgAvatarUrl: String?
+    public let community: String?
+    public let title: String
+    public let body: String
+    public let mediaUrl: String?
+    public let thumbnailUrl: String?
+    public let isVideo: Bool
+    public var offsetX: Double = 0
+    public var offsetY: Double = 0
+    public var scale: Double = 1
 }
 
-struct StorySlideItem: Identifiable {
-    let id: String
-    let type: String // "photo" | "text"
-    var imageName: String? = nil
-    let caption: String
-    var musicTag: String? = nil
-    var campusSticker: String? = nil
-    let timeAgo: String
-    var liked: Bool = false
+public struct StorySlideItem: Identifiable, Hashable {
+    public let id: String
+    public let type: String // "photo" | "video" | "text" | "post"
+    public var imageName: String? = nil
+    public var mediaUrl: String? = nil
+    public var mediaFit: String = "fit"
+    public var sharedPost: StorySharedPostData? = nil
+    public var caption: String = ""
+    public var bgHexStart: UInt32 = 0x141720
+    public var bgHexEnd: UInt32 = 0x281816
+    public var musicTag: String? = nil
+    public var campusSticker: String? = nil
+    public var locationStyle: Int = 0
+    public var locationOffsetX: Double = 0
+    public var locationOffsetY: Double = 0
+    public var textOverlay: String = ""
+    public var textStyle: Int = 0
+    public var timeAgo: String = "now"
+    public var durationMs: Int = 5500
+    public var liked: Bool = false
+    public var viewsCount: Int = 0
+    public var viewers: [String] = []
+    public var viewerItems: [StoryViewerItem] = []
 }
 
-struct StoryUserGroup: Identifiable {
-    let id: String
-    let authorName: String
-    let handle: String
-    let campus: String
-    let initials: String
-    let accentHex: UInt32
-    var avatarImage: String? = nil
-    var verified: Bool = false
-    var affiliatedOrg: String? = nil
-    var affiliatedOrgAvatarUrl: String? = nil
-    var isCloseFriends: Bool = false
-    var seen: Bool = false
-    var slides: [StorySlideItem]
+public struct StoryUserGroup: Identifiable, Hashable {
+    public let id: String
+    public let authorName: String
+    public let handle: String
+    public let campus: String
+    public let initials: String
+    public let accentHex: UInt32
+    public var avatarImage: String? = nil
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
+    public var verified: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var isCloseFriends: Bool = false
+    public var isSelf: Bool = false
+    public var seen: Bool = false
+    public var slides: [StorySlideItem] = []
 }
 
-struct PulsePostItem: Identifiable {
-    let id: String
-    let authorName: String
-    let handle: String
-    let campus: String
-    let initials: String
-    var avatarImage: String? = nil
-    var imageName: String? = nil
-    var mediaItems: [PostMediaItem] = []
-    let accentHex: UInt32
-    let isSquareAvatar: Bool
-    let verified: Bool
-    let affiliatedOrg: String?
-    var affiliatedOrgAvatarUrl: String? = nil
-    let timeAgo: String
-    let timestampFull: String
-    let body: String
-    var poll: PulsePoll? = nil
-    var cashtag: PulseCashtag? = nil
-    var views: Int
-    var likes: Int
-    var liked: Bool = false
-    var reposts: Int
-    var reposted: Bool = false
-    var quotes: Int = 0
-    var bookmarks: Int = 0
-    var bookmarked: Bool = false
-    var replies: [PulseReplyItem] = []
+// MARK: - Polls, Cashtags & Spaces
+
+public struct PulsePollOption: Identifiable, Hashable {
+    public let id: String
+    public let label: String
+    public var votes: Int
 }
 
-struct SquadCommentItem: Identifiable {
-    let id: String
-    let author: String
-    let campus: String
-    let timeAgo: String
-    let body: String
-    var score: Int
-    var userVote: Int = 0
-    let isOp: Bool
-    let anonymousMask: Bool
-    var children: [SquadCommentItem] = []
+public struct PulsePoll: Identifiable, Hashable {
+    public let id: String
+    public var options: [PulsePollOption]
+    public let endsIn: String
+    public var selectedId: String? = nil
+    public var totalVotes: Int { options.reduce(0) { $0 + $1.votes } }
 }
 
-struct SquadThreadItem: Identifiable {
-    let id: String
-    let community: String
-    let author: String
-    let campus: String
-    let timeAgo: String
-    let flair: String
-    let anonymousMask: Bool
-    let title: String
-    let body: String
-    var avatarImage: String? = nil
-    var imageName: String? = nil
-    var score: Int
-    var userVote: Int = 0
-    var joined: Bool = false
-    let commentCount: Int
-    var comments: [SquadCommentItem] = []
-    var crosspostedTo: String? = nil
-    var crosspostSourceId: String? = nil
-    var crosspostOriginCommunity: String? = nil
-    var crosspostOriginAuthor: String? = nil
+public struct PulseCashtag: Hashable {
+    public let symbol: String
+    public let label: String
+    public let priceNgn: Int
+    public let price: String
+    public let change: String
+    public let changePct: Double
+    public let positive: Bool
+    public let points: [CGFloat]
 }
 
-struct VibePeerItem: Identifiable {
-    let id: String
-    let name: String
-    let campus: String
-    let course: String
-    let level: String
-    let initials: String
-    var avatarImage: String? = nil
-    var posterImage: String? = nil
-    let accentHex: UInt32
-    let interest: String
-    let icebreakers: [String]
+public struct SpaceSpeakerItem: Identifiable, Hashable {
+    public var id: String { "\(name)-\(role)" }
+    public let name: String
+    public let role: String
+    public let initials: String
+    public let colorHex: UInt32
+    public var avatarUrl: String? = nil
+    public var isSquare: Bool = false
+    public var speaking: Bool = false
 }
 
-struct ReelCommentItem: Identifiable {
-    let id: String
-    let user: String
-    let initials: String
-    var avatarImage: String? = nil
-    let accentHex: UInt32
-    let text: String
-    let timeAgo: String
-    var likes: Int
-    var liked: Bool = false
-    var verified: Bool = false
-    var isOrg: Bool = false
-    var isGov: Bool = false
-    var affiliatedOrg: String? = nil
-    var affiliatedOrgAvatarUrl: String? = nil
-    var isCreator: Bool = false
-    var likedByCreator: Bool = false
-    var replies: [ReelCommentItem] = []
+public struct SpaceItem: Identifiable, Hashable {
+    public let id: String
+    public var title: String
+    public var campus: String
+    public var topic: String = "General"
+    public var listeners: Int
+    public var avatarOneInitials: String = "H"
+    public var avatarOneColor: UInt32 = 0x2E323B
+    public var hostId: String = ""
+    public var hostName: String = ""
+    public var hostHandle: String = ""
+    public var hostAvatarUrl: String? = nil
+    public var hostIsSquare: Bool = false
+    public var hostVerified: Bool = false
+    public var hostIsGov: Bool = false
+    public var hostAffiliatedOrg: String? = nil
+    public var hostAffiliatedOrgAvatarUrl: String? = nil
+    public var status: String = "live" // "scheduled" | "live" | "ended"
+    public var scheduledForIso: String? = nil
+    public var startedAtIso: String? = nil
+    public var endedAtIso: String? = nil
+    public var recordSpace: Bool = false
+    public var peakListeners: Int = 1
+    public var remindersCount: Int = 0
+    public var reminded: Bool = false
+    public var postId: String? = nil
+    public var audioUrl: String? = nil
+    public var durationSec: Int? = nil
+    public var speakers: [SpaceSpeakerItem] = []
 }
 
-struct ReelCardItem: Identifiable {
-    let id: String
-    let creatorHandle: String
-    let campus: String
-    let badge: String
-    let caption: String
-    let soundTitle: String
-    let backdropHex: UInt32
-    var avatarImage: String? = nil
-    var posterImage: String? = nil
-    var thumbnailUrl: String? = nil
-    var videoUrl: String? = nil
-    var opponentPosterImage: String? = nil
-    let isLivePk: Bool
-    var hostScore: Int
-    let opponentCampus: String
-    let opponentScore: Int
-    var likes: Int
-    var liked: Bool = false
-    var shares: Int = 0
-    var commentCount: Int = 0
-    var comments: [ReelCommentItem] = []
+// MARK: - Pulse Feed, Quotes & Replies
+
+public struct PulseReplyItem: Identifiable, Hashable {
+    public let id: String
+    public let authorId: String
+    public let authorName: String
+    public let handle: String
+    public let initials: String
+    public var avatarImage: String? = nil
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
+    public let accentHex: UInt32
+    public let verified: Bool
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public let timeAgo: String
+    public var body: String
+    public var likes: Int
+    public var liked: Bool = false
+    public var reposts: Int = 0
+    public var reposted: Bool = false
+    public var quotes: Int = 0
+    public var bookmarks: Int = 0
+    public var bookmarked: Bool = false
+    public var mediaItems: [PostMediaItem] = []
+    public var views: Int = 120
+    public var replies: [PulseReplyItem] = []
 }
 
-struct StoryReplyAttachment: Codable, Hashable {
-    var storyId: String = ""
-    var authorName: String = ""
-    var authorHandle: String = ""
-    var slideType: String = "photo"
-    var mediaUrl: String? = nil
-    var caption: String = ""
-    var textOverlay: String = ""
-    var bgHexStart: String = "#141720"
-    var bgHexEnd: String = "#281816"
+public struct QuotedPostSnapshot: Identifiable, Hashable {
+    public let id: String
+    public let authorName: String
+    public let handle: String
+    public let campus: String
+    public let initials: String
+    public let accentHex: UInt32
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
+    public var verified: Bool = false
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var timeAgo: String = ""
+    public let body: String
+    public var mediaItems: [PostMediaItem] = []
+    public var isComment: Bool = false
+    public var parentPostId: String? = nil
 }
 
-struct ChatMessageItem: Identifiable {
-    let id: String
-    let sender: String
-    var text: String
-    let time: String
-    let isMe: Bool
-    var reactions: [String] = []
-    var storyReply: StoryReplyAttachment? = nil
-    var edited: Bool = false
-    var unsent: Bool = false
-    var status: String = "seen"
+public struct PulsePostItem: Identifiable, Hashable {
+    public let id: String
+    public var authorId: String = ""
+    public let authorName: String
+    public let handle: String
+    public let campus: String
+    public let initials: String
+    public var avatarImage: String? = nil
+    public var avatarUrl: String? = nil
+    public var imageName: String? = nil
+    public var mediaItems: [PostMediaItem] = []
+    public let accentHex: UInt32
+    public let isSquareAvatar: Bool
+    public let verified: Bool
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public let affiliatedOrg: String?
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public let timeAgo: String
+    public let timestampFull: String
+    public var createdAtIso: String = ""
+    public var category: String = "for-you"
+    public var body: String
+    public var poll: PulsePoll? = nil
+    public var cashtag: PulseCashtag? = nil
+    public var quotedPost: QuotedPostSnapshot? = nil
+    public var space: SpaceItem? = nil
+    public var replyPolicy: String = "everyone"
+    public var isSubscriberOnly: Bool = false
+    public var unlockedForViewer: Bool = true
+    public var isPinned: Bool = false
+    public var edited: Bool = false
+    public var linkPreviewUrl: String? = nil
+    public var linkPreviewTitle: String? = nil
+    public var views: Int
+    public var likes: Int
+    public var liked: Bool = false
+    public var reposts: Int
+    public var reposted: Bool = false
+    public var quotes: Int = 0
+    public var bookmarks: Int = 0
+    public var bookmarked: Bool = false
+    public var replies: [PulseReplyItem] = []
+
+    public var effectiveMedia: [PostMediaItem] {
+        if !mediaItems.isEmpty { return mediaItems }
+        if let img = imageName, !img.isEmpty { return [PostMediaItem(imageName: img)] }
+        return []
+    }
 }
 
-struct CommunityItem: Identifiable, Hashable {
-    var id: String { slug }
-    let slug: String
-    var name: String
-    var description: String = ""
-    var rules: [String] = []
-    var campus: String = "ALL"
-    var accentHex: UInt32 = 0xFF4F04
-    var avatarUrl: String? = nil
-    var bannerUrl: String? = nil
-    var membersCount: Int = 0
-    var joined: Bool = false
-    var isAdmin: Bool = false
-    var isPrivate: Bool = false
+// MARK: - Squads & Communities
+
+public struct SquadCommentItem: Identifiable, Hashable {
+    public let id: String
+    public var authorId: String = ""
+    public let author: String
+    public let campus: String
+    public let timeAgo: String
+    public var body: String
+    public var score: Int
+    public var userVote: Int = 0
+    public var liked: Bool = false
+    public var reposted: Bool = false
+    public var reposts: Int = 0
+    public var bookmarked: Bool = false
+    public var quotes: Int = 0
+    public let isOp: Bool
+    public let anonymousMask: Bool
+    public var authorAvatarUrl: String? = nil
+    public var authorIsSquare: Bool = false
+    public var authorVerified: Bool = false
+    public var authorIsOrg: Bool = false
+    public var authorIsGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var children: [SquadCommentItem] = []
 }
 
-struct ChatThreadItem: Identifiable {
-    let id: String
-    let type: String
-    var name: String
-    var subtitle: String
-    let initials: String
-    var avatarImage: String? = nil
-    var peerUserId: String? = nil
-    var peerHandle: String? = nil
-    var affiliatedOrg: String? = nil
-    var affiliatedOrgAvatarUrl: String? = nil
-    var description: String = ""
-    var rules: [String] = []
-    var inviteCode: String? = nil
-    var isPublic: Bool = true
-    var isAdmin: Bool = false
-    let accentHex: UInt32
-    var lastTime: String = "now"
-    var verified: Bool = false
-    var online: Bool = false
-    var isSquareAvatar: Bool = false
-    let encrypted: Bool
-    var unread: Int
-    var messages: [ChatMessageItem] = []
+public struct SquadThreadItem: Identifiable, Hashable {
+    public let id: String
+    public var authorId: String = ""
+    public let community: String
+    public var communityMono: String = ""
+    public var communityBg: UInt32 = 0x1E293B
+    public var communityAvatarUrl: String? = nil
+    public let author: String
+    public var authorAvatarUrl: String? = nil
+    public var authorIsSquare: Bool = false
+    public var authorVerified: Bool = false
+    public var authorIsOrg: Bool = false
+    public var authorIsGov: Bool = false
+    public let campus: String
+    public let timeAgo: String
+    public let flair: String
+    public let anonymousMask: Bool
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var title: String
+    public var body: String
+    public var avatarImage: String? = nil
+    public var imageName: String? = nil
+    public var mediaItems: [PostMediaItem] = []
+    public var score: Int
+    public var userVote: Int = 0
+    public var joined: Bool = false
+    public var bookmarked: Bool = false
+    public var reposts: Int = 0
+    public var reposted: Bool = false
+    public var commentCount: Int
+    public var comments: [SquadCommentItem] = []
+    public var crosspostedTo: String? = nil
+    public var crosspostSourceId: String? = nil
+    public var crosspostOriginCommunity: String? = nil
+    public var crosspostOriginAuthor: String? = nil
+
+    public var effectiveMedia: [PostMediaItem] {
+        if !mediaItems.isEmpty { return mediaItems }
+        if let img = imageName, !img.isEmpty { return [PostMediaItem(imageName: img)] }
+        return []
+    }
 }
 
-struct EscrowDealItem: Identifiable {
-    let id: String
-    let title: String
-    let counterparty: String
-    let campus: String
-    let amountNgn: Int
-    var status: String
+public struct CommunityItem: Identifiable, Hashable {
+    public var id: String { slug }
+    public let slug: String
+    public var name: String
+    public var description: String = ""
+    public var rules: [String] = []
+    public var campus: String = "ALL"
+    public var accentHex: UInt32 = 0xFF4F04
+    public var avatarUrl: String? = nil
+    public var bannerUrl: String? = nil
+    public var creatorId: String? = nil
+    public var membersCount: Int = 0
+    public var joined: Bool = false
+    public var isAdmin: Bool = false
+    public var isPrivate: Bool = false
 }
 
-enum KruzConfig {
-    static let sevenDayKzRewards: [Int] = [10, 15, 20, 25, 35, 50, 75]
-    static let spaces: [(String, String, String, Int, String?)] = []
-    static let stories: [StoryUserGroup] = []
-    static let vibePeers: [VibePeerItem] = []
-    static let pulsePosts: [PulsePostItem] = []
-    static let squadThreads: [SquadThreadItem] = []
-    static let reels: [ReelCardItem] = []
-    static let threads: [ChatThreadItem] = []
+// MARK: - VibeMatch
+
+public struct VibePeerItem: Identifiable, Hashable {
+    public let id: String
+    public let name: String
+    public let handle: String
+    public let campus: String
+    public let course: String
+    public let level: String
+    public let initials: String
+    public var avatarImage: String? = nil
+    public var avatarUrl: String? = nil
+    public var posterImage: String? = nil
+    public var posterUrl: String? = nil
+    public let accentHex: UInt32
+    public let interest: String
+    public let icebreakers: [String]
+    public var verified: Bool = true
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+
+    public init(
+        id: String,
+        name: String,
+        handle: String = "",
+        campus: String,
+        course: String = "",
+        level: String = "",
+        initials: String,
+        avatarImage: String? = nil,
+        avatarUrl: String? = nil,
+        posterImage: String? = nil,
+        posterUrl: String? = nil,
+        accentHex: UInt32 = 0x2E323B,
+        interest: String = "Campus",
+        icebreakers: [String] = ["What's the vibe on campus today?"],
+        verified: Bool = true,
+        isOrg: Bool = false,
+        isGov: Bool = false,
+        affiliatedOrg: String? = nil,
+        affiliatedOrgAvatarUrl: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.handle = handle
+        self.campus = campus
+        self.course = course
+        self.level = level
+        self.initials = initials
+        self.avatarImage = avatarImage
+        self.avatarUrl = avatarUrl
+        self.posterImage = posterImage
+        self.posterUrl = posterUrl
+        self.accentHex = accentHex
+        self.interest = interest
+        self.icebreakers = icebreakers
+        self.verified = verified
+        self.isOrg = isOrg
+        self.isGov = isGov
+        self.affiliatedOrg = affiliatedOrg
+        self.affiliatedOrgAvatarUrl = affiliatedOrgAvatarUrl
+    }
+}
+
+public struct VibeSessionModel: Identifiable, Hashable {
+    public let id: String
+    public let roomKey: String
+    public let mode: String // "video" | "voice"
+    public let campus: String
+    public let topic: String
+    public let status: String // "active" | "ended" | "skipped" | "reported"
+    public let peer: VibePeerItem
+}
+
+public struct VibeMessageItem: Identifiable, Hashable {
+    public let id: String
+    public let sessionId: String
+    public let senderId: String
+    public let isMe: Bool
+    public let body: String
+    public let createdAt: String
+}
+
+// MARK: - Reels & Bookmarked Comments
+
+public struct ReelCommentItem: Identifiable, Hashable {
+    public let id: String
+    public var authorId: String = ""
+    public let user: String
+    public let initials: String
+    public var avatarImage: String? = nil
+    public var avatarUrl: String? = nil
+    public let accentHex: UInt32
+    public let text: String
+    public let timeAgo: String
+    public var likes: Int
+    public var liked: Bool = false
+    public var reposts: Int = 0
+    public var reposted: Bool = false
+    public var bookmarks: Int = 0
+    public var bookmarked: Bool = false
+    public var quotes: Int = 0
+    public var verified: Bool = false
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var isCreator: Bool = false
+    public var likedByCreator: Bool = false
+    public var replies: [ReelCommentItem] = []
+}
+
+public struct BookmarkedCommentItem: Identifiable, Hashable {
+    public let id: String
+    public let postId: String
+    public let postKind: String
+    public let postBody: String
+    public let postAuthorHandle: String
+    public let authorName: String
+    public let handle: String
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
+    public var verified: Bool = false
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public let body: String
+    public var likes: Int = 0
+    public var reposts: Int = 0
+    public var quotes: Int = 0
+    public var viewerLiked: Bool = false
+    public var viewerReposted: Bool = false
+    public var timeAgo: String = ""
+}
+
+public struct ReelCardItem: Identifiable, Hashable {
+    public let id: String
+    public var creatorId: String = ""
+    public var creatorName: String = ""
+    public let creatorHandle: String
+    public var creatorInitials: String = ""
+    public let campus: String
+    public let badge: String
+    public let caption: String
+    public let soundTitle: String
+    public let backdropHex: UInt32
+    public var avatarImage: String? = nil
+    public var creatorAvatarUrl: String? = nil
+    public var creatorVerified: Bool = false
+    public var creatorIsOrg: Bool = false
+    public var creatorIsGov: Bool = false
+    public var creatorIsSquare: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var posterImage: String? = nil
+    public var posterUrl: String? = nil
+    public var thumbnailUrl: String? = nil
+    public var videoUrl: String? = nil
+    public var opponentPosterImage: String? = nil
+    public var opponentPosterUrl: String? = nil
+    public let isLivePk: Bool
+    public var hostScore: Int
+    public let opponentCampus: String
+    public let opponentScore: Int
+    public var likes: Int
+    public var liked: Bool = false
+    public var bookmarked: Bool = false
+    public var shares: Int = 0
+    public var commentCount: Int = 0
+    public var timeAgo: String = ""
+    public var comments: [ReelCommentItem] = []
+    public var friendRepostAuthor: String? = nil
+    public var friendRepostNote: String? = nil
+}
+
+// MARK: - Chat & Rich Attachments
+
+public struct ChatReactionItem: Hashable {
+    public let emoji: String
+    public var count: Int
+    public var reacted: Bool = false
+}
+
+public struct ReplyRef: Hashable {
+    public let author: String
+    public let text: String
+    public var messageId: String = ""
+    public var authorVerified: Bool = false
+    public var authorIsOrg: Bool = false
+    public var authorIsGov: Bool = false
+    public var authorAffiliatedOrg: String? = nil
+    public var authorAffiliatedOrgAvatarUrl: String? = nil
+}
+
+public struct MessageReaderItem: Identifiable, Hashable {
+    public var id: String { userId }
+    public let userId: String
+    public let handle: String
+    public let displayName: String
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
+    public var verified: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var readAt: String = ""
+}
+
+public struct StoryReplyAttachment: Codable, Hashable {
+    public var storyId: String = ""
+    public var authorName: String = ""
+    public var authorHandle: String = ""
+    public var slideType: String = "photo"
+    public var mediaUrl: String? = nil
+    public var caption: String = ""
+    public var textOverlay: String = ""
+    public var bgHexStart: String = "#141720"
+    public var bgHexEnd: String = "#281816"
+
+    public init(
+        storyId: String = "",
+        authorName: String = "",
+        authorHandle: String = "",
+        slideType: String = "photo",
+        mediaUrl: String? = nil,
+        caption: String = "",
+        textOverlay: String = "",
+        bgHexStart: String = "#141720",
+        bgHexEnd: String = "#281816"
+    ) {
+        self.storyId = storyId
+        self.authorName = authorName
+        self.authorHandle = authorHandle
+        self.slideType = slideType
+        self.mediaUrl = mediaUrl
+        self.caption = caption
+        self.textOverlay = textOverlay
+        self.bgHexStart = bgHexStart
+        self.bgHexEnd = bgHexEnd
+    }
+}
+
+public struct ChatAttachment: Codable, Hashable {
+    public var kind: String = "" // "video" | "location" | "post" | "wallet_transfer"
+    public var thumbnailUrl: String? = nil
+    public var durationLabel: String? = nil
+    public var label: String? = nil
+    public var address: String? = nil
+    public var lat: Double? = nil
+    public var lng: Double? = nil
+    public var postId: String? = nil
+    public var postKind: String? = nil
+    public var authorName: String? = nil
+    public var authorHandle: String? = nil
+    public var authorAvatarUrl: String? = nil
+    public var authorIsSquare: Bool = false
+    public var authorVerified: Bool = false
+    public var authorIsGov: Bool = false
+    public var authorAffiliatedOrg: String? = nil
+    public var authorAffiliatedOrgAvatarUrl: String? = nil
+    public var body: String? = nil
+    public var mediaUrl: String? = nil
+    public var isVideo: Bool = false
+    public var amountKobo: Int64 = 0
+    public var reference: String? = nil
+    public var note: String? = nil
+    public var senderHandle: String? = nil
+    public var recipientHandle: String? = nil
+}
+
+public struct ChatMessageItem: Identifiable, Hashable {
+    public let id: String
+    public let sender: String
+    public var senderId: String? = nil
+    public var senderName: String? = nil
+    public var senderAvatarUrl: String? = nil
+    public var senderIsSquare: Bool = false
+    public var senderVerified: Bool = false
+    public var senderIsOrg: Bool = false
+    public var senderIsGov: Bool = false
+    public var senderAffiliatedOrg: String? = nil
+    public var senderAffiliatedOrgAvatarUrl: String? = nil
+    public var text: String
+    public let time: String
+    public let isMe: Bool
+    public var isSystem: Bool = false
+    public var isVoiceNote: Bool = false
+    public var voiceDuration: String? = nil
+    public var mediaUrl: String? = nil
+    public var mediaType: String? = nil
+    public var attachment: ChatAttachment? = nil
+    public var reactions: [String] = []
+    public var discordReactions: [ChatReactionItem] = []
+    public var replyTo: ReplyRef? = nil
+    public var storyReply: StoryReplyAttachment? = nil
+    public var edited: Bool = false
+    public var unsent: Bool = false
+    public var status: String = "seen"
+}
+
+public struct ChatThreadItem: Identifiable, Hashable {
+    public let id: String
+    public let type: String // "dm" | "group"
+    public var name: String
+    public var subtitle: String
+    public let initials: String
+    public var avatarImage: String? = nil
+    public var avatarUrl: String? = nil
+    public var bannerUrl: String? = nil
+    public var peerUserId: String? = nil
+    public var peerHandle: String? = nil
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public var description: String = ""
+    public var rules: [String] = []
+    public var inviteCode: String? = nil
+    public var isPublic: Bool = true
+    public var isAdmin: Bool = false
+    public var creatorId: String? = nil
+    public let accentHex: UInt32
+    public var lastTime: String = "now"
+    public var verified: Bool = false
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var online: Bool = false
+    public var isSquareAvatar: Bool = false
+    public let encrypted: Bool
+    public var unread: Int
+    public var memberCount: Int = 0
+    public var pinned: Bool = false
+    public var muted: Bool = false
+    public var pinnedMessageIds: [String] = []
+    public var messages: [ChatMessageItem] = []
+}
+
+// MARK: - Calls
+
+public enum KruzCallVisualKind: String, Hashable {
+    case direct
+    case group
+    case multi
+}
+
+public struct KruzCallParticipantItem: Identifiable, Hashable {
+    public let id: String
+    public let displayName: String
+    public let handle: String
+    public let avatarUrl: String?
+    public let role: String
+    public let status: String
+
+    public init(id: String, displayName: String, handle: String, avatarUrl: String? = nil, role: String = "participant", status: String = "invited") {
+        self.id = id
+        self.displayName = displayName
+        self.handle = handle
+        self.avatarUrl = avatarUrl
+        self.role = role
+        self.status = status
+    }
+}
+
+public struct KruzCallItem: Identifiable, Hashable {
+    public let id: String
+    public let hostId: String
+    public let callType: String // "voice" | "video"
+    public let mode: String // "direct" | "group" | "multi" | "scheduled"
+    public let title: String
+    public var status: String // "ringing" | "active" | "scheduled" | "ended" | "declined" | "missed"
+    public let inviteCode: String
+    public let scheduledFor: String?
+    public var myStatus: String
+    public var participants: [KruzCallParticipantItem]
+    public var groupName: String?
+    public var groupAvatarUrl: String?
+    public var conversationId: String?
+
+    public var visualKind: KruzCallVisualKind {
+        if !(groupName ?? "").isEmpty || (!(conversationId ?? "").isEmpty && mode != "direct") {
+            return .group
+        }
+        if mode == "multi" || (mode != "direct" && participants.count >= 3) || (mode == "group" && participants.count >= 2) {
+            return .multi
+        }
+        return .direct
+    }
+
+    public init(
+        id: String,
+        hostId: String,
+        callType: String,
+        mode: String,
+        title: String,
+        status: String,
+        inviteCode: String,
+        scheduledFor: String? = nil,
+        myStatus: String = "invited",
+        participants: [KruzCallParticipantItem] = [],
+        groupName: String? = nil,
+        groupAvatarUrl: String? = nil,
+        conversationId: String? = nil
+    ) {
+        self.id = id
+        self.hostId = hostId
+        self.callType = callType
+        self.mode = mode
+        self.title = title
+        self.status = status
+        self.inviteCode = inviteCode
+        self.scheduledFor = scheduledFor
+        self.myStatus = myStatus
+        self.participants = participants
+        self.groupName = groupName
+        self.groupAvatarUrl = groupAvatarUrl
+        self.conversationId = conversationId
+    }
+}
+
+public struct MutualFriendEntry: Identifiable, Hashable {
+    public let id: String
+    public let displayName: String
+    public let handle: String
+    public let avatarUrl: String?
+    public let campus: String
+
+    public init(id: String, displayName: String, handle: String, avatarUrl: String? = nil, campus: String = "ALL") {
+        self.id = id
+        self.displayName = displayName
+        self.handle = handle
+        self.avatarUrl = avatarUrl
+        self.campus = campus
+    }
+}
+
+// MARK: - Post Market & Creator Studio
+
+public struct MarketTraderMessageItem: Identifiable, Hashable {
+    public let id: String
+    public let author: String
+    public let handle: String
+    public let initials: String
+    public let colorHex: UInt32
+    public let text: String
+    public let time: String
+    public let shares: Double
+    public let pnlPct: Int
+}
+
+public struct PostMarketAssetItem: Identifiable, Hashable {
+    public let id: String
+    public let ticker: String
+    public let postSnippet: String
+    public let authorName: String
+    public let authorHandle: String
+    public let authorInitials: String
+    public var authorAvatarUrl: String? = nil
+    public var authorIsSquare: Bool = false
+    public let authorColorHex: UInt32
+    public let authorTier: SubscriptionTier
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public let campus: String
+    public var sharesSupply: Double
+    public var heatScore: Int
+    public let ageHours: Double
+    public var priceFloorKz: Double = 0.10
+    public var change24hPct: Double
+    public var volumeKz: Double
+    public var holders: Int
+    public var ownedShares: Double
+    public var avgEntryKz: Double
+    public var sparkline: [CGFloat]
+    public var views: Int
+    public var category: String // "trending" | "early" | "campus"
+    public var mediaUrl: String? = nil
+    public var thumbnailUrl: String? = nil
+    public var mediaCount: Int = 0
+    public var isVideo: Bool = false
+    public var videoDurationLabel: String = ""
+    public var traderChat: [MarketTraderMessageItem] = []
+
+    public var spotPriceKz: Double {
+        max(priceFloorKz, KruzRustEngine.kzSpotPrice(sharesSupply: sharesSupply, heatScore: Double(heatScore), ageHours: ageHours))
+    }
+}
+
+public struct InspirationTrendItem: Identifiable, Hashable {
+    public let id: String
+    public let tag: String
+    public let title: String
+    public let hook: String
+    public let sound: String
+    public let growthLabel: String
+    public let postsCount: String
+}
+
+// MARK: - Wallet, Monetization & Receipts
+
+public struct WalletTransactionItem: Identifiable, Hashable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let amountKz: Double
+    public let category: String // "claims" | "market" | "royalties"
+    public let timeAgo: String
+    public var pending: Bool = false
+}
+
+public struct MonetizationGateItem: Identifiable, Hashable {
+    public var id: String { key }
+    public let key: String
+    public let label: String
+    public let current: Int64
+    public let target: Int64
+    public let met: Bool
+}
+
+public struct PayoutAccountItem: Identifiable, Hashable {
+    public let id: String
+    public let bankCode: String
+    public let bankName: String
+    public let accountNumber: String
+    public let accountName: String
+    public let isDefault: Bool
+}
+
+public struct CashLedgerEntryItem: Identifiable, Hashable {
+    public let id: String
+    public let entryType: String
+    public let amountKobo: Int64
+    public let status: String
+    public let title: String
+    public let subtitle: String
+    public var sourceRef: String = ""
+    public var createdAt: String = ""
+    public var availableAt: String = ""
+    public var reference: String = ""
+    public var note: String = ""
+}
+
+public struct NigerianBankItem: Identifiable, Hashable {
+    public var id: String { code }
+    public let code: String
+    public let name: String
+}
+
+public struct VirtualAccountModel: Hashable {
+    public let bankName: String
+    public let accountNumber: String
+    public let accountName: String
+}
+
+public struct CreatorSubPlanModel: Hashable {
+    public var enabled: Bool = false
+    public var title: String = "Supporter Tier"
+    public var description: String = "Exclusive posts, early drops & subscriber badge."
+    public var monthlyPriceKobo: Int64 = 150_000
+    public var perks: [String] = ["Subscriber-only posts", "Supporter badge on replies", "Priority DM attention"]
+    public var subscribersCount: Int = 0
+}
+
+public struct CreatorPublicMonetization: Hashable {
+    public var creatorId: String = ""
+    public var handle: String = ""
+    public var tipsEnabled: Bool = true
+    public var subscriptionPlan: CreatorSubPlanModel? = nil
+    public var isSubscribed: Bool = false
+}
+
+public struct PayoutRequestModel: Identifiable, Hashable {
+    public let id: String
+    public let reference: String
+    public let amountKobo: Int64
+    public let transferFeeKobo: Int64
+    public let stampDutyKobo: Int64
+    public let netKobo: Int64
+    public let status: String
+    public let failureReason: String
+    public let createdAt: String
+}
+
+public struct MonetizationStatusModel: Hashable {
+    public var hasPin: Bool = false
+    public var virtualAccount: VirtualAccountModel? = nil
+    public var subscriptionPlan: CreatorSubPlanModel? = nil
+    public var availableKobo: Int64 = 0
+    public var pendingKobo: Int64 = 0
+    public var lifetimeEarnedKobo: Int64 = 0
+    public var estimatedCycleKobo: Int64 = 0
+    public var currentCycleQualityScore: Int64 = 0
+    public var currentCycleQualifiedViews: Int = 0
+    public var tierMultiplierBps: Int = 10000
+    public var tipsEnabled: Bool = false
+    public var rewardsEnabled: Bool = false
+    public var tier1Eligible: Bool = false
+    public var tier2Eligible: Bool = false
+    public var minWithdrawalKobo: Int64 = 200_000
+    public var tier1Gates: [MonetizationGateItem] = []
+    public var tier2Gates: [MonetizationGateItem] = []
+    public var accounts: [PayoutAccountItem] = []
+    public var payoutRequests: [PayoutRequestModel] = []
+    public var ledger: [CashLedgerEntryItem] = []
+}
+
+public struct KruzReceiptData: Identifiable, Hashable {
+    public var id: String { reference }
+    public let title: String
+    public let subtitle: String
+    public let amountFormatted: String
+    public let isCredit: Bool
+    public let status: String
+    public let reference: String
+    public let dateFormatted: String
+    public let category: String
+    public let note: String
+}
+
+// MARK: - Notifications, 14-Key Prefs & AI Privacy
+
+public struct AiAgentSwitchItem: Identifiable, Hashable {
+    public var id: String { key }
+    public let key: String
+    public let label: String
+    public let description: String
+    public var enabled: Bool
+}
+
+public struct NotificationPrefs: Codable, Hashable {
+    public var pushEnabled: Bool = true
+    public var posts: Bool = true
+    public var suggestedPosts: Bool = true
+    public var communityPosts: Bool = true
+    public var mentionsReplies: Bool = true
+    public var likesReposts: Bool = true
+    public var newFollowers: Bool = true
+    public var profileVisits: Bool = true
+    public var directMessages: Bool = true
+    public var vibeCalls: Bool = true
+    public var liveSpaces: Bool = true
+    public var campusHighlights: Bool = true
+    public var walletMonetization: Bool = true
+    public var accountAlerts: Bool = true
+
+    public init(
+        pushEnabled: Bool = true,
+        posts: Bool = true,
+        suggestedPosts: Bool = true,
+        communityPosts: Bool = true,
+        mentionsReplies: Bool = true,
+        likesReposts: Bool = true,
+        newFollowers: Bool = true,
+        profileVisits: Bool = true,
+        directMessages: Bool = true,
+        vibeCalls: Bool = true,
+        liveSpaces: Bool = true,
+        campusHighlights: Bool = true,
+        walletMonetization: Bool = true,
+        accountAlerts: Bool = true
+    ) {
+        self.pushEnabled = pushEnabled
+        self.posts = posts
+        self.suggestedPosts = suggestedPosts
+        self.communityPosts = communityPosts
+        self.mentionsReplies = mentionsReplies
+        self.likesReposts = likesReposts
+        self.newFollowers = newFollowers
+        self.profileVisits = profileVisits
+        self.directMessages = directMessages
+        self.vibeCalls = vibeCalls
+        self.liveSpaces = liveSpaces
+        self.campusHighlights = campusHighlights
+        self.walletMonetization = walletMonetization
+        self.accountAlerts = accountAlerts
+    }
+
+    public func allowsKind(_ kind: String) -> Bool {
+        switch kind.lowercased() {
+        case "profile_visit": return profileVisits
+        case "mention", "reply", "comment", "comment_reply": return mentionsReplies
+        case "like", "repost", "quote", "story_like", "comment_like": return likesReposts
+        case "follow": return newFollowers
+        case "message", "message_reaction", "pinned_message", "group_join": return directMessages
+        case "vibe", "call": return vibeCalls
+        case "live", "space": return liveSpaces
+        case "post": return posts && campusHighlights
+        case "suggested_post", "suggested": return suggestedPosts
+        case "community_post": return communityPosts && campusHighlights
+        case "campus", "community_join": return campusHighlights
+        case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward": return walletMonetization
+        case "verification", "affiliate", "account": return accountAlerts
+        default: return true
+        }
+    }
+
+    public func toDictionary() -> [String: Any] {
+        [
+            "push_enabled": pushEnabled,
+            "posts": posts,
+            "suggested_posts": suggestedPosts,
+            "community_posts": communityPosts,
+            "mentions_replies": mentionsReplies,
+            "likes_reposts": likesReposts,
+            "new_followers": newFollowers,
+            "profile_visits": profileVisits,
+            "direct_messages": directMessages,
+            "vibe_calls": vibeCalls,
+            "live_spaces": liveSpaces,
+            "campus_highlights": campusHighlights,
+            "wallet_monetization": walletMonetization,
+            "account_alerts": accountAlerts,
+        ]
+    }
+
+    public static func fromDictionary(_ dict: [String: Any]?) -> NotificationPrefs {
+        guard let d = dict else { return NotificationPrefs() }
+        return NotificationPrefs(
+            pushEnabled: (d["push_enabled"] as? Bool) ?? true,
+            posts: (d["posts"] as? Bool) ?? true,
+            suggestedPosts: (d["suggested_posts"] as? Bool) ?? ((d["suggested"] as? Bool) ?? true),
+            communityPosts: (d["community_posts"] as? Bool) ?? true,
+            mentionsReplies: (d["mentions_replies"] as? Bool) ?? true,
+            likesReposts: (d["likes_reposts"] as? Bool) ?? true,
+            newFollowers: (d["new_followers"] as? Bool) ?? true,
+            profileVisits: (d["profile_visits"] as? Bool) ?? true,
+            directMessages: (d["direct_messages"] as? Bool) ?? true,
+            vibeCalls: (d["vibe_calls"] as? Bool) ?? true,
+            liveSpaces: (d["live_spaces"] as? Bool) ?? true,
+            campusHighlights: (d["campus_highlights"] as? Bool) ?? true,
+            walletMonetization: (d["wallet_monetization"] as? Bool) ?? true,
+            accountAlerts: (d["account_alerts"] as? Bool) ?? true
+        )
+    }
+}
+
+public struct NotificationItem: Identifiable, Hashable {
+    public let id: String
+    public let type: String
+    public let category: String
+    public let actorName: String
+    public let actorHandle: String
+    public let actorInitials: String
+    public let accentHex: UInt32
+    public var actorAvatarUrl: String? = nil
+    public var actorIsSquare: Bool = false
+    public var actorVerified: Bool = false
+    public var actorIsGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public let title: String
+    public let body: String
+    public let timeAgo: String
+    public var read: Bool = false
+    public var actorId: String? = nil
+    public var targetTab: String? = nil
+    public var targetPostId: String? = nil
+    public var targetConversationId: String? = nil
+    public var targetCommunitySlug: String? = nil
+    public var txType: String? = nil
+}
+
+public enum KruzConfig {
+    public static let sevenDayKzRewards: [Int] = [10, 15, 20, 25, 35, 50, 75]
+    public static let defaultAiSwitches: [AiAgentSwitchItem] = [
+        AiAgentSwitchItem(key: "allow_post_media", label: "Post media", description: "Let AI agents read uploaded media", enabled: false),
+        AiAgentSwitchItem(key: "allow_account_profiles", label: "Account profiles", description: "Share campus & bio with AI tools", enabled: false),
+        AiAgentSwitchItem(key: "allow_bio_websites", label: "Bio websites", description: "Expose external links from bio", enabled: false),
+        AiAgentSwitchItem(key: "allow_account_mentions", label: "Account mentions", description: "Allow AI access to @mentions", enabled: false),
+        AiAgentSwitchItem(key: "allow_user_location", label: "Campus location", description: "Share approximate campus location", enabled: false),
+    ]
+    public static let vibeTopics: [String] = ["Any", "Late Night", "Music", "Tech", "Study", "Banter"]
+    public static let vibeRegions: [String] = ["All Regions", "Lagos", "Abuja", "UNILAG", "OAU", "UI", "Port Harcourt"]
 }

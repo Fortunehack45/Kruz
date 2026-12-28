@@ -264,7 +264,7 @@ export function SearchPage({
   };
 
   return (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 70, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column' }}>
+    <div className="full-page-overlay k-desktop-centered-page" style={{ zIndex: 70 }}>
       <header style={{ paddingTop: 'var(--safe-top)', background: 'var(--bg-canvas)', borderBottom: '1px solid var(--border-hairline)', flexShrink: 0 }}>
         <div style={{ height: 58, padding: '0 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
           <button type="button" onClick={onClose} aria-label="Back" style={{ width: 36, height: 36, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-primary)' }}>

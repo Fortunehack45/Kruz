@@ -146,17 +146,48 @@ export function attachRtcSignaling(server, { verifyBearerUser }) {
       return;
     }
 
+    let aborted = false;
+    const onAbort = () => {
+      aborted = true;
+    };
+    socket.once('close', onAbort);
+    socket.once('end', onAbort);
+    socket.once('error', onAbort);
+
     let user;
     try {
       const bearerHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
       const auth = await verifyBearerUser(bearerHeader);
       user = auth?.user || auth;
       if (!user?.id) {
-        rejectUpgrade(socket, 401, 'Unauthorized');
+        socket.off('close', onAbort);
+        socket.off('end', onAbort);
+        socket.off('error', onAbort);
+        if (!aborted && !socket.destroyed && socket.writable) {
+          rejectUpgrade(socket, 401, 'Unauthorized');
+        } else {
+          socket.destroy();
+        }
         return;
       }
     } catch {
-      rejectUpgrade(socket, 401, 'Unauthorized');
+      socket.off('close', onAbort);
+      socket.off('end', onAbort);
+      socket.off('error', onAbort);
+      if (!aborted && !socket.destroyed && socket.writable) {
+        rejectUpgrade(socket, 401, 'Unauthorized');
+      } else {
+        socket.destroy();
+      }
+      return;
+    }
+
+    socket.off('close', onAbort);
+    socket.off('end', onAbort);
+    socket.off('error', onAbort);
+
+    if (aborted || socket.closed || socket.destroyed || socket.readableEnded || socket.writableEnded || !socket.writable) {
+      socket.destroy();
       return;
     }
 
@@ -248,7 +279,7 @@ export function attachRtcSignaling(server, { verifyBearerUser }) {
       } catch {
         return;
       }
-      if (!msg || typeof msg !== 'object') return;
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
       const curRoom = rooms.get(room);
       if (!curRoom) return;
 
@@ -391,13 +422,33 @@ export function attachRtcSignaling(server, { verifyBearerUser }) {
 
     socket.on('data', (chunk) => {
       if (conn.closed) return;
+      if (rxBuf.length + chunk.length > MAX_FRAME_BYTES * 2) {
+        rxBuf = Buffer.alloc(0);
+        fragChunks = [];
+        closeSocket(conn, 1009);
+        return;
+      }
       rxBuf = rxBuf.length === 0 ? chunk : Buffer.concat([rxBuf, chunk]);
-      parseBuffer();
+      try {
+        parseBuffer();
+      } catch {
+        rxBuf = Buffer.alloc(0);
+        fragChunks = [];
+        closeSocket(conn, 1002);
+      }
     });
     socket.on('close', cleanup);
     socket.on('end', cleanup);
     socket.on('error', cleanup);
 
-    if (rxBuf.length > 0) parseBuffer();
+    if (rxBuf.length > 0) {
+      try {
+        parseBuffer();
+      } catch {
+        rxBuf = Buffer.alloc(0);
+        fragChunks = [];
+        closeSocket(conn, 1002);
+      }
+    }
   });
 }

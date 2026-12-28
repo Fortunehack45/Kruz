@@ -85,6 +85,11 @@ export function ReelsView({
   const [heartBursts, setHeartBursts] = useState<{ id: number; reelId: string; x: number; y: number; tilt: number }[]>([]);
   const singleTapTimerRef = useRef<number | null>(null);
   const [commentReelId, setCommentReelId] = useState<string | null>(initialCommentReelId);
+  const [focusedReelId, setFocusedReelId] = useState<string | null>(initialReelId || initialCommentReelId);
+  const [isDesktopReels, setIsDesktopReels] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : false,
+  );
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; user: string } | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
@@ -105,6 +110,21 @@ export function ReelsView({
     feedTab === 'for-you' ? reels : reels.filter((r) => (feedTab === 'live' ? r.isLivePk : true));
 
   useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsDesktopReels(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    if (!focusedReelId || !visible.some((r) => r.id === focusedReelId)) {
+      if (visible[0]?.id) setFocusedReelId(visible[0].id);
+    }
+  }, [visible, focusedReelId]);
+
+  useEffect(() => {
     const handles = Array.from(
       new Set(
         visible
@@ -122,6 +142,8 @@ export function ReelsView({
   }, [visible, currentUser.handle]);
 
   const activeReel = reels.find((r) => r.id === commentReelId) || null;
+  const desktopPanelReel =
+    reels.find((r) => r.id === (commentReelId || focusedReelId)) || visible[0] || null;
 
   useEffect(() => {
     if (!initialReelId) return;
@@ -172,9 +194,9 @@ export function ReelsView({
     });
   }, [visible[0]?.id, pausedIds.length]);
 
-  const submitComment = () => {
-    if (!activeReel || !commentDraft.trim()) return;
-    onAddComment(activeReel.id, commentDraft.trim(), replyTo?.id);
+  const submitCommentFor = (target: ReelItem | null) => {
+    if (!target || !commentDraft.trim()) return;
+    onAddComment(target.id, commentDraft.trim(), replyTo?.id);
     if (replyTo) {
       setExpandedReplies((prev) => ({ ...prev, [replyTo.id]: true }));
     }
@@ -182,11 +204,286 @@ export function ReelsView({
     setReplyTo(null);
   };
 
+  const submitComment = () => submitCommentFor(activeReel || (isDesktopReels ? desktopPanelReel : null));
+
   const toggleCommentLike = (id: string) => {
     setLikedComments((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const renderCommentItemsAndComposer = (targetReel: ReelItem) => (
+    <>
+      <div className="tt-comment-list">
+        {targetReel.comments.length === 0 ? (
+          <div style={{ padding: '28px 12px', textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+            No comments yet. Be the first to reply.
+          </div>
+        ) : targetReel.comments.map((c) => {
+          const cLiked = Boolean(c.liked || likedComments[c.id]);
+          const cLikes = c.likes;
+          const replies = c.replies ?? [];
+          const isExpanded = Boolean(expandedReplies[c.id]);
+          const isSelfComment = currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase();
+          const showVerified = isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified);
+          const cBadgeIsOrg = isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg);
+          const cBadgeIsGov = isSelfComment ? Boolean(currentUser.isGov) : Boolean(c.isGov);
+
+          return (
+            <div key={c.id}>
+              <div className="tt-comment-row">
+                <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={cBadgeIsOrg ? 'square' : 'circle'} size={34} />
+                <div style={{ minWidth: 0 }}>
+                  <div className="tt-comment-user" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <span>{c.user}</span>
+                    {showVerified && (
+                      <VerifiedSeal size={12} variant={cBadgeIsGov ? 'gov' : cBadgeIsOrg ? 'org' : 'premium'} />
+                    )}
+                    {c.affiliatedOrg && (
+                      <AffiliateBadge orgName={c.affiliatedOrg} avatarUrl={c.affiliatedOrgAvatarUrl} size={12.5} />
+                    )}
+                    {c.isCreator && <span className="tt-creator-tag">· Creator</span>}
+                  </div>
+                  <div className="tt-comment-text">
+                    <RichText text={c.text} onHashtagClick={(t) => onToast(`#${t}`)} />
+                  </div>
+                  <div className="tt-comment-meta" style={{ flexWrap: 'wrap', gap: 10 }}>
+                    <span>{c.timeAgo}</span>
+                    <button
+                      className="tt-comment-reply-btn"
+                      onClick={() => setReplyTo({ id: c.id, user: c.user })}
+                    >
+                      Reply
+                    </button>
+                    <button
+                      className="tt-comment-reply-btn"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: c.reposted ? '#22C55E' : undefined }}
+                      onClick={() => {
+                        if (onQuoteComment) {
+                          setCommentReelId(targetReel.id);
+                          setRepostCommentTarget(c);
+                        } else {
+                          onToggleCommentRepost?.(targetReel.id, c.id);
+                        }
+                      }}
+                      aria-label="Repost or quote comment"
+                    >
+                      <Repeat size={13} weight={c.reposted ? 'bold' : 'regular'} />
+                      {(c.reposts ?? 0) + (c.quotes ?? 0) > 0 && <span>{fmt((c.reposts ?? 0) + (c.quotes ?? 0))}</span>}
+                    </button>
+                    <button
+                      className="tt-comment-reply-btn"
+                      style={{ display: 'inline-flex', alignItems: 'center', color: c.bookmarked ? 'var(--brand)' : undefined }}
+                      onClick={() => onToggleCommentBookmark?.(targetReel.id, c.id)}
+                      aria-label="Bookmark comment"
+                    >
+                      <BookmarkSimple size={13} weight={c.bookmarked ? 'fill' : 'regular'} />
+                    </button>
+                    {onShareComment && (
+                      <button
+                        className="tt-comment-reply-btn"
+                        style={{ display: 'inline-flex', alignItems: 'center' }}
+                        onClick={() => onShareComment(targetReel, c)}
+                        aria-label="Share comment"
+                      >
+                        <Export size={13} />
+                      </button>
+                    )}
+                    {isSelfComment && onDeleteComment && (
+                      <button
+                        className="tt-comment-reply-btn"
+                        style={{ color: '#EF4444' }}
+                        onClick={() => onDeleteComment(targetReel.id, c.id)}
+                      >
+                        Delete
+                      </button>
+                    )}
+                    {c.likedByCreator && (
+                      <span className="tt-liked-pill">Liked by creator</span>
+                    )}
+                  </div>
+
+                  {replies.length > 0 && (
+                    <button
+                      className="tt-view-replies"
+                      onClick={() => setExpandedReplies((prev) => ({ ...prev, [c.id]: !isExpanded }))}
+                    >
+                      <span className="tt-view-replies-dash" />
+                      <span>
+                        {isExpanded ? 'Hide replies' : `View ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`}
+                      </span>
+                      <CaretDown
+                        size={12}
+                        weight="bold"
+                        style={{ transform: isExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}
+                      />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  className={`tt-comment-like ${cLiked ? 'liked' : ''}`}
+                  onClick={() => {
+                    if (onToggleCommentLike) onToggleCommentLike(targetReel.id, c.id);
+                    else toggleCommentLike(c.id);
+                  }}
+                  aria-label="Like comment"
+                >
+                  <Heart size={17} weight={cLiked ? 'fill' : 'regular'} />
+                  <span>{fmt(cLikes)}</span>
+                </button>
+              </div>
+
+              {isExpanded && replies.length > 0 && (
+                <div className="tt-reply-indent">
+                  {replies.map((r) => {
+                    const rLiked = Boolean(r.liked || likedComments[r.id]);
+                    const rLikes = r.likes;
+                    return (
+                      <div key={r.id} className="tt-comment-row" style={{ gridTemplateColumns: '26px 1fr 38px' }}>
+                        <Avatar initials={r.initials} color={r.color} src={r.avatarUrl} size={26} />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="tt-comment-user">
+                            <span>{r.user}</span>
+                            {r.isCreator && <span className="tt-creator-tag">· Creator</span>}
+                          </div>
+                          <div className="tt-comment-text">
+                            <RichText text={r.text} onHashtagClick={(t) => onToast(`#${t}`)} />
+                          </div>
+                          <div className="tt-comment-meta" style={{ gap: 10 }}>
+                            <span>{r.timeAgo}</span>
+                            <button
+                              className="tt-comment-reply-btn"
+                              onClick={() => setReplyTo({ id: c.id, user: r.user })}
+                            >
+                              Reply
+                            </button>
+                            <button
+                              className="tt-comment-reply-btn"
+                              style={{ display: 'inline-flex', alignItems: 'center', color: r.reposted ? '#22C55E' : undefined }}
+                              onClick={() => {
+                                if (onQuoteComment) {
+                                  setCommentReelId(targetReel.id);
+                                  setRepostCommentTarget(r);
+                                } else {
+                                  onToggleCommentRepost?.(targetReel.id, r.id);
+                                }
+                              }}
+                              aria-label="Repost or quote reply"
+                            >
+                              <Repeat size={12.5} weight={r.reposted ? 'bold' : 'regular'} />
+                            </button>
+                            <button
+                              className="tt-comment-reply-btn"
+                              style={{ display: 'inline-flex', alignItems: 'center', color: r.bookmarked ? 'var(--brand)' : undefined }}
+                              onClick={() => onToggleCommentBookmark?.(targetReel.id, r.id)}
+                              aria-label="Bookmark reply"
+                            >
+                              <BookmarkSimple size={12.5} weight={r.bookmarked ? 'fill' : 'regular'} />
+                            </button>
+                            {onShareComment && (
+                              <button
+                                className="tt-comment-reply-btn"
+                                style={{ display: 'inline-flex', alignItems: 'center' }}
+                                onClick={() => onShareComment(targetReel, r)}
+                                aria-label="Share reply"
+                              >
+                                <Export size={12.5} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          className={`tt-comment-like ${rLiked ? 'liked' : ''}`}
+                          onClick={() => {
+                            if (onToggleCommentLike) onToggleCommentLike(targetReel.id, r.id);
+                            else toggleCommentLike(r.id);
+                          }}
+                          aria-label="Like reply"
+                        >
+                          <Heart size={15} weight={rLiked ? 'fill' : 'regular'} />
+                          <span>{fmt(rLikes)}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {(() => {
+        const mq = activeMentionQuery(commentDraft);
+        return mq !== null ? (
+          <MentionSuggestions
+            query={mq}
+            onSelect={(handle) => setCommentDraft((prev) => insertMentionHandle(prev, handle))}
+          />
+        ) : null;
+      })()}
+      <div className="tt-comment-bottom">
+        {replyTo && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-muted)', paddingBottom: 6 }}>
+            <span>
+              Replying to <strong style={{ color: 'var(--brand)' }}>@{replyTo.user}</strong>
+            </span>
+            <button onClick={() => setReplyTo(null)} aria-label="Cancel reply" style={{ color: 'var(--ink-muted)' }}>
+              <X size={13} weight="bold" />
+            </button>
+          </div>
+        )}
+        <div className="tt-emoji-strip">
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              className="tt-emoji-btn"
+              onClick={() => setCommentDraft((d) => `${d}${em}`)}
+              aria-label={`Insert ${em}`}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+
+        <div className="tt-comment-input-row">
+          <Avatar
+            initials={currentUser.initials}
+            color={currentUser.accentColor}
+            src={currentUser.avatarUrl}
+            shape={currentUser.avatarShape}
+            size={30}
+          />
+          <div className="tt-input-pill">
+            <input
+              placeholder={replyTo ? `Reply to @${replyTo.user}...` : 'Add comment...'}
+              value={commentDraft}
+              onChange={(e) => setCommentDraft(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && submitCommentFor(targetReel)}
+            />
+            <button
+              className="icon-btn"
+              style={{ width: 28, height: 28, color: 'var(--ink-secondary)' }}
+              onClick={() => setCommentDraft((d) => `${d}@`)}
+              aria-label="Mention someone"
+            >
+              <At size={17} />
+            </button>
+            <button
+              className="tt-send-circle"
+              disabled={!commentDraft.trim()}
+              onClick={() => submitCommentFor(targetReel)}
+              aria-label="Send comment"
+            >
+              <ArrowUp size={16} weight="bold" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+
   return (
+    <div className="reels-desktop-stage">
     <div className="reels-root">
       <div className="reels-top-pill">
         <button className={`reels-pill-tab ${feedTab === 'following' ? 'active' : ''}`} onClick={() => setFeedTab('following')}>
@@ -200,7 +497,19 @@ export function ReelsView({
         </button>
       </div>
 
-      <div className="reels-scroller">
+      <div
+        ref={scrollerRef}
+        className="reels-scroller"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          if (!el.clientHeight || visible.length === 0) return;
+          const idx = Math.max(0, Math.min(visible.length - 1, Math.round(el.scrollTop / el.clientHeight)));
+          const cur = visible[idx];
+          if (cur && cur.id !== focusedReelId) {
+            setFocusedReelId(cur.id);
+          }
+        }}
+      >
         {visible.length === 0 ? (
           <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '0 32px', textAlign: 'center', color: 'rgba(255,255,255,0.68)' }}>
             <Play size={34} weight="fill" color="#FF4F04" />
@@ -319,7 +628,7 @@ export function ReelsView({
                   {fmt(reel.likes)}
                 </button>
 
-                <button className="tk-rail-btn" onClick={() => setCommentReelId(reel.id)} aria-label="Comments">
+                <button className="tk-rail-btn" onClick={() => { setFocusedReelId(reel.id); if (!isDesktopReels) setCommentReelId(reel.id); }} aria-label="Comments">
                   <CommentFillGlyph size={28} color="#FFFFFF" />
                   {fmt(totalComments)}
                 </button>
@@ -486,8 +795,8 @@ export function ReelsView({
         })}
       </div>
 
-      {/* Authentic TikTok Draggable Comment Bottom Sheet */}
-      {activeReel && (
+      {/* Authentic TikTok Draggable Comment Bottom Sheet (mobile/tablet < 1024px) */}
+      {!isDesktopReels && activeReel && (
         <div
           className="sheet-backdrop"
           style={{ ...commentSheet.backdropStyle, zIndex: 120 }}
@@ -514,256 +823,7 @@ export function ReelsView({
                 </button>
               </div>
             </div>
-
-            <div className="tt-comment-list">
-              {activeReel.comments.map((c) => {
-                const cLiked = Boolean(c.liked || likedComments[c.id]);
-                const cLikes = c.likes;
-                const replies = c.replies ?? [];
-                const isExpanded = Boolean(expandedReplies[c.id]);
-                const isSelfComment = currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase();
-                const showVerified = isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified);
-                const cBadgeIsOrg = isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg);
-                const cBadgeIsGov = isSelfComment ? Boolean(currentUser.isGov) : Boolean(c.isGov);
-
-                return (
-                  <div key={c.id}>
-                    <div className="tt-comment-row">
-                      <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={cBadgeIsOrg ? 'square' : 'circle'} size={34} />
-                      <div style={{ minWidth: 0 }}>
-                        <div className="tt-comment-user" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <span>{c.user}</span>
-                          {showVerified && (
-                            <VerifiedSeal size={12} variant={cBadgeIsGov ? 'gov' : cBadgeIsOrg ? 'org' : 'premium'} />
-                          )}
-                          {c.affiliatedOrg && (
-                            <AffiliateBadge orgName={c.affiliatedOrg} avatarUrl={c.affiliatedOrgAvatarUrl} size={12.5} />
-                          )}
-                          {c.isCreator && <span className="tt-creator-tag">· Creator</span>}
-                        </div>
-                        <div className="tt-comment-text">
-                          <RichText text={c.text} onHashtagClick={(t) => onToast(`#${t}`)} />
-                        </div>
-                        <div className="tt-comment-meta" style={{ flexWrap: 'wrap', gap: 10 }}>
-                          <span>{c.timeAgo}</span>
-                          <button
-                            className="tt-comment-reply-btn"
-                            onClick={() => setReplyTo({ id: c.id, user: c.user })}
-                          >
-                            Reply
-                          </button>
-                          <button
-                            className="tt-comment-reply-btn"
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: c.reposted ? '#22C55E' : undefined }}
-                            onClick={() => (onQuoteComment ? setRepostCommentTarget(c) : onToggleCommentRepost?.(activeReel.id, c.id))}
-                            aria-label="Repost or quote comment"
-                          >
-                            <Repeat size={13} weight={c.reposted ? 'bold' : 'regular'} />
-                            {(c.reposts ?? 0) + (c.quotes ?? 0) > 0 && <span>{fmt((c.reposts ?? 0) + (c.quotes ?? 0))}</span>}
-                          </button>
-                          <button
-                            className="tt-comment-reply-btn"
-                            style={{ display: 'inline-flex', alignItems: 'center', color: c.bookmarked ? 'var(--brand)' : undefined }}
-                            onClick={() => onToggleCommentBookmark?.(activeReel.id, c.id)}
-                            aria-label="Bookmark comment"
-                          >
-                            <BookmarkSimple size={13} weight={c.bookmarked ? 'fill' : 'regular'} />
-                          </button>
-                          {onShareComment && (
-                            <button
-                              className="tt-comment-reply-btn"
-                              style={{ display: 'inline-flex', alignItems: 'center' }}
-                              onClick={() => onShareComment(activeReel, c)}
-                              aria-label="Share comment"
-                            >
-                              <Export size={13} />
-                            </button>
-                          )}
-                          {isSelfComment && onDeleteComment && (
-                            <button
-                              className="tt-comment-reply-btn"
-                              style={{ color: '#EF4444' }}
-                              onClick={() => onDeleteComment(activeReel.id, c.id)}
-                            >
-                              Delete
-                            </button>
-                          )}
-                          {c.likedByCreator && (
-                            <span className="tt-liked-pill">Liked by creator</span>
-                          )}
-                        </div>
-
-                        {replies.length > 0 && (
-                          <button
-                            className="tt-view-replies"
-                            onClick={() => setExpandedReplies((prev) => ({ ...prev, [c.id]: !isExpanded }))}
-                          >
-                            <span className="tt-view-replies-dash" />
-                            <span>
-                              {isExpanded ? 'Hide replies' : `View ${replies.length} ${replies.length === 1 ? 'reply' : 'replies'}`}
-                            </span>
-                            <CaretDown
-                              size={12}
-                              weight="bold"
-                              style={{ transform: isExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}
-                            />
-                          </button>
-                        )}
-                      </div>
-
-                      <button
-                        className={`tt-comment-like ${cLiked ? 'liked' : ''}`}
-                        onClick={() => {
-                          if (onToggleCommentLike) onToggleCommentLike(activeReel.id, c.id);
-                          else toggleCommentLike(c.id);
-                        }}
-                        aria-label="Like comment"
-                      >
-                        <Heart size={17} weight={cLiked ? 'fill' : 'regular'} />
-                        <span>{fmt(cLikes)}</span>
-                      </button>
-                    </div>
-
-                    {isExpanded && replies.length > 0 && (
-                      <div className="tt-reply-indent">
-                        {replies.map((r) => {
-                          const rLiked = Boolean(r.liked || likedComments[r.id]);
-                          const rLikes = r.likes;
-                          return (
-                            <div key={r.id} className="tt-comment-row" style={{ gridTemplateColumns: '26px 1fr 38px' }}>
-                              <Avatar initials={r.initials} color={r.color} src={r.avatarUrl} size={26} />
-                              <div style={{ minWidth: 0 }}>
-                                <div className="tt-comment-user">
-                                  <span>{r.user}</span>
-                                  {r.isCreator && <span className="tt-creator-tag">· Creator</span>}
-                                </div>
-                                <div className="tt-comment-text">
-                                  <RichText text={r.text} onHashtagClick={(t) => onToast(`#${t}`)} />
-                                </div>
-                                <div className="tt-comment-meta" style={{ gap: 10 }}>
-                                  <span>{r.timeAgo}</span>
-                                  <button
-                                    className="tt-comment-reply-btn"
-                                    onClick={() => setReplyTo({ id: c.id, user: r.user })}
-                                  >
-                                    Reply
-                                  </button>
-                                  <button
-                                    className="tt-comment-reply-btn"
-                                    style={{ display: 'inline-flex', alignItems: 'center', color: r.reposted ? '#22C55E' : undefined }}
-                                    onClick={() => (onQuoteComment ? setRepostCommentTarget(r) : onToggleCommentRepost?.(activeReel.id, r.id))}
-                                    aria-label="Repost or quote reply"
-                                  >
-                                    <Repeat size={12.5} weight={r.reposted ? 'bold' : 'regular'} />
-                                  </button>
-                                  <button
-                                    className="tt-comment-reply-btn"
-                                    style={{ display: 'inline-flex', alignItems: 'center', color: r.bookmarked ? 'var(--brand)' : undefined }}
-                                    onClick={() => onToggleCommentBookmark?.(activeReel.id, r.id)}
-                                    aria-label="Bookmark reply"
-                                  >
-                                    <BookmarkSimple size={12.5} weight={r.bookmarked ? 'fill' : 'regular'} />
-                                  </button>
-                                  {onShareComment && (
-                                    <button
-                                      className="tt-comment-reply-btn"
-                                      style={{ display: 'inline-flex', alignItems: 'center' }}
-                                      onClick={() => onShareComment(activeReel, r)}
-                                      aria-label="Share reply"
-                                    >
-                                      <Export size={12.5} />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              <button
-                                className={`tt-comment-like ${rLiked ? 'liked' : ''}`}
-                                onClick={() => {
-                                  if (onToggleCommentLike) onToggleCommentLike(activeReel.id, r.id);
-                                  else toggleCommentLike(r.id);
-                                }}
-                                aria-label="Like reply"
-                              >
-                                <Heart size={15} weight={rLiked ? 'fill' : 'regular'} />
-                                <span>{fmt(rLikes)}</span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {(() => {
-              const mq = activeMentionQuery(commentDraft);
-              return mq !== null ? (
-                <MentionSuggestions
-                  query={mq}
-                  onSelect={(handle) => setCommentDraft((prev) => insertMentionHandle(prev, handle))}
-                />
-              ) : null;
-            })()}
-            <div className="tt-comment-bottom">
-              {replyTo && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-muted)', paddingBottom: 6 }}>
-                  <span>
-                    Replying to <strong style={{ color: 'var(--brand)' }}>@{replyTo.user}</strong>
-                  </span>
-                  <button onClick={() => setReplyTo(null)} aria-label="Cancel reply" style={{ color: 'var(--ink-muted)' }}>
-                    <X size={13} weight="bold" />
-                  </button>
-                </div>
-              )}
-              <div className="tt-emoji-strip">
-                {QUICK_EMOJIS.map((em) => (
-                  <button
-                    key={em}
-                    className="tt-emoji-btn"
-                    onClick={() => setCommentDraft((d) => `${d}${em}`)}
-                    aria-label={`Insert ${em}`}
-                  >
-                    {em}
-                  </button>
-                ))}
-              </div>
-
-              <div className="tt-comment-input-row">
-                <Avatar
-                  initials={currentUser.initials}
-                  color={currentUser.accentColor}
-                  src={currentUser.avatarUrl}
-                  shape={currentUser.avatarShape}
-                  size={30}
-                />
-                <div className="tt-input-pill">
-                  <input
-                    placeholder={replyTo ? `Reply to @${replyTo.user}...` : 'Add comment...'}
-                    value={commentDraft}
-                    onChange={(e) => setCommentDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && submitComment()}
-                  />
-                  <button
-                    className="icon-btn"
-                    style={{ width: 28, height: 28, color: 'var(--ink-secondary)' }}
-                    onClick={() => setCommentDraft((d) => `${d}@`)}
-                    aria-label="Mention someone"
-                  >
-                    <At size={17} />
-                  </button>
-                  <button
-                    className="tt-send-circle"
-                    disabled={!commentDraft.trim()}
-                    onClick={submitComment}
-                    aria-label="Send comment"
-                  >
-                    <ArrowUp size={16} weight="bold" />
-                  </button>
-                </div>
-              </div>
-            </div>
+            {renderCommentItemsAndComposer(activeReel)}
           </div>
         </div>
       )}
@@ -830,6 +890,40 @@ export function ReelsView({
         </div>
       )}
 
+    </div>
+
+    {isDesktopReels && desktopPanelReel && (
+      <aside className="reels-desktop-comments-panel" aria-label="Reel details and comments">
+        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <Avatar
+              initials={desktopPanelReel.creator.initials}
+              color={desktopPanelReel.creator.accentColor}
+              src={desktopPanelReel.creator.avatarUrl}
+              shape={desktopPanelReel.creator.subscriptionTier?.startsWith('org_') ? 'square' : 'circle'}
+              size={36}
+            />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {desktopPanelReel.creator.name || `@${desktopPanelReel.creator.handle}`}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                @{desktopPanelReel.creator.handle} · {desktopPanelReel.creator.campus}
+              </div>
+            </div>
+          </div>
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
+            {(desktopPanelReel.commentCount ?? desktopPanelReel.comments.length).toLocaleString()} comments
+          </span>
+        </div>
+        {desktopPanelReel.caption && (
+          <div style={{ padding: '10px 16px', fontSize: 13.5, lineHeight: 1.42, color: 'var(--ink-secondary)', borderBottom: '1px solid var(--border-hairline)' }}>
+            <RichText text={desktopPanelReel.caption} onHashtagClick={(t) => onToast(`#${t}`)} />
+          </div>
+        )}
+        {renderCommentItemsAndComposer(desktopPanelReel)}
+      </aside>
+    )}
     </div>
   );
 }

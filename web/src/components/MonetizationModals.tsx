@@ -27,6 +27,7 @@ import { KruzLogoMark } from './KruzBrandMotion';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { supabase } from '../services/supabase';
+import { friendlyError } from '../utils/friendlyError';
 import type { CreatorSubscriptionPlan, VirtualAccount } from '../types';
 
 const DEPOSIT_PRESETS = [1000, 2500, 5000, 10000, 25000];
@@ -56,7 +57,7 @@ export function SetWalletPinModal({
     setBusy(true);
     const res = await setWalletPinRemote(pin, hasPin ? currentPin : undefined);
     setBusy(false);
-    if (!res.ok) { onToast(res.error || 'Could not save PIN'); return; }
+    if (!res.ok) { onToast(friendlyError(res.error, 'Could not save PIN')); return; }
     onToast(hasPin ? 'Wallet PIN updated' : '4-digit Wallet PIN set!');
     onSuccess();
     onClose();
@@ -178,7 +179,7 @@ export function DepositModal({
       ussdType: mode === 'ussd' ? ussdType : undefined,
     });
     setBusy(false);
-    if (!res.ok) { onToast(res.error || 'Could not generate payment details'); return; }
+    if (!res.ok) { onToast(friendlyError(res.error, 'Could not generate payment details')); return; }
     if (!res.charge.account_number && !res.charge.ussd_code) {
       onToast(res.charge.display_text || 'Payment channel unavailable right now.');
       return;
@@ -209,7 +210,7 @@ export function DepositModal({
     setBusy(true);
     const res = await initializeWalletDeposit(kobo);
     setBusy(false);
-    if (!res.ok) { onToast(res.error || 'Could not start card checkout'); return; }
+    if (!res.ok) { onToast(friendlyError(res.error, 'Could not start card checkout')); return; }
     window.location.assign(res.authorizationUrl);
   };
 
@@ -221,7 +222,7 @@ export function DepositModal({
     setBusy(true);
     const res = await requestVirtualAccount({ firstName: firstName.trim(), lastName: lastName.trim(), phone: phone.trim() });
     setBusy(false);
-    if (!res.ok) { onToast(res.error || 'Could not request bank account'); return; }
+    if (!res.ok) { onToast(friendlyError(res.error, 'Could not request bank account')); return; }
     if (res.available && res.virtualAccount) {
       onToast('Dedicated bank transfer account activated!');
       onVirtualAccountCreated();
@@ -553,7 +554,7 @@ export function SendMoneyModal({
       conversationId,
     });
     setBusy(false);
-    if (!res.ok) { onToast(res.error || 'Transfer failed'); return; }
+    if (!res.ok) { onToast(friendlyError(res.error, 'Transfer failed')); return; }
     onToast(`Sent ${formatNgnCompact(kobo)} to @${handle.trim()}!`);
     onSuccess();
     if (onViewReceipt) {
@@ -682,7 +683,7 @@ export function ReceiptModal({
         onToast('Receipt PDF downloaded');
       }
     } catch (e: any) {
-      onToast(e?.message || `Could not download ${kind.toUpperCase()}`);
+      onToast(friendlyError(e, `Could not download ${kind.toUpperCase()}`));
     } finally {
       setBusy(null);
     }
@@ -900,7 +901,7 @@ export function TipCreatorModal({
       setBusy(true);
       const res = await tipCreatorFromWalletRemote({ creatorId, amountKobo: kobo, note: note.trim(), postId, pin });
       setBusy(false);
-      if (!res.ok) { onToast(res.error || 'Could not send tip'); return; }
+      if (!res.ok) { onToast(friendlyError(res.error, 'Could not send tip')); return; }
       onToast(`Tipped @${creatorHandle} ${formatNgnCompact(kobo)}!`);
       onSuccess();
       onClose();
@@ -996,7 +997,7 @@ export function CreatorSubscribeModal({
       setBusy(true);
       const res = await subscribeToCreatorWallet(creatorId, pin);
       setBusy(false);
-      if (!res.ok) { onToast(res.error || 'Could not subscribe'); return; }
+      if (!res.ok) { onToast(friendlyError(res.error, 'Could not subscribe')); return; }
       onToast(`Subscribed to @${creatorHandle}!`);
       onSuccess();
       onClose();
@@ -1126,7 +1127,7 @@ export function KruzDirectCheckoutModal({
     });
     setBusy(false);
     if (!res.ok) {
-      onToast(res.error || 'Could not start checkout');
+      onToast(friendlyError(res.error, 'Could not start checkout'));
       return;
     }
     setReference(res.reference);

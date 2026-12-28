@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import com.kruz.app.MainActivity
 import com.kruz.app.R
+import com.kruz.app.push.KruzLiveCapsuleHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -407,6 +408,20 @@ class KruzMediaPlaybackService : Service() {
             style.setShowActionsInCompactView(toggleIdx, stopIdx)
         }
         builder.setStyle(style)
+
+        val replayPct = if (state.kind == "space_replay" && state.canSeek && state.durationMs > 0L) {
+            ((state.positionMs * 100L) / state.durationMs).toInt().coerceIn(0, 100)
+        } else null
+        val shortText = when (state.kind) {
+            "live_space" -> "LIVE"
+            "space_replay" -> replayPct?.let { "$it%" } ?: "REPLAY"
+            else -> if (state.isPlaying) "PLAYING" else "PAUSED"
+        }
+        KruzLiveCapsuleHelper.applyLiveCapsuleMetadata(
+            builder = builder,
+            shortCriticalText = shortText,
+            progressPct = replayPct,
+        )
 
         val notif = builder.build()
         if (state.isPlaying) {

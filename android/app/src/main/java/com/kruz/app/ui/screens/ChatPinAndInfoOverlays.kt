@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.model.ChatMessageItem
 import com.kruz.app.model.ChatThreadItem
 import com.kruz.app.model.MessageReaderItem
+import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzDraggableSheet
@@ -110,6 +111,10 @@ internal fun KruzPinnedMessagesBanner(
 internal fun KruzPinnedMessagesSheet(
     pinnedMessages: List<ChatMessageItem>,
     maxPins: Int,
+    openThread: ChatThreadItem? = null,
+    currentUserTier: SubscriptionTier = SubscriptionTier.FREE,
+    currentUserAffiliatedOrg: String? = null,
+    currentUserAffiliatedOrgAvatarUrl: String? = null,
     onJumpToMessage: (String) -> Unit,
     onUnpin: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -176,15 +181,34 @@ internal fun KruzPinnedMessagesSheet(
                                 modifier = Modifier.width(2.5.dp).height(30.dp).clip(CircleShape).background(p.brand),
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    msg.senderName?.ifBlank { if (msg.sender == "me") "You" else "Member" }
-                                        ?: if (msg.sender == "me") "You" else "Member",
-                                    color = p.brand,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                val badge = resolveChatSenderBadge(
+                                    message = msg,
+                                    openThread = openThread,
+                                    currentUserTier = currentUserTier,
+                                    currentUserAffiliatedOrg = currentUserAffiliatedOrg,
+                                    currentUserAffiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        msg.senderName?.ifBlank { if (msg.sender == "me") "You" else "Member" }
+                                            ?: if (msg.sender == "me") "You" else "Member",
+                                        color = p.brand,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (badge.verified) {
+                                        VerifiedBadge(size = 11.5.dp, isOrg = badge.isOrg, isGov = badge.isGov)
+                                    }
+                                    if (!badge.affiliatedOrg.isNullOrBlank()) {
+                                        KruzAffiliateBadge(orgName = badge.affiliatedOrg, avatarUrl = badge.affiliatedOrgAvatarUrl, size = 11.5.dp)
+                                    }
+                                }
                                 Text(
                                     chatReplyPreviewText(msg),
                                     color = p.inkPrimary,

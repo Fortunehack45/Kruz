@@ -28,6 +28,7 @@ import { CampusLogoBadge, campusMonoColor, campusMonogram } from './CampusPicker
 import { NIGERIAN_UNIVERSITIES } from '../data/nigerianUniversities';
 import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
 import { checkHandleAvailabilityWeb, suggestAvailableHandlesWeb } from '../services/kruzApi';
+import { friendlyError } from '../utils/friendlyError';
 
 interface HubItem {
   id: string;
@@ -512,7 +513,7 @@ export function OnboardingAuth({
         },
       });
       if (error) {
-        setSignupErr(error.message);
+        setSignupErr(friendlyError(error, 'Could not create account.'));
         setSignupBusy(false);
         return;
       }
@@ -552,7 +553,7 @@ export function OnboardingAuth({
         setStage('login');
       }
     } catch (err) {
-      setSignupErr(err instanceof Error ? err.message : 'Could not create account.');
+      setSignupErr(friendlyError(err, 'Could not create account.'));
     } finally {
       setSignupBusy(false);
     }
@@ -565,32 +566,40 @@ export function OnboardingAuth({
     const mascotIntroY = (1 - introP) * 26;
     const ctaAlpha = Math.max(0, Math.min(1, (introP - 0.12) / 0.88));
     return (
-      <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: '#000000', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ padding: '44px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', zIndex: 2 }}>
+      <div className="auth-welcome-card" style={{ position: 'absolute', inset: 0, zIndex: 120, background: '#000000', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div className="auth-welcome-mobile-brand" style={{ padding: '32px 24px 0', display: 'flex', alignItems: 'center', justifyContent: 'flex-start', zIndex: 2 }}>
           <div style={{ fontSize: 21, fontWeight: 800, letterSpacing: '-0.9px', color: '#FFFFFF' }}>
             kruz<span style={{ color: '#FF4F04' }}>.</span>
           </div>
         </div>
 
-        <div style={{ marginTop: 48, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 24px', zIndex: 2 }}>
-          <div style={{ background: '#F5F5F7', color: '#000000', fontWeight: 800, fontSize: 31, letterSpacing: '-1.1px', padding: '8px 20px', borderRadius: 10, transform: `translateX(${stripLeftX.toFixed(1)}px) rotate(-3deg)`, opacity: Math.min(1, introP * 1.4) }}>
+        <div className="auth-welcome-mobile-copy" style={{ marginTop: 28, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 24px', zIndex: 2 }}>
+          <div style={{ background: '#F5F5F7', color: '#000000', fontWeight: 800, fontSize: 30, letterSpacing: '-1.1px', padding: '7px 18px', borderRadius: 10, transform: `translateX(${stripLeftX.toFixed(1)}px) rotate(-3deg)`, opacity: Math.min(1, introP * 1.4) }}>
             Your crowd
           </div>
-          <div style={{ background: '#FF4F04', color: '#FFFFFF', fontWeight: 800, fontSize: 31, letterSpacing: '-1.1px', padding: '8px 20px', borderRadius: 10, transform: `translate(${(8 + stripRightX).toFixed(1)}px, -6px) rotate(2.2deg)`, opacity: Math.min(1, introP * 1.4) }}>
+          <div style={{ background: '#FF4F04', color: '#FFFFFF', fontWeight: 800, fontSize: 30, letterSpacing: '-1.1px', padding: '7px 18px', borderRadius: 10, transform: `translate(${(8 + stripRightX).toFixed(1)}px, -6px) rotate(2.2deg)`, opacity: Math.min(1, introP * 1.4) }}>
             all right here
           </div>
-          <div style={{ marginTop: 18, fontSize: 14.5, lineHeight: '21px', color: 'rgba(255,255,255,0.68)', textAlign: 'center', maxWidth: 260, opacity: ctaAlpha }}>
+          <div style={{ marginTop: 14, fontSize: 14, lineHeight: '20px', color: 'rgba(255,255,255,0.68)', textAlign: 'center', maxWidth: 260, opacity: ctaAlpha }}>
             Hang out, share moments, stay close.
           </div>
         </div>
 
+        {/* Desktop right-card clean welcome intro (replaces duplicate headline/hero copy on >= 768px) */}
+        <div className="auth-welcome-desktop-copy">
+          <KruzLogoMark size={52} eyeBlinkY={blinkY} />
+          <h2>Happening now</h2>
+          <p>Join Kruz today to post, join Squads, call friends, and trade on the Post Market.</p>
+        </div>
+
         {/* Pure single triangle (NO bottom rectangle!) — wide straight diagonal edges bleed seamlessly past both sides and bottom */}
         <div
+          className="auth-welcome-mascot-wrap"
           style={{
             position: 'absolute',
             left: '-10%',
             right: '-10%',
-            top: '44%',
+            top: '46%',
             bottom: -42,
             transform: `translateY(${(mascotIntroY + bobPx * 0.7).toFixed(2)}px) rotate(${(microTilt * 0.75).toFixed(2)}deg)`,
             transformOrigin: '50% 100%',
@@ -611,10 +620,10 @@ export function OnboardingAuth({
           </svg>
         </div>
 
-        <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 24px 32px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center', opacity: ctaAlpha }}>
+        <div className="auth-welcome-actions" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 24px 28px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', opacity: ctaAlpha }}>
           <button
             onClick={() => setStage('signup_1')}
-            style={{ width: '100%', height: 54, borderRadius: 999, background: '#FFFFFF', color: '#000000', fontWeight: 800, fontSize: 16, border: 'none', cursor: 'pointer' }}
+            style={{ width: '100%', height: 52, borderRadius: 999, background: '#FFFFFF', color: '#000000', fontWeight: 800, fontSize: 16, border: 'none', cursor: 'pointer' }}
           >
             Get Started
           </button>
@@ -630,7 +639,7 @@ export function OnboardingAuth({
   if (stage === 'login') {
     const canLogin = loginId.trim().length >= 2 && loginPw.length >= 4;
     return (
-      <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '44px 24px 24px' }}>
+      <div className="auth-step-container" style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '28px 24px 24px' }}>
         <div style={{ height: 48, position: 'relative', display: 'flex', alignItems: 'center' }}>
           <button className="top-circle-btn" onClick={() => (onCancelToApp ? onCancelToApp() : setStage('welcome'))} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
           <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)' }}>
@@ -686,7 +695,7 @@ export function OnboardingAuth({
                 const { error } = await supabase.auth.resetPasswordForEmail(email, {
                   redirectTo: 'https://app.kruzsocial.xyz?reset_password=1',
                 });
-                if (error) setLoginErr(error.message);
+                if (error) setLoginErr(friendlyError(error, 'Could not send reset link.'));
                 else setForgotSent(true);
               }}
               style={{ color: forgotSent ? '#10B981' : '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
@@ -711,7 +720,7 @@ export function OnboardingAuth({
             try {
               const { data, error } = await supabase.auth.signInWithPassword({ email, password: loginPw });
               if (error) {
-                setLoginErr(error.message);
+                setLoginErr(friendlyError(error, 'Unable to log in right now.'));
                 return;
               }
               const uid = data.user?.id;
@@ -726,7 +735,7 @@ export function OnboardingAuth({
                 false,
               );
             } catch (err) {
-              setLoginErr(err instanceof Error ? err.message : 'Unable to log in right now.');
+              setLoginErr(friendlyError(err, 'Unable to log in right now.'));
             } finally {
               setLoginBusy(false);
             }
@@ -763,7 +772,7 @@ export function OnboardingAuth({
                     queryParams: { prompt: 'select_account' },
                   },
                 });
-                if (error) setLoginErr(error.message);
+                if (error) setLoginErr(friendlyError(error, 'Could not start Google sign-in.'));
               }}
               style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
             >
@@ -812,9 +821,9 @@ export function OnboardingAuth({
   const handleSuggestions = verifiedSuggestions;
 
   return (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '44px 22px 20px' }}>
+    <div className="auth-step-container" style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '18px 22px 16px' }}>
       {/* Header: back button + 6-segment thin 3px progress bar + optional Skip */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 46, marginBottom: 14, flexShrink: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 40, marginBottom: 8, flexShrink: 0 }}>
         <button className="top-circle-btn" onClick={goBack} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
         <div style={{ flex: 1, display: 'flex', gap: 5 }}>
           {[1, 2, 3, 4, 5, 6].map((i) => (
@@ -831,11 +840,11 @@ export function OnboardingAuth({
       {/* Step 1: Account & Age */}
       {step === 1 && (
         <>
-          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingBottom: 8 }}>
-            <h1 style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>Create your account</h1>
-            <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 24px' }}>Tell us a few basics to get started.</p>
+          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingBottom: 4 }}>
+            <h1 style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 2px', color: 'var(--ink-primary)' }}>Create your account</h1>
+            <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Tell us a few basics to get started.</p>
 
-            <div style={fieldStyle('fullName')}>
+            <div style={{ ...fieldStyle('fullName'), height: 48 }}>
               <input
                 value={fullName}
                 maxLength={16}
@@ -848,7 +857,7 @@ export function OnboardingAuth({
               <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>{fullName.length}/16</span>
             </div>
 
-            <div style={{ ...fieldStyle('contact'), marginTop: 14 }}>
+            <div style={{ ...fieldStyle('contact'), height: 48, marginTop: 10 }}>
               <input
                 value={emailOrPhone}
                 onChange={(e) => setEmailOrPhone(e.target.value)}
@@ -859,7 +868,7 @@ export function OnboardingAuth({
               />
             </div>
 
-            <div style={{ textAlign: 'right', margin: '8px 0 22px' }}>
+            <div style={{ textAlign: 'right', margin: '6px 0 12px' }}>
               <button
                 onClick={() => { setUsePhone((v) => !v); setEmailOrPhone(''); }}
                 style={{ color: '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
@@ -868,9 +877,9 @@ export function OnboardingAuth({
               </button>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-              <span style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Date of birth</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#FF4F04', background: 'rgba(255,79,4,0.14)', borderRadius: 999, padding: '4px 10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>Date of birth</span>
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: '#FF4F04', background: 'rgba(255,79,4,0.14)', borderRadius: 999, padding: '3px 9px' }}>
                 {age} years old
               </span>
             </div>
@@ -885,11 +894,11 @@ export function OnboardingAuth({
                   key={item.key}
                   onClick={() => setDobPicker((cur) => (cur === item.key ? null : item.key))}
                   style={{
-                    height: 56,
+                    height: 48,
                     borderRadius: 14,
                     background: 'var(--bg-subtle)',
                     border: `${dobPicker === item.key ? '1.5px' : '1px'} solid ${dobPicker === item.key ? '#FF4F04' : 'var(--border-hairline)'}`,
-                    padding: '7px 13px',
+                    padding: '5px 12px',
                     textAlign: 'left',
                     cursor: 'pointer',
                     display: 'flex',
@@ -897,14 +906,14 @@ export function OnboardingAuth({
                     justifyContent: 'center',
                   }}
                 >
-                  <span style={{ fontSize: 10.5, fontWeight: 500, color: dobPicker === item.key ? '#FF4F04' : 'var(--ink-muted)' }}>{item.label}</span>
-                  <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink-primary)' }}>{item.val}</span>
+                  <span style={{ fontSize: 10, fontWeight: 500, color: dobPicker === item.key ? '#FF4F04' : 'var(--ink-muted)' }}>{item.label}</span>
+                  <span style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>{item.val}</span>
                 </button>
               ))}
             </div>
 
             {dobPicker && (
-              <div style={{ display: 'flex', gap: 7, overflowX: 'auto', padding: '12px 0 4px', scrollbarWidth: 'none' }}>
+              <div style={{ display: 'flex', gap: 7, overflowX: 'auto', padding: '10px 0 4px', scrollbarWidth: 'none' }}>
                 {dobPicker === 'month' && MONTHS.map((m, i) => (
                   <button key={m} onClick={() => { setDobMonthIdx(i); setDobDay((d) => Math.min(d, daysInMonth(i, dobYear))); setDobPicker(null); }} style={{ padding: '7px 13px', borderRadius: 999, flexShrink: 0, fontSize: 13, fontWeight: 600, background: i === dobMonthIdx ? '#FF4F04' : 'var(--bg-subtle)', color: i === dobMonthIdx ? '#fff' : 'var(--ink-primary)', border: '1px solid var(--border-hairline)', cursor: 'pointer' }}>{m}</button>
                 ))}
@@ -918,14 +927,14 @@ export function OnboardingAuth({
             )}
 
             {usePhone && (
-              <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>Phone SMS verification is not enabled yet. Use email to create an account.</div>
+              <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 6 }}>Phone SMS verification is not enabled yet. Use email to create an account.</div>
             )}
-            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 12, marginBottom: 18 }}>This won&apos;t be shown publicly.</p>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <span style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Gender</span>
+            <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: '8px 0 10px' }}>This won&apos;t be shown publicly.</p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>Gender</span>
               <span style={{ fontSize: 11.5, fontWeight: 600, color: gender ? '#FF4F04' : 'var(--ink-muted)' }}>Required</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
               {[
                 { value: 'female', label: 'Female' },
                 { value: 'male', label: 'Male' },
@@ -939,12 +948,12 @@ export function OnboardingAuth({
                     type="button"
                     onClick={() => { setGender(opt.value); setSignupErr(null); }}
                     style={{
-                      height: 46,
-                      borderRadius: 14,
+                      height: 38,
+                      borderRadius: 12,
                       background: active ? 'rgba(255,79,4,0.14)' : 'var(--bg-subtle)',
                       border: `${active ? '1.5px' : '1px'} solid ${active ? '#FF4F04' : 'var(--border-hairline)'}`,
                       color: active ? '#FF4F04' : 'var(--ink-primary)',
-                      fontSize: 13.5,
+                      fontSize: 13,
                       fontWeight: active ? 700 : 600,
                       cursor: 'pointer',
                     }}
@@ -954,9 +963,9 @@ export function OnboardingAuth({
                 );
               })}
             </div>
-            {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>{signupErr}</div>}
+            {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 6 }}>{signupErr}</div>}
           </div>
-          <p style={{ fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 12px', lineHeight: '17px' }}>
+          <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 8px', lineHeight: '16px' }}>
             By continuing, you agree to Kruz&apos;s{' '}
             <button type="button" onClick={() => onOpenUrl?.('https://app.kruzsocial.xyz/terms')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Terms</button>
             {' '}and{' '}
@@ -969,7 +978,7 @@ export function OnboardingAuth({
             }
             setStage('signup_2');
           }, Boolean(fullName.trim()) && !usePhone && EMAIL_RE.test(emailOrPhone.trim()) && Boolean(gender))}
-          <div style={{ textAlign: 'center', paddingTop: 14, fontSize: 13.5, color: 'var(--ink-muted)' }}>
+          <div style={{ textAlign: 'center', paddingTop: 10, fontSize: 13.5, color: 'var(--ink-muted)' }}>
             Already have an account?{' '}
             <button onClick={() => setStage('login')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Log in</button>
           </div>

@@ -41,6 +41,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -188,19 +190,30 @@ class MainActivity : ComponentActivity() {
 
     private fun resolveLaunchUri(intent: Intent?): Uri? {
         if (intent == null) return null
-        intent.data?.let { return it }
-        val extras = intent.extras ?: return null
+        val extras = intent.extras
         fun firstExtra(vararg keys: String): String {
+            if (extras == null) return ""
             for (k in keys) {
                 val v = extras.getString(k)?.trim()
                 if (!v.isNullOrBlank()) return v
             }
             return ""
         }
+        val callId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_CALL_ID, "call_id")
+        if (callId.isNotBlank()) {
+            val acceptFlag = if (intent.action == com.kruz.app.push.KruzNotificationHelper.ACTION_CALL_ACCEPT) "?accept=1" else ""
+            return Uri.parse("kruz://shortcut/call/${Uri.encode(callId)}$acceptFlag")
+        }
+        intent.data?.let { return it }
+        if (extras == null) return null
         val convId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_CONV_ID, "target_conversation_id")
         if (convId.isNotBlank()) return Uri.parse("kruz://shortcut/chat/${Uri.encode(convId)}")
         val postId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_POST_ID, "target_post_id")
-        if (postId.isNotBlank()) return Uri.parse("kruz://post/${Uri.encode(postId)}")
+        if (postId.isNotBlank()) {
+            val postKind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_POST_KIND, "post_kind").lowercase()
+            val q = if (postKind.isNotBlank()) "?post_kind=${Uri.encode(postKind)}" else ""
+            return Uri.parse("kruz://post/${Uri.encode(postId)}$q")
+        }
         val commSlug = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_COMMUNITY_SLUG, "target_community_slug")
         if (commSlug.isNotBlank()) return Uri.parse("kruz://k/${Uri.encode(commSlug.removePrefix("k/"))}")
         val actor = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_ACTOR_HANDLE, "visitor_handle", "follower_handle")
@@ -209,10 +222,12 @@ class MainActivity : ComponentActivity() {
         val kind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_NOTIF_KIND, "kind").lowercase()
         val route = when {
             tab == "chat" || kind in setOf("message", "message_reaction", "pinned_message", "group_join") -> "chat"
-            tab == "vibe" || kind in setOf("vibe", "call") -> "vibe"
+            tab == "calls" || kind == "call" -> "calls"
+            tab == "vibe" || kind == "vibe" -> "vibe"
             tab == "reels" -> "reels"
             tab == "squads" -> "squads"
-            tab == "wallet" || kind in setOf("tip", "transfer", "subscribe") -> "wallet"
+            kind == "kz_reward" -> "wallet?section=kz"
+            tab == "wallet" || kind in setOf("tip", "transfer", "subscribe", "withdrawal", "market_trade") -> "wallet"
             tab.isNotBlank() || kind.isNotBlank() -> "notifications"
             else -> ""
         }
@@ -478,6 +493,9 @@ private fun isStoryExpiredIso(expiresIso: String?): Boolean {
     }.getOrDefault(false)
 }
 
+private fun isFutureIso(iso: String?): Boolean =
+    !iso.isNullOrBlank() && !isStoryExpiredIso(iso)
+
 private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationItem> = buildList {
     for (i in 0 until arr.length()) {
         val o = arr.optJSONObject(i) ?: continue
@@ -496,8 +514,8 @@ private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationIte
             "reply", "comment", "comment_reply" -> "reply"
             "follow" -> "follow"
             "space", "live" -> "space"
-            "post", "campus", "community_join" -> "campus"
-            "tip", "transfer", "subscribe", "market_trade" -> "wallet"
+            "post", "suggested_post", "suggested", "community_post", "campus", "community_join" -> "campus"
+            "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> "wallet"
             "verification", "affiliate", "account", "system" -> "account"
             "message", "message_reaction", "pinned_message", "group_join", "call", "vibe" -> "chat"
             else -> "social"
@@ -506,6 +524,7 @@ private fun parseNotificationRows(arr: org.json.JSONArray): List<NotificationIte
         val resolvedTab = when {
             !explicitTab.isNullOrBlank() -> explicitTab.lowercase()
             kind == "message" || kind == "call" -> "chat"
+            kind in setOf("tip", "transfer", "subscribe", "withdrawal", "kz_reward") -> "wallet"
             else -> "pulse"
         }
         add(
@@ -820,7 +839,13 @@ fun KruzAppRoot(
             else initialThemeMode,
         )
     }
-    var activeTab by remember {
+    var activeTab by rememberSaveable(
+        initialPreviewRoute,
+        stateSaver = Saver(
+            save = { it.name },
+            restore = { raw -> runCatching { KruzTab.valueOf(raw) }.getOrDefault(KruzTab.PULSE) },
+        ),
+    ) {
         mutableStateOf(
             when (initialPreviewRoute) {
                 "squads", "squads_empty", "create_community", "reddit_thread", "share_squad" -> KruzTab.SQUADS
@@ -910,7 +935,7 @@ fun KruzAppRoot(
     var showAccountSwitcher by remember { mutableStateOf(false) }
     var savedAccounts by remember { mutableStateOf(if (!isRobolectric) KruzSupabaseClient.listSavedAccounts(ctx) else emptyList()) }
     var accountSwitchNonce by remember { mutableIntStateOf(0) }
-    var showCallsHub by remember { mutableStateOf(false) }
+    var showCallsHub by rememberSaveable(initialPreviewRoute) { mutableStateOf(false) }
     var myCalls by remember { mutableStateOf<List<KruzCallRecord>>(emptyList()) }
     var mutualFriends by remember { mutableStateOf<List<MutualFriendItem>>(emptyList()) }
     var activeCall by remember { mutableStateOf<KruzCallRecord?>(null) }
@@ -935,6 +960,11 @@ fun KruzAppRoot(
     var lastVerifiedPaymentRef by remember { mutableStateOf<String?>(null) }
     var showCampusPicker by remember { mutableStateOf(initialPreviewRoute == "campus_picker") }
     var openMarketAssetId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "post_market_sheet") marketAssets.firstOrNull()?.id else null) }
+    var walletInitialSection by remember { mutableStateOf("cash") }
+    var vibeSessionEvent by remember { mutableStateOf<JSONObject?>(null) }
+    var vibeSessionNonce by remember { mutableIntStateOf(0) }
+    var vibeMessageEvent by remember { mutableStateOf<JSONObject?>(null) }
+    var vibeMessageNonce by remember { mutableIntStateOf(0) }
     var walletTxs by remember { mutableStateOf(previewData?.walletTxs ?: emptyList()) }
     var bookmarkedComments by remember { mutableStateOf<List<BookmarkedCommentItem>>(emptyList()) }
     var aiSwitches by remember { mutableStateOf(KruzConfig.defaultAiSwitches) }
@@ -955,8 +985,8 @@ fun KruzAppRoot(
     var showRootCommCampusPicker by remember { mutableStateOf(false) }
     var groupEditorOpen by remember { mutableStateOf(initialPreviewRoute == "create_group") }
 
-    var openPulsePostId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "x_thread") posts.firstOrNull()?.id else null) }
-    var openSquadPostId by remember { mutableStateOf<String?>(if (initialPreviewRoute == "reddit_thread") threads.getOrNull(1)?.id ?: threads.firstOrNull()?.id else null) }
+    var openPulsePostId by rememberSaveable(initialPreviewRoute) { mutableStateOf<String?>(if (initialPreviewRoute == "x_thread") posts.firstOrNull()?.id else null) }
+    var openSquadPostId by rememberSaveable(initialPreviewRoute) { mutableStateOf<String?>(if (initialPreviewRoute == "reddit_thread") threads.getOrNull(1)?.id ?: threads.firstOrNull()?.id else null) }
     var reelsCommentOpen by remember { mutableStateOf(false) }
     LaunchedEffect(activeTab) {
         if (activeTab != KruzTab.REELS) reelsCommentOpen = false
@@ -964,7 +994,7 @@ fun KruzAppRoot(
     var selectedSquadCommunity by remember { mutableStateOf<String?>(null) }
     var showSquadSearch by remember { mutableStateOf(false) }
 
-    var activeSheet by remember {
+    var activeSheet by rememberSaveable(initialPreviewRoute) {
         mutableStateOf<String?>(
             when (initialPreviewRoute) {
                 "settings" -> "settings"
@@ -980,13 +1010,13 @@ fun KruzAppRoot(
             },
         )
     }
-    var showProfile by remember { mutableStateOf(initialPreviewRoute in listOf("profile", "profile_kz", "edit_profile", "verified_sheet", "connections", "about_account")) }
+    var showProfile by rememberSaveable(initialPreviewRoute) { mutableStateOf(initialPreviewRoute in listOf("profile", "profile_kz", "edit_profile", "verified_sheet", "connections", "about_account")) }
     var selfHandle by remember { mutableStateOf(previewData?.userHandle ?: "") }
     var profileHandle by remember { mutableStateOf(previewData?.userHandle ?: "") }
     var profileInitialTab by remember { mutableIntStateOf(if (initialPreviewRoute == "profile_kz") 2 else 0) }
     var profileInitialEdit by remember { mutableStateOf(initialPreviewRoute == "edit_profile") }
     var profileInitialConnectionsTab by remember { mutableStateOf<String?>(if (initialPreviewRoute == "connections") "Followers" else null) }
-    var showCompose by remember { mutableStateOf(initialPreviewRoute == "compose_post" || initialPreviewRoute == "compose_reel" || initialPreviewRoute == "compose_quote" || initialPreviewRoute == "compose_with_photo" || initialPreviewRoute == "compose_thread_photo" || initialPreviewRoute == "compose_multi_media") }
+    var showCompose by rememberSaveable(initialPreviewRoute) { mutableStateOf(initialPreviewRoute == "compose_post" || initialPreviewRoute == "compose_reel" || initialPreviewRoute == "compose_quote" || initialPreviewRoute == "compose_with_photo" || initialPreviewRoute == "compose_thread_photo" || initialPreviewRoute == "compose_multi_media") }
     var composeInitialMode by remember { mutableStateOf(if (initialPreviewRoute == "compose_reel") "Reel" else "Post") }
     var quotedPostForCompose by remember { mutableStateOf<PulsePostItem?>(if (initialPreviewRoute == "compose_quote") posts.firstOrNull() else null) }
     var repostSheetPulse by remember { mutableStateOf<PulsePostItem?>(null) }
@@ -1370,7 +1400,53 @@ fun KruzAppRoot(
                 "vibe" -> {
                     activeTab = KruzTab.VIBE
                 }
+                "calls" -> {
+                    showCallsHub = true
+                    if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                        scope.launch {
+                            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                            mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                        }
+                    }
+                }
+                "call" -> {
+                    if (!isRobolectric) com.kruz.app.push.KruzIncomingCallService.stop(ctx)
+                    val callId = segs.getOrNull(1)?.trim().orEmpty()
+                    val accept = uri.getQueryParameter("accept") == "1"
+                    if (accept && callId.isNotBlank() && KruzSupabaseClient.isSignedIn) {
+                        scope.launch {
+                            KruzSupabaseClient.respondToCall(callId, "join")
+                            val updated = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                            myCalls = updated
+                            val found = updated.firstOrNull { it.id == callId }
+                                ?: incomingCall?.takeIf { it.id == callId }
+                                ?: KruzCallRecord(
+                                    id = callId,
+                                    hostId = "",
+                                    callType = "voice",
+                                    mode = "direct",
+                                    title = "Kruz Call",
+                                    status = "active",
+                                    inviteCode = "",
+                                    scheduledFor = null,
+                                    myStatus = "joined",
+                                    participants = emptyList(),
+                                )
+                            activeCall = found
+                            incomingCall = null
+                        }
+                    } else {
+                        showCallsHub = true
+                        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                            scope.launch {
+                                myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                            }
+                        }
+                    }
+                }
                 "wallet" -> {
+                    walletInitialSection = if (uri.getQueryParameter("section") == "kz") "kz" else "cash"
                     activeSheet = "wallet"
                 }
                 "notifications" -> {
@@ -1380,13 +1456,16 @@ fun KruzAppRoot(
         }
     }
 
-    LaunchedEffect(initialDeepLinkUri, deepLinkNonce, posts.size, threads.size) {
+    var lastHandledDeepLinkNonce by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(initialDeepLinkUri, deepLinkNonce, posts.size, threads.size, reels.size) {
         val uri = initialDeepLinkUri ?: return@LaunchedEffect
+        if (deepLinkNonce == lastHandledDeepLinkNonce) return@LaunchedEffect
         val scheme = uri.scheme?.lowercase().orEmpty()
         val host = uri.host?.lowercase().orEmpty()
         if (scheme == "kruz" && host == "shortcut") return@LaunchedEffect
         // Handle Paystack checkout callback: kruz://payment/callback?paystack_ref=...
         if (scheme == "kruz" && host == "payment") {
+            lastHandledDeepLinkNonce = deepLinkNonce
             val ref = uri.getQueryParameter("paystack_ref") ?: uri.getQueryParameter("reference") ?: uri.getQueryParameter("trxref")
             browserUrl = null
             if (!ref.isNullOrBlank() && ref != lastVerifiedPaymentRef) {
@@ -1407,6 +1486,7 @@ fun KruzAppRoot(
         }
         // Handle Google OAuth PKCE / implicit callback: kruz://auth/callback
         if (scheme == "kruz" && host == "auth") {
+            lastHandledDeepLinkNonce = deepLinkNonce
             val code = uri.getQueryParameter("code")
             val frag = uri.fragment.orEmpty()
             val errDesc = uri.getQueryParameter("error_description") ?: uri.getQueryParameter("error")
@@ -1448,11 +1528,49 @@ fun KruzAppRoot(
         when (kind) {
             "post", "p" -> {
                 authStage = null
+                val hintedKind = uri.getQueryParameter("post_kind")?.lowercase().orEmpty()
                 when {
-                    posts.any { it.id == target } -> { activeTab = KruzTab.PULSE; openPulsePostId = target }
-                    threads.any { it.id == target } -> { activeTab = KruzTab.SQUADS; openSquadPostId = target }
-                    reels.any { it.id == target } -> { activeTab = KruzTab.REELS }
-                    else -> { activeTab = KruzTab.PULSE; openPulsePostId = target }
+                    posts.any { it.id == target } -> {
+                        activeTab = KruzTab.PULSE
+                        openPulsePostId = target
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
+                    threads.any { it.id == target } -> {
+                        activeTab = KruzTab.SQUADS
+                        openSquadPostId = target
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
+                    reels.any { it.id == target } -> {
+                        activeTab = KruzTab.REELS
+                        openReelId = target
+                        openReelComments = false
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
+                    hintedKind == "reel" -> {
+                        activeTab = KruzTab.REELS
+                        openReelId = target
+                        openReelComments = false
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
+                    hintedKind == "squad" -> {
+                        activeTab = KruzTab.SQUADS
+                        openSquadPostId = target
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
+                    !isRobolectric && KruzSupabaseClient.isSignedIn -> {
+                        val fetched = KruzSupabaseClient.fetchPostsByIds(listOf(target)).optJSONObject(0)
+                        when (fetched?.optString("kind")?.lowercase()) {
+                            "reel" -> { activeTab = KruzTab.REELS; openReelId = target; openReelComments = false }
+                            "squad" -> { activeTab = KruzTab.SQUADS; openSquadPostId = target }
+                            else -> { activeTab = KruzTab.PULSE; openPulsePostId = target }
+                        }
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
+                    else -> {
+                        activeTab = KruzTab.PULSE
+                        openPulsePostId = target
+                        lastHandledDeepLinkNonce = deepLinkNonce
+                    }
                 }
             }
             "u" -> {
@@ -1461,6 +1579,7 @@ fun KruzAppRoot(
                 profileInitialTab = 0
                 profileInitialConnectionsTab = null
                 showProfile = true
+                lastHandledDeepLinkNonce = deepLinkNonce
             }
             "k" -> {
                 authStage = null
@@ -1468,11 +1587,13 @@ fun KruzAppRoot(
                 selectedSquadCommunity = norm
                 openCommunityPageSlug = norm
                 activeTab = KruzTab.SQUADS
+                lastHandledDeepLinkNonce = deepLinkNonce
             }
             "g" -> {
                 authStage = null
                 activeTab = KruzTab.CHAT
                 toastMsg = "Group invite: $target"
+                lastHandledDeepLinkNonce = deepLinkNonce
             }
         }
     }
@@ -2257,6 +2378,11 @@ fun KruzAppRoot(
             val senderNameVal = if (isMine) userName.ifBlank { "You" } else senderProf?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") }
             val senderAvatarVal = if (!isMine) senderProf?.let { KruzSupabaseClient.optClean(it, "avatar_url") } else null
             val senderSquareVal = !isMine && senderTier.isOrg && senderProf?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square"
+            val senderVerifiedVal = if (isMine) subscriptionTier != SubscriptionTier.FREE else senderTier != SubscriptionTier.FREE
+            val senderIsOrgVal = if (isMine) subscriptionTier.isOrg else senderTier.isOrg
+            val senderIsGovVal = if (isMine) subscriptionTier.isGov else senderTier.isGov
+            val senderAffOrgVal = if (isMine) userAffiliatedOrg else senderProf?.let { KruzSupabaseClient.optClean(it, "affiliated_org") }
+            val senderAffUrlVal = if (isMine) userAffiliatedOrgAvatarUrl else senderProf?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") }
             val unsent = !m.isNull("unsent_at") && m.optString("unsent_at").isNotBlank()
             val rawMediaType = KruzSupabaseClient.optClean(m, "media_type")
             val rawBody = if (unsent) "" else m.optString("body")
@@ -2265,8 +2391,10 @@ fun KruzAppRoot(
             val replyRefObj = replyToId?.let { rawMsgById[it] }
             val replyRef = if (replyRefObj != null && replyToId != null) {
                 val rSenderUid = replyRefObj.optString("sender_id")
+                val rIsMine = rSenderUid == myUid
                 val rSenderProf = profilesByUserId[rSenderUid]
-                val rAuthor = if (rSenderUid == myUid) "You" else rSenderProf?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") } ?: "Member"
+                val rSenderTier = parseTier(rSenderProf?.let { KruzSupabaseClient.optClean(it, "account_tier") })
+                val rAuthor = if (rIsMine) "You" else rSenderProf?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") } ?: "Member"
                 val rUnsent = !replyRefObj.isNull("unsent_at") && replyRefObj.optString("unsent_at").isNotBlank()
                 val rText = when {
                     rUnsent -> "Message unsent"
@@ -2276,7 +2404,16 @@ fun KruzAppRoot(
                     KruzSupabaseClient.optClean(replyRefObj, "media_type") == "image" -> "Photo"
                     else -> "Message"
                 }
-                ReplyRef(author = rAuthor, text = rText, messageId = replyToId)
+                ReplyRef(
+                    author = rAuthor,
+                    text = rText,
+                    messageId = replyToId,
+                    authorVerified = if (rIsMine) subscriptionTier != SubscriptionTier.FREE else rSenderTier != SubscriptionTier.FREE,
+                    authorIsOrg = if (rIsMine) subscriptionTier.isOrg else rSenderTier.isOrg,
+                    authorIsGov = if (rIsMine) subscriptionTier.isGov else rSenderTier.isGov,
+                    authorAffiliatedOrg = if (rIsMine) userAffiliatedOrg else rSenderProf?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                    authorAffiliatedOrgAvatarUrl = if (rIsMine) userAffiliatedOrgAvatarUrl else rSenderProf?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                )
             } else null
             val list = msgsByConv.getOrPut(cid) { mutableListOf() }
             list.add(
@@ -2287,6 +2424,11 @@ fun KruzAppRoot(
                     senderName = senderNameVal,
                     senderAvatarUrl = senderAvatarVal,
                     senderIsSquare = senderSquareVal,
+                    senderVerified = senderVerifiedVal,
+                    senderIsOrg = senderIsOrgVal,
+                    senderIsGov = senderIsGovVal,
+                    senderAffiliatedOrg = senderAffOrgVal,
+                    senderAffiliatedOrgAvatarUrl = senderAffUrlVal,
                     text = if (isSysEvent) formatSystemGroupText(rawBody, isMine) else rawBody,
                     time = m.optString("created_at").take(16).substringAfter("T", "now"),
                     isVoiceNote = m.optBoolean("is_voice_note", false),
@@ -2361,6 +2503,7 @@ fun KruzAppRoot(
                     unread = mem.optInt("unread_count", 0),
                     lastTime = last?.time ?: "now",
                     pinned = mem.optBoolean("pinned", false),
+                    muted = mem.optBoolean("muted", false) || isFutureIso(KruzSupabaseClient.optClean(mem, "snoozed_until")),
                     pinnedMessageIds = pinnedMsgIdsByConv[cid].orEmpty(),
                     messages = cMsgs,
                 ),
@@ -2405,11 +2548,15 @@ fun KruzAppRoot(
     )
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val density = LocalDensity.current
+    val layoutInfo = rememberKruzLayoutInfo(ctx as? android.app.Activity)
+    val isCompact = layoutInfo.widthClass == KruzWidthClass.COMPACT
+    val isMedium = layoutInfo.widthClass == KruzWidthClass.MEDIUM
+    val isExpanded = layoutInfo.widthClass == KruzWidthClass.EXPANDED
     val isFullBleed = activeTab == KruzTab.VIBE || activeTab == KruzTab.REELS
     val isThreadOpen = (activeTab == KruzTab.PULSE && openPulsePostId != null) ||
         (activeTab == KruzTab.SQUADS && (openSquadPostId != null || squadEditorOpen))
     val isChatRoomOpen = activeTab == KruzTab.CHAT && (chatRoomOpen || groupEditorOpen)
-    val useFloatingChrome = !isFullBleed && !isThreadOpen &&
+    val useFloatingChrome = isCompact && !isFullBleed && !isThreadOpen &&
         (activeTab == KruzTab.PULSE || activeTab == KruzTab.SQUADS)
     val autoHideChrome = useFloatingChrome && !showProfile && !showCompose &&
         activeSheet == null && !imeOpen && !showSquadSearch
@@ -2519,7 +2666,12 @@ fun KruzAppRoot(
                     activeTab = KruzTab.CHAT
                 }
             }
-            n.type in setOf("tip", "transfer", "subscribe") -> {
+            n.type == "kz_reward" -> {
+                walletInitialSection = "kz"
+                activeSheet = "wallet"
+            }
+            n.type in setOf("tip", "transfer", "subscribe", "withdrawal") -> {
+                walletInitialSection = "cash"
                 activeSheet = "wallet"
             }
             n.type == "market_trade" -> {
@@ -2527,6 +2679,7 @@ fun KruzAppRoot(
                     activeTab = KruzTab.PULSE
                     openPulsePostId = n.targetPostId
                 } else {
+                    walletInitialSection = "cash"
                     activeSheet = "wallet"
                 }
             }
@@ -2649,8 +2802,8 @@ fun KruzAppRoot(
                                 "reply", "comment", "comment_reply" -> "reply"
                                 "follow" -> "follow"
                                 "space", "live" -> "space"
-                                "post", "campus", "community_join" -> "campus"
-                                "tip", "transfer", "subscribe", "market_trade" -> "wallet"
+                                "post", "suggested_post", "suggested", "community_post", "campus", "community_join" -> "campus"
+                                "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> "wallet"
                                 "verification", "affiliate", "account", "system" -> "account"
                                 "message", "message_reaction", "pinned_message", "group_join", "call", "vibe" -> "chat"
                                 else -> "social"
@@ -2673,18 +2826,6 @@ fun KruzAppRoot(
                             delay(4200)
                             if (liveNotifBanner?.id == nId) liveNotifBanner = null
                         }
-                        com.kruz.app.push.KruzNotificationHelper.showNotification(
-                            context = ctx,
-                            title = rawTitle,
-                            body = rawBody,
-                            channelId = com.kruz.app.push.KruzNotificationHelper.channelForKind(rawKind),
-                            kind = rawKind,
-                            targetTab = rawTab.orEmpty(),
-                            targetPostId = rawPostId.orEmpty(),
-                            targetConversationId = rawConvId.orEmpty(),
-                            targetCommunitySlug = rawCommSlug.orEmpty(),
-                            actorHandle = rawHandle,
-                        )
                     }
                     scope.launch {
                         val nArr = KruzSupabaseClient.fetchNotifications(60)
@@ -2693,6 +2834,44 @@ fun KruzAppRoot(
                         val enriched = parsed.firstOrNull { it.id == nId }
                         if (enriched != null && liveNotifBanner?.id == nId) {
                             liveNotifBanner = enriched
+                        }
+                        if (rawKind != "call" &&
+                            notifPrefs.pushEnabled &&
+                            notifPrefs.allowsKind(rawKind) &&
+                            com.kruz.app.push.KruzNotificationHelper.shouldShowNotification(nId)
+                        ) {
+                            val dataMap = buildMap<String, String> {
+                                put("notification_id", nId)
+                                put("kind", rawKind)
+                                put("title", enriched?.title ?: rawTitle)
+                                put("body", enriched?.body ?: rawBody)
+                                put("channel", com.kruz.app.push.KruzNotificationHelper.channelForKind(rawKind))
+                                (enriched?.targetTab ?: rawTab)?.takeIf { it.isNotBlank() }?.let { put("target_tab", it) }
+                                (enriched?.targetPostId ?: rawPostId)?.takeIf { it.isNotBlank() }?.let {
+                                    put("target_post_id", it)
+                                    put("post_id", it)
+                                }
+                                (enriched?.targetConversationId ?: rawConvId)?.takeIf { it.isNotBlank() }?.let {
+                                    put("target_conversation_id", it)
+                                    put("conversation_id", it)
+                                }
+                                (enriched?.targetCommunitySlug ?: rawCommSlug)?.takeIf { it.isNotBlank() }?.let {
+                                    put("target_community_slug", it)
+                                    put("community_slug", it)
+                                }
+                                (enriched?.actorHandle ?: rawHandle).takeIf { it.isNotBlank() }?.let { put("actor_handle", it) }
+                                enriched?.actorName?.takeIf { it.isNotBlank() }?.let { put("actor_name", it) }
+                                enriched?.actorAvatarUrl?.takeIf { it.isNotBlank() }?.let { put("actor_avatar_url", it) }
+                                if (enriched?.actorIsSquare == true) put("actor_is_square", "true")
+                                rawMeta?.keys()?.forEach { mk ->
+                                    val mv = rawMeta.opt(mk)
+                                    if (mv != null && mv != JSONObject.NULL) {
+                                        val s = mv.toString()
+                                        if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) put(mk, s)
+                                    }
+                                }
+                            }
+                            com.kruz.app.push.KruzNotificationHelper.showRichNotification(ctx, dataMap)
                         }
                     }
                 },
@@ -2732,9 +2911,29 @@ fun KruzAppRoot(
                                             val rObj = rId?.let { rawById[it] }
                                             val rRef = if (rObj != null && rId != null) {
                                                 val ru = rObj.optString("sender_id")
+                                                val rIsMe = ru == uid
                                                 val rp = profById[ru]
-                                                val ra = if (ru == uid) "You" else rp?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") } ?: "Member"
-                                                ReplyRef(ra, rObj.optString("body").ifBlank { "Message" }, rId)
+                                                val rTier = parseTier(rp?.let { KruzSupabaseClient.optClean(it, "account_tier") })
+                                                val ra = if (rIsMe) "You" else rp?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") } ?: "Member"
+                                                val rUnsent = !rObj.isNull("unsent_at") && rObj.optString("unsent_at").isNotBlank()
+                                                val rText = when {
+                                                    rUnsent -> "Message unsent"
+                                                    rObj.optString("body").isNotBlank() -> rObj.optString("body")
+                                                    rObj.optBoolean("is_voice_note", false) -> "Voice note"
+                                                    KruzSupabaseClient.optClean(rObj, "media_type") == "video" -> "Video"
+                                                    KruzSupabaseClient.optClean(rObj, "media_type") == "image" -> "Photo"
+                                                    else -> "Message"
+                                                }
+                                                ReplyRef(
+                                                    author = ra,
+                                                    text = rText,
+                                                    messageId = rId,
+                                                    authorVerified = if (rIsMe) subscriptionTier != SubscriptionTier.FREE else rTier != SubscriptionTier.FREE,
+                                                    authorIsOrg = if (rIsMe) subscriptionTier.isOrg else rTier.isOrg,
+                                                    authorIsGov = if (rIsMe) subscriptionTier.isGov else rTier.isGov,
+                                                    authorAffiliatedOrg = if (rIsMe) userAffiliatedOrg else rp?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                                                    authorAffiliatedOrgAvatarUrl = if (rIsMe) userAffiliatedOrgAvatarUrl else rp?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
+                                                )
                                             } else null
                                             add(
                                                 ChatMessageItem(
@@ -2744,6 +2943,11 @@ fun KruzAppRoot(
                                                     senderName = if (isMe) userName.ifBlank { "You" } else sProf?.let { KruzSupabaseClient.optClean(it, "display_name") ?: KruzSupabaseClient.optClean(it, "handle") },
                                                     senderAvatarUrl = if (!isMe) sProf?.let { KruzSupabaseClient.optClean(it, "avatar_url") } else null,
                                                     senderIsSquare = !isMe && sTier.isOrg && sProf?.let { KruzSupabaseClient.optClean(it, "avatar_shape") } == "square",
+                                                    senderVerified = if (isMe) subscriptionTier != SubscriptionTier.FREE else sTier != SubscriptionTier.FREE,
+                                                    senderIsOrg = if (isMe) subscriptionTier.isOrg else sTier.isOrg,
+                                                    senderIsGov = if (isMe) subscriptionTier.isGov else sTier.isGov,
+                                                    senderAffiliatedOrg = if (isMe) userAffiliatedOrg else sProf?.let { KruzSupabaseClient.optClean(it, "affiliated_org") },
+                                                    senderAffiliatedOrgAvatarUrl = if (isMe) userAffiliatedOrgAvatarUrl else sProf?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
                                                     text = if (isSys) formatSystemGroupText(rBody, isMe) else rBody,
                                                     time = m.optString("created_at").take(16).substringAfter("T", "now"),
                                                     isVoiceNote = m.optBoolean("is_voice_note", false),
@@ -2779,7 +2983,12 @@ fun KruzAppRoot(
                         val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
                         myCalls = liveCalls
                         val ringing = liveCalls.firstOrNull { it.myStatus == "ringing" && it.status != "ended" }
-                        if (ringing != null && activeCall == null) incomingCall = ringing
+                        if (ringing != null && activeCall == null) {
+                            incomingCall = ringing
+                        } else if (ringing == null && incomingCall != null && activeCall == null) {
+                            incomingCall = null
+                            com.kruz.app.push.KruzIncomingCallService.stop(ctx)
+                        }
                     }
                 },
                 onProfileChange = {
@@ -2794,6 +3003,14 @@ fun KruzAppRoot(
                             followingCount = row.optInt("following_count", followingCount)
                         }
                     }
+                },
+                onVibeSessionChange = { rec ->
+                    vibeSessionEvent = rec
+                    vibeSessionNonce += 1
+                },
+                onVibeMessageInsert = { rec ->
+                    vibeMessageEvent = rec
+                    vibeMessageNonce += 1
                 },
             )
             rt.start()
@@ -3146,6 +3363,7 @@ fun KruzAppRoot(
 
     CompositionLocalProvider(
         LocalKruzPalette provides palette,
+        LocalKruzLayoutInfo provides layoutInfo,
         LocalIndication provides KruzNoIndication,
         LocalUserAvatarBitmap provides userAvatarBitmap,
         LocalUserAvatarUrl provides userAvatarUrl,
@@ -3207,7 +3425,7 @@ fun KruzAppRoot(
                     },
                 )
             } else {
-            val drawerGestureAllowed = !isThreadOpen && !showProfile && !showCompose && !showSearch &&
+            val drawerGestureAllowed = !isExpanded && !isThreadOpen && !showProfile && !showCompose && !showSearch &&
                 !showStoryComposer && openStoryIdx == null && activeSheet == null &&
                 openMarketAssetId == null && !showCampusPicker &&
                 repostSheetPulse == null && repostSheetSquad == null && !anyShareSheetOpen &&
@@ -3218,251 +3436,7 @@ fun KruzAppRoot(
                     drawerState.close()
                 }
             }
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = drawerGestureAllowed || drawerState.isOpen,
-                drawerContent = {
-                    ModalDrawerSheet(
-                        drawerContainerColor = palette.bgCanvas,
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                        modifier = Modifier.width(292.dp).fillMaxHeight(),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(palette.bgCanvas)
-                                .statusBarsPadding()
-                                .navigationBarsPadding(),
-                        ) {
-                            // X-style sidebar header: Avatar left
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 14.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Box(
-                                        modifier = Modifier.clickable {
-                                            scope.launch { drawerState.close() }
-                                            profileHandle = selfHandle
-                                            profileInitialTab = 0
-                                            profileInitialEdit = false
-                                            profileInitialConnectionsTab = null
-                                            showProfile = true
-                                        },
-                                    ) {
-                                        KruzAvatar(
-                                            initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
-                                            colorHex = 0xFF2E323B,
-                                            drawableRes = userAvatarRes,
-                                            avatarUrl = userAvatarUrl,
-                                            isSelfAvatar = true,
-                                            size = 44.dp,
-                                            isSquare = isSquareAvatar,
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.bgCard)
-                                            .clickable {
-                                                savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
-                                                scope.launch { drawerState.close() }
-                                                showAccountSwitcher = true
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(KruzIcons.PlusBold, contentDescription = "Switch or add account", tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                Column(
-                                    modifier = Modifier.clickable {
-                                        scope.launch { drawerState.close() }
-                                        profileHandle = selfHandle
-                                        profileInitialTab = 0
-                                        profileInitialEdit = false
-                                        profileInitialConnectionsTab = null
-                                        showProfile = true
-                                    },
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(userName.ifBlank { "Kruz User" }, color = palette.inkPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = (-0.4).sp)
-                                        if (subscriptionTier != SubscriptionTier.FREE) {
-                                            VerifiedBadge(size = 15.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
-                                        }
-                                        if (!userAffiliatedOrg.isNullOrBlank()) {
-                                            KruzAffiliateBadge(orgName = userAffiliatedOrg!!, avatarUrl = userAffiliatedOrgAvatarUrl, size = 15.dp)
-                                        }
-                                    }
-                                    Text(if (selfHandle.isNotBlank()) "@$selfHandle" else "@kruz_user", color = palette.inkMuted, fontSize = 13.5.sp)
-                                    Spacer(Modifier.height(12.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        Text(
-                                            buildAnnotatedString {
-                                                withStyle(SpanStyle(color = palette.inkPrimary, fontWeight = FontWeight.Bold)) { append(String.format("%,d", followingCount)) }
-                                                withStyle(SpanStyle(color = palette.inkMuted)) { append(" Following") }
-                                            },
-                                            fontSize = 13.5.sp,
-                                            modifier = Modifier.clickable {
-                                                scope.launch { drawerState.close() }
-                                                profileHandle = selfHandle
-                                                profileInitialTab = 0
-                                                profileInitialEdit = false
-                                                profileInitialConnectionsTab = "Following"
-                                                showProfile = true
-                                            },
-                                        )
-                                        Text(
-                                            buildAnnotatedString {
-                                                withStyle(SpanStyle(color = palette.inkPrimary, fontWeight = FontWeight.Bold)) { append(String.format("%,d", followersCount)) }
-                                                withStyle(SpanStyle(color = palette.inkMuted)) { append(" Followers") }
-                                            },
-                                            fontSize = 13.5.sp,
-                                            modifier = Modifier.clickable {
-                                                scope.launch { drawerState.close() }
-                                                profileHandle = selfHandle
-                                                profileInitialTab = 0
-                                                profileInitialEdit = false
-                                                profileInitialConnectionsTab = "Followers"
-                                                showProfile = true
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalArrangement = Arrangement.SpaceEvenly,
-                            ) {
-                                DrawerMenuRow(KruzIcons.User, "Profile") {
-                                    scope.launch { drawerState.close() }
-                                    profileHandle = selfHandle
-                                    profileInitialTab = 0
-                                    profileInitialEdit = false
-                                    profileInitialConnectionsTab = null
-                                    showProfile = true
-                                }
-                                DrawerMenuRow(
-                                    KruzIcons.Crown,
-                                    "Premium",
-                                    meta = if (subscriptionTier == SubscriptionTier.FREE) "Upgrade" else if (subscriptionTier.isOrg) "Org" else "Pro",
-                                    pillMeta = true,
-                                ) {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "premium"
-                                }
-                                DrawerMenuRow(
-                                    KruzIcons.Coins,
-                                    "Monetization",
-                                    meta = if (monetizationStatus?.rewardsEnabled == true) "Active" else "Earn",
-                                    pillMeta = true,
-                                ) {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "creator_studio"
-                                }
-                                DrawerMenuRow(KruzIcons.ChartLineUp, "Creator Studio") {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "creator_studio"
-                                }
-                                DrawerMenuRow(KruzIcons.TrendUp, "Post Market") {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "post_market"
-                                }
-                                DrawerMenuRow(
-                                    KruzIcons.Wallet,
-                                    "Wallet",
-                                    meta = "₦${String.format("%,d", (monetizationStatus?.availableKobo ?: 0L) / 100L)}",
-                                ) {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "wallet"
-                                }
-                                DrawerMenuRow(
-                                    KruzIcons.BookmarkSimple,
-                                    "Bookmarks",
-                                    meta = if (bookmarkedCount > 0) "$bookmarkedCount" else null,
-                                ) {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "bookmarks"
-                                }
-                                DrawerMenuRow(KruzIcons.UsersThree, "Squads") {
-                                    scope.launch { drawerState.close() }
-                                    showProfile = false
-                                    openPulsePostId = null
-                                    activeTab = KruzTab.SQUADS
-                                }
-                                DrawerMenuRow(KruzIcons.Phone, "Calls") {
-                                    scope.launch {
-                                        drawerState.close()
-                                        if (KruzSupabaseClient.isSignedIn) {
-                                            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
-                                            mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
-                                        }
-                                    }
-                                    showCallsHub = true
-                                }
-                                DrawerMenuRow(KruzIcons.Broadcast, "Live Spaces") {
-                                    scope.launch { drawerState.close() }
-                                    showProfile = false
-                                    openPulsePostId = null
-                                    activeTab = KruzTab.PULSE
-                                    expandSpacesNonce += 1
-                                }
-                                DrawerMenuRow(
-                                    KruzIcons.MapPin,
-                                    "Campus",
-                                    meta = campus,
-                                    pillMeta = true,
-                                ) {
-                                    scope.launch { drawerState.close() }
-                                    showCampusPicker = true
-                                }
-
-                                HorizontalDivider(
-                                    color = palette.borderHairline,
-                                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp),
-                                )
-
-                                DrawerMenuRow(KruzIcons.GearSix, "Settings & Privacy", isSecondary = true) {
-                                    scope.launch { drawerState.close() }
-                                    activeSheet = "settings"
-                                }
-                            }
-
-                            HorizontalDivider(color = palette.borderHairline)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                KruzThemeToggleButton(
-                                    themeMode = themeMode,
-                                    onCycle = {
-                                        val modes = KruzThemeMode.entries
-                                        themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.size]
-                                        saveDeviceTheme(ctx, themeMode)
-                                        showToast("Theme: ${themeMode.label}")
-                                    },
-                                )
-
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Data Saver", color = palette.inkSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    KruzSwitch(checked = dataSaver, onCheckedChange = { dataSaver = it })
-                                }
-                            }
-                        }
-                    }
-                },
-            ) {
+            val appMainContent: @Composable () -> Unit = {
                 Box(modifier = Modifier.fillMaxSize().background(palette.bgCanvas)) {
                     val selfInitials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
                     val deletePostEverywhere: (String) -> Unit = { postId ->
@@ -4393,7 +4367,7 @@ fun KruzAppRoot(
                             if (!isFullBleed && !isThreadOpen && !isChatRoomOpen) {
                                 KruzSpaceReplayMiniBar()
                             }
-                            if (!isThreadOpen && !isChatRoomOpen && !reelsCommentOpen && !imeOpen) {
+                            if (isCompact && !isThreadOpen && !isChatRoomOpen && !reelsCommentOpen && !imeOpen) {
                                 BottomTabBar(
                                     activeTab = activeTab,
                                     unreadMessages = chats.sumOf { it.unread },
@@ -4464,31 +4438,40 @@ fun KruzAppRoot(
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            if (!isFullBleed && !isThreadOpen && activeTab != KruzTab.CHAT) {
+                            if (!isExpanded && !isFullBleed && !isThreadOpen && activeTab != KruzTab.CHAT) {
                                 renderTopBar()
                             }
 
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                                 when (activeTab) {
-                                    KruzTab.PULSE -> renderPulseFeed(0.dp, 0.dp)
-                                    KruzTab.SQUADS -> renderSquadsFeed(0.dp, 0.dp)
+                                    KruzTab.PULSE -> renderPulseFeed(if (isExpanded) statusTopDp else 0.dp, 0.dp)
+                                    KruzTab.SQUADS -> renderSquadsFeed(if (isExpanded) statusTopDp else 0.dp, 0.dp)
                                     KruzTab.VIBE -> VibeMatchScreen(
                                         campus = campus,
                                         peers = vibePeers,
                                         initialPhase = if (initialPreviewRoute == "vibe_connected") "connected" else "lobby",
                                         initialMode = if (initialPreviewRoute == "vibe_voice") "voice" else "video",
+                                        incomingSessionEvent = vibeSessionEvent,
+                                        incomingSessionNonce = vibeSessionNonce,
+                                        incomingVibeMessage = vibeMessageEvent,
+                                        incomingVibeMessageNonce = vibeMessageNonce,
+                                        onToast = ::showToast,
                                         onAddFriend = { peer ->
-                                            if (chats.none { it.name == peer.name }) {
+                                            val localThreadId = "ch-vibe-${peer.id}"
+                                            if (chats.none { it.peerUserId == peer.id || it.id == localThreadId || it.name == peer.name }) {
                                                 chats = listOf(
                                                     ChatThreadItem(
-                                                        id = "ch-vibe-${peer.id}",
+                                                        id = localThreadId,
                                                         type = "dm",
                                                         name = peer.name,
                                                         subtitle = "Matched on VibeMatch · ${peer.campus}",
                                                         initials = peer.initials,
                                                         accentHex = peer.accentHex,
                                                         avatarRes = peer.avatarRes,
-                                                        verified = true,
+                                                        avatarUrl = peer.avatarUrl,
+                                                        peerUserId = peer.id,
+                                                        peerHandle = peer.handle.takeIf { it.isNotBlank() },
+                                                        verified = peer.verified,
                                                         online = true,
                                                         encrypted = true,
                                                         unread = 1,
@@ -4500,6 +4483,28 @@ fun KruzAppRoot(
                                                 ) + chats
                                             }
                                             showToast("Added ${peer.name} to DMs")
+                                            if (!isRobolectric && KruzSupabaseClient.isSignedIn && peer.id.isNotBlank()) {
+                                                scope.launch {
+                                                    if (peer.handle.isNotBlank()) {
+                                                        runCatching { KruzSupabaseClient.toggleFollow(peer.handle) }
+                                                    }
+                                                    KruzSupabaseClient.startOrGetDm(peer.id).onSuccess { realConvId ->
+                                                        if (realConvId.isNotBlank()) {
+                                                            chats = chats.map { th ->
+                                                                if (th.id == localThreadId || th.peerUserId == peer.id || th.name == peer.name) {
+                                                                    th.copy(
+                                                                        id = realConvId,
+                                                                        peerUserId = peer.id,
+                                                                        peerHandle = peer.handle.takeIf { it.isNotBlank() } ?: th.peerHandle,
+                                                                    )
+                                                                } else th
+                                                            }
+                                                        }
+                                                    }.onFailure { err ->
+                                                        showToast(com.kruz.app.util.KruzErrorFormatter.friendly(err, "Added locally — could not sync DM yet."))
+                                                    }
+                                                }
+                                            }
                                         },
                                     )
                                     KruzTab.REELS -> ReelsScreen(
@@ -4788,6 +4793,9 @@ fun KruzAppRoot(
                                         currentUserName = userName.ifBlank { "You" },
                                         currentUserHandle = selfHandle,
                                         currentUserTier = subscriptionTier,
+                                        currentUserAffiliatedOrg = userAffiliatedOrg,
+                                        currentUserAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
+                                        isRoomReportedOpen = chatRoomOpen,
                                         onTogglePinThread = { tid ->
                                             val cur = chats.firstOrNull { it.id == tid } ?: return@ChatHubScreen
                                             val nextPinned = !cur.pinned
@@ -4914,6 +4922,7 @@ fun KruzAppRoot(
                                             }
                                         },
                                         initialThreadId = initialOpenChatThreadId ?: if (initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) chats.firstOrNull()?.id else null,
+                                        onConsumeInitialThreadId = { initialOpenChatThreadId = null },
                                         initialScrollTop = initialPreviewRoute == "chat_room_scrolled",
                                         initialShowInfo = initialPreviewRoute == "chat_dm_info",
                                         initialActionMsgId = if (initialPreviewRoute == "chat_msg_actions") "m2" else null,
@@ -4945,7 +4954,6 @@ fun KruzAppRoot(
                                             }
                                         },
                                         onOpenWallet = {
-                                            chatRoomOpen = false
                                             activeSheet = "wallet"
                                         },
                                         onSendAttachment = { threadId, text, mediaUrl, mediaType, isVoiceNote, voiceDuration, attachment, isServer, serverId, channelId ->
@@ -5276,6 +5284,11 @@ fun KruzAppRoot(
                                                             id = newMsgId,
                                                             sender = "me",
                                                             senderName = userName,
+                                                            senderVerified = subscriptionTier != SubscriptionTier.FREE,
+                                                            senderIsOrg = subscriptionTier.isOrg,
+                                                            senderIsGov = subscriptionTier.isGov,
+                                                            senderAffiliatedOrg = userAffiliatedOrg,
+                                                            senderAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                                             text = text,
                                                             time = "now",
                                                             replyTo = replyTo,
@@ -5383,6 +5396,52 @@ fun KruzAppRoot(
                                                         }.onFailure { err ->
                                                             showToast(KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not start call"))
                                                         }
+                                                }
+                                            }
+                                        },
+                                        onStartGroupCall = { thread, mode ->
+                                            if (!KruzSupabaseClient.isSignedIn) {
+                                                showToast("Sign in to make calls")
+                                            } else {
+                                                scope.launch {
+                                                    KruzSupabaseClient.createCall(
+                                                        callType = mode,
+                                                        title = thread.name,
+                                                        inviteeIds = emptyList(),
+                                                        scheduledForIso = null,
+                                                        conversationId = thread.id,
+                                                    ).onSuccess { res ->
+                                                        val cid = res.optString("id")
+                                                        val updated = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                                        myCalls = updated
+                                                        val created = updated.find { it.id == cid }
+                                                            ?: KruzCallRecord(
+                                                                id = cid,
+                                                                hostId = KruzSupabaseClient.currentUserId.orEmpty(),
+                                                                callType = mode,
+                                                                mode = "group",
+                                                                title = thread.name,
+                                                                status = "ringing",
+                                                                inviteCode = res.optString("invite_code"),
+                                                                scheduledFor = null,
+                                                                myStatus = "joined",
+                                                                participants = emptyList(),
+                                                                groupName = thread.name,
+                                                                groupAvatarUrl = thread.avatarUrl,
+                                                                conversationId = thread.id,
+                                                            )
+                                                        activeCall = created
+                                                    }.onFailure { err ->
+                                                        showToast(KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not start group call"))
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onToggleMuteThread = { threadId, muted, snoozeHours ->
+                                            chats = chats.map { if (it.id == threadId) it.copy(muted = muted) else it }
+                                            if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                                scope.launch {
+                                                    KruzSupabaseClient.setConversationMuted(threadId, muted, snoozeHours)
                                                 }
                                             }
                                         },
@@ -5547,7 +5606,7 @@ fun KruzAppRoot(
                             onOpenTip = { cid, h -> tipTarget = cid to h },
                             onOpenSubscribe = { cid, h, plan -> subTarget = Triple(cid, h, plan) },
                             onOpenMarketAsset = { id -> openMarketAssetId = id },
-                            bottomNavBar = if (!imeOpen) {
+                            bottomNavBar = if (isCompact && !imeOpen) {
                                 {
                                     BottomTabBar(
                                         activeTab = activeTab,
@@ -5558,7 +5617,7 @@ fun KruzAppRoot(
                                             showProfile = false
                                             openPulsePostId = null
                                             openSquadPostId = null
-                                            chatRoomOpen = false
+                                            if (it != KruzTab.CHAT) chatRoomOpen = false
                                             activeTab = it
                                         },
                                     )
@@ -5809,7 +5868,7 @@ fun KruzAppRoot(
                                         for (item in mediaItems) {
                                             val rawUrl = item.url
                                             val finalUrl = if (!rawUrl.isNullOrBlank() && (rawUrl.startsWith("content://") || rawUrl.startsWith("file://") || rawUrl.startsWith("/"))) {
-                                                KruzSupabaseClient.uploadMediaUri(ctx, "posts", rawUrl, isVideo = item.isVideo) ?: rawUrl
+                                                KruzSupabaseClient.uploadMediaUri(ctx, "posts", rawUrl, isVideo = item.isVideo, uploadLabel = "Uploading post media...") ?: rawUrl
                                             } else rawUrl
                                             val thumbUrl = if (item.isVideo && !rawUrl.isNullOrBlank()) {
                                                 val thumbBytes = KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, rawUrl)
@@ -5907,7 +5966,7 @@ fun KruzAppRoot(
                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
                                         val finalVideoUrl = if (!videoUri.isNullOrBlank() && (videoUri.startsWith("content://") || videoUri.startsWith("file://"))) {
-                                            KruzSupabaseClient.uploadMediaUri(ctx, "reels", videoUri, isVideo = true) ?: videoUri
+                                            KruzSupabaseClient.uploadMediaUri(ctx, "reels", videoUri, isVideo = true, uploadLabel = "Uploading reel...") ?: videoUri
                                         } else videoUri
                                         val thumbUrl = if (!videoUri.isNullOrBlank()) {
                                             val thumbBytes = KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, videoUri)
@@ -5988,7 +6047,7 @@ fun KruzAppRoot(
                                         for (item in sqMedia) {
                                             val rawUrl = item.url
                                             val finalUrl = if (!rawUrl.isNullOrBlank() && (rawUrl.startsWith("content://") || rawUrl.startsWith("file://") || rawUrl.startsWith("/"))) {
-                                                KruzSupabaseClient.uploadMediaUri(ctx, "squads", rawUrl, isVideo = item.isVideo) ?: rawUrl
+                                                KruzSupabaseClient.uploadMediaUri(ctx, "squads", rawUrl, isVideo = item.isVideo, uploadLabel = "Uploading squad media...") ?: rawUrl
                                             } else rawUrl
                                             val thumbUrl = if (item.isVideo && !rawUrl.isNullOrBlank()) {
                                                 val thumbBytes = KruzSupabaseClient.extractVideoThumbnailJpeg(ctx, rawUrl)
@@ -6301,7 +6360,7 @@ fun KruzAppRoot(
                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
                                         val finalUrl = if (uriStr.startsWith("content://") || uriStr.startsWith("file://") || uriStr.startsWith("/")) {
-                                            KruzSupabaseClient.uploadMediaUri(ctx, "posts", uriStr, isVideo = isVid)
+                                            KruzSupabaseClient.uploadMediaUri(ctx, "posts", uriStr, isVideo = isVid, uploadLabel = "Uploading post media...")
                                         } else uriStr
                                         if (finalUrl.isNullOrBlank()) {
                                             showToast("Media upload failed — saved locally")
@@ -6378,7 +6437,7 @@ fun KruzAppRoot(
                                     scope.launch {
                                         val finalMediaUrl = optimisticSlide.mediaUri?.takeIf { it.isNotBlank() }?.let { raw ->
                                             if (raw.startsWith("content://") || raw.startsWith("file://") || raw.startsWith("/")) {
-                                                KruzSupabaseClient.uploadMediaUri(ctx, "stories", raw, isVideo = optimisticSlide.type == "video") ?: raw
+                                                KruzSupabaseClient.uploadMediaUri(ctx, "stories", raw, isVideo = optimisticSlide.type == "video", uploadLabel = "Uploading story...") ?: raw
                                             } else raw
                                         }
                                         val expiresIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
@@ -6490,6 +6549,7 @@ fun KruzAppRoot(
                             onToast = ::showToast,
                         )
                         "wallet" -> WalletScreen(
+                            initialSection = walletInitialSection,
                             kzBalance = kzBalance,
                             lifetimeEarnedKz = lifetimeEarnedKz,
                             streakCount = streakCount,
@@ -6555,7 +6615,7 @@ fun KruzAppRoot(
                             onOpenPostMarket = { activeSheet = "post_market" },
                             onOpenPremium = { activeSheet = "premium" },
                             onOpenAsset = { id -> openMarketAssetId = id },
-                            onClose = { activeSheet = null },
+                            onClose = { walletInitialSection = "cash"; activeSheet = null },
                             onToast = ::showToast,
                         )
                         "bookmarks" -> BookmarksScreen(
@@ -6726,7 +6786,10 @@ fun KruzAppRoot(
                                 notifPrefs = next
                                 if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
                                     scope.launch {
-                                        KruzSupabaseClient.updateProfile(JSONObject().put("notification_preferences", next.toJson()))
+                                        val rpcOk = KruzSupabaseClient.updateNotificationPreferences(next.toJson())
+                                        if (!rpcOk) {
+                                            KruzSupabaseClient.updateProfile(JSONObject().put("notification_preferences", next.toJson()))
+                                        }
                                     }
                                 }
                             },
@@ -7359,10 +7422,16 @@ fun KruzAppRoot(
                                 onToggleRepost = {
                                     if (isRep) {
                                         repostedReelNotes = repostedReelNotes - spReel.id
+                                        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                            scope.launch { KruzSupabaseClient.togglePostEngagement(spReel.id, "repost", false) }
+                                        }
                                         showToast("Removed repost")
                                     } else {
                                         repostedReelNotes = repostedReelNotes + (spReel.id to "")
                                         repostNoteReelId = spReel.id
+                                        if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                            scope.launch { KruzSupabaseClient.togglePostEngagement(spReel.id, "repost", true) }
+                                        }
                                     }
                                 },
                                 onToggleBookmark = {
@@ -7474,11 +7543,21 @@ fun KruzAppRoot(
                                 onSaveNote = { text ->
                                     repostedReelNotes = repostedReelNotes + (noteReel.id to text)
                                     repostNoteReelId = null
+                                    if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                        scope.launch {
+                                            KruzSupabaseClient.togglePostEngagement(noteReel.id, "repost", true, note = text)
+                                        }
+                                    }
                                     showToast(if (text.isBlank()) "Reposted to followers" else "Repost note saved")
                                 },
                                 onRemoveRepost = {
                                     repostedReelNotes = repostedReelNotes - noteReel.id
                                     repostNoteReelId = null
+                                    if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                        scope.launch {
+                                            KruzSupabaseClient.togglePostEngagement(noteReel.id, "repost", false)
+                                        }
+                                    }
                                     showToast("Removed repost")
                                 },
                                 onDismiss = { repostNoteReelId = null },
@@ -7672,7 +7751,7 @@ fun KruzAppRoot(
                     LaunchedEffect(authStage, accountSwitchNonce) {
                         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null) return@LaunchedEffect
                         while (true) {
-                            kotlinx.coroutines.delay(20000)
+                            kotlinx.coroutines.delay(3000)
                             if (!KruzSupabaseClient.isSignedIn) continue
                             try {
                                 val liveCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
@@ -7941,20 +8020,43 @@ fun KruzAppRoot(
                                                     if (liveNotifBanner?.id == latestId) liveNotifBanner = null
                                                 }
                                             }
-                                            val nTitle = parsedItem?.title ?: KruzSupabaseClient.optClean(latest, "title") ?: "Kruz"
-                                            val nBody = parsedItem?.body ?: KruzSupabaseClient.optClean(latest, "body").orEmpty()
-                                            com.kruz.app.push.KruzNotificationHelper.showNotification(
-                                                context = ctx,
-                                                title = nTitle,
-                                                body = nBody,
-                                                channelId = com.kruz.app.push.KruzNotificationHelper.channelForKind(nKind),
-                                                kind = nKind,
-                                                targetTab = parsedItem?.targetTab.orEmpty(),
-                                                targetPostId = parsedItem?.targetPostId.orEmpty(),
-                                                targetConversationId = parsedItem?.targetConversationId.orEmpty(),
-                                                targetCommunitySlug = parsedItem?.targetCommunitySlug.orEmpty(),
-                                                actorHandle = parsedItem?.actorHandle.orEmpty(),
-                                            )
+                                            if (nKind != "call" && com.kruz.app.push.KruzNotificationHelper.shouldShowNotification(latestId)) {
+                                                val meta = latest.optJSONObject("metadata")
+                                                val dataMap = buildMap<String, String> {
+                                                    put("notification_id", latestId)
+                                                    put("kind", nKind)
+                                                    put("title", parsedItem?.title ?: KruzSupabaseClient.optClean(latest, "title") ?: "Kruz")
+                                                    put("body", parsedItem?.body ?: KruzSupabaseClient.optClean(latest, "body").orEmpty())
+                                                    put("channel", com.kruz.app.push.KruzNotificationHelper.channelForKind(nKind))
+                                                    parsedItem?.targetTab?.takeIf { it.isNotBlank() }?.let { put("target_tab", it) }
+                                                    parsedItem?.targetPostId?.takeIf { it.isNotBlank() }?.let {
+                                                        put("target_post_id", it)
+                                                        put("post_id", it)
+                                                    }
+                                                    parsedItem?.targetConversationId?.takeIf { it.isNotBlank() }?.let {
+                                                        put("target_conversation_id", it)
+                                                        put("conversation_id", it)
+                                                    }
+                                                    parsedItem?.targetCommunitySlug?.takeIf { it.isNotBlank() }?.let {
+                                                        put("target_community_slug", it)
+                                                        put("community_slug", it)
+                                                    }
+                                                    parsedItem?.actorHandle?.takeIf { it.isNotBlank() }?.let { put("actor_handle", it) }
+                                                    parsedItem?.actorName?.takeIf { it.isNotBlank() }?.let { put("actor_name", it) }
+                                                    parsedItem?.actorAvatarUrl?.takeIf { it.isNotBlank() }?.let { put("actor_avatar_url", it) }
+                                                    if (parsedItem?.actorIsSquare == true) put("actor_is_square", "true")
+                                                    meta?.keys()?.forEach { mk ->
+                                                        val mv = meta.opt(mk)
+                                                        if (mv != null && mv != JSONObject.NULL) {
+                                                            val s = mv.toString()
+                                                            if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) put(mk, s)
+                                                        }
+                                                    }
+                                                }
+                                                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                    com.kruz.app.push.KruzNotificationHelper.showRichNotification(ctx, dataMap)
+                                                }
+                                            }
                                         }
                                     }
                                     lastNotifId = latestId
@@ -8020,6 +8122,16 @@ fun KruzAppRoot(
                                     activeCall = call
                                 }
                             },
+                            onCancelCall = { call ->
+                                scope.launch {
+                                    KruzSupabaseClient.cancelCall(call.id)
+                                        .onSuccess {
+                                            showToast("Scheduled call cancelled")
+                                            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                        }
+                                        .onFailure { err -> showToast(err.message ?: "Could not cancel call") }
+                                }
+                            },
                             onBack = { showCallsHub = false },
                             onToast = ::showToast,
                         )
@@ -8053,11 +8165,53 @@ fun KruzAppRoot(
                         )
                     }
 
+                    LaunchedEffect(incomingCall?.id, activeCall?.id) {
+                        if (isRobolectric || previewData != null || initialPreviewRoute != null) return@LaunchedEffect
+                        val cur = incomingCall
+                        if (cur != null && activeCall == null) {
+                            val host = cur.participants.firstOrNull { it.role == "host" } ?: cur.participants.firstOrNull()
+                            val callMode = when (com.kruz.app.ui.screens.resolveCallVisualKind(cur)) {
+                                com.kruz.app.ui.screens.KruzCallVisualKind.GROUP -> "group"
+                                com.kruz.app.ui.screens.KruzCallVisualKind.MULTI -> "multi"
+                                com.kruz.app.ui.screens.KruzCallVisualKind.DIRECT -> "direct"
+                            }
+                            val partArr = org.json.JSONArray()
+                            cur.participants
+                                .filter { it.userId != KruzSupabaseClient.currentUserId }
+                                .take(2)
+                                .forEach { pt ->
+                                    partArr.put(
+                                        JSONObject()
+                                            .put("user_id", pt.userId)
+                                            .put("name", pt.displayName)
+                                            .put("handle", pt.handle)
+                                            .put("avatar_url", pt.avatarUrl ?: ""),
+                                    )
+                                }
+                            val data = buildMap<String, String> {
+                                put("call_id", cur.id)
+                                put("call_type", cur.callType)
+                                put("call_mode", callMode)
+                                put("invite_code", cur.inviteCode)
+                                put("title", cur.groupName?.takeIf { it.isNotBlank() } ?: cur.title)
+                                host?.displayName?.let { put("caller_name", it) }
+                                host?.avatarUrl?.let { put("caller_avatar_url", it) }
+                                cur.groupName?.let { put("group_name", it) }
+                                cur.groupAvatarUrl?.let { put("group_avatar_url", it) }
+                                if (partArr.length() > 0) put("participant_avatars", partArr.toString())
+                            }
+                            com.kruz.app.push.KruzIncomingCallService.startIncomingCall(ctx, data)
+                        } else {
+                            com.kruz.app.push.KruzIncomingCallService.stop(ctx)
+                        }
+                    }
+
                     val curIncomingCall = incomingCall
                     if (curIncomingCall != null && activeCall == null) {
                         KruzIncomingCallOverlay(
                             call = curIncomingCall,
                             onAccept = {
+                                if (!isRobolectric) com.kruz.app.push.KruzIncomingCallService.stop(ctx)
                                 scope.launch {
                                     KruzSupabaseClient.respondToCall(curIncomingCall.id, "join")
                                     activeCall = curIncomingCall
@@ -8065,6 +8219,7 @@ fun KruzAppRoot(
                                 }
                             },
                             onDecline = {
+                                if (!isRobolectric) com.kruz.app.push.KruzIncomingCallService.stop(ctx)
                                 scope.launch {
                                     KruzSupabaseClient.respondToCall(curIncomingCall.id, "decline")
                                     incomingCall = null
@@ -8351,6 +8506,437 @@ fun KruzAppRoot(
                     }
                     }
                     renderModalsAndSync()
+                }
+            }
+
+            if (isExpanded) {
+                Row(modifier = Modifier.fillMaxSize().background(palette.bgCanvas)) {
+                    if (!pipHostState.isInPipMode) {
+                        KruzPermanentNavigationRail(
+                            activeTab = activeTab,
+                            activeSheet = activeSheet,
+                            showProfile = showProfile,
+                            showCallsHub = showCallsHub,
+                            showSearch = showSearch,
+                            unreadMessages = chats.sumOf { it.unread },
+                            unreadNotifs = unreadNotifs,
+                            bookmarkedCount = bookmarkedCount,
+                            campus = campus,
+                            walletBalanceLabel = "₦${String.format("%,d", (monetizationStatus?.availableKobo ?: 0L) / 100L)}",
+                            userName = userName,
+                            selfHandle = selfHandle,
+                            subscriptionTier = subscriptionTier,
+                            isSquareAvatar = isSquareAvatar,
+                            userAvatarRes = userAvatarRes,
+                            userAvatarUrl = userAvatarUrl,
+                            themeMode = themeMode,
+                            onSelectTab = { tab ->
+                                activeSheet = null
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                openPulsePostId = null
+                                openSquadPostId = null
+                                if (tab != KruzTab.CHAT) chatRoomOpen = false
+                                activeTab = tab
+                            },
+                            onCompose = {
+                                composeInitialMode = if (activeTab == KruzTab.SQUADS) "Squad" else "Post"
+                                showCompose = true
+                            },
+                            onOpenSearch = {
+                                activeSheet = null
+                                showProfile = false
+                                showCallsHub = false
+                                searchInitialTab = 0
+                                showSearch = true
+                            },
+                            onOpenNotifications = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                activeSheet = "notifications"
+                            },
+                            onOpenCalls = {
+                                activeSheet = null
+                                showProfile = false
+                                showSearch = false
+                                if (KruzSupabaseClient.isSignedIn) {
+                                    scope.launch {
+                                        myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                        mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                                    }
+                                }
+                                showCallsHub = true
+                            },
+                            onOpenWallet = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                walletInitialSection = "cash"
+                                activeSheet = "wallet"
+                            },
+                            onOpenCreatorStudio = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                activeSheet = "creator_studio"
+                            },
+                            onOpenBookmarks = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                activeSheet = "bookmarks"
+                            },
+                            onOpenPremium = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                activeSheet = "premium"
+                            },
+                            onOpenSpaces = {
+                                activeSheet = null
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                openPulsePostId = null
+                                activeTab = KruzTab.PULSE
+                                expandSpacesNonce += 1
+                            },
+                            onOpenProfile = {
+                                activeSheet = null
+                                showCallsHub = false
+                                showSearch = false
+                                profileHandle = selfHandle
+                                profileInitialTab = 0
+                                profileInitialEdit = false
+                                profileInitialConnectionsTab = null
+                                showProfile = true
+                            },
+                            onOpenCampusPicker = { showCampusPicker = true },
+                            onOpenSettings = {
+                                showProfile = false
+                                showCallsHub = false
+                                showSearch = false
+                                activeSheet = "settings"
+                            },
+                            onCycleTheme = {
+                                val modes = KruzThemeMode.entries
+                                themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.size]
+                                saveDeviceTheme(ctx, themeMode)
+                                showToast("Theme: ${themeMode.label}")
+                            },
+                            onOpenAccountSwitcher = {
+                                savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+                                showAccountSwitcher = true
+                            },
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        appMainContent()
+                    }
+                }
+            } else {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = drawerGestureAllowed || drawerState.isOpen,
+                    drawerContent = {
+                        ModalDrawerSheet(
+                            drawerContainerColor = palette.bgCanvas,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            modifier = Modifier.width(292.dp).fillMaxHeight(),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(palette.bgCanvas)
+                                    .statusBarsPadding()
+                                    .navigationBarsPadding(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 22.dp, end = 22.dp, top = 16.dp, bottom = 14.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.clickable {
+                                                scope.launch { drawerState.close() }
+                                                profileHandle = selfHandle
+                                                profileInitialTab = 0
+                                                profileInitialEdit = false
+                                                profileInitialConnectionsTab = null
+                                                showProfile = true
+                                            },
+                                        ) {
+                                            KruzAvatar(
+                                                initials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                                                colorHex = 0xFF2E323B,
+                                                drawableRes = userAvatarRes,
+                                                avatarUrl = userAvatarUrl,
+                                                isSelfAvatar = true,
+                                                size = 44.dp,
+                                                isSquare = isSquareAvatar,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.bgCard)
+                                                .clickable {
+                                                    savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+                                                    scope.launch { drawerState.close() }
+                                                    showAccountSwitcher = true
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(KruzIcons.PlusBold, contentDescription = "Switch or add account", tint = palette.inkPrimary, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(12.dp))
+                                    Column(
+                                        modifier = Modifier.clickable {
+                                            scope.launch { drawerState.close() }
+                                            profileHandle = selfHandle
+                                            profileInitialTab = 0
+                                            profileInitialEdit = false
+                                            profileInitialConnectionsTab = null
+                                            showProfile = true
+                                        },
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(userName.ifBlank { "Kruz User" }, color = palette.inkPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = (-0.4).sp)
+                                            if (subscriptionTier != SubscriptionTier.FREE) {
+                                                VerifiedBadge(size = 15.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
+                                            }
+                                            if (!userAffiliatedOrg.isNullOrBlank()) {
+                                                KruzAffiliateBadge(orgName = userAffiliatedOrg!!, avatarUrl = userAffiliatedOrgAvatarUrl, size = 15.dp)
+                                            }
+                                        }
+                                        Text(if (selfHandle.isNotBlank()) "@$selfHandle" else "@kruz_user", color = palette.inkMuted, fontSize = 13.5.sp)
+                                        Spacer(Modifier.height(12.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            Text(
+                                                buildAnnotatedString {
+                                                    withStyle(SpanStyle(color = palette.inkPrimary, fontWeight = FontWeight.Bold)) { append(String.format("%,d", followingCount)) }
+                                                    withStyle(SpanStyle(color = palette.inkMuted)) { append(" Following") }
+                                                },
+                                                fontSize = 13.5.sp,
+                                                modifier = Modifier.clickable {
+                                                    scope.launch { drawerState.close() }
+                                                    profileHandle = selfHandle
+                                                    profileInitialTab = 0
+                                                    profileInitialEdit = false
+                                                    profileInitialConnectionsTab = "Following"
+                                                    showProfile = true
+                                                },
+                                            )
+                                            Text(
+                                                buildAnnotatedString {
+                                                    withStyle(SpanStyle(color = palette.inkPrimary, fontWeight = FontWeight.Bold)) { append(String.format("%,d", followersCount)) }
+                                                    withStyle(SpanStyle(color = palette.inkMuted)) { append(" Followers") }
+                                                },
+                                                fontSize = 13.5.sp,
+                                                modifier = Modifier.clickable {
+                                                    scope.launch { drawerState.close() }
+                                                    profileHandle = selfHandle
+                                                    profileInitialTab = 0
+                                                    profileInitialEdit = false
+                                                    profileInitialConnectionsTab = "Followers"
+                                                    showProfile = true
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalArrangement = Arrangement.SpaceEvenly,
+                                ) {
+                                    DrawerMenuRow(KruzIcons.User, "Profile") {
+                                        scope.launch { drawerState.close() }
+                                        profileHandle = selfHandle
+                                        profileInitialTab = 0
+                                        profileInitialEdit = false
+                                        profileInitialConnectionsTab = null
+                                        showProfile = true
+                                    }
+                                    DrawerMenuRow(
+                                        KruzIcons.Crown,
+                                        "Premium",
+                                        meta = if (subscriptionTier == SubscriptionTier.FREE) "Upgrade" else if (subscriptionTier.isOrg) "Org" else "Pro",
+                                        pillMeta = true,
+                                    ) {
+                                        scope.launch { drawerState.close() }
+                                        activeSheet = "premium"
+                                    }
+                                    DrawerMenuRow(
+                                        KruzIcons.Coins,
+                                        "Monetization",
+                                        meta = if (monetizationStatus?.rewardsEnabled == true) "Active" else "Earn",
+                                        pillMeta = true,
+                                    ) {
+                                        scope.launch { drawerState.close() }
+                                        activeSheet = "creator_studio"
+                                    }
+                                    DrawerMenuRow(KruzIcons.ChartLineUp, "Creator Studio") {
+                                        scope.launch { drawerState.close() }
+                                        activeSheet = "creator_studio"
+                                    }
+                                    DrawerMenuRow(KruzIcons.TrendUp, "Post Market") {
+                                        scope.launch { drawerState.close() }
+                                        activeSheet = "post_market"
+                                    }
+                                    DrawerMenuRow(
+                                        KruzIcons.Wallet,
+                                        "Wallet",
+                                        meta = "₦${String.format("%,d", (monetizationStatus?.availableKobo ?: 0L) / 100L)}",
+                                    ) {
+                                        scope.launch { drawerState.close() }
+                                        walletInitialSection = "cash"
+                                        activeSheet = "wallet"
+                                    }
+                                    DrawerMenuRow(
+                                        KruzIcons.BookmarkSimple,
+                                        "Bookmarks",
+                                        meta = if (bookmarkedCount > 0) "$bookmarkedCount" else null,
+                                    ) {
+                                        scope.launch { drawerState.close() }
+                                        activeSheet = "bookmarks"
+                                    }
+                                    DrawerMenuRow(KruzIcons.UsersThree, "Squads") {
+                                        scope.launch { drawerState.close() }
+                                        showProfile = false
+                                        openPulsePostId = null
+                                        activeTab = KruzTab.SQUADS
+                                    }
+                                    DrawerMenuRow(KruzIcons.Phone, "Calls") {
+                                        scope.launch {
+                                            drawerState.close()
+                                            if (KruzSupabaseClient.isSignedIn) {
+                                                myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                                mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                                            }
+                                        }
+                                        showCallsHub = true
+                                    }
+                                    DrawerMenuRow(KruzIcons.Broadcast, "Live Spaces") {
+                                        scope.launch { drawerState.close() }
+                                        showProfile = false
+                                        openPulsePostId = null
+                                        activeTab = KruzTab.PULSE
+                                        expandSpacesNonce += 1
+                                    }
+                                    DrawerMenuRow(
+                                        KruzIcons.MapPin,
+                                        "Campus",
+                                        meta = campus,
+                                        pillMeta = true,
+                                    ) {
+                                        scope.launch { drawerState.close() }
+                                        showCampusPicker = true
+                                    }
+
+                                    HorizontalDivider(
+                                        color = palette.borderHairline,
+                                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 2.dp),
+                                    )
+
+                                    DrawerMenuRow(KruzIcons.GearSix, "Settings & Privacy", isSecondary = true) {
+                                        scope.launch { drawerState.close() }
+                                        activeSheet = "settings"
+                                    }
+                                }
+
+                                HorizontalDivider(color = palette.borderHairline)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    KruzThemeToggleButton(
+                                        themeMode = themeMode,
+                                        onCycle = {
+                                            val modes = KruzThemeMode.entries
+                                            themeMode = modes[(modes.indexOf(themeMode) + 1) % modes.size]
+                                            saveDeviceTheme(ctx, themeMode)
+                                            showToast("Theme: ${themeMode.label}")
+                                        },
+                                    )
+
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text("Data Saver", color = palette.inkSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        KruzSwitch(checked = dataSaver, onCheckedChange = { dataSaver = it })
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    if (isMedium && !pipHostState.isInPipMode) {
+                        Row(modifier = Modifier.fillMaxSize().background(palette.bgCanvas)) {
+                            KruzNavigationRail(
+                                activeTab = activeTab,
+                                unreadMessages = chats.sumOf { it.unread },
+                                unreadNotifs = unreadNotifs,
+                                userAvatarRes = userAvatarRes,
+                                userAvatarUrl = userAvatarUrl,
+                                userInitials = userName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" },
+                                isSquareAvatar = isSquareAvatar,
+                                onSelectTab = { tab ->
+                                    activeSheet = null
+                                    showProfile = false
+                                    showCallsHub = false
+                                    showSearch = false
+                                    openPulsePostId = null
+                                    openSquadPostId = null
+                                    if (tab != KruzTab.CHAT) chatRoomOpen = false
+                                    activeTab = tab
+                                },
+                                onCompose = {
+                                    composeInitialMode = if (activeTab == KruzTab.SQUADS) "Squad" else "Post"
+                                    showCompose = true
+                                },
+                                onOpenNotifications = {
+                                    showProfile = false
+                                    showCallsHub = false
+                                    activeSheet = "notifications"
+                                },
+                                onOpenCalls = {
+                                    activeSheet = null
+                                    showProfile = false
+                                    if (KruzSupabaseClient.isSignedIn) {
+                                        scope.launch {
+                                            myCalls = parseCallRecords(KruzSupabaseClient.listMyCalls())
+                                            mutualFriends = parseMutualFriends(KruzSupabaseClient.listMutualFriends())
+                                        }
+                                    }
+                                    showCallsHub = true
+                                },
+                                onOpenWallet = {
+                                    showProfile = false
+                                    showCallsHub = false
+                                    walletInitialSection = "cash"
+                                    activeSheet = "wallet"
+                                },
+                                onOpenDrawer = { scope.launch { drawerState.open() } },
+                            )
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                appMainContent()
+                            }
+                        }
+                    } else {
+                        appMainContent()
+                    }
                 }
             }
             }

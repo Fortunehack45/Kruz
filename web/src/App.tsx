@@ -2,15 +2,19 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookmarkSimple,
+  Broadcast,
   ChartLineUp,
   ChatCircle,
-  Coins,
+  Crown,
   FilmSlate,
   GearSix,
   House,
   MagnifyingGlass,
+  MapPin,
+  Moon,
   Phone,
   Plus,
+  Sun,
   TrendUp,
   User,
   UsersThree,
@@ -30,6 +34,7 @@ import { fetchMonetizationStatus, verifyPaystackPayment } from './services/monet
 import { CreatorSubscribeModal, SendMoneyModal, SetWalletPinModal, TipCreatorModal } from './components/MonetizationModals';
 import type { CreatorSubscriptionPlan, MonetizationStatus } from './types';
 import {
+  allowsNotificationKind,
   createSpace,
   deleteOwnCommentAny,
   deleteOwnStory,
@@ -52,6 +57,7 @@ import {
   markConversationRead,
   markNotificationsReadWeb,
   recordStoryView,
+  resolveNotificationRoute,
   sendMessage,
   sendPasswordResetEmailWeb,
   setSquadVote,
@@ -63,8 +69,9 @@ import {
   toggleSpaceReminder,
   toggleStoryLike,
   uploadKruzMedia,
+  WALLET_NOTIFICATION_KINDS,
 } from './services/kruzApi';
-import { sanitizeToastMessage } from './utils/friendlyError';
+import { friendlyError, sanitizeToastMessage } from './utils/friendlyError';
 import { postShareUrl } from './services/shareLinks';
 import { InAppBrowserSheet } from './components/InAppBrowserSheet';
 import { ActiveCallOverlay, CallsHubPage, IncomingCallOverlay, type CallRecordWeb, type MutualFriendWeb } from './components/CallsHubPage';
@@ -313,6 +320,9 @@ export function App() {
   const [savedAccounts, setSavedAccounts] = useState<SavedWebAccount[]>(() => listSavedWebAccounts());
   const [userEmail, setUserEmail] = useState('');
   const [notifPrefs, setNotifPrefs] = useState<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  const notifPrefsRef = useRef<NotificationPrefs>(DEFAULT_NOTIFICATION_PREFS);
+  useEffect(() => { notifPrefsRef.current = notifPrefs; }, [notifPrefs]);
+  const [walletInitialSection, setWalletInitialSection] = useState<'cash' | 'kz'>('cash');
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>(null);
 
   const refreshCallsAndFriends = async () => {
@@ -323,8 +333,16 @@ export function App() {
     if (Array.isArray(cRes.data)) {
       const list = cRes.data as CallRecordWeb[];
       setMyCalls(list);
-      const ringing = list.find((c) => c.my_status === 'ringing' && c.status !== 'ended');
-      if (ringing) setIncomingCall((cur) => cur ?? ringing);
+      const ringing = list.find(
+        (c) => c.my_status === 'ringing' && !['ended', 'declined', 'missed'].includes(String(c.status || '').toLowerCase()),
+      );
+      setIncomingCall((cur) => {
+        if (!ringing) return null;
+        if (cur && cur.id === ringing.id) return ringing;
+        return cur && list.some((c) => c.id === cur.id && c.my_status === 'ringing' && !['ended', 'declined', 'missed'].includes(String(c.status || '').toLowerCase()))
+          ? cur
+          : ringing;
+      });
     }
     if (Array.isArray(fRes.data)) {
       setMutualFriends(fRes.data as MutualFriendWeb[]);
@@ -616,11 +634,11 @@ export function App() {
     window.history.replaceState({}, '', `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`);
     void verifyPaystackPayment(ref).then((res) => {
       if (res.ok && res.status === 'success') {
-        showToast(res.purpose === 'creator_tip' ? 'Tip sent via Paystack!' : 'Payment verified! Subscription activated.');
+        showToast(res.purpose === 'creator_tip' ? 'Tip sent!' : 'Payment verified! Subscription activated.');
         void hydrateLiveData(authUserId);
         void refreshMonetization();
       } else {
-        showToast(res.error || 'Payment verification pending.');
+        showToast(friendlyError(res.error, 'Payment verification pending.'));
       }
     });
   }, [authUserId]);
@@ -691,23 +709,13 @@ export function App() {
           const nKind = String(row?.kind || 'system').toLowerCase();
           const nTitle = String(row?.title || 'Kruz');
           const nBody = String(row?.body || '');
-          const prefAllow =
-            nKind === 'profile_visit' ? notifPrefs.profile_visits
-              : ['mention', 'reply', 'comment', 'comment_reply'].includes(nKind) ? notifPrefs.mentions_replies
-                : ['like', 'repost', 'quote', 'story_like', 'comment_like'].includes(nKind) ? notifPrefs.likes_reposts
-                  : nKind === 'follow' ? notifPrefs.new_followers
-                    : ['message', 'message_reaction', 'pinned_message', 'group_join'].includes(nKind) ? notifPrefs.direct_messages
-                      : ['vibe', 'call'].includes(nKind) ? notifPrefs.vibe_calls
-                        : ['live', 'space'].includes(nKind) ? notifPrefs.live_spaces
-                          : ['post', 'campus', 'community_join'].includes(nKind) ? notifPrefs.campus_highlights
-                            : ['tip', 'transfer', 'subscribe', 'market_trade'].includes(nKind) ? notifPrefs.wallet_monetization
-                              : ['verification', 'affiliate', 'account'].includes(nKind) ? notifPrefs.account_alerts
-                                : true;
-          if (notifPrefs.push_enabled && prefAllow) {
+          const nMeta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : undefined;
+          const isWalletTx = WALLET_NOTIFICATION_KINDS.has(nKind);
+          if (allowsNotificationKind(nKind, notifPrefsRef.current)) {
             const bannerItem: NotificationItem = {
               id: String(row?.id || `live-${Date.now()}`),
               type: nKind as NotificationItem['type'],
-              category: nKind === 'profile_visit' ? 'visit' : ['tip', 'transfer', 'subscribe', 'market_trade'].includes(nKind) ? 'wallet' : 'social',
+              category: nKind === 'profile_visit' ? 'visit' : isWalletTx ? 'wallet' : 'social',
               actorName: nTitle,
               actorHandle: String(row?.metadata?.visitor_handle || row?.metadata?.follower_handle || ''),
               actorInitials: nTitle.slice(0, 2).toUpperCase() || 'K',
@@ -717,22 +725,33 @@ export function App() {
               timeAgo: 'now',
               read: false,
               actorId: row?.actor_id ? String(row.actor_id) : undefined,
-              targetTab: (row?.target_tab || 'pulse') as AppTab,
+              targetTab: (row?.target_tab || (isWalletTx ? 'wallet' : 'pulse')) as NotificationItem['targetTab'],
               targetPostId: row?.target_post_id ? String(row.target_post_id) : undefined,
               targetConversationId: row?.target_conversation_id ? String(row.target_conversation_id) : undefined,
               targetCommunitySlug: row?.target_community_slug ? String(row.target_community_slug) : undefined,
+              metadata: nMeta,
             };
             setLiveNotifBanner(bannerItem);
-            window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === bannerItem.id ? null : cur)), 4200);
-            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-              try {
-                new Notification(nTitle, { body: nBody, icon: '/og-preview.png' });
-              } catch {
-                // ignore browser restriction
+            window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === bannerItem.id ? null : cur)), 4600);
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && (document.hidden || isWalletTx)) {
+              const showBrowserPush = () => {
+                try {
+                  new Notification(nTitle, { body: nBody, icon: '/og-preview.png', tag: bannerItem.id });
+                } catch {
+                  // ignore browser restriction
+                }
+              };
+              if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+                void navigator.serviceWorker.ready
+                  .then((reg) => reg.showNotification(nTitle, { body: nBody, icon: '/og-preview.png', tag: bannerItem.id }))
+                  .catch(showBrowserPush);
+              } else {
+                showBrowserPush();
               }
             }
           }
           void hydrateLiveData(authUserId);
+          if (isWalletTx) void refreshMonetization();
         },
       )
       .on(
@@ -746,6 +765,18 @@ export function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'call_participants', filter: `user_id=eq.${authUserId}` },
         () => {
+          void refreshCallsAndFriends();
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'calls' },
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          const st = String(row?.status || '').toLowerCase();
+          if (row?.id && ['ended', 'declined', 'missed'].includes(st)) {
+            setIncomingCall((cur) => (cur?.id === row.id ? null : cur));
+          }
           void refreshCallsAndFriends();
         },
       )
@@ -964,7 +995,19 @@ export function App() {
     setSheet(null);
     setProfileViewUser(null);
     setProfileInitialVerifiedSheet(false);
-    if (['message', 'message_reaction', 'pinned_message', 'group_join'].includes(n.type)) {
+    const txRoute = resolveNotificationRoute(n);
+    if (txRoute.kind === 'verified') {
+      setProfileInitialEdit(false);
+      setProfileInitialTab('posts');
+      setProfileInitialVerifiedSheet(true);
+      setProfileViewUser(user);
+    } else if (txRoute.kind === 'wallet') {
+      setWalletInitialSection(txRoute.walletSection || 'cash');
+      setSheet('wallet');
+    } else if (txRoute.kind === 'pulse' && txRoute.postId) {
+      setActiveTab('pulse');
+      setOpenPulsePostId(txRoute.postId);
+    } else if (['message', 'message_reaction', 'pinned_message', 'group_join'].includes(n.type)) {
       const exact = n.targetConversationId || threads.find((t) => (n.actorId && t.peerUserId === n.actorId) || (n.actorHandle && t.peerHandle?.toLowerCase() === n.actorHandle.toLowerCase()))?.id;
       if (exact) {
         setChatInitialThreadId(exact);
@@ -976,15 +1019,6 @@ export function App() {
         });
       } else {
         setActiveTab('chat');
-      }
-    } else if (['tip', 'transfer', 'subscribe'].includes(n.type)) {
-      setSheet('wallet');
-    } else if (n.type === 'market_trade') {
-      if (n.targetPostId) {
-        setActiveTab('pulse');
-        setOpenPulsePostId(n.targetPostId);
-      } else {
-        setSheet('wallet');
       }
     } else if (n.type === 'story_like') {
       if (selfStory && selfStory.slides.length > 0) {
@@ -1048,7 +1082,7 @@ export function App() {
     setOpenSquadPostId((cur) => (cur === postId ? null : cur));
     if (authUserId && isUuid(postId)) {
       void supabase.rpc('delete_own_post', { p_post_id: postId }).then(({ error }) => {
-        if (error) showToast(error.message || 'Could not delete post');
+        if (error) showToast(friendlyError(error, 'Could not delete post'));
       });
     }
     showToast('Post deleted');
@@ -1089,7 +1123,7 @@ export function App() {
       })
       .select('id')
       .maybeSingle();
-    if (error) showToast(error.message || 'Could not sync post');
+    if (error) showToast(friendlyError(error, 'Could not sync post'));
     return data?.id as string | undefined;
   };
 
@@ -1345,7 +1379,7 @@ export function App() {
         p_idempotency_key: idemKey,
       }).then(({ data, error }) => {
         if (error) {
-          showToast(error.message || 'Trade rejected by server');
+          showToast(friendlyError(error, 'Trade could not be completed.'));
           return;
         }
         if (data && typeof data === 'object') {
@@ -1643,6 +1677,81 @@ export function App() {
     setSheet('compose');
   };
 
+  const handleStartConversationCall = async (thread: ChatThread, callType: 'voice' | 'video') => {
+    if (!authUserId) {
+      showToast('Sign in to start a call');
+      return;
+    }
+    let convId: string | null = isUuid(thread.id) ? thread.id : null;
+    if (!convId && thread.peerUserId && isUuid(thread.peerUserId)) {
+      const { data: dmId } = await supabase.rpc('start_or_get_dm', { p_other_user_id: thread.peerUserId });
+      if (dmId && isUuid(String(dmId))) convId = String(dmId);
+    }
+    const inviteeIds = !convId && thread.peerUserId && isUuid(thread.peerUserId) ? [thread.peerUserId] : [];
+    const { data, error } = await supabase.rpc('create_call', {
+      p_call_type: callType,
+      p_title: thread.name,
+      p_invitee_ids: inviteeIds,
+      p_scheduled_for: null,
+      p_conversation_id: convId,
+    });
+    if (error) {
+      showToast(friendlyError(error, 'Could not start call.'));
+      return;
+    }
+    await refreshCallsAndFriends();
+    if (data?.id) {
+      const cRes = await supabase.rpc('list_my_calls');
+      const found = Array.isArray(cRes.data)
+        ? (cRes.data as CallRecordWeb[]).find((c) => c.id === data.id)
+        : null;
+      if (found) {
+        setActiveCall(found);
+      } else {
+        setActiveCall({
+          id: String(data.id),
+          host_id: authUserId,
+          call_type: callType,
+          mode: thread.type === 'group' ? 'group' : 'direct',
+          title: thread.name,
+          status: 'ringing',
+          invite_code: String(data.invite_code || ''),
+          conversation_id: convId,
+          group_name: thread.type === 'group' ? thread.name : null,
+          group_avatar_url: thread.type === 'group' ? thread.avatarUrl || null : null,
+          my_status: 'joined',
+          my_role: 'host',
+          participants: thread.peerUserId
+            ? [
+                {
+                  user_id: thread.peerUserId,
+                  role: 'participant',
+                  status: 'ringing',
+                  display_name: thread.name,
+                  handle: thread.peerHandle || thread.name,
+                  avatar_url: thread.avatarUrl || null,
+                },
+              ]
+            : [],
+        });
+      }
+    }
+  };
+
+  const isWideStage =
+    !authStage &&
+    (showCallsHub ||
+      showSearch ||
+      sheet === 'wallet' ||
+      sheet === 'creator-studio' ||
+      sheet === 'post-market' ||
+      sheet === 'analytics' ||
+      sheet === 'premium' ||
+      sheet === 'premium-org' ||
+      sheet === 'notifications' ||
+      sheet === 'bookmarks' ||
+      (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe')));
+
   return (
     <div className={`app-outer ${authStage ? 'is-auth-stage' : ''}`}>
       {authStage && (
@@ -1661,33 +1770,30 @@ export function App() {
       )}
       {!authStage && (
         <aside className="desktop-rail-left" aria-label="Primary navigation">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minHeight: 0 }}>
             <button
               type="button"
               className="desktop-brand-btn"
-              onClick={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); }}
+              onClick={() => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); }}
             >
-              <img src="/og-preview.png" alt="" style={{ width: 28, height: 28, borderRadius: 8 }} />
-              <span className="desktop-nav-label" style={{ fontSize: 23, fontWeight: 800, letterSpacing: '-1px', color: 'var(--ink-primary)' }}>
+              <img src="/og-preview.png" alt="" style={{ width: 26, height: 26, borderRadius: 7 }} />
+              <span className="desktop-nav-label" style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-1px', color: 'var(--ink-primary)' }}>
                 kruz<span style={{ color: 'var(--brand)' }}>.</span>
               </span>
             </button>
             {[
-              { id: 'pulse', label: 'Home', icon: House, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'pulse', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
-              { id: 'squads', label: 'Squads', icon: UsersThree, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'squads', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
-              { id: 'vibe', label: 'VibeMatch', icon: VideoCamera, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'vibe', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setActiveTab('vibe'); } },
-              { id: 'reels', label: 'Reels', icon: FilmSlate, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'reels', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setActiveTab('reels'); } },
-              { id: 'chat', label: 'Messages', icon: ChatCircle, badge: unreadMessages, active: !profileViewUser && !showCallsHub && !sheet && activeTab === 'chat', onClick: () => { setShowCallsHub(false); setSheet(null); setProfileViewUser(null); setActiveTab('chat'); } },
-              { id: 'calls', label: 'Calls', icon: Phone, active: showCallsHub, onClick: () => { setSheet(null); void refreshCallsAndFriends(); setShowCallsHub(true); } },
-              { id: 'search', label: 'Explore', icon: MagnifyingGlass, active: showSearch, onClick: () => setShowSearch(true) },
-              { id: 'notifs', label: 'Notifications', icon: Bell, badge: unreadNotifs, active: sheet === 'notifications', onClick: () => { setShowCallsHub(false); setSheet('notifications'); } },
-              { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkSimple, active: sheet === 'bookmarks', onClick: () => { setShowCallsHub(false); setSheet('bookmarks'); } },
-              { id: 'market', label: 'Post Market', icon: TrendUp, active: sheet === 'post-market', onClick: () => { setShowCallsHub(false); setSheet('post-market'); } },
-              { id: 'monetization', label: 'Monetization', icon: Coins, active: sheet === 'creator-studio', onClick: () => { setShowCallsHub(false); setSheet('creator-studio'); } },
-              { id: 'studio', label: 'Creator Studio', icon: ChartLineUp, active: sheet === 'creator-studio', onClick: () => { setShowCallsHub(false); setSheet('creator-studio'); } },
-              { id: 'wallet', label: 'Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowCallsHub(false); setSheet('wallet'); } },
-              { id: 'profile', label: 'Profile', icon: User, active: Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowCallsHub(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
-              { id: 'settings', label: 'Settings', icon: GearSix, active: sheet === 'settings', onClick: () => { setShowCallsHub(false); setSheet('settings'); } },
+              { id: 'pulse', label: 'Home', icon: House, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'pulse', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
+              { id: 'squads', label: 'Squads', icon: UsersThree, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'squads', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
+              { id: 'search', label: 'Explore', icon: MagnifyingGlass, active: showSearch, onClick: () => { setShowCallsHub(false); setSheet(null); setSearchInitialTab('top'); setShowSearch(true); } },
+              { id: 'notifs', label: 'Notifications', icon: Bell, badge: unreadNotifs, active: sheet === 'notifications', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('notifications'); } },
+              { id: 'chat', label: 'Messages', icon: ChatCircle, badge: unreadMessages, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'chat', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('chat'); } },
+              { id: 'calls', label: 'Calls', icon: Phone, active: showCallsHub, onClick: () => { setShowSearch(false); setSheet(null); void refreshCallsAndFriends(); setShowCallsHub(true); } },
+              { id: 'vibe', label: 'VibeMatch', icon: VideoCamera, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'vibe', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('vibe'); } },
+              { id: 'reels', label: 'Reels', icon: FilmSlate, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'reels', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('reels'); } },
+              { id: 'wallet', label: 'Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowCallsHub(false); setShowSearch(false); setWalletInitialSection('cash'); setSheet('wallet'); } },
+              { id: 'studio', label: 'Creator Studio', icon: ChartLineUp, active: sheet === 'creator-studio' || sheet === 'analytics', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('creator-studio'); } },
+              { id: 'bookmarks', label: 'Bookmarks', icon: BookmarkSimple, active: sheet === 'bookmarks', onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet('bookmarks'); } },
+              { id: 'profile', label: 'Profile', icon: User, active: !showCallsHub && !showSearch && !sheet && Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
             ].map((item) => {
               const IconComp = item.icon;
               return (
@@ -1698,21 +1804,79 @@ export function App() {
                   onClick={item.onClick}
                   title={item.label}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14 }}>
-                    <IconComp size={21} weight={item.active ? 'fill' : 'regular'} />
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+                    <IconComp size={19} weight={item.active ? 'fill' : 'regular'} />
                     <span className="desktop-nav-label">{item.label}</span>
                   </span>
                   {item.badge ? <span className="desktop-nav-badge">{item.badge}</span> : null}
                 </button>
               );
             })}
+
+            <div className="desktop-utility-strip" role="group" aria-label="Quick tools">
+              <button
+                type="button"
+                className={`desktop-util-btn ${sheet === 'premium' || sheet === 'premium-org' ? 'active' : ''}`}
+                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet('premium'); }}
+                title="Premium"
+                aria-label="Premium"
+              >
+                <Crown size={17} weight={sheet === 'premium' || sheet === 'premium-org' ? 'fill' : 'regular'} />
+              </button>
+              <button
+                type="button"
+                className={`desktop-util-btn ${sheet === 'post-market' ? 'active' : ''}`}
+                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet('post-market'); }}
+                title="Post Market"
+                aria-label="Post Market"
+              >
+                <TrendUp size={17} weight={sheet === 'post-market' ? 'bold' : 'regular'} />
+              </button>
+              <button
+                type="button"
+                className="desktop-util-btn"
+                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); }}
+                title="Live Spaces"
+                aria-label="Live Spaces"
+              >
+                <Broadcast size={17} />
+              </button>
+              <button
+                type="button"
+                className="desktop-util-btn"
+                onClick={cycleCampus}
+                title={`Campus: ${campus}`}
+                aria-label={`Switch campus (${campus})`}
+              >
+                <MapPin size={17} />
+              </button>
+              <button
+                type="button"
+                className={`desktop-util-btn ${sheet === 'settings' ? 'active' : ''}`}
+                onClick={() => { setShowCallsHub(false); setShowSearch(false); setSheet('settings'); }}
+                title="Settings & Privacy"
+                aria-label="Settings"
+              >
+                <GearSix size={17} weight={sheet === 'settings' ? 'fill' : 'regular'} />
+              </button>
+              <button
+                type="button"
+                className="desktop-util-btn"
+                onClick={cycleTheme}
+                title={`Theme: ${theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light'}`}
+                aria-label="Switch theme"
+              >
+                {theme === 'light' ? <Sun size={17} /> : <Moon size={17} />}
+              </button>
+            </div>
+
             <button
               type="button"
               className="desktop-compose-cta"
               onClick={() => openComposer(activeTab === 'squads' ? 'squad' : 'post')}
               title="New Post"
             >
-              <Plus size={19} weight="bold" />
+              <Plus size={18} weight="bold" />
               <span className="desktop-nav-label">Post</span>
             </button>
           </div>
@@ -1729,14 +1893,14 @@ export function App() {
               {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : user.initials}
             </span>
             <span className="desktop-nav-label" style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-              <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
-              <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
+              <strong style={{ display: 'block', fontSize: 13, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
+              <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
             </span>
           </button>
         </aside>
       )}
       <div
-        className={`mobile-shell ${!authStage && !profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe') ? 'is-wide-stage' : ''}`}
+        className={`mobile-shell ${isWideStage ? 'is-wide-stage' : ''}`}
         onTouchStart={(e) => {
           if (!drawerAllowed || drawerOpen || e.touches.length !== 1) return;
           const rect = e.currentTarget.getBoundingClientRect();
@@ -1835,6 +1999,7 @@ export function App() {
           <TopBar
             activeTab={activeTab}
             user={user}
+            campus={campus}
             unreadNotifs={unreadNotifs}
             autoHide={autoHideChrome}
             hidden={chromeHidden}
@@ -1852,6 +2017,13 @@ export function App() {
             onToggleSquadSearch={() => {
               setSearchInitialTab('squads');
               setShowSearch(true);
+            }}
+            onOpenCampusPicker={cycleCampus}
+            onOpenSpaces={() => {
+              setProfileViewUser(null);
+              setOpenPulsePostId(null);
+              setActiveTab('pulse');
+              setExpandSpacesNonce((n) => n + 1);
             }}
           />
         )}
@@ -2086,7 +2258,7 @@ export function App() {
                     ...(patch.avatarShape !== undefined ? { avatar_shape: patch.avatarShape } : {}),
                   }).eq('id', authUserId).then(({ error }) => {
                     if (error) {
-                      showToast(error.message || 'Could not update profile');
+                      showToast(friendlyError(error, 'Could not update profile'));
                     } else {
                       applyPatch();
                     }
@@ -2103,7 +2275,7 @@ export function App() {
                 if (authUserId && target && target.id !== user.id && isUuid(target.id)) {
                   const { data, error } = await supabase.rpc('start_or_get_dm', { p_other_user_id: target.id });
                   if (error || !data) {
-                    showToast(error?.message || 'Could not open chat');
+                    showToast(friendlyError(error, 'Could not open chat'));
                     return;
                   }
                   const convId = String(data);
@@ -2425,7 +2597,7 @@ export function App() {
                       p_rules: form.rules,
                       p_is_private: form.toggleValue,
                     });
-                    if (error) { showToast(error.message); return; }
+                    if (error) { showToast(friendlyError(error, 'Could not create community')); return; }
                     setCommunities((prev) => [{
                       slug: form.slug,
                       name: form.name,
@@ -2456,7 +2628,7 @@ export function App() {
                       p_rules: form.rules,
                       p_is_private: form.toggleValue,
                     });
-                    if (error) { showToast(error.message); return; }
+                    if (error) { showToast(friendlyError(error, 'Could not update community')); return; }
                     setCommunities((prev) => prev.map((c) => c.slug !== slug ? c : {
                       ...c,
                       name: form.name,
@@ -2646,9 +2818,14 @@ export function App() {
                 <VibeMatchView
                   campus={campus}
                   dataSaver={dataSaver}
+                  currentUserId={authUserId}
+                  currentUserName={user.name}
                   onAddFriend={(peer: VibePeer) => {
+                    if (authUserId && peer.handle) {
+                      void toggleFollow(peer.handle);
+                    }
                     setThreads((prev) => {
-                      if (prev.some((t) => t.name === peer.name)) return prev;
+                      if (prev.some((t) => t.peerUserId === peer.id || t.name === peer.name)) return prev;
                       return [
                         {
                           id: `ch-vibe-${peer.id}`,
@@ -2660,6 +2837,8 @@ export function App() {
                           accentColor: peer.accentColor,
                           avatarShape: 'circle',
                           verified: peer.verifiedEdu,
+                          peerUserId: peer.id,
+                          peerHandle: peer.handle,
                           unread: 1,
                           lastTime: 'now',
                           encrypted: true,
@@ -2932,6 +3111,11 @@ export function App() {
                   initialThreadId={chatInitialThreadId}
                   currentUserHandle={user.handle}
                   currentUserTier={user.subscriptionTier || 'free'}
+                  currentUserVerified={Boolean(user.verified)}
+                  currentUserIsOrg={Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square')}
+                  currentUserIsGov={user.subscriptionTier === 'gov_school' || Boolean(user.isGov)}
+                  currentUserAffiliatedOrg={user.affiliatedOrg}
+                  currentUserAffiliatedOrgAvatarUrl={user.affiliatedOrgAvatarUrl}
                   onTogglePinThread={(tid) => {
                     const cur = threads.find((t) => t.id === tid);
                     if (!cur) return;
@@ -3094,7 +3278,7 @@ export function App() {
                       p_accent_color: '#FF4F04',
                       p_is_public: form.toggleValue,
                     });
-                    if (error || !data) { showToast(error?.message || 'Could not create group'); return; }
+                    if (error || !data) { showToast(friendlyError(error, 'Could not create group')); return; }
                     setThreads((prev) => [{
                       id: String(data.id),
                       type: 'group',
@@ -3132,7 +3316,7 @@ export function App() {
                       p_banner_url: bannerUrl,
                       p_is_public: form.toggleValue,
                     });
-                    if (error) { showToast(error.message); return; }
+                    if (error) { showToast(friendlyError(error, 'Could not update group')); return; }
                     setThreads((prev) => prev.map((t) => t.id !== groupId ? t : {
                       ...t,
                       name: form.name,
@@ -3147,7 +3331,7 @@ export function App() {
                   onJoinGroupByCode={async (code) => {
                     if (!authUserId) { showToast('Sign in to join groups'); return; }
                     const { data, error } = await supabase.rpc('join_group_chat', { p_conversation_id: null, p_invite_code: code });
-                    if (error || !data) { showToast(error?.message || 'Invalid invite code'); return; }
+                    if (error || !data) { showToast(friendlyError(error, 'Invalid invite code')); return; }
                     setThreads((prev) => prev.some((t) => t.id === data.id) ? prev : [{
                       id: String(data.id),
                       type: 'group',
@@ -3174,7 +3358,7 @@ export function App() {
                   onJoinPublicGroup={async (grp) => {
                     if (!authUserId) { showToast('Sign in to join groups'); return; }
                     const { error } = await supabase.rpc('join_group_chat', { p_conversation_id: grp.id, p_invite_code: null });
-                    if (error) { showToast(error.message); return; }
+                    if (error) { showToast(friendlyError(error, 'Could not join group')); return; }
                     setThreads((prev) => prev.some((t) => t.id === grp.id) ? prev : [{ ...grp, memberCount: (grp.memberCount || 1) + 1, lastTime: 'now' }, ...prev]);
                     showToast(`Joined ${grp.name}`);
                   }}
@@ -3186,7 +3370,7 @@ export function App() {
                   onStartDmWithUser={async (otherId, dName, dHandle) => {
                     if (!authUserId) { showToast('Sign in to start a chat'); return; }
                     const { data, error } = await supabase.rpc('start_or_get_dm', { p_other_user_id: otherId });
-                    if (error || !data) { showToast(error?.message || 'Could not start chat'); return; }
+                    if (error || !data) { showToast(friendlyError(error, 'Could not start chat')); return; }
                     const convId = String(data);
                     const peer = await fetchProfileByHandle(dHandle).catch(() => null);
                     setThreads((prev) => prev.some((t) => t.id === convId) ? prev : [{
@@ -3253,6 +3437,11 @@ export function App() {
                                   id: msgId,
                                   sender: 'me',
                                   senderName: user.name,
+                                  senderVerified: Boolean(user.verified),
+                                  senderIsOrg: Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square'),
+                                  senderIsGov: user.subscriptionTier === 'gov_school' || Boolean(user.isGov),
+                                  senderAffiliatedOrg: user.affiliatedOrg,
+                                  senderAffiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
                                   text,
                                   time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                                   replyTo,
@@ -3380,6 +3569,7 @@ export function App() {
                   onMarkUnread={(threadId) => setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, unread: Math.max(t.unread, 1) } : t)))}
                   onDeleteThread={(threadId) => setThreads((prev) => prev.filter((t) => t.id !== threadId))}
                   onOpenProfile={(handle, name, avatarUrl) => openProfileByHandle(handle, name, avatarUrl)}
+                  onStartConversationCall={(thread, callType) => void handleStartConversationCall(thread, callType)}
                   onThreadOpenChange={setChatRoomOpen}
                 />
               )}
@@ -3556,6 +3746,7 @@ export function App() {
 
         {sheet === 'wallet' && (
           <WalletPage
+            initialSection={walletInitialSection}
             kzBalance={kzBalance}
             lifetimeEarnedKz={lifetimeEarnedKz}
             streakCount={streakCount}
@@ -3567,7 +3758,7 @@ export function App() {
             onClaimDaily={(reward) => {
               if (authUserId) {
                 void supabase.rpc('claim_daily_kz_reward').then(({ data, error }) => {
-                  if (error) showToast(error.message || 'Claim failed');
+                  if (error) showToast(friendlyError(error, 'Claim failed'));
                   else if (data) void hydrateLiveData(authUserId);
                 });
               }
@@ -4093,7 +4284,7 @@ export function App() {
                       setCampus(prevCampus);
                       setUser((u) => ({ ...u, campus: prevCampus }));
                       setSelfStory((prev) => (prev ? { ...prev, campus: prevCampus } : prev));
-                      showToast(error.message || 'Could not switch school (limit: 1x per 14 days)');
+                      showToast(friendlyError(error, 'Could not switch school (limit: 1x per 14 days)'));
                     }
                   });
               }
@@ -4869,7 +5060,7 @@ export function App() {
                 p_invitee_ids: fIds,
                 p_scheduled_for: schedIso,
               });
-              if (error) { showToast(error.message || 'Could not start call'); return; }
+              if (error) { showToast(friendlyError(error, 'Could not start call.')); return; }
               await refreshCallsAndFriends();
               if (schedIso) {
                 showToast(`Call scheduled · Code ${data?.invite_code || ''}`);
@@ -4881,15 +5072,28 @@ export function App() {
             }}
             onJoinByCode={async (code) => {
               const { data, error } = await supabase.rpc('join_call_by_code', { p_invite_code: code });
-              if (error) { showToast(error.message || 'Invalid call code'); return; }
+              if (error) { showToast(friendlyError(error, 'Invalid call code.')); return; }
               await refreshCallsAndFriends();
               const cRes = await supabase.rpc('list_my_calls');
               const found = Array.isArray(cRes.data) ? (cRes.data as CallRecordWeb[]).find((c) => c.id === data?.id) : null;
               if (found) setActiveCall(found);
             }}
             onRejoinCall={async (call) => {
-              await supabase.rpc('respond_to_call', { p_call_id: call.id, p_action: 'join' });
+              const { error } = await supabase.rpc('respond_to_call', { p_call_id: call.id, p_action: 'join' });
+              if (error) { showToast(friendlyError(error, 'Could not join call.')); return; }
               setActiveCall(call);
+            }}
+            onStartScheduledCall={async (call) => {
+              const { error } = await supabase.rpc('respond_to_call', { p_call_id: call.id, p_action: 'start' });
+              if (error) { showToast(friendlyError(error, 'Could not start scheduled call.')); return; }
+              setActiveCall({ ...call, status: 'active' });
+              void refreshCallsAndFriends();
+            }}
+            onCancelCall={async (call) => {
+              const { error } = await supabase.rpc('respond_to_call', { p_call_id: call.id, p_action: 'end' });
+              if (error) { showToast(friendlyError(error, 'Could not cancel call.')); return; }
+              showToast('Scheduled call cancelled');
+              await refreshCallsAndFriends();
             }}
             onBack={() => setShowCallsHub(false)}
           />
@@ -4897,10 +5101,11 @@ export function App() {
         {activeCall && (
           <ActiveCallOverlay
             call={activeCall}
+            currentUserId={authUserId}
             friends={mutualFriends}
             onInviteFriend={async (fid) => {
               const { error } = await supabase.rpc('invite_to_call', { p_call_id: activeCall.id, p_invitee_id: fid });
-              if (error) showToast(error.message || 'Could not invite');
+              if (error) showToast(friendlyError(error, 'Could not send invite.'));
               else {
                 showToast('Invite sent');
                 await refreshCallsAndFriends();
@@ -4912,11 +5117,13 @@ export function App() {
               setActiveCall(null);
               void refreshCallsAndFriends();
             }}
+            onToast={showToast}
           />
         )}
         {incomingCall && !activeCall && (
           <IncomingCallOverlay
             call={incomingCall}
+            currentUserId={authUserId}
             onAccept={async () => {
               await supabase.rpc('respond_to_call', { p_call_id: incomingCall.id, p_action: 'join' });
               setActiveCall(incomingCall);
@@ -5040,7 +5247,7 @@ export function App() {
                     const { error } = await supabase.auth.updateUser({ password: newPasswordInput });
                     setResetBusy(false);
                     if (error) {
-                      showToast(error.message || 'Could not update password');
+                      showToast(friendlyError(error, 'Could not update password'));
                     } else {
                       setNewPasswordInput('');
                       setShowResetPassword(false);
@@ -5059,11 +5266,24 @@ export function App() {
         )}
       </div>
 
-      {!authStage && !(!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe')) && (
+      {!isWideStage && !authStage && (
         <aside className="desktop-rail-right" aria-label="Discover and market">
           <button type="button" className="desktop-search-btn" onClick={() => setShowSearch(true)}>
             Search Kruz...
           </button>
+
+          <div className="desktop-side-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <span className="desktop-side-title">Campus Hub</span>
+              <button
+                type="button"
+                onClick={cycleCampus}
+                style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <MapPin size={13} weight="bold" /> {campus}
+              </button>
+            </div>
+          </div>
 
           <div className="desktop-side-card">
             <div className="desktop-side-title">Active Communities</div>

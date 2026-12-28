@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.kruz.app.model.NotificationItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
@@ -49,8 +51,8 @@ fun NotificationsScreen(
             "Mentions" -> n.category == "mention" || n.type == "mention" || n.type == "quote"
             "Replies" -> n.category == "reply" || n.type == "reply" || n.type == "comment" || n.type == "comment_reply"
             "Follows" -> n.category == "follow" || n.type == "follow"
-            "Wallet" -> n.category == "wallet" || n.type in setOf("tip", "transfer", "subscribe", "market_trade")
-            "Campus" -> n.category == "campus" || n.category == "space" || n.type in setOf("post", "live", "space", "community_join")
+            "Wallet" -> n.category == "wallet" || n.type in setOf("tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward")
+            "Campus" -> n.category == "campus" || n.category == "space" || n.type in setOf("post", "suggested_post", "suggested", "community_post", "live", "space", "community_join")
             else -> true
         }
     }
@@ -63,6 +65,8 @@ fun NotificationsScreen(
             .background(p.bgCanvas)
             .navigationBarsPadding(),
     ) {
+        KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
@@ -103,7 +107,7 @@ fun NotificationsScreen(
         }
 
         LazyRow(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp).testTag("notif_filter_row"),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -174,6 +178,8 @@ fun NotificationsScreen(
                 }
             }
         }
+            }
+        }
     }
 }
 
@@ -194,7 +200,10 @@ private fun NotificationRow(
         "pinned_message" -> p.brand
         "vibe", "call" -> p.downvote
         "space", "live" -> p.brand
-        "tip", "transfer", "subscribe", "market_trade" -> p.emerald
+        "post" -> p.brand
+        "suggested_post", "suggested" -> p.amber
+        "community_post" -> p.brand
+        "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> p.emerald
         "community_join" -> p.amber
         "verification", "affiliate", "account" -> p.emerald
         else -> p.amber
@@ -211,7 +220,11 @@ private fun NotificationRow(
         "group_join", "community_join" -> KruzIcons.UsersThree
         "vibe", "call" -> KruzIcons.VideoCameraFill
         "space", "live" -> KruzIcons.Broadcast
-        "tip", "transfer", "subscribe", "market_trade" -> KruzIcons.Coins
+        "post" -> KruzIcons.Bell
+        "suggested_post", "suggested" -> KruzIcons.SparkleFill
+        "community_post" -> KruzIcons.UsersThree
+        "tip", "transfer", "subscribe", "market_trade", "withdrawal" -> KruzIcons.Coins
+        "kz_reward" -> KruzIcons.GiftFill
         "verification", "affiliate", "account" -> KruzIcons.ShieldCheckFill
         else -> KruzIcons.MapPin
     }

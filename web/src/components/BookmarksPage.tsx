@@ -71,7 +71,7 @@ export function BookmarksPage({
     (tab === 'comments' && filteredComments.length === 0);
 
   return (
-    <div className="full-page-overlay">
+    <div className="full-page-overlay k-desktop-centered-page">
       <header className="full-page-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <button className="top-circle-btn" onClick={onBack} aria-label="Back">

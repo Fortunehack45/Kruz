@@ -34,6 +34,7 @@ import com.kruz.app.model.ReelCardItem
 import com.kruz.app.model.SquadThreadItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMenuAction
 import com.kruz.app.ui.components.KruzMoreMenu
@@ -95,6 +96,8 @@ fun BookmarksScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas).navigationBarsPadding()) {
+        KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
             Row(
                 modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp),
@@ -323,6 +326,8 @@ fun BookmarksScreen(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

@@ -1,5 +1,8 @@
 import SwiftUI
+
+#if canImport(SafariServices) && canImport(UIKit)
 import SafariServices
+import UIKit
 
 /// X-style in-app browser sheet backed by native SFSafariViewController.
 struct KruzInAppBrowser: UIViewControllerRepresentable {
@@ -16,3 +19,12 @@ struct KruzInAppBrowser: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: SFSafariViewController, context: Context) {}
 }
+#else
+struct KruzInAppBrowser: View {
+    let url: URL
+    var body: some View {
+        Link("Open in Browser", destination: url)
+            .padding()
+    }
+}
+#endif

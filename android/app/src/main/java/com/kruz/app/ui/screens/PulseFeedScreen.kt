@@ -49,6 +49,7 @@ import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.EmbeddedQuoteCard
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
+import com.kruz.app.ui.components.KruzCenteredFeedContainer
 import com.kruz.app.ui.components.KruzDraggableSheet
 import com.kruz.app.ui.components.KruzIcons
 import com.kruz.app.ui.components.KruzMarketPill
@@ -272,6 +273,7 @@ fun PulseFeedScreen(
         val isFollowing = following.contains(focalHandle)
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
+            KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
                 Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
                     Row(
@@ -893,6 +895,7 @@ fun PulseFeedScreen(
                 }
             }
             }
+            }
             repostSheetReply?.let { targetReply ->
                 RepostActionSheet(
                     reposted = targetReply.reposted,
@@ -969,6 +972,7 @@ fun PulseFeedScreen(
         onRefresh = { onToast("Pulse refreshed") },
         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
     ) {
+    KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
@@ -1174,6 +1178,7 @@ fun PulseFeedScreen(
                 onToggleSpaceReminder = onToggleSpaceReminder,
             )
         }
+    }
     }
     }
 }
