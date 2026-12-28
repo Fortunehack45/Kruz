@@ -5,6 +5,8 @@ struct SquadsView: View {
     @Binding var threads: [SquadThreadItem]
     @Binding var communitiesList: [CommunityItem]
     @Binding var openPostId: String?
+    var initialFocusCommentId: String? = nil
+    var focusCommentNonce: Int = 0
     let campus: String
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (SquadThreadItem) -> Void = { _ in }
@@ -21,6 +23,7 @@ struct SquadsView: View {
     @State private var commentVotes: [String: Int] = [:]
     @State private var commentDraft = ""
     @State private var replyToCommentId: String? = nil
+    @State private var highlightedCommentId: String? = nil
     @State private var useMask = false
     @State private var crosspostTarget: SquadThreadItem? = nil
     @State private var openCommunitySlug: String? = nil
@@ -486,9 +489,10 @@ struct SquadsView: View {
             .padding(.horizontal, 14)
             .frame(height: 54)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 11) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 11) {
                         HStack {
                             HStack(spacing: 8) {
                                 if p.anonymousMask {
@@ -585,6 +589,7 @@ struct SquadsView: View {
 
                     ForEach(Array(p.comments.enumerated()), id: \.element.id) { idx, c in
                         commentBranch(c, depth: 0)
+                            .id(c.id)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                         if idx < p.comments.count - 1 {
@@ -593,6 +598,32 @@ struct SquadsView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                }
+                .onAppear {
+                    if let cid = initialFocusCommentId, !cid.isEmpty {
+                        highlightedCommentId = cid
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(cid, anchor: .center)
+                            }
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                            if highlightedCommentId == cid { highlightedCommentId = nil }
+                        }
+                    }
+                }
+                .onChange(of: focusCommentNonce) { _ in
+                    guard let cid = initialFocusCommentId, !cid.isEmpty else { return }
+                    highlightedCommentId = cid
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(cid, anchor: .center)
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                        if highlightedCommentId == cid { highlightedCommentId = nil }
+                    }
+                }
             }
 
             VStack(spacing: 6) {
@@ -754,6 +785,16 @@ struct SquadsView: View {
                 }
             }
             .padding(.top, depth > 0 ? 10 : 0)
+            .padding(highlightedCommentId == comment.id ? 8 : 0)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(highlightedCommentId == comment.id ? palette.brand.opacity(0.12) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(highlightedCommentId == comment.id ? palette.brand.opacity(0.62) : Color.clear, lineWidth: 1)
+            )
+            .id(comment.id)
         )
     }
 }

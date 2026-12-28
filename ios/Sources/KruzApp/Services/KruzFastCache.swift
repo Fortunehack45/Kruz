@@ -8,6 +8,8 @@ public final class KruzFastCache {
     private let ttl: TimeInterval = 300
     private var profiles: [String: (profile: KruzUserProfile, ts: TimeInterval)] = [:]
     private var rels: [String: (data: [String: Any], ts: TimeInterval)] = [:]
+    private var achievementSummaries: [String: (summary: KruzProfileAchievementsSummary, ts: TimeInterval)] = [:]
+    private var followingSet: Set<String> = []
 
     private init() {}
 
@@ -57,6 +59,60 @@ public final class KruzFastCache {
         lock.unlock()
     }
 
+    public func achievementsSummary(for handle: String) -> KruzProfileAchievementsSummary? {
+        let key = norm(handle)
+        guard !key.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let hit = achievementSummaries[key] else { return nil }
+        if Date().timeIntervalSince1970 - hit.ts > ttl {
+            achievementSummaries.removeValue(forKey: key)
+            return nil
+        }
+        return hit.summary
+    }
+
+    public func store(achievementsSummary: KruzProfileAchievementsSummary, for handle: String) {
+        let key = norm(handle)
+        guard !key.isEmpty else { return }
+        lock.lock()
+        achievementSummaries[key] = (achievementsSummary, Date().timeIntervalSince1970)
+        lock.unlock()
+    }
+
+    public func isFollowing(_ handle: String) -> Bool {
+        let key = norm(handle)
+        guard !key.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return followingSet.contains(key)
+    }
+
+    public func followingHandles() -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return followingSet
+    }
+
+    public func setFollowingHandles(_ handles: [String]) {
+        let normalized = Set(handles.map { norm($0) }.filter { !$0.isEmpty })
+        lock.lock()
+        followingSet = normalized
+        lock.unlock()
+    }
+
+    public func setFollowState(handle: String, following: Bool, followersCount: Int? = nil) {
+        let key = norm(handle)
+        guard !key.isEmpty else { return }
+        lock.lock()
+        if following { followingSet.insert(key) } else { followingSet.remove(key) }
+        var rel = rels[key]?.data ?? [:]
+        rel["following"] = following
+        if let count = followersCount, count >= 0 { rel["followers_count"] = count }
+        rels[key] = (rel, Date().timeIntervalSince1970)
+        lock.unlock()
+    }
+
     public func saveSnapshotJSON(_ dict: [String: Any], for userId: String) {
         guard !userId.isEmpty else { return }
         let safe = userId.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
@@ -80,6 +136,8 @@ public final class KruzFastCache {
         lock.lock()
         profiles.removeAll()
         rels.removeAll()
+        achievementSummaries.removeAll()
+        followingSet.removeAll()
         lock.unlock()
         guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
         if let uid = userId, !uid.isEmpty {

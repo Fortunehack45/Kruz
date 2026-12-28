@@ -59,10 +59,22 @@ public struct KruzRootView: View {
     @State private var streakCount: Int = 0
     @State private var claimedToday: Bool = false
     @State private var ownerModeration: KruzAccountModerationModel? = nil
+    @State private var showAchievements = false
+    @State private var achievementsHandle = ""
+    @State private var achievementsInitialSlug: String? = nil
+    @State private var achievementsItems: [KruzAchievementItem] = []
+    @State private var achievementsIsOwner = false
 
     // Active Overlays
     @State private var openPulsePostId: String? = nil
     @State private var openSquadPostId: String? = nil
+    @State private var openPulseCommentId: String? = nil
+    @State private var openSquadCommentId: String? = nil
+    @State private var openReelId: String? = nil
+    @State private var openReelComments: Bool = false
+    @State private var openReelCommentId: String? = nil
+    @State private var commentFocusNonce: Int = 0
+    @State private var feedRepostedComments: [RepostedCommentItem] = []
     @State private var openChatThreadId: String? = nil
     @State private var chatRoomOpen = false
 
@@ -218,6 +230,10 @@ public struct KruzRootView: View {
                             onOpenCalls: { showCallsHub = true },
                             onOpenWallet: { walletInitialSection = "cash"; showWallet = true },
                             onOpenBookmarks: { showBookmarks = true },
+                onOpenCommentTarget: { postId, commentId, postKind, commSlug in
+                    showProfile = false
+                    openContentTarget(postId: postId, commentId: commentId, postKind: postKind, communitySlug: commSlug)
+                },
                             onOpenCreatorStudio: { showCreatorStudio = true },
                             onOpenPremium: { showPremium = true },
                             onOpenPostMarket: {
@@ -410,6 +426,49 @@ public struct KruzRootView: View {
                         onBack: { showNotifications = false }
                     )
                 }
+                .fullScreenCover(isPresented: $showAchievements) {
+                    AchievementsView(
+                        palette: palette,
+                        handle: achievementsHandle.isEmpty ? profile.handle : achievementsHandle,
+                        items: achievementsItems,
+                        isOwner: achievementsIsOwner,
+                        initialSlug: achievementsInitialSlug,
+                        onTogglePin: { slug in
+                            guard let idx = achievementsItems.firstIndex(where: { $0.slug == slug }),
+                                  achievementsItems[idx].unlocked else { return }
+                            let pinnedCount = achievementsItems.filter { $0.isPinned }.count
+                            if !achievementsItems[idx].isPinned && pinnedCount >= 4 {
+                                showToast("You can pin up to 4 achievements on your profile.")
+                                return
+                            }
+                            let nextPin = !achievementsItems[idx].isPinned
+                            achievementsItems[idx].isPinned = nextPin
+                            Task {
+                                let res = await KruzBackendClient.shared.togglePinAchievement(slug: slug)
+                                await MainActor.run {
+                                    if !res.ok {
+                                        if let rIdx = achievementsItems.firstIndex(where: { $0.slug == slug }) {
+                                            achievementsItems[rIdx].isPinned = !nextPin
+                                        }
+                                        showToast(res.error ?? "Could not update pinned achievement.")
+                                    }
+                                }
+                                if res.ok, let sum = await KruzBackendClient.shared.fetchAchievementsSummary(handle: achievementsHandle) {
+                                    KruzFastCache.shared.store(achievementsSummary: sum, for: achievementsHandle)
+                                }
+                            }
+                        },
+                        onShareBadge: { badge in
+                            let clean = achievementsHandle.replacingOccurrences(of: "@", with: "")
+                            let url = "https://app.kruzsocial.xyz/u/\(clean)/achievements/\(badge.slug)"
+                            let text = badge.unlocked
+                                ? "Earned \"\(badge.name)\" on Kruz! \(url)"
+                                : "Check out the \"\(badge.name)\" achievement on Kruz: \(url)"
+                            shareTarget = (badge.name, url, text)
+                        },
+                        onBack: { showAchievements = false }
+                    )
+                }
                 .fullScreenCover(isPresented: $showBookmarks) {
                     BookmarksView(
                         palette: palette,
@@ -418,9 +477,13 @@ public struct KruzRootView: View {
                         reels: $reels,
                         savedComments: $bookmarkedComments,
                         userHandle: profile.handle,
-                        onOpenPulsePost: { id in showBookmarks = false; activeTab = .pulse; openPulsePostId = id },
-                        onOpenSquadPost: { id in showBookmarks = false; activeTab = .squads; openSquadPostId = id },
+                        onOpenPulsePost: { id in showBookmarks = false; activeTab = .pulse; openPulseCommentId = nil; openPulsePostId = id },
+                        onOpenSquadPost: { id in showBookmarks = false; activeTab = .squads; openSquadCommentId = nil; openSquadPostId = id },
                         onOpenReels: { showBookmarks = false; activeTab = .reels },
+                        onOpenCommentPost: { kind, postId, commentId in
+                            showBookmarks = false
+                            openContentTarget(postId: postId, commentId: commentId, postKind: kind, communitySlug: nil)
+                        },
                         onOpenProfile: { h in showBookmarks = false; openProfileFor(handle: h) },
                         onBack: { showBookmarks = false },
                         onToast: showToast
@@ -690,7 +753,25 @@ public struct KruzRootView: View {
                     viewingProfileHandle = nil
                 },
                 onOpenPremium: { showPremium = true },
+                onOpenAchievements: { h, slug in
+                    let clean = h.replacingOccurrences(of: "@", with: "")
+                    achievementsHandle = clean.isEmpty ? profile.handle : clean
+                    achievementsInitialSlug = slug
+                    achievementsIsOwner = !profile.handle.isEmpty && achievementsHandle.caseInsensitiveCompare(profile.handle) == .orderedSame
+                    showAchievements = true
+                    Task {
+                        let res = await KruzBackendClient.shared.fetchProfileAchievements(handle: achievementsHandle)
+                        await MainActor.run {
+                            achievementsIsOwner = res.isOwner || achievementsIsOwner
+                            achievementsItems = res.items
+                        }
+                    }
+                },
                 onOpenBookmarks: { showBookmarks = true },
+                onOpenCommentTarget: { postId, commentId, postKind, commSlug in
+                    showProfile = false
+                    openContentTarget(postId: postId, commentId: commentId, postKind: postKind, communitySlug: commSlug)
+                },
                 onOpenMarketAsset: { activeMarketAsset = $0 },
                 onOpenDmWithUser: { cid in
                     showProfile = false
@@ -718,6 +799,17 @@ public struct KruzRootView: View {
                     userAvatarUrl: profile.avatarUrl,
                     isSelfSquare: isSquareAvatar,
                     openPostId: $openPulsePostId,
+                    initialFocusedReplyId: openPulseCommentId,
+                    focusCommentNonce: commentFocusNonce,
+                    repostedComments: feedRepostedComments,
+                    onOpenRepostedComment: { rc in
+                        openContentTarget(postId: rc.parentPostId, commentId: rc.id, postKind: rc.parentPostKind, communitySlug: rc.parentCommunitySlug)
+                    },
+                    onOpenQuotedPost: { q in
+                        let pid = (q.parentPostId?.isEmpty == false ? q.parentPostId : nil) ?? q.id
+                        let cid = (q.isComment && q.parentPostId?.isEmpty == false) ? q.id : nil
+                        openContentTarget(postId: pid, commentId: cid, postKind: q.parentPostKind, communitySlug: q.parentCommunitySlug)
+                    },
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostMarket: { p in
                         if let asset = marketAssets.first(where: { $0.id == "pm-\(p.id)" }) {
@@ -776,6 +868,8 @@ public struct KruzRootView: View {
                     threads: $threads,
                     communitiesList: $communities,
                     openPostId: $openSquadPostId,
+                    initialFocusCommentId: openSquadCommentId,
+                    focusCommentNonce: commentFocusNonce,
                     campus: campus,
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostMarket: { _ in showCreatorStudio = true },
@@ -807,6 +901,10 @@ public struct KruzRootView: View {
                     palette: palette,
                     reels: $reels,
                     dataSaver: dataSaver,
+                    initialReelId: openReelId,
+                    initialOpenComments: openReelComments,
+                    initialCommentId: openReelCommentId,
+                    focusCommentNonce: commentFocusNonce,
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostMarket: { r in
                         if let asset = marketAssets.first(where: { $0.id == "pm-\(r.id)" }) {
@@ -1194,6 +1292,8 @@ public struct KruzRootView: View {
             notifPrefs = bundle.notifPrefs
             aiSwitches = bundle.aiSwitches
             bookmarkedComments = bundle.bookmarkedComments
+            let rcRows = await KruzBackendClient.shared.listFeedRepostedComments(limit: 20)
+            feedRepostedComments = rcRows.compactMap { KruzSupabaseDataService.parseRepostedComment($0) }
             let uid = KruzBackendClient.shared.currentUserId ?? ""
             if incomingCall == nil && activeCall == nil && !uid.isEmpty {
                 if let pendingInc = bundle.calls.first(where: {
@@ -1408,7 +1508,94 @@ public struct KruzRootView: View {
                 }
             }
         }
+        let segs = url.pathComponents.filter { $0 != "/" }
+        if segs.count >= 3, segs[0].lowercased() == "u", segs[2].lowercased() == "achievements" {
+            let cleanHandle = segs[1].replacingOccurrences(of: "@", with: "")
+            let slug = segs.count >= 4 ? segs[3] : nil
+            achievementsHandle = cleanHandle
+            achievementsInitialSlug = slug
+            achievementsIsOwner = !profile.handle.isEmpty && cleanHandle.caseInsensitiveCompare(profile.handle) == .orderedSame
+            showAchievements = true
+            Task {
+                let res = await KruzBackendClient.shared.fetchProfileAchievements(handle: cleanHandle)
+                await MainActor.run {
+                    achievementsIsOwner = res.isOwner || achievementsIsOwner
+                    achievementsItems = res.items
+                }
+            }
+            return
+        }
         applyDeepLink(target)
+    }
+
+    private func openContentTarget(
+        postId rawPostId: String,
+        commentId rawCommentId: String? = nil,
+        postKind rawKind: String? = nil,
+        communitySlug rawSlug: String? = nil
+    ) {
+        let postId = rawPostId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !postId.isEmpty else { return }
+        let commentId = rawCommentId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanCommentId = (commentId?.isEmpty == false) ? commentId : nil
+        showProfile = false
+        showSearch = false
+        showBookmarks = false
+
+        func routeLocal(kind: String) {
+            commentFocusNonce += 1
+            switch kind.lowercased() {
+            case "reel":
+                activeTab = .reels
+                openReelId = postId
+                openReelComments = cleanCommentId != nil
+                openReelCommentId = cleanCommentId
+            case "squad":
+                activeTab = .squads
+                openSquadPostId = postId
+                openSquadCommentId = cleanCommentId
+            default:
+                activeTab = .pulse
+                openPulsePostId = postId
+                openPulseCommentId = cleanCommentId
+            }
+        }
+
+        if let reel = reels.first(where: { $0.id == postId }) {
+            let missing = cleanCommentId.map { cid in
+                !reel.comments.contains(where: { $0.id == cid || $0.replies.contains(where: { $0.id == cid }) })
+            } ?? false
+            if !missing { routeLocal(kind: "reel"); return }
+        } else if threads.contains(where: { $0.id == postId }) {
+            routeLocal(kind: "squad"); return
+        } else if posts.contains(where: { $0.id == postId || $0.threadChildren.contains(where: { $0.id == postId }) }) {
+            routeLocal(kind: "pulse"); return
+        }
+
+        Task {
+            let (row, cRows) = await KruzBackendClient.shared.fetchSinglePostRowWithComments(postId: postId)
+            await MainActor.run {
+                guard let row else {
+                    showToast("This post is no longer available.")
+                    return
+                }
+                let kind = (KruzSupabaseDataService.optStr(row, "kind") ?? rawKind ?? "pulse").lowercased()
+                if kind == "reel" {
+                    let parsed = KruzSupabaseDataService.parseReel(row, comments: cRows, likedIds: [], bookmarkedIds: [])
+                    if let idx = reels.firstIndex(where: { $0.id == postId }) { reels[idx] = parsed }
+                    else { reels.insert(parsed, at: 0) }
+                } else if kind == "squad" {
+                    let parsed = KruzSupabaseDataService.parseSquadThread(row, comments: cRows, squadVotes: [:], bookmarkedIds: [], repostedIds: [], joinedSlugs: [])
+                    if let idx = threads.firstIndex(where: { $0.id == postId }) { threads[idx] = parsed }
+                    else { threads.insert(parsed, at: 0) }
+                } else {
+                    let parsed = KruzSupabaseDataService.parsePulsePost(row, comments: cRows, likedIds: [], repostedIds: [], bookmarkedIds: [], pollVotes: [:], pinnedPostId: nil, linkedSpace: nil)
+                    if let idx = posts.firstIndex(where: { $0.id == postId }) { posts[idx] = parsed }
+                    else { posts.append(parsed) }
+                }
+                routeLocal(kind: kind)
+            }
+        }
     }
 
     private func handleNotificationSelection(_ item: NotificationItem) {
@@ -1432,10 +1619,28 @@ public struct KruzRootView: View {
             showCallsHub = true
         case "profile_visit", "follow":
             if !item.actorHandle.isEmpty { openProfileFor(handle: item.actorHandle) }
+        case "achievement":
+            if !profile.handle.isEmpty {
+                achievementsHandle = profile.handle
+                achievementsInitialSlug = nil
+                achievementsIsOwner = true
+                showAchievements = true
+                Task {
+                    let res = await KruzBackendClient.shared.fetchProfileAchievements(handle: profile.handle)
+                    await MainActor.run {
+                        achievementsIsOwner = res.isOwner || true
+                        achievementsItems = res.items
+                    }
+                }
+            }
         default:
             if let pid = item.targetPostId {
-                activeTab = .pulse
-                openPulsePostId = pid
+                openContentTarget(
+                    postId: pid,
+                    commentId: item.targetCommentId,
+                    postKind: item.targetTab,
+                    communitySlug: item.targetCommunitySlug
+                )
             }
         }
     }

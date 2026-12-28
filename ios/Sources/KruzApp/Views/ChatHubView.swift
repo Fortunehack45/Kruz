@@ -17,6 +17,8 @@ struct ChatHubView: View {
 
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var filter = "All"
+    @State private var pendingRequests: [KruzBackendClient.MessageRequestItem] = []
+    @State private var requestBusyId: String? = nil
     @State private var query = ""
     @State private var showRoomInfo = false
     @State private var draft = ""
@@ -411,28 +413,34 @@ struct ChatHubView: View {
 
                     let unreadChatsCount = threads.filter { $0.unread > 0 }.count
                     let groupsCount = threads.filter { $0.type != "dm" }.count
-                    HStack(spacing: 8) {
-                        ForEach(["All", "Unread", "Groups"], id: \.self) { mode in
-                            let active = filter == mode
-                            let badgeCount = mode == "Unread" ? unreadChatsCount : (mode == "Groups" ? groupsCount : 0)
-                            Button { filter = mode } label: {
-                                HStack(spacing: 5) {
-                                    Text(mode)
-                                        .font(.system(size: 12.5, weight: active ? .bold : .semibold))
-                                        .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
-                                    if badgeCount > 0 {
-                                        Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundColor(active ? palette.btnSolidInk.opacity(0.85) : palette.inkMuted)
+                    let reqCount = pendingRequests.count
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(["All", "Unread", "Groups", "Requests"], id: \.self) { mode in
+                                let active = filter == mode
+                                let badgeCount = mode == "Unread" ? unreadChatsCount : (mode == "Groups" ? groupsCount : (mode == "Requests" ? reqCount : 0))
+                                Button { filter = mode } label: {
+                                    HStack(spacing: 5) {
+                                        Text(mode)
+                                            .font(.system(size: 12.5, weight: active ? .bold : .semibold))
+                                            .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
+                                        if badgeCount > 0 {
+                                            Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
+                                                .font(.system(size: 11.5, weight: .bold))
+                                                .foregroundColor(active ? palette.btnSolidInk.opacity(0.85) : palette.inkMuted)
+                                        }
                                     }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
-                        Spacer()
+                    }
+                    .task(id: filter) {
+                        let list = await KruzBackendClient.shared.listMessageRequests()
+                        await MainActor.run { pendingRequests = list }
                     }
 
                     let sortedThreads = threads.sorted { ($0.pinned ? 0 : 1) < ($1.pinned ? 0 : 1) }
@@ -443,7 +451,120 @@ struct ChatHubView: View {
                         return matchQ && matchF
                     }
 
-                    if visible.isEmpty {
+                    if filter == "Requests" {
+                        if pendingRequests.isEmpty {
+                            VStack(spacing: 8) {
+                                Text("No message requests")
+                                    .font(.system(size: 15.5, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                                Text("Messages from people you don't follow appear here for review first.")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(palette.inkMuted)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .padding(32)
+                        } else {
+                            ForEach(pendingRequests) { req in
+                                let reasonLabel = req.reason == "campus_match"
+                                    ? (req.campus.map { "Same campus · \($0)" } ?? "Same campus")
+                                    : (req.reason == "verified_sender" ? "Verified account" : (req.reason == "subscriber" ? "Subscriber" : "Not following"))
+                                let ageLabel = req.accountAgeDays < 1 ? "New today" : "Joined \(req.accountAgeDays)d ago"
+                                let busy = requestBusyId == req.conversationId
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 10) {
+                                        KruzAvatar(
+                                            initials: String(req.displayName.prefix(1)).uppercased(),
+                                            colorHex: 0xFF4F04,
+                                            avatarUrl: req.avatarUrl,
+                                            size: 44,
+                                            isSquare: req.accountTier.hasPrefix("org_")
+                                        )
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(req.displayName)
+                                                .font(.system(size: 14.5, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                            Text("@\(req.handle) · \(reasonLabel) · \(ageLabel)")
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(palette.inkMuted)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                    }
+                                    Text(req.lastMessageBody)
+                                        .font(.system(size: 13.5))
+                                        .foregroundColor(palette.inkSecondary)
+                                        .lineLimit(3)
+                                    HStack(spacing: 8) {
+                                        Button("Accept") {
+                                            requestBusyId = req.conversationId
+                                            Task {
+                                                let ok = await KruzBackendClient.shared.respondToMessageRequest(conversationId: req.conversationId, action: "accept")
+                                                await MainActor.run {
+                                                    if ok {
+                                                        pendingRequests.removeAll { $0.conversationId == req.conversationId }
+                                                        onToast?("Message request accepted")
+                                                        onRefreshChats?()
+                                                    } else {
+                                                        onToast?("Could not accept request")
+                                                    }
+                                                    requestBusyId = nil
+                                                }
+                                            }
+                                        }
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .foregroundColor(palette.btnSolidInk)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(palette.btnSolidBg))
+                                        .disabled(busy)
+
+                                        Button("Delete") {
+                                            requestBusyId = req.conversationId
+                                            Task {
+                                                let ok = await KruzBackendClient.shared.respondToMessageRequest(conversationId: req.conversationId, action: "decline")
+                                                await MainActor.run {
+                                                    if ok {
+                                                        pendingRequests.removeAll { $0.conversationId == req.conversationId }
+                                                        onToast?("Request deleted")
+                                                    }
+                                                    requestBusyId = nil
+                                                }
+                                            }
+                                        }
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(palette.bgSubtle))
+                                        .disabled(busy)
+
+                                        Button("Block") {
+                                            requestBusyId = req.conversationId
+                                            Task {
+                                                let ok = await KruzBackendClient.shared.respondToMessageRequest(conversationId: req.conversationId, action: "block")
+                                                await MainActor.run {
+                                                    if ok {
+                                                        pendingRequests.removeAll { $0.conversationId == req.conversationId }
+                                                        onToast?("Blocked @\(req.handle)")
+                                                    }
+                                                    requestBusyId = nil
+                                                }
+                                            }
+                                        }
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(.red)
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 7)
+                                        .background(Capsule().fill(palette.bgSubtle))
+                                        .disabled(busy)
+                                    }
+                                }
+                                .padding(14)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgCard))
+                                .overlay(RoundedRectangle(cornerRadius: 16).stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                        }
+                    } else if visible.isEmpty {
                         VStack(spacing: 8) {
                             Text("No conversations yet")
                                 .font(.system(size: 15.5, weight: .bold))

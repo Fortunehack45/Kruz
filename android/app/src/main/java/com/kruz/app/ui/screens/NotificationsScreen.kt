@@ -376,6 +376,7 @@ private fun notificationCategoryStyle(type: String): Pair<Color, ImageVector> {
         "kz_reward" -> p.emerald to KruzIcons.GiftFill
         "community_join" -> p.amber to KruzIcons.UsersThreeFill
         "verification", "affiliate", "account" -> p.emerald to KruzIcons.ShieldCheckFill
+        "achievement" -> p.amber to KruzIcons.SparkleFill
         else -> p.amber to KruzIcons.MapPin
     }
 }

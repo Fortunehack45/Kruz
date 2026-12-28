@@ -116,6 +116,7 @@ fun ProfileScreen(
     savedPosts: List<PulsePostItem> = emptyList(),
     userName: String = "",
     handle: String = "",
+    currentUserHandle: String = "",
     isSelf: Boolean = true,
     userBio: String = "",
     userDept: String = "",
@@ -159,11 +160,14 @@ fun ProfileScreen(
     initialAboutOpen: Boolean = false,
     initialConnectionsTab: String? = null,
     onOpenPremium: () -> Unit = {},
+    onOpenAchievements: (String, String?) -> Unit = { _, _ -> },
     onOpenMarketAsset: (String) -> Unit = {},
     bottomNavBar: (@Composable () -> Unit)? = null,
     onUpdateProfile: (String, String, String, String, String, String, String, Int?, Int?, Boolean) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     onUpdateHandle: (String) -> Unit = {},
     onOpenPost: (String) -> Unit = {},
+    onOpenQuotedPost: (com.kruz.app.model.QuotedPostSnapshot) -> Unit = { q -> onOpenPost(q.parentPostId?.takeIf { it.isNotBlank() } ?: q.id) },
+    onOpenCommentTarget: (postId: String, commentId: String, postKind: String, communitySlug: String?) -> Unit = { postId, _, _, _ -> onOpenPost(postId) },
     onToggleLike: (String) -> Unit = {},
     onToggleRepost: (String) -> Unit = {},
     onToggleBookmark: (String) -> Unit = {},
@@ -198,8 +202,21 @@ fun ProfileScreen(
     var showAboutAccount by remember(initialAboutOpen) { mutableStateOf(initialAboutOpen) }
     var showPostNotifSheet by remember { mutableStateOf(false) }
     var connectionsTab by remember(handle, initialConnectionsTab) { mutableStateOf(initialConnectionsTab) }
-    var followedHandles by remember { mutableStateOf(emptySet<String>()) }
-    var isFollowing by remember(handle) { mutableStateOf(false) }
+    val globalFollowed by KruzFastCache.followingHandlesFlow.collectAsState()
+    var followedHandles by remember { mutableStateOf(globalFollowed) }
+    var isFollowing by remember(handle) {
+        mutableStateOf(
+            if (isSelf || handle.isBlank()) false
+            else KruzFastCache.isFollowing(handle) || (KruzFastCache.getRelationship(handle)?.optBoolean("following", false) == true),
+        )
+    }
+    LaunchedEffect(globalFollowed, handle, isSelf) {
+        followedHandles = globalFollowed
+        if (!isSelf && handle.isNotBlank()) {
+            val norm = handle.trim().removePrefix("@").lowercase()
+            isFollowing = globalFollowed.contains(norm)
+        }
+    }
     var followsMe by remember(handle) { mutableStateOf(false) }
     var followBusy by remember(handle) { mutableStateOf(false) }
     var notifMode by remember(handle) { mutableStateOf("off") } // all_posts | all_posts_and_replies | live_only | off
@@ -254,6 +271,7 @@ fun ProfileScreen(
     }
     var liveConnections by remember(handle, connectionsTab) { mutableStateOf<List<ProfileConnectionEntry>>(emptyList()) }
     var connectionsLoading by remember(handle, connectionsTab) { mutableStateOf(false) }
+    var profileRepostedComments by remember(handle) { mutableStateOf<List<com.kruz.app.model.RepostedCommentItem>>(emptyList()) }
 
     LaunchedEffect(handle, isSelf) {
         if (!KruzSupabaseClient.isSignedIn || handle.isBlank()) {
@@ -269,23 +287,73 @@ fun ProfileScreen(
             if (cachedRel.has("following_count")) liveFollowingCount = cachedRel.optInt("following_count", liveFollowingCount)
         }
         coroutineScope {
+            // Fetch relationship independently so slow/failing secondary calls NEVER block Follow/Following UI!
+            launch {
+                runCatching { KruzSupabaseClient.getProfileRelationship(handle).getOrNull() }.getOrNull()?.let { rel ->
+                    relObj = rel
+                    isFollowing = rel.optBoolean("following", false)
+                    followsMe = rel.optBoolean("follows_me", false)
+                    notifMode = KruzSupabaseClient.optClean(rel, "notif_mode") ?: "off"
+                    if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
+                    if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
+                }
+            }
             val dProf = if (!isSelf) async { runCatching { KruzSupabaseClient.fetchProfileByHandle(handle) }.getOrNull() } else null
-            val dRel = async { runCatching { KruzSupabaseClient.getProfileRelationship(handle).getOrNull() }.getOrNull() }
             val dMon = if (!isSelf) async { runCatching { KruzSupabaseClient.getCreatorMonetizationPublic(handle).getOrNull() }.getOrNull() } else null
+            val dRepComments = async { runCatching { KruzSupabaseClient.listProfileRepostedComments(handle, 40) }.getOrNull() }
+
+            dRepComments.await()?.let { arr ->
+                profileRepostedComments = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val cid = o.optString("id")
+                        val pid = o.optString("post_id")
+                        if (cid.isBlank() || pid.isBlank()) continue
+                        val tierRaw = KruzSupabaseClient.optClean(o, "account_tier")
+                        val tier = SubscriptionTier.values().firstOrNull { it.name.equals(tierRaw, ignoreCase = true) } ?: SubscriptionTier.FREE
+                        val isAnon = o.optBoolean("anonymous_mask", false)
+                        val rHandle = KruzSupabaseClient.optClean(o, "reposter_handle") ?: handle
+                        val repAt = KruzSupabaseClient.optClean(o, "reposted_at").orEmpty()
+                        add(
+                            com.kruz.app.model.RepostedCommentItem(
+                                id = cid,
+                                repostKey = "$rHandle:$cid:$repAt",
+                                reposterHandle = rHandle,
+                                reposterName = KruzSupabaseClient.optClean(o, "reposter_name") ?: rHandle,
+                                repostedAt = repAt,
+                                parentPostId = pid,
+                                parentPostKind = KruzSupabaseClient.optClean(o, "post_kind") ?: "pulse",
+                                parentCommunitySlug = KruzSupabaseClient.optClean(o, "community_slug"),
+                                parentPostSnippet = KruzSupabaseClient.optClean(o, "post_body").orEmpty(),
+                                parentPostAuthorHandle = KruzSupabaseClient.optClean(o, "post_author_handle").orEmpty(),
+                                authorName = if (isAnon) "Anonymous" else (KruzSupabaseClient.optClean(o, "display_name") ?: KruzSupabaseClient.optClean(o, "handle") ?: "Member"),
+                                handle = if (isAnon) "anonymous" else (KruzSupabaseClient.optClean(o, "handle") ?: ""),
+                                avatarUrl = if (isAnon) null else KruzSupabaseClient.optClean(o, "avatar_url"),
+                                isSquareAvatar = !isAnon && tier.isOrg && KruzSupabaseClient.optClean(o, "avatar_shape") == "square",
+                                verified = !isAnon && tier != SubscriptionTier.FREE,
+                                isOrg = !isAnon && tier.isOrg,
+                                isGov = !isAnon && tier.isGov,
+                                affiliatedOrg = if (isAnon) null else KruzSupabaseClient.optClean(o, "affiliated_org"),
+                                affiliatedOrgAvatarUrl = if (isAnon) null else KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                                body = KruzSupabaseClient.optClean(o, "body").orEmpty(),
+                                mediaUrl = KruzSupabaseClient.optClean(o, "media_url"),
+                                timeAgo = "",
+                                likes = o.optInt("likes_count", 0),
+                                reposts = o.optInt("reposts_count", 0),
+                                quotes = o.optInt("quotes_count", 0),
+                                liked = o.optBoolean("viewer_liked", false),
+                                reposted = o.optBoolean("viewer_reposted", false),
+                                bookmarked = o.optBoolean("viewer_bookmarked", false),
+                            ),
+                        )
+                    }
+                }
+            }
 
             if (dProf != null) {
                 val fetched = dProf.await()
                 if (fetched != null) remoteProf = fetched
                 remoteLoading = false
-            }
-            val rel = dRel.await()
-            if (rel != null) {
-                relObj = rel
-                isFollowing = rel.optBoolean("following", false)
-                followsMe = rel.optBoolean("follows_me", false)
-                notifMode = KruzSupabaseClient.optClean(rel, "notif_mode") ?: "off"
-                if (rel.has("followers_count")) liveFollowersCount = rel.optInt("followers_count", liveFollowersCount)
-                if (rel.has("following_count")) liveFollowingCount = rel.optInt("following_count", liveFollowingCount)
             }
             val monObj = dMon?.await()
             if (monObj != null) {
@@ -360,7 +428,18 @@ fun ProfileScreen(
                 }
             }
             liveConnections = parsed
-            followedHandles = parsed.filter { it.isFollowing }.map { it.handle }.toSet()
+            val merged = followedHandles.toMutableSet()
+            parsed.forEach { entry ->
+                val norm = entry.handle.trim().removePrefix("@").lowercase()
+                if (entry.isFollowing) {
+                    merged.add(norm)
+                    KruzFastCache.setFollowState(norm, true)
+                } else {
+                    merged.remove(norm)
+                    KruzFastCache.setFollowState(norm, false)
+                }
+            }
+            followedHandles = merged
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -387,8 +466,23 @@ fun ProfileScreen(
     val effSquare = if (isSelf) isSquareAvatar else (effTier.isOrg && KruzSupabaseClient.optClean(remoteProf, "avatar_shape") == "square")
     val effAffilOrg = if (isSelf) affiliatedOrg else KruzSupabaseClient.optClean(remoteProf, "affiliated_org")
     val effAffilOrgAvatar = if (isSelf) affiliatedOrgAvatarUrl else KruzSupabaseClient.optClean(remoteProf, "affiliated_org_avatar_url")
-    val effJoinedDate = if (isSelf) joinedDate else KruzSupabaseClient.optClean(remoteProf, "created_at")?.take(10).orEmpty()
-    val effVerifiedSince = if (isSelf) verifiedSince else KruzSupabaseClient.optClean(remoteProf, "verified_since")?.take(10).orEmpty()
+    val effJoinedDate = if (isSelf) com.kruz.app.model.formatProfileDayMonthYear(joinedDate).ifBlank { joinedDate } else com.kruz.app.model.formatProfileDayMonthYear(KruzSupabaseClient.optClean(remoteProf, "created_at"))
+    val effVerifiedSince = if (isSelf) com.kruz.app.model.formatProfileDayMonthYear(verifiedSince).ifBlank { verifiedSince } else com.kruz.app.model.formatProfileDayMonthYear(KruzSupabaseClient.optClean(remoteProf, "verified_since"))
+    var achievementsSummary by remember(handle) {
+        mutableStateOf(
+            com.kruz.app.model.parseAchievementsSummary(
+                com.kruz.app.data.KruzFastCache.getAchievementsSummary(handle),
+            ),
+        )
+    }
+    LaunchedEffect(handle) {
+        if (handle.isNotBlank() && KruzSupabaseClient.isSignedIn) {
+            KruzSupabaseClient.fetchAchievementsSummary(handle).onSuccess { obj ->
+                com.kruz.app.data.KruzFastCache.putAchievementsSummary(handle, obj)
+                achievementsSummary = com.kruz.app.model.parseAchievementsSummary(obj)
+            }
+        }
+    }
 
     BackHandler(enabled = editOpen || showVerifiedSheet || showAboutAccount || showPostNotifSheet || connectionsTab != null) {
         when {
@@ -422,14 +516,14 @@ fun ProfileScreen(
     var pendingBannerBmp by remember { mutableStateOf<ImageBitmap?>(null) }
     var pendingBannerBytes by remember { mutableStateOf<ByteArray?>(null) }
 
-    val cleanEditHandle = editHandle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(24)
+    val cleanEditHandle = editHandle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
     LaunchedEffect(cleanEditHandle, handle, editOpen) {
         if (!editOpen) return@LaunchedEffect
         if (cleanEditHandle == handle.lowercase()) {
             handleState = "current"
             return@LaunchedEffect
         }
-        if (cleanEditHandle.length < 3) {
+        if (cleanEditHandle.length < 4) {
             handleState = "invalid"
             return@LaunchedEffect
         }
@@ -501,6 +595,9 @@ fun ProfileScreen(
     if (!isSelf && targetEffectiveStatus == "suspended") {
         KruzSuspendedProfileBody(
             handle = handle,
+            displayName = effUserName,
+            bannerUrl = effBannerUrl,
+            isSquareAvatar = effSquare && effTier.isOrg,
             onLearnMore = { showRulesSheet = true },
             onBack = onBack,
         )
@@ -513,6 +610,9 @@ fun ProfileScreen(
     if (!isSelf && targetEffectiveStatus == "restricted" && !revealedRestricted) {
         KruzRestrictedProfileGate(
             handle = handle,
+            displayName = effUserName,
+            bannerUrl = effBannerUrl,
+            isSquareAvatar = effSquare && effTier.isOrg,
             onReveal = { revealedRestricted = true },
             onBack = onBack,
         )
@@ -590,7 +690,7 @@ fun ProfileScreen(
                                     if (pendingBannerBmp != null && pendingBannerBytes != null) {
                                         onPickBannerCropped(pendingBannerBmp!!, pendingBannerBytes!!)
                                     }
-                                    if (cleanEditHandle.length >= 3 && cleanEditHandle != handle.lowercase()) {
+                                    if (cleanEditHandle.length >= 4 && cleanEditHandle != handle.lowercase()) {
                                         onUpdateHandle(cleanEditHandle)
                                     }
                                     onUpdateProfile(
@@ -784,7 +884,7 @@ fun ProfileScreen(
                                 BasicTextField(
                                     value = editHandleField,
                                     onValueChange = { next ->
-                                        val sanitized = next.text.lowercase().replace(Regex("[^a-z0-9_]"), "").take(24)
+                                        val sanitized = next.text.lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
                                         val cursor = next.selection.end.coerceIn(0, sanitized.length)
                                         editHandleField = androidx.compose.ui.text.input.TextFieldValue(
                                             text = sanitized,
@@ -900,136 +1000,26 @@ fun ProfileScreen(
 
     // Full-Screen X-Style "About this account" Page (Kruz style)
     if (showAboutAccount) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(p.bgCanvas)
-                .navigationBarsPadding(),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(p.bgCard)
-                            .clickable { showAboutAccount = false },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        "About this account",
-                        color = p.inkPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.3).sp,
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(p.bgSubtle)
-                        .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    KruzAvatar(
-                        initials = profileInitials,
-                        colorHex = 0xFF2E323B,
-                        drawableRes = userAvatarRes,
-                        avatarUrl = userAvatarUrl,
-                        isSelfAvatar = isSelf,
-                        size = 52.dp,
-                        isSquare = isSquareAvatar,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(userName, color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
-                            if (subscriptionTier != SubscriptionTier.FREE) {
-                                VerifiedBadge(size = 15.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
-                            }
-                        }
-                        Text("@$handle", color = p.inkMuted, fontSize = 13.5.sp)
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(p.bgSubtle)
-                        .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    AboutAccountRow(KruzIcons.CalendarBlank, "Date joined", effJoinedDate?.takeIf { it.isNotBlank() } ?: "Not set")
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    AboutAccountRow(
-                        KruzIcons.MapPin,
-                        "Account based in",
-                        effLocation.ifBlank { effCampus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty() }.ifBlank { "Not set" },
-                    )
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    AboutAccountRow(KruzIcons.Phone, "Connected via", "Kruz for Android")
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    AboutAccountRow(KruzIcons.Clock, "Username changes", "0 changes · Never renamed")
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    val campVerifyLabel = listOf(
-                        effCampus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty(),
-                        effDept,
-                        effLevel,
-                    ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Not set" }
-                    AboutAccountRow(KruzIcons.GraduationCap, "Campus verification", campVerifyLabel)
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showAboutAccount = false
-                                onOpenPremium()
-                            }
-                            .padding(vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(p.bgCard),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(KruzIcons.ShieldCheckFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Subscription & Verification", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            Text(subscriptionTier.label, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
-                    }
-                }
-
-                Text(
-                    "To help keep Kruz transparent, account details such as join date, region, and app platform are shown based on recent verified campus activity and account settings.",
-                    color = p.inkMuted,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-        }
+        ProfileAboutAccountPage(
+            userName = userName,
+            handle = handle,
+            profileInitials = profileInitials,
+            userAvatarRes = userAvatarRes,
+            userAvatarUrl = userAvatarUrl,
+            isSelf = isSelf,
+            isSquareAvatar = isSquareAvatar,
+            subscriptionTier = subscriptionTier,
+            effJoinedDate = effJoinedDate,
+            effLocation = effLocation,
+            effCampus = effCampus,
+            effDept = effDept,
+            effLevel = effLevel,
+            onOpenPremium = {
+                showAboutAccount = false
+                onOpenPremium()
+            },
+            onBack = { showAboutAccount = false },
+        )
         return
     }
 
@@ -1064,7 +1054,7 @@ fun ProfileScreen(
         }
         val filteredPeople = when {
             KruzSupabaseClient.isSignedIn -> directory
-            activeConnTab == "Following" -> directory.filter { followedHandles.contains(it.handle) }
+            activeConnTab == "Following" -> directory.filter { followedHandles.contains(it.handle.trim().removePrefix("@").lowercase()) }
             activeConnTab == "Verified" -> directory.filter { it.verified }
             else -> directory
         }
@@ -1172,8 +1162,10 @@ fun ProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(filteredPeople, key = { it.handle }) { person ->
-                        val isFol = followedHandles.contains(person.handle)
-                        val isRowSelf = isSelf && person.handle.equals(handle, ignoreCase = true)
+                        val normPerson = person.handle.trim().removePrefix("@").lowercase()
+                        val isFol = globalFollowed.contains(normPerson) || followedHandles.contains(normPerson)
+                        val viewerHandle = currentUserHandle.ifBlank { if (isSelf) handle else "" }
+                        val isRowSelf = viewerHandle.isNotBlank() && person.handle.equals(viewerHandle, ignoreCase = true)
                         val followLabel = when {
                             isFol -> "Following"
                             person.followsMe || (isSelf && (activeConnTab == "Followers" || activeConnTab == "Verified")) -> "Follow back"
@@ -1216,15 +1208,18 @@ fun ProfileScreen(
                                         .background(if (isFol) p.bgCard else p.btnSolidBg)
                                         .clickable {
                                             val nextFol = !isFol
-                                            followedHandles = if (nextFol) followedHandles + person.handle else followedHandles - person.handle
+                                            KruzFastCache.setFollowState(normPerson, nextFol)
+                                            followedHandles = if (nextFol) followedHandles + normPerson else followedHandles - normPerson
                                             if (KruzSupabaseClient.isSignedIn) {
                                                 profileScope.launch {
                                                     KruzSupabaseClient.toggleFollow(person.handle).onSuccess { res ->
                                                         val srvFol = res.optBoolean("following", nextFol)
-                                                        followedHandles = if (srvFol) followedHandles + person.handle else followedHandles - person.handle
+                                                        KruzFastCache.setFollowState(normPerson, srvFol, res.optInt("followers_count", -1).takeIf { it >= 0 })
+                                                        followedHandles = if (srvFol) followedHandles + normPerson else followedHandles - normPerson
                                                         onFollowChanged(srvFol, res.optInt("followers_count", liveFollowersCount), res.optInt("following_count", liveFollowingCount))
                                                     }.onFailure { err ->
-                                                        followedHandles = if (nextFol) followedHandles - person.handle else followedHandles + person.handle
+                                                        KruzFastCache.setFollowState(normPerson, isFol)
+                                                        followedHandles = if (nextFol) followedHandles - normPerson else followedHandles + normPerson
                                                         onToast(err.message ?: "Could not update follow")
                                                     }
                                                 }
@@ -1449,9 +1444,12 @@ fun ProfileScreen(
                                             modifier = Modifier.size(16.dp),
                                         )
                                     }
+                                    val dmAccess = relObj?.optString("dm_access", "direct").orEmpty().ifBlank { "direct" }
+                                    val dmReasonCode = relObj?.optString("dm_reason_code", "").orEmpty()
+                                    val dmRestricted = !isSelf && (dmAccess == "restricted" || "messaging" in targetRestrictedFeatures)
                                     Text(
-                                        "Message",
-                                        color = p.inkPrimary,
+                                        if (dmAccess == "request" && !isSelf) "Request" else "Message",
+                                        color = if (dmRestricted) p.inkMuted else p.inkPrimary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
@@ -1462,6 +1460,13 @@ fun ProfileScreen(
                                             .clickable {
                                                 if (!isSelf && "messaging" in targetRestrictedFeatures) {
                                                     onToast("This account is temporarily restricted from messaging.")
+                                                } else if (dmRestricted) {
+                                                    onToast(
+                                                        com.kruz.app.util.KruzErrorFormatter.friendly(
+                                                            dmReasonCode,
+                                                            "This account isn't accepting new messages right now.",
+                                                        ),
+                                                    )
                                                 } else {
                                                     onMessageUser()
                                                 }
@@ -1638,7 +1643,7 @@ fun ProfileScreen(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(bottom = 4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
@@ -1670,6 +1675,13 @@ fun ProfileScreen(
                                 Text(karmaFmt, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                 Text("Karma", color = p.inkMuted, fontSize = 13.5.sp)
                             }
+                        }
+
+                        if (achievementsSummary.unlockedCount > 0 || isSelf) {
+                            com.kruz.app.ui.components.ProfileAchievementsMinimalRow(
+                                summary = achievementsSummary,
+                                onClick = { onOpenAchievements(handle, null) },
+                            )
                         }
 
                         val cMon = creatorMon
@@ -1770,11 +1782,7 @@ fun ProfileScreen(
                                     KruzMenuAction("Report post", KruzIcons.FlagFill, destructive = true) { onToast("Report submitted") },
                                 ),
                                 onOpenPost = onOpenPost,
-                                onOpenQuotedPost = { qid ->
-                                    if (allPosts.any { it.id == qid }) onOpenPost(qid)
-                                    else if (squads.any { it.id == qid }) onOpenSquad(qid)
-                                    else onOpenPost(qid)
-                                },
+                                onOpenQuotedPost = onOpenQuotedPost,
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
                                 onOpenCommunity = onOpenCommunity,
@@ -1966,13 +1974,25 @@ fun ProfileScreen(
                                 if (seen.add(it.id)) add(it)
                             }
                         }
-                        if (repostEntries.isEmpty()) {
+                        if (repostEntries.isEmpty() && profileRepostedComments.isEmpty()) {
                             item {
                                 Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                                     Text("Reposts & quotes appear here.", color = p.inkMuted, fontSize = 14.sp)
                                 }
                             }
                         } else {
+                            if (profileRepostedComments.isNotEmpty()) {
+                                items(profileRepostedComments, key = { "prc-${it.repostKey}" }) { rc ->
+                                    com.kruz.app.ui.components.KruzRepostedCommentCard(
+                                        item = rc,
+                                        isSelfReposter = isSelf,
+                                        onOpenTarget = { item ->
+                                            onOpenCommentTarget(item.parentPostId, item.id, item.parentPostKind, item.parentCommunitySlug)
+                                        },
+                                        onOpenProfile = onOpenProfile,
+                                    )
+                                }
+                            }
                             items(repostEntries, key = { "prp-${it.id}" }) { rp ->
                                 KruzPulsePostCard(
                                     post = rp,
@@ -1983,11 +2003,7 @@ fun ProfileScreen(
                                         KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) { onDeletePost(rp.id); onToast("Post deleted") },
                                     ) else emptyList(),
                                     onOpenPost = onOpenPost,
-                                    onOpenQuotedPost = { qid ->
-                                        if (allPosts.any { it.id == qid }) onOpenPost(qid)
-                                        else if (squads.any { it.id == qid }) onOpenSquad(qid)
-                                        else onOpenPost(qid)
-                                    },
+                                    onOpenQuotedPost = onOpenQuotedPost,
                                     onOpenProfile = onOpenProfile,
                                     onSearchHashtag = onSearchHashtag,
                                     onOpenCommunity = onOpenCommunity,
@@ -2020,7 +2036,7 @@ fun ProfileScreen(
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(p.bgSubtle)
                                         .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                                        .clickable { onOpenPost(post.id) }
+                                        .clickable { onOpenCommentTarget(post.id, reply.id, "pulse", null) }
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
@@ -2242,11 +2258,7 @@ fun ProfileScreen(
                                     currentUserHandle = if (isSelf) handle else "",
                                     selfAvatarRes = if (isSelf) userAvatarRes else null,
                                     onOpenPost = onOpenPost,
-                                    onOpenQuotedPost = { qid ->
-                                        if (allPosts.any { it.id == qid }) onOpenPost(qid)
-                                        else if (squads.any { it.id == qid }) onOpenSquad(qid)
-                                        else onOpenPost(qid)
-                                    },
+                                    onOpenQuotedPost = onOpenQuotedPost,
                                     onOpenProfile = onOpenProfile,
                                     onSearchHashtag = onSearchHashtag,
                                     onOpenCommunity = onOpenCommunity,
@@ -2406,88 +2418,252 @@ fun ProfileScreen(
         }
 
         if (showPostNotifSheet) {
-            val options = listOf(
-                Triple("all_posts", "All Posts", "Get notifications for all of this account's Posts."),
-                Triple("all_posts_and_replies", "All Posts & Replies", "Get notifications for this account's Posts & replies."),
-                Triple("live_only", "Only live video", "Get notifications only for live broadcasts."),
-                Triple("off", "Off", "Turn off notifications for this account's Posts."),
-            )
-            com.kruz.app.ui.components.KruzDraggableSheet(
-                defaultHeightFraction = null,
-                allowExpand = false,
-                scrimMaxAlpha = 0.56f,
-                sheetBg = p.sheetBg,
+            ProfilePostNotifSheet(
+                handle = handle,
+                notifMode = notifMode,
+                onSelectMode = { mode ->
+                    val prev = notifMode
+                    notifMode = mode
+                    showPostNotifSheet = false
+                    if (KruzSupabaseClient.isSignedIn && handle.isNotBlank()) {
+                        profileScope.launch {
+                            KruzSupabaseClient.setPostNotificationMode(handle, mode)
+                                .onFailure { err ->
+                                    notifMode = prev
+                                    onToast(err.message ?: "Could not update notification settings")
+                                }
+                        }
+                    }
+                    onToast(
+                        when (mode) {
+                            "off" -> "Post notifications turned off for @$handle"
+                            "live_only" -> "Notifying for live video from @$handle"
+                            "all_posts_and_replies" -> "Notifying for all posts & replies from @$handle"
+                            else -> "Notifying for all posts from @$handle"
+                        },
+                    )
+                },
                 onDismiss = { showPostNotifSheet = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileAboutAccountPage(
+    userName: String,
+    handle: String,
+    profileInitials: String,
+    userAvatarRes: Int?,
+    userAvatarUrl: String?,
+    isSelf: Boolean,
+    isSquareAvatar: Boolean,
+    subscriptionTier: SubscriptionTier,
+    effJoinedDate: String,
+    effLocation: String,
+    effCampus: String,
+    effDept: String,
+    effLevel: String,
+    onOpenPremium: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(p.bgCanvas)
+            .navigationBarsPadding(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().background(p.bgCanvas).statusBarsPadding()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                }
+                Text(
+                    "About this account",
+                    color = p.inkPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.3).sp,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(p.bgSubtle)
+                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KruzAvatar(
+                    initials = profileInitials,
+                    colorHex = 0xFF2E323B,
+                    drawableRes = userAvatarRes,
+                    avatarUrl = userAvatarUrl,
+                    isSelfAvatar = isSelf,
+                    size = 52.dp,
+                    isSquare = isSquareAvatar,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(userName, color = p.inkPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold)
+                        if (subscriptionTier != SubscriptionTier.FREE) {
+                            VerifiedBadge(size = 15.dp, isOrg = subscriptionTier.isOrg, isGov = subscriptionTier.isGov)
+                        }
+                    }
+                    Text("@$handle", color = p.inkMuted, fontSize = 13.5.sp)
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(p.bgSubtle)
+                    .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                AboutAccountRow(KruzIcons.CalendarBlank, "Date joined", effJoinedDate.takeIf { it.isNotBlank() } ?: "Not set")
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
+                AboutAccountRow(
+                    KruzIcons.MapPin,
+                    "Account based in",
+                    effLocation.ifBlank { effCampus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty() }.ifBlank { "Not set" },
+                )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
+                AboutAccountRow(KruzIcons.Phone, "Connected via", "Kruz for Android")
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
+                AboutAccountRow(KruzIcons.Clock, "Username changes", "0 changes · Never renamed")
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
+                val campVerifyLabel = listOf(
+                    effCampus.takeUnless { it.equals("ALL", ignoreCase = true) }.orEmpty(),
+                    effDept,
+                    effLevel,
+                ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Not set" }
+                AboutAccountRow(KruzIcons.GraduationCap, "Campus verification", campVerifyLabel)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(p.borderHairline))
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 26.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                        .clickable(onClick = onOpenPremium)
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            "Don't miss a thing",
-                            color = p.inkPrimary,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.4).sp,
-                        )
-                        Text("@$handle", color = p.inkMuted, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        modifier = Modifier.size(36.dp).clip(CircleShape).background(p.bgCard),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.ShieldCheckFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
                     }
-                    options.forEach { (mode, label, desc) ->
-                        val active = notifMode == mode
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    val prev = notifMode
-                                    notifMode = mode
-                                    showPostNotifSheet = false
-                                    if (KruzSupabaseClient.isSignedIn && handle.isNotBlank()) {
-                                        profileScope.launch {
-                                            KruzSupabaseClient.setPostNotificationMode(handle, mode)
-                                                .onFailure { err ->
-                                                    notifMode = prev
-                                                    onToast(err.message ?: "Could not update notification settings")
-                                                }
-                                        }
-                                    }
-                                    onToast(
-                                        when (mode) {
-                                            "off" -> "Post notifications turned off for @$handle"
-                                            "live_only" -> "Notifying for live video from @$handle"
-                                            "all_posts_and_replies" -> "Notifying for all posts & replies from @$handle"
-                                            else -> "Notifying for all posts from @$handle"
-                                        },
-                                    )
-                                }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(label, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                Text(desc, color = p.inkMuted, fontSize = 13.sp, lineHeight = 18.sp)
-                            }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Subscription & Verification", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(subscriptionTier.label, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                }
+            }
+
+            Text(
+                "To help keep Kruz transparent, account details such as join date, region, and app platform are shown based on recent verified campus activity and account settings.",
+                color = p.inkMuted,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfilePostNotifSheet(
+    handle: String,
+    notifMode: String,
+    onSelectMode: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val options = listOf(
+        Triple("all_posts", "All Posts", "Get notifications for all of this account's Posts."),
+        Triple("all_posts_and_replies", "All Posts & Replies", "Get notifications for this account's Posts & replies."),
+        Triple("live_only", "Only live video", "Get notifications only for live broadcasts."),
+        Triple("off", "Off", "Turn off notifications for this account's Posts."),
+    )
+    com.kruz.app.ui.components.KruzDraggableSheet(
+        defaultHeightFraction = null,
+        allowExpand = false,
+        scrimMaxAlpha = 0.56f,
+        sheetBg = p.sheetBg,
+        onDismiss = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Don't miss a thing",
+                    color = p.inkPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp,
+                )
+                Text("@$handle", color = p.inkMuted, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            options.forEach { (mode, label, desc) ->
+                val active = notifMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectMode(mode) }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                        Text(desc, color = p.inkMuted, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .border(2.dp, if (active) p.brand else p.borderStrong, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (active) {
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(12.dp)
                                     .clip(CircleShape)
-                                    .border(2.dp, if (active) p.brand else p.borderStrong, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (active) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(p.brand),
-                                    )
-                                }
-                            }
+                                    .background(p.brand),
+                            )
                         }
                     }
                 }

@@ -88,6 +88,8 @@ fun ReelsScreen(
     initialCommentReelIdx: Int? = null,
     initialReelId: String? = null,
     initialOpenComments: Boolean = false,
+    initialCommentId: String? = null,
+    focusCommentNonce: Int = 0,
     currentUserHandle: String = "",
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
@@ -118,6 +120,8 @@ fun ReelsScreen(
 ) {
     val p = LocalKruzPalette.current
     var commentReelIdx by remember { mutableStateOf<Int?>(initialCommentReelIdx) }
+    var highlightedCommentId by remember { mutableStateOf<String?>(null) }
+    val commentListState = androidx.compose.foundation.lazy.rememberLazyListState()
     var repostSheetReelComment by remember { mutableStateOf<Pair<ReelCardItem, ReelCommentItem>?>(null) }
     LaunchedEffect(commentReelIdx != null) { onCommentSheetOpenChange(commentReelIdx != null) }
     DisposableEffect(Unit) { onDispose { onCommentSheetOpenChange(false) } }
@@ -236,13 +240,32 @@ fun ReelsScreen(
                     currentReel?.id?.let { com.kruz.app.media.KruzMediaSessionBridge.clear(ctx, mediaId = "reel:$it") }
                 }
             }
-            LaunchedEffect(initialReelId, initialOpenComments, visibleReels.size) {
+            LaunchedEffect(initialReelId, initialOpenComments, initialCommentId, focusCommentNonce, visibleReels.size) {
                 if (!initialReelId.isNullOrBlank()) {
                     val targetIdx = visibleReels.indexOfFirst { it.id == initialReelId }
                     if (targetIdx >= 0) {
                         pagerState.scrollToPage(targetIdx)
-                        if (initialOpenComments) {
-                            commentReelIdx = reels.indexOfFirst { it.id == initialReelId }.takeIf { it >= 0 } ?: targetIdx
+                        if (initialOpenComments || !initialCommentId.isNullOrBlank()) {
+                            val rIdxResolved = reels.indexOfFirst { it.id == initialReelId }.takeIf { it >= 0 } ?: targetIdx
+                            commentReelIdx = rIdxResolved
+                            val targetCid = initialCommentId?.takeIf { it.isNotBlank() }
+                            val reelObj = reels.getOrNull(rIdxResolved)
+                            if (targetCid != null && reelObj != null) {
+                                val parentCid = com.kruz.app.model.findReelCommentParentId(reelObj.comments, targetCid)
+                                if (parentCid != null) {
+                                    expandedReplies = expandedReplies + parentCid
+                                }
+                                val scrollTopIdx = reelObj.comments
+                                    .filterNot { deletedCommentIds.contains(it.id) }
+                                    .indexOfFirst { it.id == (parentCid ?: targetCid) }
+                                highlightedCommentId = targetCid
+                                if (scrollTopIdx >= 0) {
+                                    kotlinx.coroutines.delay(140L)
+                                    commentListState.animateScrollToItem(scrollTopIdx)
+                                }
+                                kotlinx.coroutines.delay(2600L)
+                                if (highlightedCommentId == targetCid) highlightedCommentId = null
+                            }
                         }
                     }
                 }
@@ -1037,7 +1060,7 @@ fun ReelsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
 
-                    LazyColumn(modifier = Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    LazyColumn(state = commentListState, modifier = Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(reel.comments.filterNot { deletedCommentIds.contains(it.id) }, key = { it.id }) { rawC ->
                             val c = editedCommentBodies[rawC.id]?.let { rawC.copy(text = it) } ?: rawC
                             val isMine = currentUserHandle.isNotBlank() && c.user.equals(currentUserHandle, ignoreCase = true)
@@ -1050,6 +1073,7 @@ fun ReelsScreen(
                                     selfIsOrg = selfIsOrg,
                                     selfIsGov = selfIsGov,
                                     liked = c.liked || likedComments.contains(c.id),
+                                    highlighted = highlightedCommentId == c.id,
                                     hasReplies = c.replies.any { !deletedCommentIds.contains(it.id) },
                                     expanded = expandedReplies.contains(c.id),
                                     onLike = { id ->
@@ -1093,6 +1117,7 @@ fun ReelsScreen(
                                                 selfIsOrg = selfIsOrg,
                                                 selfIsGov = selfIsGov,
                                                 liked = r.liked || likedComments.contains(r.id),
+                                                highlighted = highlightedCommentId == r.id,
                                                 hasReplies = false,
                                                 expanded = false,
                                                 onLike = { id ->
@@ -1431,6 +1456,7 @@ private fun ReelCommentRow(
     selfIsOrg: Boolean = false,
     selfIsGov: Boolean = false,
     liked: Boolean,
+    highlighted: Boolean = false,
     hasReplies: Boolean,
     expanded: Boolean,
     onLike: (String) -> Unit,
@@ -1450,7 +1476,21 @@ private fun ReelCommentRow(
     val badgeIsOrg = if (isSelf) selfIsOrg else c.isOrg
     val badgeIsGov = if (isSelf) selfIsGov else c.isGov
     val cleanAffil = c.affiliatedOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (highlighted) {
+                    Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.brand.copy(alpha = 0.14f))
+                        .border(1.dp, p.brand.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                } else Modifier,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         KruzAvatar(
             initials = c.initials,
             colorHex = c.accentHex,

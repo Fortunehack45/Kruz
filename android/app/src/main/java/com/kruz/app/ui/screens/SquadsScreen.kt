@@ -96,6 +96,8 @@ fun SquadsScreen(
     currentUserHandle: String = "",
     showSearch: Boolean,
     openPostId: String?,
+    initialFocusCommentId: String? = null,
+    focusCommentNonce: Int = 0,
     initialSelectedCommunity: String? = null,
     initialOpenCommunityPage: String? = null,
     initialEditorMode: String? = null, // null | "create" | "edit"
@@ -169,6 +171,7 @@ fun SquadsScreen(
     var hiddenIds by remember { mutableStateOf(setOf<String>()) }
     var mutedCommunities by remember { mutableStateOf(setOf<String>()) }
     var repostSheetComment by remember { mutableStateOf<SquadCommentItem?>(null) }
+    var highlightedCommentId by remember { mutableStateOf<String?>(null) }
 
     fun squadMenuActions(post: SquadThreadItem): List<KruzMenuAction> = buildList {
         val isMine = currentUserHandle.isNotBlank() && post.author.equals(currentUserHandle, ignoreCase = true)
@@ -287,6 +290,22 @@ fun SquadsScreen(
                 }
                 if (scrolled) {
                     HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline)
+                }
+            }
+
+            LaunchedEffect(openPostId, initialFocusCommentId, focusCommentNonce, activePost.comments) {
+                val targetId = initialFocusCommentId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+                val ancestors = com.kruz.app.model.findSquadCommentAncestorIds(activePost.comments, targetId)
+                if (ancestors.isNotEmpty()) {
+                    collapsedIds = collapsedIds - ancestors
+                }
+                val topIdx = com.kruz.app.model.findTopLevelSquadCommentIndex(sortedComments, targetId)
+                if (topIdx >= 0) {
+                    highlightedCommentId = targetId
+                    // Header OP card + Comments header occupy indices 0 and 1
+                    listState.animateScrollToItem(topIdx + 2)
+                    kotlinx.coroutines.delay(2600L)
+                    if (highlightedCommentId == targetId) highlightedCommentId = null
                 }
             }
 
@@ -628,6 +647,7 @@ fun SquadsScreen(
                                 onMentionClick = onOpenProfile,
                                 onHashtagClick = { onSearchHashtag("#$it") },
                                 onCommunityClick = { openCommunitySlug = it },
+                                highlightedCommentId = highlightedCommentId,
                             )
                             if (idx < sortedComments.lastIndex) {
                                 HorizontalDivider(
@@ -1754,6 +1774,7 @@ private fun CommentBranch(
     onMentionClick: (String) -> Unit = {},
     onHashtagClick: (String) -> Unit = {},
     onCommunityClick: (String) -> Unit = {},
+    highlightedCommentId: String? = null,
 ) {
     val p = LocalKruzPalette.current
     val isCollapsed = collapsedIds.contains(comment.id)
@@ -1822,9 +1843,20 @@ private fun CommentBranch(
         return
     }
 
+    val isHighlighted = highlightedCommentId != null && highlightedCommentId == comment.id
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (isHighlighted) {
+                    Modifier
+                        .padding(horizontal = if (depth == 0) 8.dp else 0.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.brand.copy(alpha = 0.10f))
+                        .border(1.dp, p.brand.copy(alpha = 0.60f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 6.dp)
+                } else Modifier,
+            )
             .padding(
                 start = if (depth == 0) 14.dp else 0.dp,
                 end = if (depth == 0) 14.dp else 0.dp,
@@ -1941,7 +1973,7 @@ private fun CommentBranch(
                         onHide = { onToggleCollapse(comment.id) },
                     )
                     comment.children.forEach { child ->
-                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick)
+                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick, highlightedCommentId)
                     }
                 }
             }
@@ -1982,7 +2014,7 @@ private fun CommentBranch(
                 )
                 if (hasChildren) {
                     comment.children.forEach { child ->
-                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick)
+                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick, highlightedCommentId)
                     }
                 }
             }

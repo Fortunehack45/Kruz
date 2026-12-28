@@ -6,7 +6,7 @@ package com.kruz.app.util
  */
 object KruzErrorFormatter {
     private val devLeakRegex = Regex(
-        """(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|jsonobject|jsonarray|illegalstate|oauth session verifier|\bpkce\b|env\s+var|service_role|monetization_config|http\s*[45]\d\d|\([45]\d\d\)|undefined|nullpointer|classcast|socketexception|connectexception|unknownhost|sslexception|\buuid\b|0x[0-9a-f]{4,})""",
+        """(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|record\s+"|has no field|column\s+"|pl/pgsql|cannot coerce|trigger\s+|function\s+public\.|stack\s*trace|jsonobject|jsonarray|illegalstate|oauth session verifier|\bpkce\b|env\s+var|service_role|monetization_config|http\s*[45]\d\d|\([45]\d\d\)|undefined|nullpointer|classcast|socketexception|connectexception|unknownhost|sslexception|\buuid\b|0x[0-9a-f]{4,})""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -68,6 +68,36 @@ object KruzErrorFormatter {
 
             lower.contains("incorrect pin") || lower.contains("invalid pin") ->
                 "Incorrect wallet PIN. Please try again."
+
+            lower.contains("dm_blocked") ->
+                "You can't message this account."
+
+            lower.contains("dm_closed") ->
+                "This account isn't accepting new messages right now."
+
+            lower.contains("dm_account_too_new") ->
+                "This account only accepts messages from older accounts."
+
+            lower.contains("dm_policy_following") ->
+                "This person only accepts messages from people they follow."
+
+            lower.contains("dm_policy_mutuals") ->
+                "Only mutual followers can message this account."
+
+            lower.contains("dm_policy_verified") ->
+                "This person only accepts messages from verified accounts."
+
+            lower.contains("dm_policy_campus") ->
+                "This person only accepts messages from their campus."
+
+            lower.contains("dm_policy_subscribers") ->
+                "Only subscribers and people they follow can message this account."
+
+            lower.contains("dm_request_media_disabled") ->
+                "Wait for this person to accept your message request before sending media."
+
+            lower.contains("account_unavailable") ->
+                "This account isn't available right now."
 
             msg.length > 160 -> fallback
             devLeakRegex.containsMatchIn(msg) -> fallback

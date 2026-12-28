@@ -15,6 +15,7 @@ import {
   Repeat,
   ShieldCheck,
   Sparkle,
+  Trophy,
   User,
   UsersThree,
   VideoCamera,
@@ -188,6 +189,7 @@ function getTypeStyle(type: string, iconSize = 10): { bg: string; icon: ReactNod
     campus: { bg: '#F59E0B', icon: <MapPin size={iconSize} weight="fill" color="currentColor" /> },
     verification: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
     affiliate: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
+    achievement: { bg: '#F59E0B', icon: <Trophy size={iconSize} weight="fill" color="currentColor" /> },
     system: { bg: '#64748B', icon: <Bell size={iconSize} weight="fill" color="currentColor" /> },
   };
   return map[type] || map.system;

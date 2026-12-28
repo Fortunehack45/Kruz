@@ -460,8 +460,8 @@ export function OnboardingAuth({
 
   const finishSignup = async () => {
     if (signupBusy) return;
-    const cleanName = fullName.trim().slice(0, 16) || 'Kruz User';
-    const cleanHandle = handle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24) || 'kruz_user';
+    const cleanName = fullName.trim().slice(0, 50) || 'Kruz User';
+    const cleanHandle = handle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15) || 'kruz_user';
     const email = emailOrPhone.trim();
     if (!email || !email.includes('@')) {
       setSignupErr('Please enter a valid email address in step 1 to create your account.');
@@ -730,7 +730,7 @@ export function OnboardingAuth({
                 ? await supabase.from('profiles').select('display_name, handle, campus, avatar_url').eq('id', uid).maybeSingle()
                 : { data: null };
               onComplete(
-                String(prof?.display_name || 'Kruz User').slice(0, 16),
+                String(prof?.display_name || 'Kruz User').slice(0, 50),
                 String(prof?.handle || email.split('@')[0] || 'kruz_user'),
                 String(prof?.campus || hub),
                 String(prof?.avatar_url || ''),
@@ -1106,7 +1106,7 @@ export function OnboardingAuth({
                 value={handle}
                 onChange={(e) => {
                   justPickedHandleRef.current = null;
-                  setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24));
+                  setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15));
                 }}
                 onFocus={() => setFocusedField('handle')}
                 onBlur={() => setFocusedField(null)}

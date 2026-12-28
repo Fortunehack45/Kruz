@@ -22,7 +22,7 @@ import type { AudioSpace, PostReply, PulsePost, StoryGroup, UserProfile } from '
 import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
-import { EmbeddedQuoteCard, PulsePostCard } from './PulsePostCard';
+import { EmbeddedQuoteCard, PulsePostCard, RepostedCommentCard } from './PulsePostCard';
 import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 import { StoriesRail } from './StoriesRail';
@@ -48,8 +48,13 @@ interface PulseFeedViewProps {
   campus: string;
   currentUser: UserProfile;
   openPostId: string | null;
+  initialFocusedReplyId?: string | null;
+  focusCommentNonce?: number;
   expandSpacesNonce?: number;
+  repostedComments?: import('../types').RepostedCommentItem[];
+  onOpenRepostedComment?: (item: import('../types').RepostedCommentItem) => void;
   onOpenPost: (postId: string | null) => void;
+  onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
   onOpenStory?: (idx: number) => void;
   onOpenStoryComposer?: () => void;
   onJoinSpace: (space: AudioSpace) => void;
@@ -121,8 +126,13 @@ export function PulseFeedView({
   campus,
   currentUser,
   openPostId,
+  initialFocusedReplyId = null,
+  focusCommentNonce = 0,
   expandSpacesNonce = 0,
+  repostedComments = [],
+  onOpenRepostedComment,
   onOpenPost,
+  onOpenQuotedPost,
   onOpenStory,
   onOpenStoryComposer,
   onJoinSpace,
@@ -164,7 +174,8 @@ export function PulseFeedView({
   const [replyText, setReplyText] = useState('');
   const [replyImage, setReplyImage] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<{ id: string; handle: string } | null>(null);
-  const [focusedReplyId, setFocusedReplyId] = useState<string | null>(null);
+  const [focusedReplyId, setFocusedReplyId] = useState<string | null>(initialFocusedReplyId);
+  const [highlightedReplyId, setHighlightedReplyId] = useState<string | null>(null);
   const [replySort, setReplySort] = useState<ReplySort>('relevant');
   const [followingAuthor, setFollowingAuthor] = useState<Record<string, boolean>>({});
   const [hiddenPostIds, setHiddenPostIds] = useState<string[]>([]);
@@ -274,8 +285,12 @@ export function PulseFeedView({
     <EmbeddedQuoteCard
       quoted={qp}
       onClick={() => {
-        const targetId = qp.parentPostId || qp.id;
-        if (targetId && posts.some((x) => x.id === targetId)) onOpenPost(targetId);
+        if (onOpenQuotedPost) {
+          onOpenQuotedPost(qp);
+        } else {
+          const targetId = qp.parentPostId || qp.id;
+          if (targetId) onOpenPost(targetId);
+        }
       }}
     />
   );
@@ -287,11 +302,18 @@ export function PulseFeedView({
   }, [expandSpacesNonce]);
 
   useEffect(() => {
-    setFocusedReplyId(null);
+    setFocusedReplyId(initialFocusedReplyId || null);
     setReplyTarget(null);
     setReplyImage(null);
     setThreadScrolled(false);
-  }, [openPostId]);
+    if (openPostId && initialFocusedReplyId) {
+      setHighlightedReplyId(initialFocusedReplyId);
+      const t = window.setTimeout(() => setHighlightedReplyId((cur) => (cur === initialFocusedReplyId ? null : cur)), 2600);
+      return () => window.clearTimeout(t);
+    }
+    setHighlightedReplyId(null);
+    return undefined;
+  }, [openPostId, initialFocusedReplyId, focusCommentNonce]);
 
   const baseFilteredPosts = posts.filter((p) => {
     if (p.author.accountStatus === 'suspended' || p.author.isBanned) return false;
@@ -629,7 +651,17 @@ export function PulseFeedView({
           )}
 
           {/* Focus Post — Kruz Breathe 20px matte editorial card */}
-          <article className="k-thread-focal-card">
+          <article
+            className="k-thread-focal-card"
+            style={
+              focalReply && highlightedReplyId === focalReply.id
+                ? {
+                    background: 'rgba(255,79,4,0.09)',
+                    border: '1.5px solid rgba(255,79,4,0.65)',
+                  }
+                : undefined
+            }
+          >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
               <button
                 style={{ display: 'flex', alignItems: 'center', gap: 11, textAlign: 'left', minWidth: 0, flex: 1 }}
@@ -1434,6 +1466,15 @@ export function PulseFeedView({
       )}
 
       {/* Airy Kruz Matte Post Cards */}
+      {subTab !== 'campus' && repostedComments.length > 0 && onOpenRepostedComment && repostedComments.slice(0, 6).map((rc) => (
+        <RepostedCommentCard
+          key={`rcfeed-${rc.repostKey}`}
+          item={rc}
+          isSelfReposter={Boolean(currentUser.handle) && rc.reposterHandle.toLowerCase() === currentUser.handle.toLowerCase()}
+          onOpenTarget={onOpenRepostedComment}
+          onOpenProfile={(h) => onOpenProfile({ ...currentUser, id: '', handle: h, name: h })}
+        />
+      ))}
       {filteredPosts.length === 0 ? (
         <div style={{ padding: '48px 24px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
           <strong style={{ fontSize: 16, color: 'var(--ink-primary)' }}>No posts yet</strong>
@@ -1450,6 +1491,7 @@ export function PulseFeedView({
           isPinned={post.id === pinnedPostId}
           menuItems={buildPostMenuItems(post)}
           onOpenPost={(id) => onOpenPost(id)}
+          onOpenQuotedPost={onOpenQuotedPost}
           onOpenProfile={onOpenProfile}
           onSearchHashtag={(t) => onToast(t)}
           onOpenUrl={onOpenUrl}

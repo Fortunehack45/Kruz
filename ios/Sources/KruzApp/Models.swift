@@ -431,6 +431,8 @@ public struct QuotedPostSnapshot: Identifiable, Hashable {
     public var mediaItems: [PostMediaItem] = []
     public var isComment: Bool = false
     public var parentPostId: String? = nil
+    public var parentPostKind: String? = nil
+    public var parentCommunitySlug: String? = nil
     public var authorSuspended: Bool = false
 }
 
@@ -690,6 +692,37 @@ public struct ReelCommentItem: Identifiable, Hashable {
     public var isCreator: Bool = false
     public var likedByCreator: Bool = false
     public var replies: [ReelCommentItem] = []
+}
+
+public struct RepostedCommentItem: Identifiable, Hashable {
+    public let id: String
+    public let repostKey: String
+    public let reposterHandle: String
+    public let reposterName: String
+    public var repostedAt: String = ""
+    public let parentPostId: String
+    public var parentPostKind: String = "pulse"
+    public var parentCommunitySlug: String? = nil
+    public var parentPostSnippet: String = ""
+    public var parentPostAuthorHandle: String = ""
+    public let authorName: String
+    public let handle: String
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
+    public var verified: Bool = false
+    public var isOrg: Bool = false
+    public var isGov: Bool = false
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+    public let body: String
+    public var mediaUrl: String? = nil
+    public var timeAgo: String = ""
+    public var likes: Int = 0
+    public var reposts: Int = 0
+    public var quotes: Int = 0
+    public var liked: Bool = false
+    public var reposted: Bool = false
+    public var bookmarked: Bool = false
 }
 
 public struct BookmarkedCommentItem: Identifiable, Hashable {
@@ -1335,6 +1368,7 @@ public struct NotificationItem: Identifiable, Hashable {
     public var actorId: String? = nil
     public var targetTab: String? = nil
     public var targetPostId: String? = nil
+    public var targetCommentId: String? = nil
     public var targetConversationId: String? = nil
     public var targetCommunitySlug: String? = nil
     public var txType: String? = nil

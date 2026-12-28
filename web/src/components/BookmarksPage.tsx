@@ -19,7 +19,8 @@ interface BookmarksPageProps {
   onOpenPulsePost: (postId: string) => void;
   onOpenSquadPost: (postId: string) => void;
   onOpenReels: () => void;
-  onOpenCommentPost?: (postKind: 'pulse' | 'squad' | 'reel', postId: string) => void;
+  onOpenCommentPost?: (postKind: 'pulse' | 'squad' | 'reel', postId: string, commentId?: string) => void;
+  onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
   onToggleBookmarkPulse: (postId: string) => void;
   onToggleBookmarkSquad: (postId: string) => void;
   onToggleBookmarkReel: (reelId: string) => void;
@@ -272,7 +273,7 @@ export function BookmarksPage({
               filteredComments.map((c) => (
                 <div
                   key={c.id}
-                  onClick={() => onOpenCommentPost?.(c.postKind, c.postId)}
+                  onClick={() => onOpenCommentPost?.(c.postKind, c.postId, c.id)}
                   style={{
                     padding: '14px 16px',
                     borderBottom: '1px solid var(--border-hairline)',

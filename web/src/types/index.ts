@@ -57,6 +57,7 @@ export interface UserProfile {
   website?: string;
   followers: number;
   following: number;
+  karmaScore?: number;
   followsMe?: boolean;
   email?: string;
   joinedDate?: string;
@@ -196,6 +197,8 @@ export interface PostReply {
 export interface PulsePost {
   id: string;
   author: UserProfile;
+  isDeleted?: boolean;
+  deletedReason?: 'author' | 'moderator' | 'suspended' | 'system' | 'not_found';
   collabUsers?: Pick<UserProfile, 'name' | 'initials' | 'avatarUrl' | 'accentColor'>[];
   timeAgo: string;
   timestampFull?: string;
@@ -241,7 +244,11 @@ export interface PulsePost {
     body: string;
     isComment?: boolean;
     parentPostId?: string;
+    parentPostKind?: 'pulse' | 'squad' | 'reel';
+    parentCommunitySlug?: string;
     authorSuspended?: boolean;
+    isDeleted?: boolean;
+    deletedReason?: 'author' | 'moderator' | 'suspended' | 'system' | 'not_found';
   };
   mediaCard?: {
     title: string;
@@ -285,6 +292,8 @@ export interface SquadComment {
 export interface SquadPost {
   id: string;
   community: string;
+  isDeleted?: boolean;
+  deletedReason?: 'author' | 'moderator' | 'suspended' | 'system' | 'not_found';
   communityColor: string;
   communityAvatarUrl?: string;
   author: string;
@@ -361,6 +370,37 @@ export interface ReelComment {
   isCreator?: boolean;
   likedByCreator?: boolean;
   replies?: Omit<ReelComment, 'replies'>[];
+}
+
+export interface RepostedCommentItem {
+  id: string;
+  repostKey: string;
+  reposterHandle: string;
+  reposterName: string;
+  repostedAt?: string;
+  parentPostId: string;
+  parentPostKind: 'pulse' | 'squad' | 'reel';
+  parentCommunitySlug?: string;
+  parentPostSnippet?: string;
+  parentPostAuthorHandle?: string;
+  authorName: string;
+  handle: string;
+  avatarUrl?: string;
+  avatarShape?: AvatarShape;
+  verified?: boolean;
+  isOrg?: boolean;
+  isGov?: boolean;
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  body: string;
+  mediaUrl?: string;
+  timeAgo: string;
+  likes: number;
+  reposts: number;
+  quotes: number;
+  liked?: boolean;
+  reposted?: boolean;
+  bookmarked?: boolean;
 }
 
 export interface BookmarkedCommentItem {
@@ -795,6 +835,7 @@ export interface NotificationItem {
     | 'campus'
     | 'verification'
     | 'affiliate'
+    | 'achievement'
     | 'system';
   category: 'mention' | 'reply' | 'follow' | 'visit' | 'campus' | 'like' | 'vibe' | 'space' | 'chat' | 'wallet' | 'account' | 'social';
   actorName: string;
@@ -814,6 +855,7 @@ export interface NotificationItem {
   actorId?: string;
   targetTab?: AppTab | 'wallet';
   targetPostId?: string;
+  targetCommentId?: string;
   targetConversationId?: string;
   targetCommunitySlug?: string;
   metadata?: Record<string, any>;
@@ -957,4 +999,58 @@ export interface NigerianBank {
   code: string;
   name: string;
   slug?: string;
+}
+
+export type AchievementDifficulty = 'starter' | 'easy' | 'medium' | 'hard' | 'legendary';
+
+export interface AchievementTier {
+  tier: number;
+  label: string;
+  threshold: number;
+  rim: string;
+  title: string;
+}
+
+export interface AchievementBadgeSummary {
+  slug: string;
+  name: string;
+  difficulty: AchievementDifficulty | string;
+  difficultyRank: number;
+  emblemKey: string;
+  enamelTop: string;
+  enamelBottom: string;
+  rim: string;
+  tierLevel: number;
+  isPinned: boolean;
+}
+
+export interface ProfileAchievementsSummary {
+  totalCatalog: number;
+  unlockedCount: number;
+  pinned: AchievementBadgeSummary[];
+}
+
+export interface AchievementItem {
+  slug: string;
+  name: string;
+  category: string;
+  difficulty: AchievementDifficulty | string;
+  difficultyRank: number;
+  description: string;
+  emblemKey: string;
+  enamelTop: string;
+  enamelBottom: string;
+  baseRim: string;
+  isStacked: boolean;
+  tiers: AchievementTier[];
+  rewardKz: number;
+  sortOrder: number;
+  unlocked: boolean;
+  tierLevel: number;
+  rim: string;
+  progress: number;
+  target: number;
+  unlockedAt?: string;
+  isPinned: boolean;
+  earnedMeta?: Record<string, string>;
 }

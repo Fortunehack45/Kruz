@@ -4,7 +4,7 @@ import Foundation
 /// everyday language meant for Kruz users — never exposing developer jargon.
 public enum KruzErrorFormatter {
     private static let devLeakPattern =
-        #"(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|jsonobject|jsonarray|illegalstate|oauth session verifier|\bpkce\b|env\s+var|service_role|monetization_config|http\s*[45]\d\d|\([45]\d\d\)|undefined|nullpointer|classcast|socketexception|connectexception|unknownhost|sslexception|\buuid\b|0x[0-9a-f]{4,}|nsurlerrordomain|nslocalized)"#
+        #"(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|record\s+"|has no field|column\s+"|pl/pgsql|cannot coerce|trigger\s+|function\s+public\.|stack\s*trace|jsonobject|jsonarray|illegalstate|oauth session verifier|\bpkce\b|env\s+var|service_role|monetization_config|http\s*[45]\d\d|\([45]\d\d\)|undefined|nullpointer|classcast|socketexception|connectexception|unknownhost|sslexception|\buuid\b|0x[0-9a-f]{4,}|nsurlerrordomain|nslocalized)"#
 
     private static let devLeakRegex = try? NSRegularExpression(
         pattern: devLeakPattern,
@@ -71,6 +71,36 @@ public enum KruzErrorFormatter {
         }
         if lower.contains("incorrect pin") || lower.contains("invalid pin") {
             return "Incorrect wallet PIN. Please try again."
+        }
+        if lower.contains("dm_blocked") {
+            return "You can't message this account."
+        }
+        if lower.contains("dm_closed") {
+            return "This account isn't accepting new messages right now."
+        }
+        if lower.contains("dm_account_too_new") {
+            return "This account only accepts messages from older accounts."
+        }
+        if lower.contains("dm_policy_following") {
+            return "This person only accepts messages from people they follow."
+        }
+        if lower.contains("dm_policy_mutuals") {
+            return "Only mutual followers can message this account."
+        }
+        if lower.contains("dm_policy_verified") {
+            return "This person only accepts messages from verified accounts."
+        }
+        if lower.contains("dm_policy_campus") {
+            return "This person only accepts messages from their campus."
+        }
+        if lower.contains("dm_policy_subscribers") {
+            return "Only subscribers and people they follow can message this account."
+        }
+        if lower.contains("dm_request_media_disabled") {
+            return "Wait for this person to accept your message request before sending media."
+        }
+        if lower.contains("account_unavailable") {
+            return "This account isn't available right now."
         }
         if msg.count > 160 {
             return fallback

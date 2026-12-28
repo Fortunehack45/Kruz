@@ -827,6 +827,73 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
+    // ─── v64 Achievements Routes ──────────────────────────────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/achievements/catalog') {
+      const rows = await fetchSupabaseTable(
+        'achievements',
+        'is_active=eq.true&order=difficulty_rank.asc,sort_order.asc',
+      );
+      return sendJson(req, res, 200, { ok: true, items: Array.isArray(rows) ? rows : [] });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/achievements/summary') {
+      const handle = String(url.searchParams.get('handle') || '').trim().replace(/^@+/, '');
+      if (!handle) {
+        return sendJson(req, res, 400, { ok: false, error: 'Missing handle' });
+      }
+      const rpc = await callSupabaseRpc('get_profile_achievements_summary', { p_handle: handle });
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/achievements/profile') {
+      const handle = String(url.searchParams.get('handle') || '').trim().replace(/^@+/, '');
+      if (!handle) {
+        return sendJson(req, res, 400, { ok: false, error: 'Missing handle' });
+      }
+      const bearer = String(req.headers.authorization || '').startsWith('Bearer ')
+        ? String(req.headers.authorization).slice(7).trim()
+        : '';
+      const rpc = await callSupabaseRpc('list_profile_achievements', { p_handle: handle }, bearer || undefined);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/achievements/pin') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const slug = String(body.slug || body.p_slug || '').trim();
+      if (!slug) {
+        return sendJson(req, res, 400, { ok: false, error: 'Missing achievement slug' });
+      }
+      const rpc = await callSupabaseRpc('toggle_pin_achievement', { p_slug: slug }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/achievements/recompute') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('recompute_my_achievements', {}, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/achievements/grant') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const userId = String(body.userId || body.user_id || body.p_user_id || '').trim();
+      const slug = String(body.slug || body.p_slug || '').trim();
+      const reason = String(body.reason || body.p_reason || '').trim();
+      if (!userId || !slug) {
+        return sendJson(req, res, 400, { ok: false, error: 'userId and slug are required' });
+      }
+      const rpc = await callSupabaseRpc(
+        'admin_grant_achievement',
+        { p_user_id: userId, p_slug: slug, p_reason: reason },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/admin/reports') {
       const auth = await requireAdmin(req, res);
       if (!auth) return;

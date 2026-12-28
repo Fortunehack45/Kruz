@@ -9,7 +9,8 @@ import {
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
 import { supabase } from '../services/supabase';
-import { searchProfiles, toggleFollow } from '../services/kruzApi';
+import { fetchMyFollowingHandles, searchProfiles, toggleFollow } from '../services/kruzApi';
+import { getFollowingHandles, subscribeFollowingHandles } from '../services/kruzCache';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { PersonRowSkeleton, PulsePostSkeleton, SearchCommunityStripSkeleton, SearchReelGridSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
@@ -79,7 +80,19 @@ export function SearchPage({
   const [query, setQuery] = useState(initialQuery);
   const [tab, setTab] = useState<'top' | 'posts' | 'reels' | 'squads' | 'people'>(initialTab);
   const [recents, setRecents] = useState<string[]>([]);
-  const [followed, setFollowed] = useState<Record<string, boolean>>({});
+  const [followed, setFollowed] = useState<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    getFollowingHandles().forEach((h) => { map[h] = true; });
+    return map;
+  });
+
+  useEffect(() => {
+    return subscribeFollowingHandles((set) => {
+      const next: Record<string, boolean> = {};
+      set.forEach((h) => { next[h] = true; });
+      setFollowed(next);
+    });
+  }, []);
   const [showFilter, setShowFilter] = useState(false);
   const [campusFilter, setCampusFilter] = useState('All');
   const [sortBy, setSortBy] = useState<'relevant' | 'latest'>('relevant');
@@ -109,6 +122,7 @@ export function SearchPage({
             if (h) nextFollowed[String(h).toLowerCase()] = true;
           }
         }
+        if (myId) void fetchMyFollowingHandles();
         if (Array.isArray(sugRows) && sugRows.length > 0) {
           for (const u of sugRows as any[]) {
             if (u.is_following && u.handle) nextFollowed[String(u.handle).toLowerCase()] = true;

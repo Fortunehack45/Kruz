@@ -32,6 +32,8 @@ interface ReelsViewProps {
   initialCommentReelId?: string | null;
   initialReelId?: string | null;
   initialOpenComments?: boolean;
+  initialCommentId?: string | null;
+  focusCommentNonce?: number;
   repostedReelNotes?: Record<string, string>;
   onToggleLike: (id: string) => void;
   onToggleBookmark: (id: string) => void;
@@ -62,6 +64,8 @@ export function ReelsView({
   initialCommentReelId = null,
   initialReelId = null,
   initialOpenComments = false,
+  initialCommentId = null,
+  focusCommentNonce = 0,
   repostedReelNotes = {},
   onToggleLike,
   onToggleBookmark,
@@ -93,6 +97,7 @@ export function ReelsView({
   const [commentDraft, setCommentDraft] = useState('');
   const [replyTo, setReplyTo] = useState<{ id: string; user: string } | null>(null);
   const [expandedReplies, setExpandedReplies] = useState<Record<string, boolean>>({});
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
   const [likedComments, setLikedComments] = useState<Record<string, boolean>>({});
   const [followStage, setFollowStage] = useState<Record<string, 'plus' | 'confirming' | 'gone'>>({});
   const [tipsEnabledByHandle, setTipsEnabledByHandle] = useState<Record<string, boolean>>({});
@@ -146,13 +151,34 @@ export function ReelsView({
     reels.find((r) => r.id === (commentReelId || focusedReelId)) || visible[0] || null;
 
   useEffect(() => {
-    if (!initialReelId) return;
+    if (!initialReelId) return undefined;
     const el = document.querySelector(`[data-reel-id="${initialReelId}"]`);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (initialOpenComments && reels.some((r) => r.id === initialReelId)) {
+    const targetReel = reels.find((r) => r.id === initialReelId);
+    if (targetReel && (initialOpenComments || initialCommentId)) {
+      setFocusedReelId(initialReelId);
       setCommentReelId(initialReelId);
+      if (initialCommentId) {
+        const parent = targetReel.comments.find((c) => c.replies?.some((rep) => rep.id === initialCommentId));
+        if (parent) {
+          setExpandedReplies((prev) => ({ ...prev, [parent.id]: true }));
+        }
+        setHighlightedCommentId(initialCommentId);
+        const scrollT = window.setTimeout(() => {
+          const cEl = document.querySelector(`[data-reel-comment-id="${initialCommentId}"]`);
+          if (cEl) cEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 160);
+        const clearT = window.setTimeout(() => {
+          setHighlightedCommentId((cur) => (cur === initialCommentId ? null : cur));
+        }, 2700);
+        return () => {
+          window.clearTimeout(scrollT);
+          window.clearTimeout(clearT);
+        };
+      }
     }
-  }, [initialReelId, initialOpenComments, reels]);
+    return undefined;
+  }, [initialReelId, initialOpenComments, initialCommentId, focusCommentNonce, reels]);
 
   const handleStageTap = (reel: ReelItem, e: React.MouseEvent<HTMLElement>) => {
     const now = Date.now();
@@ -229,7 +255,20 @@ export function ReelsView({
 
           return (
             <div key={c.id}>
-              <div className="tt-comment-row">
+              <div
+                data-reel-comment-id={c.id}
+                className="tt-comment-row"
+                style={
+                  highlightedCommentId === c.id
+                    ? {
+                        background: 'rgba(255,79,4,0.14)',
+                        border: '1px solid rgba(255,79,4,0.62)',
+                        borderRadius: 12,
+                        padding: '6px 8px',
+                      }
+                    : undefined
+                }
+              >
                 <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={cBadgeIsOrg ? 'square' : 'circle'} size={34} />
                 <div style={{ minWidth: 0 }}>
                   <div className="tt-comment-user" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -338,7 +377,22 @@ export function ReelsView({
                     const rLiked = Boolean(r.liked || likedComments[r.id]);
                     const rLikes = r.likes;
                     return (
-                      <div key={r.id} className="tt-comment-row" style={{ gridTemplateColumns: '26px 1fr 38px' }}>
+                      <div
+                        key={r.id}
+                        data-reel-comment-id={r.id}
+                        className="tt-comment-row"
+                        style={
+                          highlightedCommentId === r.id
+                            ? {
+                                gridTemplateColumns: '26px 1fr 38px',
+                                background: 'rgba(255,79,4,0.14)',
+                                border: '1px solid rgba(255,79,4,0.62)',
+                                borderRadius: 12,
+                                padding: '6px 8px',
+                              }
+                            : { gridTemplateColumns: '26px 1fr 38px' }
+                        }
+                      >
                         <Avatar initials={r.initials} color={r.color} src={r.avatarUrl} size={26} />
                         <div style={{ minWidth: 0 }}>
                           <div className="tt-comment-user">

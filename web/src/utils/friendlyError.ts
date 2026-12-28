@@ -1,5 +1,5 @@
 const DEV_LEAK_RE =
-  /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|oauth session verifier|\bpkce\b|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d|\([45]\d\d\)|typeerror|referenceerror|failed to fetch|load failed|networkerror|\buuid\b)/i;
+  /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|null value in column|violates\s+\w+|relation\s+"|record\s+"|has no field|column\s+"|pl\/pgsql|cannot coerce|trigger\s+|function\s+public\.|stack\s*trace|oauth session verifier|\bpkce\b|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d|\([45]\d\d\)|typeerror|referenceerror|failed to fetch|load failed|networkerror|\buuid\b)/i;
 
 /**
  * Translates raw network, auth, or server errors into clear everyday language
@@ -71,6 +71,36 @@ export function friendlyError(
   }
   if (lower.includes('invalid pin') || lower.includes('incorrect pin')) {
     return 'Incorrect wallet PIN. Please try again.';
+  }
+  if (lower.includes('dm_blocked')) {
+    return "You can't message this account.";
+  }
+  if (lower.includes('dm_closed')) {
+    return "This account isn't accepting new messages right now.";
+  }
+  if (lower.includes('dm_account_too_new')) {
+    return 'This account only accepts messages from older accounts.';
+  }
+  if (lower.includes('dm_policy_following')) {
+    return 'This person only accepts messages from people they follow.';
+  }
+  if (lower.includes('dm_policy_mutuals')) {
+    return 'Only mutual followers can message this account.';
+  }
+  if (lower.includes('dm_policy_verified')) {
+    return 'This person only accepts messages from verified accounts.';
+  }
+  if (lower.includes('dm_policy_campus')) {
+    return 'This person only accepts messages from their campus.';
+  }
+  if (lower.includes('dm_policy_subscribers')) {
+    return 'Only subscribers and people they follow can message this account.';
+  }
+  if (lower.includes('dm_request_media_disabled')) {
+    return 'Wait for this person to accept your message request before sending media.';
+  }
+  if (lower.includes('account_unavailable')) {
+    return "This account isn't available right now.";
   }
   if (msg.length > 160 || DEV_LEAK_RE.test(msg)) {
     return fallback;

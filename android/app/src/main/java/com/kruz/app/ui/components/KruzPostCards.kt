@@ -145,24 +145,15 @@ fun KruzPollCard(
 @Composable
 fun EmbeddedQuoteCard(
     quote: QuotedPostSnapshot,
-    onClick: (String) -> Unit,
+    onClick: (QuotedPostSnapshot) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    if (quote.isDeleted) {
+        KruzInlinePostTombstone(reason = PostTombstoneReason.fromServer(quote.deletedReason))
+        return
+    }
     if (quote.authorSuspended) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(p.bgSubtle)
-                .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-        ) {
-            Text(
-                "This post is from a suspended account.",
-                color = p.inkMuted,
-                fontSize = 13.5.sp,
-            )
-        }
+        KruzInlinePostTombstone(reason = PostTombstoneReason.AUTHOR_SUSPENDED)
         return
     }
     Column(
@@ -171,7 +162,7 @@ fun EmbeddedQuoteCard(
             .clip(RoundedCornerShape(14.dp))
             .background(p.bgCanvas)
             .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-            .clickable { onClick(quote.parentPostId?.takeIf { it.isNotBlank() } ?: quote.id) }
+            .clickable { onClick(quote) }
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -243,7 +234,7 @@ fun KruzPulsePostCard(
     repostBannerText: String? = null,
     menuActions: List<KruzMenuAction> = emptyList(),
     onOpenPost: (String) -> Unit,
-    onOpenQuotedPost: (String) -> Unit = onOpenPost,
+    onOpenQuotedPost: (QuotedPostSnapshot) -> Unit = { q -> onOpenPost(q.parentPostId?.takeIf { it.isNotBlank() } ?: q.id) },
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
@@ -337,7 +328,7 @@ fun KruzPulsePostCard(
         }
 
         if (part.quotedPost != null) {
-            EmbeddedQuoteCard(part.quotedPost) { qid -> onOpenQuotedPost(qid) }
+            EmbeddedQuoteCard(part.quotedPost) { q -> onOpenQuotedPost(q) }
         }
     }
 
@@ -840,6 +831,151 @@ fun KruzSquadPostCard(
             ) {
                 Icon(KruzIcons.ShareFat, contentDescription = "Share", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
             }
+        }
+    }
+}
+
+/** Matte Kruz card for a reposted comment/reply across Home feed and Profile Reposts tab. */
+@Composable
+fun KruzRepostedCommentCard(
+    item: com.kruz.app.model.RepostedCommentItem,
+    isSelfReposter: Boolean = false,
+    onOpenTarget: (com.kruz.app.model.RepostedCommentItem) -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    val kindLabel = when (item.parentPostKind.lowercase()) {
+        "reel" -> "Reel comment"
+        "squad" -> "Squad comment"
+        else -> "reply"
+    }
+    val parentLabel = when (item.parentPostKind.lowercase()) {
+        "reel" -> "reel"
+        "squad" -> "Squad post"
+        else -> "post"
+    }
+    val initials = item.authorName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2).uppercase().ifBlank { "K" }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+            .clickable { onOpenTarget(item) }
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(KruzIcons.RepeatBold, contentDescription = null, tint = p.emerald, modifier = Modifier.size(13.5.dp))
+            Text(
+                if (isSelfReposter) "You reposted a $kindLabel" else "${item.reposterName.ifBlank { "@${item.reposterHandle}" }} reposted a $kindLabel",
+                color = p.emerald,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            modifier = Modifier.clickable { if (item.handle.isNotBlank()) onOpenProfile(item.handle) },
+        ) {
+            KruzAvatar(
+                initials = initials,
+                colorHex = if (item.isOrg) 0xFF1F2430 else 0xFF2E323B,
+                avatarUrl = item.avatarUrl,
+                size = 34.dp,
+                isSquare = item.isSquareAvatar,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        item.authorName.ifBlank { "@${item.handle}" },
+                        color = p.inkPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (item.verified) VerifiedBadge(size = 13.dp, isOrg = item.isOrg, isGov = item.isGov)
+                    if (!item.affiliatedOrg.isNullOrBlank()) {
+                        KruzAffiliateBadge(orgName = item.affiliatedOrg, avatarUrl = item.affiliatedOrgAvatarUrl, size = 13.dp)
+                    }
+                }
+                Text(
+                    "@${item.handle}${if (item.timeAgo.isNotBlank()) " · ${item.timeAgo}" else ""}",
+                    color = p.inkMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (item.body.isNotBlank()) {
+            Text(
+                item.body,
+                color = p.inkPrimary,
+                fontSize = 14.5.sp,
+                lineHeight = 20.5.sp,
+            )
+        }
+        if (!item.mediaUrl.isNullOrBlank()) {
+            KruzMediaGrid(
+                media = listOf(PostMediaItem(url = item.mediaUrl)),
+                maxHeightDp = 160.dp,
+                postId = item.id,
+                authorName = item.authorName,
+                authorHandle = item.handle,
+                authorAvatarUrl = item.avatarUrl,
+                authorIsSquare = item.isSquareAvatar,
+                authorVerified = item.verified,
+                authorIsOrg = item.isOrg,
+                authorIsGov = item.isGov,
+                authorAffiliatedOrg = item.affiliatedOrg,
+                authorAffiliatedOrgAvatarUrl = item.affiliatedOrgAvatarUrl,
+                caption = item.body,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(p.bgCanvas)
+                .border(1.dp, p.borderHairline, RoundedCornerShape(12.dp))
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    buildString {
+                        append("View $kindLabel on ")
+                        if (item.parentPostAuthorHandle.isNotBlank()) append("@${item.parentPostAuthorHandle}'s ")
+                        append(parentLabel)
+                    },
+                    color = p.brand,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (item.parentPostSnippet.isNotBlank()) {
+                    Text(
+                        item.parentPostSnippet,
+                        color = p.inkMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(KruzIcons.CaretRightBold, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
         }
     }
 }

@@ -570,3 +570,27 @@ test('assemblePulseThreads & updatePulseOrThreadChild group linked posts and iso
   const removed = removePulseOrThreadChild(liked, 'c2');
   assert.deepEqual(removed.find((p) => p.id === 'r1').threadChildren.map((c) => c.id), ['c1']);
 });
+
+test('v65 space friendly error scrub and reposted/quoted comment deep-link contract', () => {
+  assert.equal(
+    friendlyError('record "new" has no field "sender_id"', 'Could not start Space. Please try again.'),
+    'Could not start Space. Please try again.',
+  );
+  assert.equal(
+    friendlyError('column "foo" does not exist', 'Fallback'),
+    'Fallback',
+  );
+  assert.equal(
+    friendlyError('Your account is suspended and cannot perform this action', 'Fallback'),
+    'Your account is suspended and cannot perform this action',
+  );
+  const kruzApiSrc = fs.readFileSync(path.join(webRoot, 'src/services/kruzApi.ts'), 'utf8');
+  assert.ok(kruzApiSrc.includes('post:posts!post_comments_post_id_fkey(id,kind,community_slug)'));
+  assert.ok(kruzApiSrc.includes('list_profile_reposted_comments'));
+  assert.ok(kruzApiSrc.includes('list_feed_reposted_comments'));
+  assert.ok(kruzApiSrc.includes('fetchSinglePostByIdWithComments'));
+  const cardSrc = fs.readFileSync(path.join(webRoot, 'src/components/PulsePostCard.tsx'), 'utf8');
+  assert.ok(cardSrc.includes('onOpenQuotedPost'));
+  assert.ok(cardSrc.includes('RepostedCommentCard'));
+  assert.ok(!cardSrc.includes('allPosts.some((x) => x.id === targetId)'));
+});

@@ -63,6 +63,9 @@ struct SettingsPrivacyView: View {
 
                 // Notifications (14-Key Prefs)
                 Section("Notifications & Privacy") {
+                    NavigationLink("Direct Messages") {
+                        dmPrivacyView
+                    }
                     NavigationLink("Notifications (14 controls)") {
                         notificationsPrefsView
                     }
@@ -251,6 +254,105 @@ struct SettingsPrivacyView: View {
             .onChange(of: binding.wrappedValue) { _ in
                 Task { _ = await KruzBackendClient.shared.updateNotificationPreferences(notifPrefs) }
             }
+    }
+
+    @State private var dmSettings = KruzBackendClient.DmPrivacySettings()
+    @State private var dmLoaded = false
+
+    private var dmPrivacyView: some View {
+        let policyOptions: [(String, String, String)] = [
+            ("everyone", "Everyone", "Anyone on Kruz can message you"),
+            ("verified", "Verified users", "Only verified accounts and people you follow"),
+            ("campus", "Same campus", "Only people from your campus and people you follow"),
+            ("following", "People you follow", "Only accounts you follow can start a new chat"),
+            ("mutuals", "Mutual followers", "Only people who follow you back"),
+            ("subscribers", "Subscribers & following", "Active paid subscribers and people you follow"),
+            ("nobody", "No one", "Pause all new message requests"),
+        ]
+        return Form {
+            Section("Who can message you") {
+                ForEach(policyOptions, id: \.0) { opt in
+                    Button {
+                        let prev = dmSettings
+                        dmSettings.dmPolicy = opt.0
+                        let next = dmSettings
+                        Task {
+                            let ok = await KruzBackendClient.shared.updateDmPrivacySettings(next)
+                            if !ok {
+                                await MainActor.run { dmSettings = prev }
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(opt.1)
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                Text(opt.2)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            if dmSettings.dmPolicy == opt.0 {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(palette.brand)
+                            }
+                        }
+                    }
+                }
+            }
+            Section("Spam & request filters") {
+                Picker("Minimum account age", selection: $dmSettings.minAccountAgeDays) {
+                    Text("Any age").tag(0)
+                    Text("7+ days").tag(7)
+                    Text("30+ days").tag(30)
+                }
+                .onChange(of: dmSettings.minAccountAgeDays) { _ in
+                    let next = dmSettings
+                    Task { _ = await KruzBackendClient.shared.updateDmPrivacySettings(next) }
+                }
+                Toggle("Filter non-mutuals to Requests", isOn: $dmSettings.routeNonMutualsToRequests)
+                    .tint(palette.brand)
+                    .onChange(of: dmSettings.routeNonMutualsToRequests) { _ in
+                        let next = dmSettings
+                        Task { _ = await KruzBackendClient.shared.updateDmPrivacySettings(next) }
+                    }
+                Toggle("Allow media in requests", isOn: $dmSettings.allowMediaInRequests)
+                    .tint(palette.brand)
+                    .onChange(of: dmSettings.allowMediaInRequests) { _ in
+                        let next = dmSettings
+                        Task { _ = await KruzBackendClient.shared.updateDmPrivacySettings(next) }
+                    }
+                Toggle("Read receipts in requests", isOn: $dmSettings.readReceiptsInRequests)
+                    .tint(palette.brand)
+                    .onChange(of: dmSettings.readReceiptsInRequests) { _ in
+                        let next = dmSettings
+                        Task { _ = await KruzBackendClient.shared.updateDmPrivacySettings(next) }
+                    }
+            }
+            Section("Who can add you to groups") {
+                Picker("Group invites", selection: $dmSettings.allowGroupInvites) {
+                    Text("Everyone").tag("everyone")
+                    Text("Following").tag("following")
+                    Text("Mutuals").tag("mutuals")
+                    Text("No one").tag("nobody")
+                }
+                .onChange(of: dmSettings.allowGroupInvites) { _ in
+                    let next = dmSettings
+                    Task { _ = await KruzBackendClient.shared.updateDmPrivacySettings(next) }
+                }
+            }
+        }
+        .navigationTitle("Direct Messages")
+        .task {
+            guard !dmLoaded else { return }
+            if let loaded = await KruzBackendClient.shared.getDmPrivacySettings() {
+                await MainActor.run {
+                    dmSettings = loaded
+                    dmLoaded = true
+                }
+            }
+        }
     }
 
     private var aiPrivacyView: some View {

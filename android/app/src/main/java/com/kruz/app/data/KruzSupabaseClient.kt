@@ -595,11 +595,11 @@ object KruzSupabaseClient {
     ): Boolean = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext false
         runCatching {
-            val safeHandle = handle.lowercase().replace(Regex("[^a-z0-9_]"), "").take(24).ifBlank { "kruz_${uid.take(6)}" }
+            val safeHandle = handle.lowercase().replace(Regex("[^a-z0-9_]"), "").take(15).ifBlank { "kruz_${uid.take(6)}" }
             val payload = JSONObject()
                 .put("id", uid)
                 .put("handle", safeHandle)
-                .put("display_name", displayName.trim().take(16).ifBlank { "Kruz User" })
+                .put("display_name", displayName.trim().take(50).ifBlank { "Kruz User" })
                 .put("campus", campus.ifBlank { "ALL" })
                 .put("home_hub", homeHub.ifBlank { "Lagos" })
                 .put("bio", bio.take(160))
@@ -989,7 +989,28 @@ object KruzSupabaseClient {
     suspend fun getProfileRelationship(targetHandle: String): Result<JSONObject> =
         rpc("get_profile_relationship", JSONObject().put("p_target_handle", targetHandle.trim().removePrefix("@")))
             .mapCatching { JSONObject(it) }
-            .onSuccess { obj -> KruzFastCache.putRelationship(targetHandle, obj) }
+            .onSuccess { obj ->
+                KruzFastCache.putRelationship(targetHandle, obj)
+                KruzFastCache.setFollowState(
+                    handle = targetHandle,
+                    following = obj.optBoolean("following", false),
+                    followersCount = if (obj.has("followers_count")) obj.optInt("followers_count", -1) else null,
+                )
+            }
+
+    suspend fun fetchMyFollowingHandles(): Set<String> =
+        rpc("get_my_following_handles", JSONObject())
+            .mapCatching { raw ->
+                val arr = JSONArray(raw)
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val h = arr.optString(i).trim().removePrefix("@").lowercase()
+                        if (h.isNotEmpty()) add(h)
+                    }
+                }
+            }
+            .onSuccess { KruzFastCache.setFollowingHandles(it) }
+            .getOrDefault(emptySet())
 
     suspend fun getMyModerationStatus(): Result<JSONObject> =
         rpc("get_my_account_moderation_status", JSONObject()).mapCatching { JSONObject(it) }
@@ -997,9 +1018,28 @@ object KruzSupabaseClient {
     suspend fun submitAccountAppeal(message: String): Result<JSONObject> =
         rpc("submit_account_appeal", JSONObject().put("p_message", message.trim())).mapCatching { JSONObject(it) }
 
+    suspend fun fetchAchievementsSummary(handle: String): Result<JSONObject> =
+        rpc("get_profile_achievements_summary", JSONObject().put("p_handle", handle.trim().removePrefix("@")))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun fetchProfileAchievements(handle: String): Result<JSONObject> =
+        rpc("list_profile_achievements", JSONObject().put("p_handle", handle.trim().removePrefix("@")))
+            .mapCatching { JSONObject(it) }
+
+    suspend fun togglePinAchievement(slug: String): Result<JSONObject> =
+        rpc("toggle_pin_achievement", JSONObject().put("p_slug", slug.trim()))
+            .mapCatching { JSONObject(it) }
+
     suspend fun toggleFollow(targetHandle: String): Result<JSONObject> =
         rpc("toggle_follow", JSONObject().put("p_target_handle", targetHandle.trim().removePrefix("@")))
             .mapCatching { JSONObject(it) }
+            .onSuccess { obj ->
+                KruzFastCache.setFollowState(
+                    handle = targetHandle,
+                    following = obj.optBoolean("following", false),
+                    followersCount = if (obj.has("followers_count")) obj.optInt("followers_count", -1) else null,
+                )
+            }
 
     suspend fun setPostNotificationMode(targetHandle: String, mode: String): Result<JSONObject> =
         rpc(
@@ -1205,7 +1245,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "post_comments",
-            "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&id=in.($inList)",
+            "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),post:posts!post_comments_post_id_fkey(id,kind,community_slug)&id=in.($inList)",
         )
     }
 
@@ -1317,31 +1357,64 @@ object KruzSupabaseClient {
             .mapCatching { JSONArray(it) }
             .getOrDefault(JSONArray())
 
+    suspend fun listProfileRepostedComments(handle: String, limit: Int = 40): JSONArray =
+        rpc(
+            "list_profile_reposted_comments",
+            JSONObject()
+                .put("p_handle", handle.trim().removePrefix("@"))
+                .put("p_limit", limit),
+        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    suspend fun listFeedRepostedComments(limit: Int = 20): JSONArray =
+        rpc(
+            "list_feed_reposted_comments",
+            JSONObject().put("p_limit", limit),
+        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
+    data class EngagementResult(
+        val ok: Boolean,
+        val active: Boolean = false,
+        val code: String? = null,
+        val deletedReason: String? = null,
+        val message: String? = null,
+    )
+
+    suspend fun fetchPostAvailability(postId: String): JSONObject? =
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) null
+        else rpc("get_post_availability", JSONObject().put("p_post_id", postId))
+            .mapCatching { JSONObject(it) }
+            .getOrNull()
+
+    suspend fun togglePostEngagementDetailed(
+        postId: String,
+        kind: String,
+        note: String? = null,
+    ): EngagementResult = withContext(Dispatchers.IO) {
+        if (!isSignedIn || !Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
+            return@withContext EngagementResult(ok = false, code = "INVALID")
+        }
+        val body = JSONObject()
+            .put("p_post_id", postId)
+            .put("p_kind", kind)
+            .put("p_note", if (note != null) note.trim().take(280) else JSONObject.NULL)
+        val res = rpc("toggle_post_engagement", body).mapCatching { JSONObject(it) }
+        val obj = res.getOrNull() ?: return@withContext EngagementResult(ok = false, code = "NETWORK")
+        val ok = obj.optBoolean("ok", false)
+        EngagementResult(
+            ok = ok,
+            active = obj.optBoolean("active", false),
+            code = optClean(obj, "code"),
+            deletedReason = optClean(obj, "deleted_reason"),
+            message = optClean(obj, "message"),
+        )
+    }
+
     suspend fun togglePostEngagement(
         postId: String,
         kind: String,
         active: Boolean,
         note: String? = null,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val uid = currentUserId ?: return@withContext false
-        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) return@withContext false
-        runCatching {
-            if (active) {
-                val payload = JSONObject()
-                    .put("post_id", postId)
-                    .put("user_id", uid)
-                    .put("kind", kind)
-                if (note != null) {
-                    payload.put("note", note.trim().take(280))
-                }
-                val headers = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")
-                val res = request("POST", "$SUPABASE_URL/rest/v1/post_engagements?on_conflict=post_id,user_id,kind", payload.toString(), accessToken, headers)
-                res.first in 200..299
-            } else {
-                deleteRow("post_engagements", "post_id=eq.$postId&user_id=eq.$uid&kind=eq.$kind")
-            }
-        }.getOrDefault(false)
-    }
+    ): Boolean = togglePostEngagementDetailed(postId, kind, note).ok
 
     suspend fun setSquadVoteRpc(postId: String, vote: Int): Result<JSONObject> =
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
@@ -1362,8 +1435,21 @@ object KruzSupabaseClient {
         rpc("toggle_poll_vote", JSONObject().put("p_post_id", postId).put("p_option_id", optionId))
             .mapCatching { JSONObject(it) }
 
+    suspend fun listShareRecipients(query: String, limit: Int = 20): JSONArray =
+        rpc(
+            "list_share_recipients",
+            JSONObject()
+                .put("p_query", query.trim().removePrefix("@"))
+                .put("p_limit", limit.coerceIn(1, 60)),
+        ).mapCatching { JSONArray(it) }.getOrDefault(JSONArray())
+
     suspend fun searchProfiles(query: String, limit: Int = 20): JSONArray = withContext(Dispatchers.IO) {
         val q = query.trim().lowercase().removePrefix("@")
+        val rpcArr = rpc(
+            "search_profiles_with_follow_state",
+            JSONObject().put("p_query", q).put("p_limit", limit.coerceIn(1, 60)),
+        ).mapCatching { JSONArray(it) }.getOrNull()
+        if (rpcArr != null) return@withContext rpcArr
         val cols = "id,handle,display_name,campus,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,followers_count"
         if (q.isEmpty()) {
             return@withContext fetchTable("profiles", "select=$cols&order=followers_count.desc,created_at.desc&limit=$limit")
@@ -1374,6 +1460,100 @@ object KruzSupabaseClient {
 
     suspend fun startOrGetDm(otherUserId: String): Result<String> =
         rpc("start_or_get_dm", JSONObject().put("p_other_user_id", otherUserId)).map { it.trim().trim('"') }
+
+    data class DmPrivacySettings(
+        val dmPolicy: String = "everyone",
+        val minAccountAgeDays: Int = 0,
+        val routeNonMutualsToRequests: Boolean = true,
+        val allowMediaInRequests: Boolean = false,
+        val readReceiptsInRequests: Boolean = false,
+        val allowGroupInvites: String = "following",
+    )
+
+    data class MessageRequestItem(
+        val conversationId: String,
+        val otherUserId: String,
+        val displayName: String,
+        val handle: String,
+        val avatarUrl: String?,
+        val accountTier: String,
+        val verified: Boolean,
+        val campus: String?,
+        val affiliatedOrg: String?,
+        val accountAgeDays: Int,
+        val reason: String,
+        val lastMessageBody: String,
+        val lastMessageAt: String,
+        val lastMessageHasMedia: Boolean,
+    )
+
+    suspend fun getDmPrivacySettings(): Result<DmPrivacySettings> =
+        rpc("get_dm_privacy_settings", JSONObject()).mapCatching { raw ->
+            val obj = JSONObject(raw)
+            DmPrivacySettings(
+                dmPolicy = obj.optString("dm_policy", "everyone").ifBlank { "everyone" },
+                minAccountAgeDays = obj.optInt("dm_min_account_age_days", 0),
+                routeNonMutualsToRequests = obj.optBoolean("dm_route_non_mutuals_to_requests", true),
+                allowMediaInRequests = obj.optBoolean("dm_allow_media_in_requests", false),
+                readReceiptsInRequests = obj.optBoolean("dm_read_receipts_in_requests", false),
+                allowGroupInvites = obj.optString("dm_allow_group_invites", "following").ifBlank { "following" },
+            )
+        }
+
+    suspend fun updateDmPrivacySettings(settings: DmPrivacySettings): Result<DmPrivacySettings> =
+        rpc(
+            "update_dm_privacy_settings",
+            JSONObject()
+                .put("p_dm_policy", settings.dmPolicy)
+                .put("p_min_account_age_days", settings.minAccountAgeDays)
+                .put("p_route_non_mutuals", settings.routeNonMutualsToRequests)
+                .put("p_allow_media_in_requests", settings.allowMediaInRequests)
+                .put("p_read_receipts_in_requests", settings.readReceiptsInRequests)
+                .put("p_allow_group_invites", settings.allowGroupInvites),
+        ).mapCatching { settings }
+
+    suspend fun listMessageRequests(): Result<Pair<Boolean, List<MessageRequestItem>>> =
+        rpc("list_message_requests", JSONObject()).mapCatching { raw ->
+            val obj = JSONObject(raw)
+            val allowMedia = obj.optBoolean("allow_media", false)
+            val arr = obj.optJSONArray("requests") ?: JSONArray()
+            val out = buildList {
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    val cid = r.optString("conversation_id")
+                    if (cid.isBlank()) continue
+                    add(
+                        MessageRequestItem(
+                            conversationId = cid,
+                            otherUserId = r.optString("other_user_id"),
+                            displayName = r.optString("display_name", "Kruz user"),
+                            handle = r.optString("handle"),
+                            avatarUrl = r.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                            accountTier = r.optString("account_tier", "free"),
+                            verified = r.optBoolean("verified", false),
+                            campus = r.optString("campus").takeIf { it.isNotBlank() && it != "null" },
+                            affiliatedOrg = r.optString("affiliated_org").takeIf { it.isNotBlank() && it != "null" },
+                            accountAgeDays = r.optInt("account_age_days", 0),
+                            reason = r.optString("dm_request_reason", "not_following"),
+                            lastMessageBody = r.optString("last_message_body", "Wants to send you a message"),
+                            lastMessageAt = r.optString("last_message_at"),
+                            lastMessageHasMedia = r.optBoolean("last_message_has_media", false),
+                        ),
+                    )
+                }
+            }
+            allowMedia to out
+        }
+
+    suspend fun respondToMessageRequest(conversationId: String, action: String): Result<String> =
+        rpc(
+            "respond_to_message_request",
+            JSONObject()
+                .put("p_conversation_id", conversationId)
+                .put("p_action", action),
+        ).mapCatching { raw ->
+            JSONObject(raw).optString("request_status", action)
+        }
 
     data class ConversationHydration(
         val memberships: JSONArray,

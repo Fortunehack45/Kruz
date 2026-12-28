@@ -143,7 +143,9 @@ struct ProfileView: View {
     var marketAssets: [PostMarketAssetItem] = []
     var onBack: (() -> Void)? = nil
     var onOpenPremium: () -> Void = {}
+    var onOpenAchievements: ((String, String?) -> Void)? = nil
     var onOpenBookmarks: () -> Void = {}
+    var onOpenCommentTarget: ((_ postId: String, _ commentId: String, _ postKind: String, _ communitySlug: String?) -> Void)? = nil
     var onOpenMarketAsset: (PostMarketAssetItem) -> Void = { _ in }
     var onOpenDmWithUser: (_ userId: String) -> Void = { _ in }
     var onProfileUpdated: () -> Void = {}
@@ -154,6 +156,8 @@ struct ProfileView: View {
 
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var remoteProfile: KruzUserProfile? = nil
+    @State private var achievementsSummary: KruzProfileAchievementsSummary? = nil
+    @State private var profileRepostedComments: [RepostedCommentItem] = []
     @State private var showRulesSheet = false
     @State private var revealedRestricted = false
     @State private var selectedTab = 0
@@ -170,12 +174,14 @@ struct ProfileView: View {
     @State private var subPin = ""
     @State private var showSubscribeAlert = false
     @State private var postNotifMode: String = "off"
+    @State private var dmAccess: String = "direct"
+    @State private var dmReasonCode: String = ""
     @State private var isFollowing = false
     @State private var connectionsTab: String? = nil
     @State private var followedHandles: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
-    private let tabs = ["Posts", "Media", "KZ", "Saved"]
+    private let tabs = ["Posts", "Reposts", "Media", "KZ", "Saved"]
 
     private var activeProfile: KruzUserProfile {
         remoteProfile ?? userProfile
@@ -198,26 +204,72 @@ struct ProfileView: View {
     var body: some View {
         let prof = activeProfile
         if !isSelf && prof.isSuspended {
+            let isOrgShape = prof.avatarShape == "square" || prof.accountTier.hasPrefix("org_")
+            let outerRadius: CGFloat = isOrgShape ? (80 * 0.24 + 4) : 44
+            let innerRadius: CGFloat = isOrgShape ? (80 * 0.24) : 40
             VStack(spacing: 0) {
-                HStack {
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(palette.bgSubtle).frame(height: 152)
+                    if let banner = prof.bannerUrl, let url = URL(string: banner), !banner.isEmpty {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let img) = phase {
+                                img.resizable().scaledToFill()
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(height: 152)
+                        .clipped()
+                        Color.black.opacity(0.22).frame(height: 152)
+                    }
                     Button { if let onBack { onBack() } else { dismiss() } } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(palette.inkPrimary)
+                            .foregroundColor(.white)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(palette.bgCard))
+                            .background(Circle().fill(Color.black.opacity(0.46)))
                     }
                     .buttonStyle(.plain)
+                    .padding(.leading, 16)
+                    .padding(.top, 10)
+                }
+                .frame(height: 152)
+                .clipped()
+
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                            .fill(palette.bgCanvas)
+                            .frame(width: 88, height: 88)
+                        RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                            .fill(palette.bgCard)
+                            .frame(width: 80, height: 80)
+                            .overlay(
+                                Image(systemName: "person.fill")
+                                    .font(.system(size: 32, weight: .semibold))
+                                    .foregroundColor(palette.inkMuted)
+                            )
+                    }
+                    .offset(y: -40)
                     Spacer()
-                    Text("@\(prof.handle)")
-                        .font(.system(size: 16, weight: .heavy))
-                        .foregroundColor(palette.inkPrimary)
-                    Spacer()
-                    Spacer().frame(width: 34)
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 52)
-                Rectangle().fill(palette.bgSubtle).frame(height: 140)
+                .frame(height: 52, alignment: .top)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if !prof.displayName.isEmpty && prof.displayName != "@\(prof.handle)" {
+                        Text(prof.displayName)
+                            .font(.system(size: 20, weight: .heavy))
+                            .foregroundColor(palette.inkPrimary)
+                    }
+                    Text("@\(prof.handle)")
+                        .font(.system(size: 13.5))
+                        .foregroundColor(palette.inkMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+
                 VStack(spacing: 10) {
                     Text("Account suspended")
                         .font(.system(size: 22, weight: .heavy))
@@ -242,26 +294,72 @@ struct ProfileView: View {
             .background(palette.bgCanvas)
             .sheet(isPresented: $showRulesSheet) { KruzRulesSheetView(palette: palette) }
         } else if !isSelf && prof.isRestricted && !revealedRestricted {
+            let isOrgShape = prof.avatarShape == "square" || prof.accountTier.hasPrefix("org_")
+            let outerRadius: CGFloat = isOrgShape ? (80 * 0.24 + 4) : 44
+            let innerRadius: CGFloat = isOrgShape ? (80 * 0.24) : 40
             VStack(spacing: 0) {
-                HStack {
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(palette.bgSubtle).frame(height: 152)
+                    if let banner = prof.bannerUrl, let url = URL(string: banner), !banner.isEmpty {
+                        AsyncImage(url: url) { phase in
+                            if case .success(let img) = phase {
+                                img.resizable().scaledToFill()
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(height: 152)
+                        .clipped()
+                        Color.black.opacity(0.22).frame(height: 152)
+                    }
                     Button { if let onBack { onBack() } else { dismiss() } } label: {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(palette.inkPrimary)
+                            .foregroundColor(.white)
                             .frame(width: 34, height: 34)
-                            .background(Circle().fill(palette.bgCard))
+                            .background(Circle().fill(Color.black.opacity(0.46)))
                     }
                     .buttonStyle(.plain)
+                    .padding(.leading, 16)
+                    .padding(.top, 10)
+                }
+                .frame(height: 152)
+                .clipped()
+
+                HStack {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                            .fill(palette.bgCanvas)
+                            .frame(width: 88, height: 88)
+                        RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                            .fill(palette.bgCard)
+                            .frame(width: 80, height: 80)
+                            .overlay(
+                                Image(systemName: "person.fill")
+                                    .font(.system(size: 32, weight: .semibold))
+                                    .foregroundColor(palette.inkMuted)
+                            )
+                    }
+                    .offset(y: -40)
                     Spacer()
-                    Text("@\(prof.handle)")
-                        .font(.system(size: 16, weight: .heavy))
-                        .foregroundColor(palette.inkPrimary)
-                    Spacer()
-                    Spacer().frame(width: 34)
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 52)
-                Rectangle().fill(palette.bgSubtle).frame(height: 140)
+                .frame(height: 52, alignment: .top)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    if !prof.displayName.isEmpty && prof.displayName != "@\(prof.handle)" {
+                        Text(prof.displayName)
+                            .font(.system(size: 20, weight: .heavy))
+                            .foregroundColor(palette.inkPrimary)
+                    }
+                    Text("@\(prof.handle)")
+                        .font(.system(size: 13.5))
+                        .foregroundColor(palette.inkMuted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 28))
@@ -349,17 +447,25 @@ struct ProfileView: View {
                                         .padding(.top, 12)
                                 } else {
                                     Button {
+                                        if dmAccess == "restricted" {
+                                            onToast?(KruzErrorFormatter.friendly(dmReasonCode, fallback: "This account isn't accepting new messages right now."))
+                                            return
+                                        }
                                         if !prof.id.isEmpty {
                                             Task {
                                                 if let cid = await KruzBackendClient.shared.startOrGetDm(otherUserId: prof.id) {
                                                     await MainActor.run { onOpenDmWithUser(cid) }
+                                                } else {
+                                                    await MainActor.run {
+                                                        onToast?(KruzErrorFormatter.friendly(dmReasonCode, fallback: "Could not start this conversation."))
+                                                    }
                                                 }
                                             }
                                         }
                                     } label: {
                                         Image(systemName: "envelope")
                                             .font(.system(size: 14, weight: .semibold))
-                                            .foregroundColor(palette.inkPrimary)
+                                            .foregroundColor(dmAccess == "restricted" ? palette.inkMuted : palette.inkPrimary)
                                             .frame(width: 34, height: 34)
                                             .background(Circle().fill(palette.bgCard))
                                     }
@@ -469,10 +575,12 @@ struct ProfileView: View {
                                 if !prof.department.isEmpty || !prof.academicLevel.isEmpty {
                                     Label("\(prof.department)\(prof.academicLevel.isEmpty ? "" : " · \(prof.academicLevel)")", systemImage: "graduationcap")
                                 }
-                                Button { showAboutAccount = true } label: {
-                                    Label("Joined \(prof.joinedAt.prefix(4))", systemImage: "calendar")
+                                if !prof.joinedAt.isEmpty {
+                                    Button { showAboutAccount = true } label: {
+                                        Label("Joined \(KruzAchievementParser.formatDayMonthYear(prof.joinedAt))", systemImage: "calendar")
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
                             .font(.system(size: 12.5))
                             .foregroundColor(palette.inkMuted)
@@ -485,17 +593,38 @@ struct ProfileView: View {
                                 Button { connectionsTab = "Karma" } label: { statLabel(value: "\(prof.karmaCount)", label: "Karma") }
                                     .buttonStyle(.plain)
                             }
-                            .padding(.top, 2)
+                            .padding(.top, 6)
+
+                            if let onOpenAchievements, let summary = achievementsSummary, isSelf || summary.unlockedCount > 0 {
+                                ProfileAchievementsMinimalRow(palette: palette, summary: summary) {
+                                    onOpenAchievements(prof.handle, nil)
+                                }
+                                .padding(.top, 4)
+                            }
                         }
                         .padding(.horizontal, 16)
                         .padding(.bottom, 12)
+                        .task(id: prof.handle) {
+                            guard !prof.handle.isEmpty else { return }
+                            if let cached = KruzFastCache.shared.achievementsSummary(for: prof.handle) {
+                                achievementsSummary = cached
+                            }
+                            if let fetched = await KruzBackendClient.shared.fetchAchievementsSummary(handle: prof.handle) {
+                                KruzFastCache.shared.store(achievementsSummary: fetched, for: prof.handle)
+                                achievementsSummary = fetched
+                            }
+                            let rcRows = await KruzBackendClient.shared.listProfileRepostedComments(handle: prof.handle, limit: 40)
+                            profileRepostedComments = rcRows.compactMap { KruzSupabaseDataService.parseRepostedComment($0) }
+                        }
 
                         Section {
                             if selectedTab == 1 {
-                                mediaGridTab
+                                repostsTab(prof: prof)
                             } else if selectedTab == 2 {
-                                kzPositionsTab(prof: prof)
+                                mediaGridTab
                             } else if selectedTab == 3 {
+                                kzPositionsTab(prof: prof)
+                            } else if selectedTab == 4 {
                                 savedTab
                             } else {
                                 postsTab
@@ -507,7 +636,7 @@ struct ProfileView: View {
                                     ForEach(tabs.indices, id: \.self) { i in
                                         let active = selectedTab == i
                                         Button {
-                                            if i == 3 && isSelf { onOpenBookmarks() } else { selectedTab = i }
+                                            if i == 4 && isSelf { onOpenBookmarks() } else { selectedTab = i }
                                         } label: {
                                             Text(tabs[i])
                                                 .font(.system(size: 13, weight: active ? .bold : .semibold))
@@ -741,6 +870,49 @@ struct ProfileView: View {
         }
     }
 
+    private func repostsTab(prof: KruzUserProfile) -> some View {
+        let quotedPosts = posts.filter { $0.quotedPost != nil }
+        return Group {
+            if profileRepostedComments.isEmpty && quotedPosts.isEmpty {
+                Text("Reposts & quotes appear here.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else {
+                VStack(spacing: 12) {
+                    ForEach(profileRepostedComments) { rc in
+                        KruzRepostedCommentCard(
+                            palette: palette,
+                            item: rc,
+                            isSelfReposter: isSelf,
+                            onOpenTarget: { item in
+                                onOpenCommentTarget?(item.parentPostId, item.id, item.parentPostKind, item.parentCommunitySlug)
+                            }
+                        )
+                    }
+                    ForEach(quotedPosts) { post in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 10) {
+                                KruzAvatar(initials: post.initials, colorHex: post.accentHex, avatarUrl: post.avatarUrl, size: 36, isSquare: post.isSquareAvatar)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(post.authorName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                    Text("@\(post.handle) · \(post.timeAgo)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                }
+                                Spacer()
+                            }
+                            Text(post.body).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+                        .padding(.horizontal, 14)
+                    }
+                }
+            }
+        }
+    }
+
     private var mediaGridTab: some View {
         let cols = layoutMode.isTabletOrWide ? [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())] : [GridItem(.flexible()), GridItem(.flexible())]
         return Group {
@@ -856,6 +1028,8 @@ struct ProfileView: View {
                 await MainActor.run {
                     isFollowing = (cachedRel["following"] as? Bool) ?? false
                     postNotifMode = (cachedRel["post_notification_mode"] as? String) ?? "off"
+                    dmAccess = (cachedRel["dm_access"] as? String) ?? "direct"
+                    dmReasonCode = (cachedRel["dm_reason_code"] as? String) ?? ""
                 }
             }
             let enc = h.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? h
@@ -868,6 +1042,8 @@ struct ProfileView: View {
                 await MainActor.run {
                     isFollowing = (rel["following"] as? Bool) ?? false
                     postNotifMode = (rel["post_notification_mode"] as? String) ?? "off"
+                    dmAccess = (rel["dm_access"] as? String) ?? "direct"
+                    dmReasonCode = (rel["dm_reason_code"] as? String) ?? ""
                 }
             }
             if let mon = await KruzBackendClient.shared.getCreatorMonetizationPublic(handle: h) {
@@ -1022,7 +1198,7 @@ struct AboutAccountView: View {
                     .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
 
                     VStack(spacing: 0) {
-                        aboutRow(icon: "calendar", label: "Date joined", value: String(profile.joinedAt.prefix(10)))
+                        aboutRow(icon: "calendar", label: "Date joined", value: KruzAchievementParser.formatDayMonthYear(profile.joinedAt))
                         Divider().overlay(palette.borderHairline)
                         aboutRow(icon: "mappin.and.ellipse", label: "Home hub", value: profile.homeHub.isEmpty ? campus : profile.homeHub)
                         Divider().overlay(palette.borderHairline)
@@ -1154,7 +1330,7 @@ struct ConnectionsView: View {
                             .padding(32)
                     } else {
                         ForEach(people, id: \.handle) { person in
-                            let isFol = followedHandles.contains(person.handle)
+                            let isFol = followedHandles.contains(person.handle.lowercased()) || KruzFastCache.shared.isFollowing(person.handle)
                             HStack(spacing: 12) {
                                 KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1166,7 +1342,9 @@ struct ConnectionsView: View {
                                 }
                                 Spacer()
                                 Button {
-                                    if isFol { followedHandles.remove(person.handle) } else { followedHandles.insert(person.handle) }
+                                    let norm = person.handle.lowercased()
+                                    if isFol { followedHandles.remove(norm) } else { followedHandles.insert(norm) }
+                                    KruzFastCache.shared.setFollowState(handle: norm, following: !isFol)
                                     Task { _ = await KruzBackendClient.shared.toggleFollow(handle: person.handle) }
                                     onToast?(isFol ? "Unfollowed @\(person.handle)" : "Following @\(person.handle)")
                                 } label: {

@@ -149,6 +149,7 @@ fun SettingsPrivacySheet(
         if (showOrgAffiliates) {
             add(SettingsCategory("affiliates", KruzIcons.UsersThreeFill, "Organization affiliates", "Invite accounts to affiliate with your organization"))
         }
+        add(SettingsCategory("dm_privacy", KruzIcons.ChatCircle, "Direct messages", "Choose who can message you & manage requests"))
         add(SettingsCategory("privacy", KruzIcons.LockSimpleFill, "Privacy & AI permissions", "Manage what AI agents can access · $aiEnabled/${aiSwitches.size} ON"))
         add(SettingsCategory("notifications", KruzIcons.Bell, "Notifications", notifSummary))
         add(SettingsCategory("display", KruzIcons.PaintBrush, "Display & data saver", "${themeMode.label} theme · Data Saver ${if (dataSaver) "ON" else "OFF"}"))
@@ -162,6 +163,7 @@ fun SettingsPrivacySheet(
     val headerTitle = when (section) {
         "account" -> "Your account"
         "affiliates" -> "Organization affiliates"
+        "dm_privacy" -> "Direct messages"
         "privacy" -> "Privacy & AI permissions"
         "notifications" -> "Notifications"
         "display" -> "Display & data saver"
@@ -445,6 +447,163 @@ fun SettingsPrivacySheet(
                         ) {
                             Text("Log out", color = p.crimson, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                         }
+                        Spacer(Modifier.height(24.dp))
+                    }
+                }
+            }
+
+            "dm_privacy" -> {
+                val scope = rememberCoroutineScope()
+                var dmSettings by remember { mutableStateOf(KruzSupabaseClient.DmPrivacySettings()) }
+                var dmLoaded by remember { mutableStateOf(false) }
+                var dmSaving by remember { mutableStateOf(false) }
+
+                LaunchedEffect(Unit) {
+                    KruzSupabaseClient.getDmPrivacySettings().onSuccess { dmSettings = it }
+                    dmLoaded = true
+                }
+
+                fun persistDm(next: KruzSupabaseClient.DmPrivacySettings) {
+                    val prev = dmSettings
+                    dmSettings = next
+                    dmSaving = true
+                    scope.launch {
+                        KruzSupabaseClient.updateDmPrivacySettings(next)
+                            .onFailure { err ->
+                                dmSettings = prev
+                                onToast(com.kruz.app.util.KruzErrorFormatter.friendly(err, "Could not update message privacy."))
+                            }
+                        dmSaving = false
+                    }
+                }
+
+                val policyOptions = listOf(
+                    Triple("everyone", "Everyone", "Anyone on Kruz can message you (non-mutuals can go to Requests)"),
+                    Triple("verified", "Verified users", "Only verified accounts and people you follow"),
+                    Triple("campus", "Same campus", "Only people from your campus and people you follow"),
+                    Triple("following", "People you follow", "Only accounts you follow can start a new chat"),
+                    Triple("mutuals", "Mutual followers", "Only people who follow you back"),
+                    Triple("subscribers", "Subscribers & following", "Active paid subscribers and people you follow"),
+                    Triple("nobody", "No one", "Pause all new message requests (existing chats stay open)"),
+                )
+                val groupOptions = listOf(
+                    "everyone" to "Everyone",
+                    "following" to "Following",
+                    "mutuals" to "Mutuals",
+                    "nobody" to "No one",
+                )
+
+                LazyColumn(modifier = Modifier.weight(1f)) {
+                    item {
+                        SectionHeading("Who can message you")
+                        if (!dmLoaded) {
+                            Text(
+                                "Loading your message privacy settings...",
+                                color = p.inkMuted,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    items(policyOptions, key = { it.first }) { (id, label, desc) ->
+                        val active = dmSettings.dmPolicy == id
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !dmSaving) { persistDm(dmSettings.copy(dmPolicy = id)) },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(label, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Text(desc, color = p.inkMuted, fontSize = 12.5.sp, lineHeight = 17.sp)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .border(2.dp, if (active) p.brand else p.borderHairline, CircleShape)
+                                        .padding(4.dp),
+                                ) {
+                                    if (active) {
+                                        Box(modifier = Modifier.fillMaxSize().clip(CircleShape).background(p.brand))
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                        }
+                    }
+                    item {
+                        SectionHeading("Spam & request filters")
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Minimum account age", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Block new throwaway accounts from messaging you unless you follow them", color = p.inkMuted, fontSize = 12.5.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(0 to "Any age", 7 to "7+ days", 30 to "30+ days").forEach { (days, lbl) ->
+                                    val sel = dmSettings.minAccountAgeDays == days
+                                    Text(
+                                        lbl,
+                                        color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (sel) p.btnSolidBg else p.bgCard)
+                                            .clickable { persistDm(dmSettings.copy(minAccountAgeDays = days)) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 1.dp, color = p.borderHairline)
+                        SettingsToggleItem(
+                            "Filter non-mutuals to Requests",
+                            "Review first messages from people you don't follow before they enter your inbox",
+                            dmSettings.routeNonMutualsToRequests,
+                        ) { persistDm(dmSettings.copy(routeNonMutualsToRequests = it)) }
+                        SettingsToggleItem(
+                            "Allow media in requests",
+                            "Let pending senders attach photos, videos, or voice notes before you accept",
+                            dmSettings.allowMediaInRequests,
+                        ) { persistDm(dmSettings.copy(allowMediaInRequests = it)) }
+                        SettingsToggleItem(
+                            "Read receipts in requests",
+                            "Keep pending messages marked unseen until you accept them when turned off",
+                            dmSettings.readReceiptsInRequests,
+                        ) { persistDm(dmSettings.copy(readReceiptsInRequests = it)) }
+                        SectionHeading("Who can add you to groups")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            groupOptions.forEach { (id, lbl) ->
+                                val sel = dmSettings.allowGroupInvites == id
+                                Text(
+                                    lbl,
+                                    color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (sel) p.btnSolidBg else p.bgCard)
+                                        .clickable { persistDm(dmSettings.copy(allowGroupInvites = id)) }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            "Existing conversations remain open unless you block the account. Instant wallet transfers still deliver receipts.",
+                            color = p.inkMuted,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
                         Spacer(Modifier.height(24.dp))
                     }
                 }

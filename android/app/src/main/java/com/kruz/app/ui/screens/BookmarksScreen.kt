@@ -58,7 +58,12 @@ fun BookmarksScreen(
     onOpenProfile: (String) -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
-    onOpenCommentPost: (String, String) -> Unit = { _, _ -> },
+    onOpenCommentPost: (postKind: String, postId: String, commentId: String) -> Unit = { _, _, _ -> },
+    onOpenQuotedPost: (com.kruz.app.model.QuotedPostSnapshot) -> Unit = { q ->
+        val pid = q.parentPostId?.takeIf { it.isNotBlank() } ?: q.id
+        if (q.parentPostKind.equals("squad", ignoreCase = true)) onOpenSquadPost(pid)
+        else onOpenPulsePost(pid)
+    },
     onToggleLikePulse: (String) -> Unit = {},
     onOpenRepostMenuPulse: (PulsePostItem) -> Unit = {},
     onOpenShareSheetPulse: (PulsePostItem) -> Unit = {},
@@ -193,11 +198,7 @@ fun BookmarksScreen(
                             post = post,
                             currentUserHandle = userHandle,
                             onOpenPost = onOpenPulsePost,
-                            onOpenQuotedPost = { qid ->
-                                if (posts.any { it.id == qid }) onOpenPulsePost(qid)
-                                else if (squads.any { it.id == qid }) onOpenSquadPost(qid)
-                                else onOpenPulsePost(qid)
-                            },
+                            onOpenQuotedPost = onOpenQuotedPost,
                             onOpenProfile = onOpenProfile,
                             onSearchHashtag = onSearchHashtag,
                             onOpenCommunity = onOpenCommunity,
@@ -270,7 +271,7 @@ fun BookmarksScreen(
 
                 if (tab == "all" || tab == "comments") {
                     items(filteredComments, key = { "bc-${it.id}" }) { c ->
-                        Column(modifier = Modifier.fillMaxWidth().clickable { onOpenCommentPost(c.postKind, c.postId) }) {
+                        Column(modifier = Modifier.fillMaxWidth().clickable { onOpenCommentPost(c.postKind, c.postId, c.id) }) {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),

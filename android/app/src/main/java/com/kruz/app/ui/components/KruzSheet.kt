@@ -535,12 +535,12 @@ fun KruzShareSheet(
 
     LaunchedEffect(searchQuery) {
         val q = searchQuery.trim().removePrefix("@")
-        if (q.length < 2 || !com.kruz.app.data.KruzSupabaseClient.isSignedIn) {
+        if (!com.kruz.app.data.KruzSupabaseClient.isSignedIn) {
             remoteFriends = emptyList()
             return@LaunchedEffect
         }
-        kotlinx.coroutines.delay(200)
-        val arr = com.kruz.app.data.KruzSupabaseClient.searchProfiles(q, limit = 12)
+        if (q.isNotEmpty()) kotlinx.coroutines.delay(180)
+        val arr = com.kruz.app.data.KruzSupabaseClient.listShareRecipients(q, limit = 20)
         val myUid = com.kruz.app.data.KruzSupabaseClient.currentUserId
         remoteFriends = buildList {
             for (i in 0 until arr.length()) {
@@ -572,8 +572,12 @@ fun KruzShareSheet(
 
     val displayedFriends = remember(friends, remoteFriends, searchQuery) {
         val q = searchQuery.trim().removePrefix("@").lowercase()
-        val filteredLocal = if (q.isEmpty()) friends else friends.filter {
-            it.handle.lowercase().contains(q) || it.name.lowercase().contains(q)
+        val allowedSet = com.kruz.app.data.KruzFastCache.followingHandlesFlow.value
+        val filteredLocal = friends.filter { f ->
+            val key = f.handle.trim().removePrefix("@").lowercase()
+            val allowed = allowedSet.isEmpty() || allowedSet.contains(key)
+            val matches = q.isEmpty() || key.contains(q) || f.name.lowercase().contains(q)
+            allowed && matches
         }
         val seen = mutableSetOf<String>()
         buildList {

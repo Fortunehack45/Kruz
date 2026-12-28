@@ -7,6 +7,7 @@ import type {
   CreatorPublicMonetization,
   NotificationItem,
   PostMarketAsset,
+  ProfileAchievementsSummary,
   PulsePost,
   ReelItem,
   SquadPost,
@@ -24,6 +25,10 @@ export interface ProfileRelationshipSnapshot {
   isBanned?: boolean;
   restrictedUntil?: string;
   restrictedFeatures?: string[];
+  dmAccess?: 'direct' | 'request' | 'restricted';
+  dmReasonCode?: string;
+  isBlocked?: boolean;
+  blockedByMe?: boolean;
 }
 
 export interface KruzWebSnapshot {
@@ -52,6 +57,62 @@ const CACHE_TTL_MS = 5 * 60_000;
 const profileCache = new Map<string, { data: UserProfile; ts: number }>();
 const relCache = new Map<string, { data: ProfileRelationshipSnapshot; ts: number }>();
 const monCache = new Map<string, { data: CreatorPublicMonetization | null; ts: number }>();
+const achSummaryCache = new Map<string, { data: ProfileAchievementsSummary; ts: number }>();
+const followingSet = new Set<string>();
+const followingListeners = new Set<(handles: Set<string>) => void>();
+
+function notifyFollowingListeners(): void {
+  const snap = new Set(followingSet);
+  followingListeners.forEach((cb) => cb(snap));
+}
+
+export function getFollowingHandles(): Set<string> {
+  return new Set(followingSet);
+}
+
+export function isFollowingHandle(handle: string): boolean {
+  const key = normHandle(handle);
+  return Boolean(key) && followingSet.has(key);
+}
+
+export function setFollowingHandles(handles: string[]): void {
+  followingSet.clear();
+  for (const h of handles) {
+    const key = normHandle(h);
+    if (key) followingSet.add(key);
+  }
+  notifyFollowingListeners();
+}
+
+export function setFollowState(handle: string, following: boolean, followersCount?: number): void {
+  const key = normHandle(handle);
+  if (!key) return;
+  if (following) followingSet.add(key);
+  else followingSet.delete(key);
+  const existing = relCache.get(key)?.data;
+  relCache.set(key, {
+    data: {
+      following,
+      followsMe: existing?.followsMe ?? false,
+      followersCount: typeof followersCount === 'number' && followersCount >= 0 ? followersCount : (existing?.followersCount ?? 0),
+      followingCount: existing?.followingCount ?? 0,
+      postNotificationMode: existing?.postNotificationMode ?? 'off',
+      accountStatus: existing?.accountStatus,
+      isBanned: existing?.isBanned,
+      restrictedUntil: existing?.restrictedUntil,
+      restrictedFeatures: existing?.restrictedFeatures,
+    },
+    ts: Date.now(),
+  });
+  notifyFollowingListeners();
+}
+
+export function subscribeFollowingHandles(cb: (handles: Set<string>) => void): () => void {
+  followingListeners.add(cb);
+  return () => {
+    followingListeners.delete(cb);
+  };
+}
 
 function normHandle(handle: string): string {
   return String(handle || '').trim().replace(/^@+/, '').toLowerCase();
@@ -257,10 +318,31 @@ export function loadWebSnapshot(uid?: string | null): KruzWebSnapshot | null {
   }
 }
 
+export function getCachedAchievementsSummary(handle: string): ProfileAchievementsSummary | null {
+  const key = normHandle(handle);
+  if (!key) return null;
+  const hit = achSummaryCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > CACHE_TTL_MS) {
+    achSummaryCache.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+export function setCachedAchievementsSummary(handle: string, summary: ProfileAchievementsSummary | null): void {
+  const key = normHandle(handle);
+  if (!key || !summary) return;
+  achSummaryCache.set(key, { data: summary, ts: Date.now() });
+}
+
 export function clearUserCache(uid?: string | null): void {
   profileCache.clear();
   relCache.clear();
   monCache.clear();
+  achSummaryCache.clear();
+  followingSet.clear();
+  notifyFollowingListeners();
   if (typeof globalThis.localStorage === 'undefined') return;
   try {
     if (uid) globalThis.localStorage.removeItem(`${SNAP_PREFIX}${uid}`);

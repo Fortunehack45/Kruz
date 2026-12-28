@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
   CaretRight,
+  ChatCircle,
   Check,
   Copy,
   Info,
@@ -14,6 +15,13 @@ import {
   Sun,
   User,
 } from '@phosphor-icons/react';
+import {
+  DEFAULT_DM_PRIVACY_SETTINGS,
+  getDmPrivacySettings,
+  updateDmPrivacySettings,
+  type DmPrivacySettings,
+} from '../services/kruzApi';
+import { friendlyError } from '../utils/friendlyError';
 import { BRAND } from '../config/brand';
 import {
   DEFAULT_NOTIFICATION_PREFS,
@@ -26,7 +34,7 @@ import {
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 
-export type SettingsSection = null | 'account' | 'privacy' | 'notifications' | 'display' | 'about';
+export type SettingsSection = null | 'account' | 'dm_privacy' | 'privacy' | 'notifications' | 'display' | 'about';
 
 const AI_HUMAN_LABELS: Record<string, string> = {
   allow_post_media: 'Post media',
@@ -114,6 +122,32 @@ export function ProfileAndHubSheet({
 }: ProfileAndHubSheetProps) {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [query, setQuery] = useState('');
+  const [dmSettings, setDmSettings] = useState<DmPrivacySettings>(DEFAULT_DM_PRIVACY_SETTINGS);
+  const [dmLoaded, setDmLoaded] = useState(false);
+  const [dmSaving, setDmSaving] = useState(false);
+
+  useEffect(() => {
+    if (section !== 'dm_privacy' || dmLoaded) return;
+    let active = true;
+    getDmPrivacySettings().then((s) => {
+      if (!active) return;
+      if (s) setDmSettings(s);
+      setDmLoaded(true);
+    });
+    return () => { active = false; };
+  }, [section, dmLoaded]);
+
+  const persistDmSettings = async (next: DmPrivacySettings) => {
+    const prev = dmSettings;
+    setDmSettings(next);
+    setDmSaving(true);
+    const res = await updateDmPrivacySettings(next);
+    setDmSaving(false);
+    if (!res.ok) {
+      setDmSettings(prev);
+      onToast?.(friendlyError(res.error, 'Could not update message privacy.'));
+    }
+  };
 
   const aiEnabledCount = aiSwitches.filter((s) => s.enabled).length;
   const themeLabel = theme === 'dark' ? 'Black' : theme === 'oled' ? 'Dim' : 'Light';
@@ -128,6 +162,12 @@ export function ProfileAndHubSheet({
       icon: User,
       title: 'Your account',
       subtitle: 'Email, username, campus, verification & account actions',
+    },
+    {
+      id: 'dm_privacy' as const,
+      icon: ChatCircle,
+      title: 'Direct messages',
+      subtitle: 'Choose who can message you & manage requests',
     },
     {
       id: 'privacy' as const,
@@ -165,7 +205,9 @@ export function ProfileAndHubSheet({
   const headerTitle =
     section === 'account'
       ? 'Your account'
-      : section === 'privacy'
+      : section === 'dm_privacy'
+        ? 'Direct messages'
+        : section === 'privacy'
         ? 'Privacy & AI permissions'
         : section === 'notifications'
           ? 'Notifications'
@@ -391,6 +433,139 @@ export function ProfileAndHubSheet({
                   Log out
                 </button>
               )}
+            </div>
+          </div>
+        )}
+
+        {section === 'dm_privacy' && (
+          <div className="settings-sub-wrap">
+            <div className="settings-note">
+              Choose who can start a new chat with you. Existing conversations stay open unless you block the account, and wallet transfer receipts still arrive.
+            </div>
+            {!dmLoaded && (
+              <div style={{ padding: '8px 16px', fontSize: 13, color: 'var(--ink-muted)' }}>
+                Loading your message privacy settings...
+              </div>
+            )}
+            <div style={{ padding: '10px 16px 6px', fontSize: 12, fontWeight: 700, color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: 0.4 }}>
+              Who can message you
+            </div>
+            {[
+              { id: 'everyone', title: 'Everyone', sub: 'Anyone on Kruz can message you (non-mutuals can go to Requests)' },
+              { id: 'verified', title: 'Verified users', sub: 'Only verified accounts and people you follow' },
+              { id: 'campus', title: 'Same campus', sub: 'Only people from your campus and people you follow' },
+              { id: 'following', title: 'People you follow', sub: 'Only accounts you follow can start a new chat' },
+              { id: 'mutuals', title: 'Mutual followers', sub: 'Only people who follow you back' },
+              { id: 'subscribers', title: 'Subscribers & following', sub: 'Active paid subscribers and people you follow' },
+              { id: 'nobody', title: 'No one', sub: 'Pause all new message requests' },
+            ].map((opt) => {
+              const active = dmSettings.dm_policy === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={dmSaving}
+                  className="settings-toggle-row"
+                  style={{ width: '100%', textAlign: 'left' }}
+                  onClick={() => persistDmSettings({ ...dmSettings, dm_policy: opt.id as DmPrivacySettings['dm_policy'] })}
+                >
+                  <div style={{ minWidth: 0, paddingRight: 12 }}>
+                    <div className="settings-row-title">{opt.title}</div>
+                    <div className="settings-row-sub">{opt.sub}</div>
+                  </div>
+                  <span
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      border: `2px solid ${active ? 'var(--brand)' : 'var(--border-hairline)'}`,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {active && <span style={{ width: 10, height: 10, borderRadius: '50%', background: 'var(--brand)' }} />}
+                  </span>
+                </button>
+              );
+            })}
+            <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border-hairline)' }}>
+              <div className="settings-row-title">Minimum account age</div>
+              <div className="settings-row-sub" style={{ marginBottom: 10 }}>
+                Block new throwaway accounts from messaging you unless you follow them
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {([
+                  [0, 'Any age'],
+                  [7, '7+ days'],
+                  [30, '30+ days'],
+                ] as const).map(([days, label]) => (
+                  <button
+                    key={days}
+                    type="button"
+                    disabled={dmSaving}
+                    className={`k-filter-pill ${dmSettings.dm_min_account_age_days === days ? 'active' : ''}`}
+                    onClick={() => persistDmSettings({ ...dmSettings, dm_min_account_age_days: days })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {[
+              {
+                key: 'dm_route_non_mutuals_to_requests' as const,
+                title: 'Filter non-mutuals to Requests',
+                sub: "Review first messages from people you don't follow before they enter your inbox",
+              },
+              {
+                key: 'dm_allow_media_in_requests' as const,
+                title: 'Allow media in requests',
+                sub: 'Let pending senders attach photos, videos, or voice notes before you accept',
+              },
+              {
+                key: 'dm_read_receipts_in_requests' as const,
+                title: 'Read receipts in requests',
+                sub: 'Keep pending messages unseen until you accept them when turned off',
+              },
+            ].map((item) => (
+              <div key={item.key} className="settings-toggle-row">
+                <div style={{ minWidth: 0, paddingRight: 12 }}>
+                  <div className="settings-row-title">{item.title}</div>
+                  <div className="settings-row-sub">{item.sub}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={dmSaving}
+                  className={`toggle-btn ${dmSettings[item.key] ? 'on' : ''}`}
+                  onClick={() => persistDmSettings({ ...dmSettings, [item.key]: !dmSettings[item.key] })}
+                  aria-label={`Toggle ${item.title}`}
+                >
+                  <span className="toggle-knob" />
+                </button>
+              </div>
+            ))}
+            <div style={{ padding: '14px 16px' }}>
+              <div className="settings-row-title">Who can add you to groups</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                {([
+                  ['everyone', 'Everyone'],
+                  ['following', 'Following'],
+                  ['mutuals', 'Mutuals'],
+                  ['nobody', 'No one'],
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    disabled={dmSaving}
+                    className={`k-filter-pill ${dmSettings.dm_allow_group_invites === id ? 'active' : ''}`}
+                    onClick={() => persistDmSettings({ ...dmSettings, dm_allow_group_invites: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         )}

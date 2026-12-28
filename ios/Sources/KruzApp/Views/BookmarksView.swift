@@ -11,6 +11,7 @@ struct BookmarksView: View {
     let onOpenPulsePost: (String) -> Void
     let onOpenSquadPost: (String) -> Void
     let onOpenReels: () -> Void
+    var onOpenCommentPost: ((_ postKind: String, _ postId: String, _ commentId: String) -> Void)? = nil
     let onOpenProfile: (String) -> Void
     let onBack: () -> Void
     let onToast: (String) -> Void
@@ -188,7 +189,13 @@ struct BookmarksView: View {
                             }
                             if tab == "all" || tab == "comments" {
                                 ForEach(filteredComments) { c in
-                                    Button { onOpenPulsePost(c.postId) } label: {
+                                    Button {
+                                        if let cb = onOpenCommentPost {
+                                            cb(c.postKind, c.postId, c.id)
+                                        } else {
+                                            onOpenPulsePost(c.postId)
+                                        }
+                                    } label: {
                                         VStack(alignment: .leading, spacing: 5) {
                                             Text("@\(c.handle) · Reply").font(.system(size: 12.5, weight: .bold)).foregroundColor(palette.brand)
                                             Text(c.body).font(.system(size: 14)).foregroundColor(palette.inkPrimary)

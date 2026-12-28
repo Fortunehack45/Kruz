@@ -109,11 +109,16 @@ fun PulseFeedScreen(
     spaces: List<SpaceItem> = emptyList(),
     currentUserHandle: String = "",
     openPostId: String?,
+    initialFocusedReplyId: String? = null,
+    focusCommentNonce: Int = 0,
     expandSpacesNonce: Int = 0,
+    repostedComments: List<com.kruz.app.model.RepostedCommentItem> = emptyList(),
+    onOpenRepostedComment: (com.kruz.app.model.RepostedCommentItem) -> Unit = {},
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
     userInitials: String = "K",
     onOpenPost: (String?) -> Unit,
+    onOpenQuotedPost: (QuotedPostSnapshot) -> Unit = { q -> onOpenPost(q.parentPostId?.takeIf { it.isNotBlank() } ?: q.id) },
     onOpenStory: (Int) -> Unit = {},
     onOpenStoryComposer: () -> Unit = {},
     onJoinSpace: (SpaceItem) -> Unit = {},
@@ -161,7 +166,16 @@ fun PulseFeedScreen(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) replyImageUri = uri }
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var focusedReplyId by remember(openPostId) { mutableStateOf<String?>(null) }
+    var focusedReplyId by remember(openPostId) { mutableStateOf<String?>(initialFocusedReplyId) }
+    var highlightedReplyId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(openPostId, initialFocusedReplyId, focusCommentNonce) {
+        if (!openPostId.isNullOrBlank() && !initialFocusedReplyId.isNullOrBlank()) {
+            focusedReplyId = initialFocusedReplyId
+            highlightedReplyId = initialFocusedReplyId
+            kotlinx.coroutines.delay(2600L)
+            if (highlightedReplyId == initialFocusedReplyId) highlightedReplyId = null
+        }
+    }
     var replySort by remember { mutableStateOf("Top") }
     var following by remember { mutableStateOf(setOf<String>()) }
     var hiddenPostIds by remember { mutableStateOf(setOf<String>()) }
@@ -393,13 +407,18 @@ fun PulseFeedScreen(
 
                 // Focal Post — Kruz Breathe 20dp matte editorial card
                 item {
+                    val isFocalHighlighted = focalReply != null && highlightedReplyId == focalReply.id
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(p.bgSubtle)
-                            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+                            .background(if (isFocalHighlighted) p.brand.copy(alpha = 0.09f) else p.bgSubtle)
+                            .border(
+                                if (isFocalHighlighted) 1.5.dp else 1.dp,
+                                if (isFocalHighlighted) p.brand.copy(alpha = 0.65f) else p.borderHairline,
+                                RoundedCornerShape(20.dp),
+                            )
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -527,8 +546,8 @@ fun PulseFeedScreen(
                             )
                         }
                         if (focalReply == null && activePost.quotedPost != null) {
-                            EmbeddedQuoteCard(activePost.quotedPost) { qid ->
-                                if (posts.any { it.id == qid }) onOpenPost(qid)
+                            EmbeddedQuoteCard(activePost.quotedPost) { q ->
+                                onOpenQuotedPost(q)
                             }
                         }
 
@@ -1141,6 +1160,15 @@ fun PulseFeedScreen(
         return
     }
 
+    if (openPostId != null) {
+        com.kruz.app.ui.components.KruzDeletedPostScreen(
+            reason = com.kruz.app.ui.components.PostTombstoneReason.NOT_FOUND,
+            onBack = { onOpenPost(null) },
+            onGoHome = { onOpenPost(null) },
+        )
+        return
+    }
+
     val filtered = remember(posts, hiddenPostIds, mutedHandles, subTab, campus) {
         val base = posts.filter {
             if (hiddenPostIds.contains(it.id) || mutedHandles.contains(it.handle)) return@filter false
@@ -1368,6 +1396,17 @@ fun PulseFeedScreen(
             }
         }
 
+        if (subTab != 1 && repostedComments.isNotEmpty()) {
+            items(repostedComments.take(6), key = { "rcfeed-${it.repostKey}" }, contentType = { "reposted_comment" }) { rc ->
+                com.kruz.app.ui.components.KruzRepostedCommentCard(
+                    item = rc,
+                    isSelfReposter = currentUserHandle.isNotBlank() && rc.reposterHandle.equals(currentUserHandle, ignoreCase = true),
+                    onOpenTarget = onOpenRepostedComment,
+                    onOpenProfile = onOpenProfile,
+                )
+            }
+        }
+
         items(filtered, key = { it.id }, contentType = { "post" }) { post ->
             KruzPulsePostCard(
                 post = post,
@@ -1375,9 +1414,7 @@ fun PulseFeedScreen(
                 selfAvatarRes = userAvatarRes,
                 menuActions = postMenuActions(post),
                 onOpenPost = { onOpenPost(it) },
-                onOpenQuotedPost = { qid ->
-                    if (posts.any { it.id == qid }) onOpenPost(qid)
-                },
+                onOpenQuotedPost = onOpenQuotedPost,
                 onOpenProfile = onOpenProfile,
                 onSearchHashtag = onSearchHashtag,
                 onOpenCommunity = onOpenCommunity,

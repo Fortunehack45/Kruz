@@ -211,6 +211,20 @@ public enum KruzSupabaseDataService {
             }
         }
 
+        // Hydrate quoted comments with parent post kind & community_slug
+        let missingQuotedCommentIds = Array(Set(mergedPostsArr.compactMap { optStr($0, "quoted_comment_id") }))
+        var quotedCommentsById: [String: [String: Any]] = [:]
+        if !missingQuotedCommentIds.isEmpty {
+            let qcIn = missingQuotedCommentIds.prefix(60).joined(separator: ",")
+            let qcRows = await client.fetchTable(
+                "post_comments",
+                query: "select=id,post_id,parent_comment_id,author_id,body,media_url,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),post:posts!post_comments_post_id_fkey(id,kind,community_slug)&id=in.(\(qcIn))"
+            )
+            for qc in qcRows {
+                if let qid = optStr(qc, "id") { quotedCommentsById[qid] = qc }
+            }
+        }
+
         // Hydrate comments for visible posts (including thread children)
         let postIds = Array(Set(mergedPostsArr.compactMap { optStr($0, "id") })).prefix(100)
         var commentsByPostId: [String: [[String: Any]]] = [:]
@@ -241,7 +255,7 @@ public enum KruzSupabaseDataService {
             } else if kind == "reel" {
                 reelList.append(parseReel(row, comments: cRows, likedIds: likedIds, bookmarkedIds: bookmarkedIds))
             } else {
-                pulseList.append(parsePulsePost(row, comments: cRows, likedIds: likedIds, repostedIds: repostedIds, bookmarkedIds: bookmarkedIds, pollVotes: pollVotes, pinnedPostId: pinnedId, linkedSpace: spacesByPostId[pid]))
+                pulseList.append(parsePulsePost(row, comments: cRows, likedIds: likedIds, repostedIds: repostedIds, bookmarkedIds: bookmarkedIds, pollVotes: pollVotes, pinnedPostId: pinnedId, linkedSpace: spacesByPostId[pid], quotedCommentsById: quotedCommentsById))
             }
         }
         bundle.posts = Self.assemblePulseThreads(pulseList)
@@ -386,6 +400,7 @@ public enum KruzSupabaseDataService {
                 actorId: optStr(actor, "id") ?? optStr(row, "actor_id"),
                 targetTab: optStr(row, "target_tab")?.lowercased(),
                 targetPostId: optStr(row, "target_post_id"),
+                targetCommentId: optStr(row["metadata"] as? [String: Any], "comment_id") ?? optStr(extra, "comment_id"),
                 targetConversationId: optStr(row, "target_conversation_id"),
                 targetCommunitySlug: optStr(row, "target_community_slug"),
                 txType: optStr(extra, "tx_type") ?? optStr(row, "tx_type")
@@ -398,12 +413,13 @@ public enum KruzSupabaseDataService {
     public static func parsePulsePost(
         _ row: [String: Any],
         comments: [[String: Any]],
-        likedIds: Set<String>,
-        repostedIds: Set<String>,
-        bookmarkedIds: Set<String>,
-        pollVotes: [String: String],
-        pinnedPostId: String?,
-        linkedSpace: SpaceItem?
+        likedIds: Set<String> = [],
+        repostedIds: Set<String> = [],
+        bookmarkedIds: Set<String> = [],
+        pollVotes: [String: String] = [:],
+        pinnedPostId: String? = nil,
+        linkedSpace: SpaceItem? = nil,
+        quotedCommentsById: [String: [String: Any]] = [:]
     ) -> PulsePostItem {
         let id = optStr(row, "id") ?? UUID().uuidString
         let author = row["author"] as? [String: Any]
@@ -452,7 +468,36 @@ public enum KruzSupabaseDataService {
         }
 
         var quotedPost: QuotedPostSnapshot? = nil
-        if let qObj = row["quoted_post"] as? [String: Any], let qId = optStr(qObj, "id") {
+        if let qCommentId = optStr(row, "quoted_comment_id"), let qc = quotedCommentsById[qCommentId] {
+            let qAuth = qc["author"] as? [String: Any]
+            let qHandle = optStr(qAuth, "handle") ?? "kruz_user"
+            let qName = optStr(qAuth, "display_name") ?? qHandle
+            let qTier = SubscriptionTier.parse(optStr(qAuth, "account_tier"))
+            let pObj = qc["post"] as? [String: Any]
+            let mediaUrl = optStr(qc, "media_url")
+            quotedPost = QuotedPostSnapshot(
+                id: qCommentId,
+                authorName: qName,
+                handle: qHandle,
+                campus: optStr(row, "campus") ?? "ALL",
+                initials: initials(from: qName),
+                accentHex: 0x2E323B,
+                avatarUrl: optStr(qAuth, "avatar_url"),
+                isSquareAvatar: qTier.isOrg && (optStr(qAuth, "avatar_shape") ?? "circle") == "square",
+                verified: qTier.isVerified,
+                isOrg: qTier.isOrg,
+                isGov: qTier.isGov,
+                affiliatedOrg: optStr(qAuth, "affiliated_org"),
+                affiliatedOrgAvatarUrl: optStr(qAuth, "affiliated_org_avatar_url"),
+                timeAgo: relativeTime(from: optStr(qc, "created_at")),
+                body: optStr(qc, "body") ?? "",
+                mediaItems: mediaUrl.map { [PostMediaItem(url: $0)] } ?? [],
+                isComment: true,
+                parentPostId: optStr(qc, "post_id"),
+                parentPostKind: optStr(pObj, "kind")?.lowercased(),
+                parentCommunitySlug: optStr(pObj, "community_slug")
+            )
+        } else if let qObj = row["quoted_post"] as? [String: Any], let qId = optStr(qObj, "id") {
             let qAuth = qObj["author"] as? [String: Any]
             let qHandle = optStr(qAuth, "handle") ?? (optStr(qObj, "author_handle") ?? "kruz_user")
             let qName = optStr(qAuth, "display_name") ?? (optStr(qObj, "author_name") ?? qHandle)
@@ -1353,6 +1398,46 @@ public enum KruzSupabaseDataService {
             viewerLiked: optBool(c, "viewer_liked"),
             viewerReposted: optBool(c, "viewer_reposted"),
             timeAgo: relativeTime(from: optStr(c, "created_at"))
+        )
+    }
+
+    public static func parseRepostedComment(_ o: [String: Any]) -> RepostedCommentItem? {
+        guard let cid = optStr(o, "id"), let pid = optStr(o, "post_id") else { return nil }
+        let tier = SubscriptionTier.parse(optStr(o, "account_tier"))
+        let isAnon = optBool(o, "anonymous_mask")
+        let rHandle = optStr(o, "reposter_handle") ?? ""
+        let repAt = optStr(o, "reposted_at") ?? ""
+        let handle = isAnon ? "anonymous" : (optStr(o, "handle") ?? "")
+        let name = isAnon ? "Anonymous" : (optStr(o, "display_name") ?? handle)
+        return RepostedCommentItem(
+            id: cid,
+            repostKey: "\(rHandle):\(cid):\(repAt)",
+            reposterHandle: rHandle,
+            reposterName: optStr(o, "reposter_name") ?? rHandle,
+            repostedAt: repAt,
+            parentPostId: pid,
+            parentPostKind: optStr(o, "post_kind") ?? "pulse",
+            parentCommunitySlug: optStr(o, "community_slug"),
+            parentPostSnippet: optStr(o, "post_body") ?? "",
+            parentPostAuthorHandle: optStr(o, "post_author_handle") ?? "",
+            authorName: name.isEmpty ? "Member" : name,
+            handle: handle,
+            avatarUrl: isAnon ? nil : optStr(o, "avatar_url"),
+            isSquareAvatar: !isAnon && tier.isOrg && (optStr(o, "avatar_shape") ?? "circle").lowercased() == "square",
+            verified: !isAnon && tier.isVerified,
+            isOrg: !isAnon && tier.isOrg,
+            isGov: !isAnon && tier.isGov,
+            affiliatedOrg: isAnon ? nil : optStr(o, "affiliated_org"),
+            affiliatedOrgAvatarUrl: isAnon ? nil : optStr(o, "affiliated_org_avatar_url"),
+            body: optStr(o, "body") ?? "",
+            mediaUrl: optStr(o, "media_url"),
+            timeAgo: relativeTime(from: optStr(o, "created_at")),
+            likes: optInt(o, "likes_count"),
+            reposts: optInt(o, "reposts_count"),
+            quotes: optInt(o, "quotes_count"),
+            liked: optBool(o, "viewer_liked"),
+            reposted: optBool(o, "viewer_reposted"),
+            bookmarked: optBool(o, "viewer_bookmarked")
         )
     }
 

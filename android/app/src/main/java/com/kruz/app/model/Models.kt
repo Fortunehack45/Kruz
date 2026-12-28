@@ -225,7 +225,11 @@ data class QuotedPostSnapshot(
     val mediaItems: List<PostMediaItem> = emptyList(),
     val isComment: Boolean = false,
     val parentPostId: String? = null,
+    val parentPostKind: String? = null,
+    val parentCommunitySlug: String? = null,
     val authorSuspended: Boolean = false,
+    val isDeleted: Boolean = false,
+    val deletedReason: String? = null,
 )
 
 @Immutable
@@ -266,6 +270,8 @@ data class PulsePostItem(
     val threadRootId: String? = null,
     val threadPosition: Int = 0,
     val threadChildren: List<PulsePostItem> = emptyList(),
+    val isDeleted: Boolean = false,
+    val deletedReason: String? = null,
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -331,6 +337,8 @@ data class SquadThreadItem(
     val crosspostSourceId: String? = null,
     val crosspostOriginCommunity: String? = null,
     val crosspostOriginAuthor: String? = null,
+    val isDeleted: Boolean = false,
+    val deletedReason: String? = null,
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -407,6 +415,38 @@ data class BookmarkedCommentItem(
     val viewerLiked: Boolean = false,
     val viewerReposted: Boolean = false,
     val timeAgo: String = "",
+)
+
+@Immutable
+data class RepostedCommentItem(
+    val id: String,
+    val repostKey: String,
+    val reposterHandle: String,
+    val reposterName: String,
+    val repostedAt: String = "",
+    val parentPostId: String,
+    val parentPostKind: String = "pulse",
+    val parentCommunitySlug: String? = null,
+    val parentPostSnippet: String = "",
+    val parentPostAuthorHandle: String = "",
+    val authorName: String,
+    val handle: String,
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean = false,
+    val isOrg: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+    val body: String,
+    val mediaUrl: String? = null,
+    val timeAgo: String = "",
+    val likes: Int = 0,
+    val reposts: Int = 0,
+    val quotes: Int = 0,
+    val liked: Boolean = false,
+    val reposted: Boolean = false,
+    val bookmarked: Boolean = false,
 )
 
 @Immutable
@@ -846,6 +886,7 @@ data class NotificationItem(
     val actorId: String? = null,
     val targetTab: String? = null,
     val targetPostId: String? = null,
+    val targetCommentId: String? = null,
     val targetConversationId: String? = null,
     val targetCommunitySlug: String? = null,
 )

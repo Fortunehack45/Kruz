@@ -67,6 +67,8 @@ interface SquadsViewProps {
   currentUserHandle?: string;
   showSearch: boolean;
   openPostId: string | null;
+  initialFocusCommentId?: string | null;
+  focusCommentNonce?: number;
   initialOpenCommunityPage?: string | null;
   onClearInitialCommunityPage?: () => void;
   onOpenPost: (postId: string | null) => void;
@@ -115,9 +117,11 @@ function CommentNode({
   onOpenCommunity,
   onOpenUrl,
   onToast,
+  highlightedCommentId = null,
 }: {
   comment: SquadComment;
   depth?: number;
+  highlightedCommentId?: string | null;
   votes: Record<string, 1 | -1 | 0>;
   onVoteComment: (id: string, dir: 1 | -1) => void;
   onReply: (comment: SquadComment) => void;
@@ -181,8 +185,22 @@ function CommentNode({
     );
   }
 
+  const isHighlighted = Boolean(highlightedCommentId && highlightedCommentId === comment.id);
   return (
-    <div className={depth === 0 ? 'r-comment-block' : 'r-comment-nested'}>
+    <div
+      data-squad-comment-id={comment.id}
+      className={depth === 0 ? 'r-comment-block' : 'r-comment-nested'}
+      style={
+        isHighlighted
+          ? {
+              background: 'rgba(255,79,4,0.10)',
+              border: '1px solid rgba(255,79,4,0.58)',
+              borderRadius: 14,
+              padding: '8px 10px',
+            }
+          : undefined
+      }
+    >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, textAlign: 'left', width: '100%' }}>
         <button
           type="button"
@@ -317,6 +335,7 @@ function CommentNode({
                 onOpenCommunity={onOpenCommunity}
                 onOpenUrl={onOpenUrl}
                 onToast={onToast}
+                highlightedCommentId={highlightedCommentId}
               />
             ))}
           </div>
@@ -403,6 +422,8 @@ export function SquadsView({
   currentUserHandle = '',
   showSearch,
   openPostId,
+  initialFocusCommentId = null,
+  focusCommentNonce = 0,
   initialOpenCommunityPage = null,
   onClearInitialCommunityPage,
   onOpenPost,
@@ -491,6 +512,22 @@ export function SquadsView({
   const [commentVotes, setCommentVotes] = useState<Record<string, 1 | -1 | 0>>({});
   const [replyTarget, setReplyTarget] = useState<SquadComment | null>(null);
   const [repostCommentTarget, setRepostCommentTarget] = useState<SquadComment | null>(null);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!openPostId || !initialFocusCommentId) return undefined;
+    setHighlightedCommentId(initialFocusCommentId);
+    const scrollT = window.setTimeout(() => {
+      const el = document.querySelector(`[data-squad-comment-id="${initialFocusCommentId}"]`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+    const clearT = window.setTimeout(() => {
+      setHighlightedCommentId((cur) => (cur === initialFocusCommentId ? null : cur));
+    }, 2700);
+    return () => {
+      window.clearTimeout(scrollT);
+      window.clearTimeout(clearT);
+    };
+  }, [openPostId, initialFocusCommentId, focusCommentNonce]);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
   const [mutedCommunities, setMutedCommunities] = useState<string[]>([]);
   const [threadScrolled, setThreadScrolled] = useState(false);
@@ -934,6 +971,7 @@ export function SquadsView({
                     onOpenCommunity={(s) => { onOpenPost(null); openCommunityPage(s); }}
                     onOpenUrl={onOpenUrl}
                     onToast={onToast}
+                    highlightedCommentId={highlightedCommentId}
                   />
                   {idx < sortedComments.length - 1 && (
                     <div style={{ height: 0.5, background: 'var(--border-hairline)', margin: '0 16px' }} />

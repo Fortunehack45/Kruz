@@ -87,18 +87,10 @@ export function ShareSheet({
 
   useEffect(() => {
     const q = query.trim().replace(/^@+/, '');
-    if (q.length < 2) {
-      setRemoteFriends([]);
-      return;
-    }
     let alive = true;
     const t = window.setTimeout(() => {
       void supabase
-        .from('profiles')
-        .select('id,handle,display_name,avatar_url,avatar_shape,account_tier')
-        .or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`)
-        .order('followers_count', { ascending: false })
-        .limit(10)
+        .rpc('list_share_recipients', { p_query: q, p_limit: 20 })
         .then(({ data }) => {
           if (!alive || !Array.isArray(data)) return;
           setRemoteFriends(
@@ -124,13 +116,19 @@ export function ShareSheet({
               }),
           );
         });
-    }, 200);
+    }, q ? 180 : 0);
     return () => { alive = false; window.clearTimeout(t); };
   }, [query, currentUserId]);
 
   const displayedFriends = useMemo(() => {
     const q = query.trim().replace(/^@+/, '').toLowerCase();
-    const local = q ? friends.filter((f) => f.handle.toLowerCase().includes(q) || f.name.toLowerCase().includes(q)) : friends;
+    const allowedHandles = new Set(remoteFriends.map((r) => r.handle.toLowerCase()));
+    const local = friends.filter((f) => {
+      const k = f.handle.toLowerCase();
+      const allowed = remoteFriends.length === 0 || allowedHandles.has(k);
+      const matches = !q || k.includes(q) || f.name.toLowerCase().includes(q);
+      return allowed && matches;
+    });
     const seen = new Set<string>();
     const out: ShareFriendContact[] = [];
     for (const f of [...local, ...remoteFriends]) {
@@ -396,7 +394,7 @@ export function ShareSheet({
 
           {displayedFriends.length === 0 ? (
             <div style={{ padding: '4px 20px', fontSize: 12.5, color: 'var(--ink-muted)' }}>
-              {query.trim() ? 'No matching users found' : 'Search a @username to send via DM'}
+              {query.trim() ? 'No matching friends or following' : 'Only friends and people you follow can receive shared posts'}
             </div>
           ) : (
             <div className="h-scroll" style={{ gap: 14, padding: '0 20px 2px' }}>

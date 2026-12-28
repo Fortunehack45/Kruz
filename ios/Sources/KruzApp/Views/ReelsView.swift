@@ -102,6 +102,10 @@ struct ReelsView: View {
     let palette: KruzPalette
     @Binding var reels: [ReelCardItem]
     let dataSaver: Bool
+    var initialReelId: String? = nil
+    var initialOpenComments: Bool = false
+    var initialCommentId: String? = nil
+    var focusCommentNonce: Int = 0
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (ReelCardItem) -> Void = { _ in }
     var onTipCreator: (ReelCardItem) -> Void = { _ in }
@@ -111,6 +115,7 @@ struct ReelsView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var activeIndex = 0
     @State private var commentReelIndex: Int? = nil
+    @State private var highlightedCommentId: String? = nil
     @State private var expandedReplies: Set<String> = []
     @State private var likedComments: Set<String> = []
     @State private var repostedNotes: [String: String] = [:]
@@ -196,6 +201,27 @@ struct ReelsView: View {
             // Comments Bottom Sheet / iPad Side Sheet
             if let rIdx = commentReelIndex, reels.indices.contains(rIdx) {
                 commentsOverlay(rIdx: rIdx)
+            }
+        }
+        .onChange(of: focusCommentNonce) { _ in
+            guard let targetId = initialReelId, !targetId.isEmpty else { return }
+            if let idx = reels.firstIndex(where: { $0.id == targetId }) {
+                activeIndex = idx
+                if initialOpenComments || !(initialCommentId ?? "").isEmpty {
+                    commentReelIndex = idx
+                    if let cid = initialCommentId, !cid.isEmpty {
+                        if let parent = reels[idx].comments.first(where: { $0.replies.contains(where: { $0.id == cid }) }) {
+                            expandedReplies.insert(parent.id)
+                        }
+                        highlightedCommentId = cid
+                        Task {
+                            try? await Task.sleep(nanoseconds: 2_600_000_000)
+                            await MainActor.run {
+                                if highlightedCommentId == cid { highlightedCommentId = nil }
+                            }
+                        }
+                    }
+                }
             }
         }
         .confirmationDialog("Share reel", isPresented: Binding(
@@ -521,19 +547,39 @@ struct ReelsView: View {
                     .frame(height: 44)
                     .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
 
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 14) {
-                            ForEach(reels[rIdx].comments) { c in
-                                commentRow(c, rIdx: rIdx, isReply: false)
-                                if expandedReplies.contains(c.id) {
-                                    ForEach(c.replies) { r in
-                                        commentRow(r, rIdx: rIdx, isReply: true)
-                                            .padding(.leading, 44)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 14) {
+                                ForEach(reels[rIdx].comments) { c in
+                                    commentRow(c, rIdx: rIdx, isReply: false)
+                                        .id(c.id)
+                                    if expandedReplies.contains(c.id) {
+                                        ForEach(c.replies) { r in
+                                            commentRow(r, rIdx: rIdx, isReply: true)
+                                                .padding(.leading, 44)
+                                                .id(r.id)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(14)
+                        }
+                        .onAppear {
+                            if let cid = highlightedCommentId, !cid.isEmpty {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        proxy.scrollTo(cid, anchor: .center)
                                     }
                                 }
                             }
                         }
-                        .padding(14)
+                        .onChange(of: highlightedCommentId) { nextId in
+                            if let cid = nextId, !cid.isEmpty {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    proxy.scrollTo(cid, anchor: .center)
+                                }
+                            }
+                        }
                     }
 
                     VStack(spacing: 8) {
@@ -666,5 +712,14 @@ struct ReelsView: View {
             }
             .buttonStyle(.plain)
         }
+        .padding(highlightedCommentId == c.id ? 8 : 0)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(highlightedCommentId == c.id ? palette.brand.opacity(0.14) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(highlightedCommentId == c.id ? palette.brand.opacity(0.65) : Color.clear, lineWidth: 1)
+        )
     }
 }

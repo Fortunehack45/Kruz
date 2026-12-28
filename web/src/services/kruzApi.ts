@@ -5,11 +5,14 @@ import {
   seedProfilesFromFeeds,
   setCachedProfile,
   setCachedRelationship,
+  setFollowingHandles,
+  setFollowState,
 } from './kruzCache';
 import type {
   AccountAppeal,
   AccountModerationStatus,
   AccountStatus,
+  AchievementItem,
   AudioSpace,
   ChatMessage,
   ChatThread,
@@ -17,6 +20,7 @@ import type {
   NotificationPrefs,
   PostMarketAsset,
   PostMediaItem,
+  ProfileAchievementsSummary,
   PulsePost,
   ReelItem,
   SquadPost,
@@ -113,7 +117,7 @@ export function removePulseOrThreadChild(posts: PulsePost[], targetId: string): 
 }
 
 export function mapProfileRow(row: Record<string, any>): UserProfile {
-  const name = String(row.display_name || row.handle || 'Kruz User').slice(0, 16);
+  const name = String(row.display_name || row.handle || 'Kruz User').slice(0, 50);
   const handle = String(row.handle || 'kruz_user');
   const initials = name
     .split(/\s+/)
@@ -156,6 +160,9 @@ export function mapProfileRow(row: Record<string, any>): UserProfile {
     ),
     followers: effStatus === 'suspended' ? 0 : Number(row.followers_count || 0),
     following: effStatus === 'suspended' ? 0 : Number(row.following_count || 0),
+    karmaScore: effStatus === 'suspended' ? 0 : Number(row.karma_score ?? row.karma ?? 0),
+    joinedDate: row.created_at ? formatProfileDayMonthYear(String(row.created_at)) : undefined,
+    verifiedSince: row.verified_since ? formatProfileDayMonthYear(String(row.verified_since)) : undefined,
     accountStatus: effStatus,
     isBanned: effStatus === 'suspended',
     banReason: row.ban_reason ? String(row.ban_reason) : undefined,
@@ -216,6 +223,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     supabase
       .from('posts')
       .select('*, author:profiles!posts_author_id_fkey(*), space:audio_spaces!posts_space_id_fkey(*, host:profiles!audio_spaces_host_id_fkey(*))')
+      .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .limit(60),
     supabase
@@ -315,7 +323,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     quotedCommentIds.size
       ? supabase
           .from('post_comments')
-          .select('id,post_id,author_id,body,media_url,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+          .select('id,post_id,author_id,body,media_url,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),post:posts!post_comments_post_id_fkey(id,kind,community_slug)')
           .in('id', Array.from(quotedCommentIds))
       : Promise.resolve({ data: [] as any[] }),
     currentUserId
@@ -410,24 +418,29 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         }))
       : [];
     const qAuthorSuspended = qa.accountStatus === 'suspended' || Boolean(qa.isBanned);
+    const qDeleted = Boolean(qr.deleted_at);
     return {
       id: String(qr.id),
-      authorName: qAuthorSuspended ? 'Suspended account' : qa.name,
-      handle: qa.handle,
+      authorName: qDeleted ? 'Deleted post' : qAuthorSuspended ? 'Suspended account' : qa.name,
+      handle: qDeleted ? '' : qa.handle,
       campus: String(qr.campus || qa.campus || 'ALL'),
-      avatarUrl: qAuthorSuspended ? undefined : qa.avatarUrl,
+      avatarUrl: qDeleted || qAuthorSuspended ? undefined : qa.avatarUrl,
       avatarShape: qa.avatarShape,
       initials: qa.initials,
       accentColor: qa.accentColor,
-      verified: qAuthorSuspended ? false : qa.verified,
-      isGov: qAuthorSuspended ? false : qa.isGov,
-      affiliatedOrg: qAuthorSuspended ? undefined : qa.affiliatedOrg,
-      affiliatedOrgAvatarUrl: qAuthorSuspended ? undefined : qa.affiliatedOrgAvatarUrl,
-      timeAgo: relativeTime(qr.created_at),
-      imageUrl: qAuthorSuspended ? undefined : qMedia[0]?.url,
-      mediaItems: qAuthorSuspended ? [] : qMedia,
-      body: qAuthorSuspended ? '' : String(qr.body || ''),
+      verified: qDeleted || qAuthorSuspended ? false : qa.verified,
+      isGov: qDeleted || qAuthorSuspended ? false : qa.isGov,
+      affiliatedOrg: qDeleted || qAuthorSuspended ? undefined : qa.affiliatedOrg,
+      affiliatedOrgAvatarUrl: qDeleted || qAuthorSuspended ? undefined : qa.affiliatedOrgAvatarUrl,
+      timeAgo: qDeleted ? '' : relativeTime(qr.created_at),
+      imageUrl: qDeleted || qAuthorSuspended ? undefined : qMedia[0]?.url,
+      mediaItems: qDeleted || qAuthorSuspended ? [] : qMedia,
+      body: qDeleted || qAuthorSuspended ? '' : String(qr.body || ''),
       authorSuspended: qAuthorSuspended,
+      isDeleted: qDeleted,
+      deletedReason: qr.deleted_reason
+        ? (String(qr.deleted_reason).toLowerCase() as 'author' | 'moderator' | 'suspended' | 'system' | 'not_found')
+        : undefined,
     };
   };
 
@@ -451,6 +464,11 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       body: String(qc.body || ''),
       isComment: true,
       parentPostId: qc.post_id ? String(qc.post_id) : undefined,
+      parentPostKind:
+        qc.post?.kind === 'squad' || qc.post?.kind === 'reel' || qc.post?.kind === 'pulse'
+          ? qc.post.kind
+          : undefined,
+      parentCommunitySlug: qc.post?.community_slug ? String(qc.post.community_slug) : undefined,
     };
   };
 
@@ -1225,8 +1243,28 @@ export async function submitAccountAppeal(message: string): Promise<{ ok: boolea
   };
 }
 
-export async function searchProfiles(query: string, limit = 20): Promise<UserProfile[]> {
+export async function fetchMyFollowingHandles(): Promise<string[]> {
+  const { data, error } = await supabase.rpc('get_my_following_handles');
+  if (error || !Array.isArray(data)) return [];
+  const handles = data.map((h: any) => String(h || '').trim().replace(/^@+/, '').toLowerCase()).filter(Boolean);
+  setFollowingHandles(handles);
+  return handles;
+}
+
+export async function searchProfiles(query: string, limit = 20): Promise<Array<UserProfile & { isFollowing?: boolean }>> {
   const clean = query.trim().replace(/^@+/, '');
+  const { data: rpcData, error: rpcErr } = await supabase.rpc('search_profiles_with_follow_state', {
+    p_query: clean,
+    p_limit: limit,
+  });
+  if (!rpcErr && Array.isArray(rpcData)) {
+    return rpcData.map((row: any) => {
+      const mapped = mapProfileRow(row);
+      const isFol = Boolean(row.is_following);
+      setFollowState(mapped.handle, isFol, mapped.followers);
+      return { ...mapped, isFollowing: isFol, followsMe: Boolean(row.follows_me) };
+    });
+  }
   const base = supabase
     .from('profiles')
     .select('id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,campus,bio,followers_count,following_count')
@@ -1235,6 +1273,16 @@ export async function searchProfiles(query: string, limit = 20): Promise<UserPro
     ? await base.or(`handle.ilike.%${clean}%,display_name.ilike.%${clean}%`)
     : await base.order('followers_count', { ascending: false });
   return (data || []).map((row: any) => mapProfileRow(row));
+}
+
+export async function listShareRecipients(query: string, limit = 20): Promise<Array<Record<string, any>>> {
+  const clean = query.trim().replace(/^@+/, '');
+  const { data, error } = await supabase.rpc('list_share_recipients', {
+    p_query: clean,
+    p_limit: limit,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data;
 }
 
 export async function getProfileRelationship(handle: string): Promise<{
@@ -1247,6 +1295,10 @@ export async function getProfileRelationship(handle: string): Promise<{
   isBanned?: boolean;
   restrictedUntil?: string;
   restrictedFeatures?: string[];
+  dmAccess?: 'direct' | 'request' | 'restricted';
+  dmReasonCode?: string;
+  isBlocked?: boolean;
+  blockedByMe?: boolean;
 } | null> {
   const clean = handle.trim().replace(/^@+/, '').toLowerCase();
   if (!clean) return null;
@@ -1263,8 +1315,13 @@ export async function getProfileRelationship(handle: string): Promise<{
     isBanned: Boolean(d.is_banned),
     restrictedUntil: d.restricted_until ? String(d.restricted_until) : undefined,
     restrictedFeatures: Array.isArray(d.restricted_features) ? d.restricted_features.map(String) : [],
+    dmAccess: (d.dm_access || 'direct') as 'direct' | 'request' | 'restricted',
+    dmReasonCode: d.dm_reason_code ? String(d.dm_reason_code) : undefined,
+    isBlocked: Boolean(d.is_blocked),
+    blockedByMe: Boolean(d.blocked_by_me),
   };
   setCachedRelationship(clean, rel);
+  setFollowState(clean, rel.following, rel.followersCount);
   return rel;
 }
 
@@ -1274,10 +1331,12 @@ export async function toggleFollow(handle: string): Promise<{ following: boolean
   const { data, error } = await supabase.rpc('toggle_follow', { p_target_handle: clean });
   if (error || !data) return null;
   const d = data as any;
-  return {
+  const res = {
     following: Boolean(d.following),
     followersCount: Number(d.followers_count ?? 0),
   };
+  setFollowState(clean, res.following, res.followersCount);
+  return res;
 }
 
 export async function setPostNotificationMode(
@@ -1498,6 +1557,7 @@ export function mapNotificationRows(rows: any[]): NotificationItem[] {
         actorId: n.actor_id || actor?.id || undefined,
         targetTab: (n.target_tab || defaultTab) as NotificationItem['targetTab'],
         targetPostId: n.target_post_id || undefined,
+        targetCommentId: meta?.comment_id ? String(meta.comment_id) : undefined,
         targetConversationId: n.target_conversation_id || undefined,
         targetCommunitySlug: n.target_community_slug || undefined,
         metadata: meta,
@@ -1598,9 +1658,45 @@ export async function deleteOwnCommentAny(commentId: string): Promise<boolean> {
   return !fallback.error;
 }
 
+export interface EngagementResult {
+  ok: boolean;
+  active?: boolean;
+  code?: string;
+  deletedReason?: string;
+  message?: string;
+}
+
+export async function fetchPostAvailability(postId: string): Promise<{ status: string; kind?: string; community_slug?: string | null } | null> {
+  if (!postId) return null;
+  const { data, error } = await supabase.rpc('get_post_availability', { p_post_id: postId });
+  if (error || !data || typeof data !== 'object') return null;
+  return data as any;
+}
+
+export async function togglePostEngagementDetailed(
+  postId: string,
+  kind: 'like' | 'repost' | 'bookmark',
+  note?: string | null,
+): Promise<EngagementResult> {
+  const { data, error } = await supabase.rpc('toggle_post_engagement', {
+    p_post_id: postId,
+    p_kind: kind,
+    p_note: note ?? null,
+  });
+  if (error) return { ok: false, code: 'NETWORK', message: error.message };
+  if (!data || typeof data !== 'object') return { ok: false, code: 'UNKNOWN' };
+  const d = data as any;
+  return {
+    ok: Boolean(d.ok),
+    active: d.active != null ? Boolean(d.active) : undefined,
+    code: d.code ? String(d.code) : undefined,
+    deletedReason: d.deleted_reason ? String(d.deleted_reason) : undefined,
+    message: d.message ? String(d.message) : undefined,
+  };
+}
+
 export async function togglePostEngagement(postId: string, kind: 'like' | 'repost' | 'bookmark'): Promise<boolean> {
-  const { error } = await supabase.rpc('toggle_post_engagement', { p_post_id: postId, p_kind: kind });
-  return !error;
+  return (await togglePostEngagementDetailed(postId, kind)).ok;
 }
 
 export async function setSquadVote(
@@ -1683,6 +1779,92 @@ export async function markConversationRead(conversationId: string, userId: strin
     .eq('conversation_id', conversationId)
     .eq('user_id', userId);
   return !error;
+}
+
+export interface DmPrivacySettings {
+  dm_policy: 'everyone' | 'verified' | 'campus' | 'following' | 'mutuals' | 'subscribers' | 'nobody';
+  dm_min_account_age_days: 0 | 7 | 30;
+  dm_route_non_mutuals_to_requests: boolean;
+  dm_allow_media_in_requests: boolean;
+  dm_read_receipts_in_requests: boolean;
+  dm_allow_group_invites: 'everyone' | 'following' | 'mutuals' | 'nobody';
+}
+
+export interface MessageRequestItem {
+  conversation_id: string;
+  other_user_id: string;
+  display_name: string;
+  handle: string;
+  avatar_url?: string;
+  account_tier: string;
+  verified: boolean;
+  campus?: string;
+  affiliated_org?: string;
+  account_age_days: number;
+  dm_request_reason: string;
+  last_message_body: string;
+  last_message_at?: string;
+  last_message_has_media?: boolean;
+}
+
+export const DEFAULT_DM_PRIVACY_SETTINGS: DmPrivacySettings = {
+  dm_policy: 'everyone',
+  dm_min_account_age_days: 0,
+  dm_route_non_mutuals_to_requests: true,
+  dm_allow_media_in_requests: false,
+  dm_read_receipts_in_requests: false,
+  dm_allow_group_invites: 'following',
+};
+
+export async function getDmPrivacySettings(): Promise<DmPrivacySettings | null> {
+  const { data, error } = await supabase.rpc('get_dm_privacy_settings');
+  if (error || !data) return null;
+  const d = data as Record<string, any>;
+  return {
+    dm_policy: d.dm_policy || 'everyone',
+    dm_min_account_age_days: (Number(d.dm_min_account_age_days || 0) as 0 | 7 | 30),
+    dm_route_non_mutuals_to_requests: d.dm_route_non_mutuals_to_requests !== false,
+    dm_allow_media_in_requests: Boolean(d.dm_allow_media_in_requests),
+    dm_read_receipts_in_requests: Boolean(d.dm_read_receipts_in_requests),
+    dm_allow_group_invites: d.dm_allow_group_invites || 'following',
+  };
+}
+
+export async function updateDmPrivacySettings(
+  next: DmPrivacySettings,
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('update_dm_privacy_settings', {
+    p_dm_policy: next.dm_policy,
+    p_min_account_age_days: next.dm_min_account_age_days,
+    p_route_non_mutuals: next.dm_route_non_mutuals_to_requests,
+    p_allow_media_in_requests: next.dm_allow_media_in_requests,
+    p_read_receipts_in_requests: next.dm_read_receipts_in_requests,
+    p_allow_group_invites: next.dm_allow_group_invites,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function listMessageRequests(): Promise<{ allowMedia: boolean; requests: MessageRequestItem[] }> {
+  const { data, error } = await supabase.rpc('list_message_requests');
+  if (error || !data) return { allowMedia: false, requests: [] };
+  const d = data as Record<string, any>;
+  return {
+    allowMedia: Boolean(d.allow_media),
+    requests: Array.isArray(d.requests) ? (d.requests as MessageRequestItem[]) : [],
+  };
+}
+
+export async function respondToMessageRequest(
+  conversationId: string,
+  action: 'accept' | 'decline' | 'block',
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('respond_to_message_request', {
+    p_conversation_id: conversationId,
+    p_action: action,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 }
 
 export async function markConversationUnread(conversationId: string, userId: string): Promise<boolean> {
@@ -1810,6 +1992,252 @@ export async function toggleCommentEngagement(
   };
 }
 
+function mapRepostedCommentRows(data: any[]): import('../types').RepostedCommentItem[] {
+  return data
+    .filter((o) => o?.id && o?.post_id)
+    .map((o) => {
+      const tier = String(o.account_tier || 'free');
+      const isAnon = Boolean(o.anonymous_mask);
+      const rHandle = String(o.reposter_handle || '');
+      const cid = String(o.id);
+      const repAt = String(o.reposted_at || '');
+      const kind = o.post_kind === 'squad' || o.post_kind === 'reel' ? o.post_kind : 'pulse';
+      return {
+        id: cid,
+        repostKey: `${rHandle}:${cid}:${repAt}`,
+        reposterHandle: rHandle,
+        reposterName: String(o.reposter_name || rHandle || 'Someone'),
+        repostedAt: repAt || undefined,
+        parentPostId: String(o.post_id),
+        parentPostKind: kind,
+        parentCommunitySlug: o.community_slug ? String(o.community_slug) : undefined,
+        parentPostSnippet: String(o.post_body || ''),
+        parentPostAuthorHandle: String(o.post_author_handle || ''),
+        authorName: isAnon ? 'Anonymous' : String(o.display_name || o.handle || 'Member'),
+        handle: isAnon ? 'anonymous' : String(o.handle || ''),
+        avatarUrl: isAnon ? undefined : o.avatar_url || undefined,
+        avatarShape: !isAnon && tier.startsWith('org_') && o.avatar_shape === 'square' ? 'square' : 'circle',
+        verified: !isAnon && tier !== 'free' && tier !== '',
+        isOrg: !isAnon && tier.startsWith('org_'),
+        isGov: !isAnon && (tier === 'gov' || tier === 'gov_school'),
+        affiliatedOrg: !isAnon && o.affiliated_org && String(o.affiliated_org).toLowerCase() !== 'null' ? String(o.affiliated_org) : undefined,
+        affiliatedOrgAvatarUrl: !isAnon && o.affiliated_org_avatar_url && String(o.affiliated_org_avatar_url).toLowerCase() !== 'null' ? String(o.affiliated_org_avatar_url) : undefined,
+        body: String(o.body || ''),
+        mediaUrl: o.media_url || undefined,
+        timeAgo: relativeTime(o.created_at),
+        likes: Number(o.likes_count || 0),
+        reposts: Number(o.reposts_count || 0),
+        quotes: Number(o.quotes_count || 0),
+        liked: Boolean(o.viewer_liked),
+        reposted: Boolean(o.viewer_reposted),
+        bookmarked: Boolean(o.viewer_bookmarked),
+      };
+    });
+}
+
+export async function listProfileRepostedComments(handle: string, limit = 40): Promise<import('../types').RepostedCommentItem[]> {
+  const clean = String(handle || '').trim().replace(/^@+/, '');
+  if (!clean) return [];
+  const { data, error } = await supabase.rpc('list_profile_reposted_comments', { p_handle: clean, p_limit: limit });
+  if (error || !Array.isArray(data)) return [];
+  return mapRepostedCommentRows(data);
+}
+
+export async function listFeedRepostedComments(limit = 20): Promise<import('../types').RepostedCommentItem[]> {
+  const { data, error } = await supabase.rpc('list_feed_reposted_comments', { p_limit: limit });
+  if (error || !Array.isArray(data)) return [];
+  return mapRepostedCommentRows(data);
+}
+
+export async function fetchSinglePostByIdWithComments(
+  postId: string,
+  _currentUserId?: string | null,
+): Promise<{ kind: 'pulse' | 'squad' | 'reel'; communitySlug?: string; pulse?: PulsePost; squad?: SquadPost; reel?: ReelItem } | null> {
+  if (!postId || !/^[0-9a-fA-F-]{36}$/.test(postId)) return null;
+  const [postRes, commentRes] = await Promise.all([
+    supabase.from('posts').select('*, author:profiles!posts_author_id_fkey(*)').eq('id', postId).maybeSingle(),
+    supabase
+      .from('post_comments')
+      .select('id,post_id,author_id,parent_comment_id,body,media_url,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true }),
+  ]);
+  const r: any = postRes.data;
+  if (!r?.id) return null;
+  const author = r.author ? mapProfileRow(r.author) : { ...EMPTY_PROFILE, id: r.author_id, name: 'Kruz User', handle: 'kruz_user' };
+  const cRows: any[] = Array.isArray(commentRes.data) ? commentRes.data : [];
+  const mediaItems: PostMediaItem[] = Array.isArray(r.media_json)
+    ? r.media_json.map((m: any) => ({
+        url: String(m.url || ''),
+        type: m.type === 'video' ? 'video' : 'image',
+        thumbnailUrl: m.thumbnail_url || m.poster_url || undefined,
+      })).filter((m: PostMediaItem) => Boolean(m.url))
+    : [];
+  const kind: 'pulse' | 'squad' | 'reel' = r.kind === 'squad' ? 'squad' : r.kind === 'reel' ? 'reel' : 'pulse';
+
+  if (kind === 'reel') {
+    const topMap = new Map<string, any>();
+    const repliesByParent = new Map<string, any[]>();
+    for (const c of cRows) {
+      const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
+      const node = {
+        id: String(c.id),
+        user: ca.handle,
+        initials: ca.initials,
+        accentColor: ca.accentColor,
+        avatarUrl: ca.avatarUrl,
+        verified: ca.verified,
+        isOrg: Boolean(ca.subscriptionTier?.startsWith('org_') || ca.avatarShape === 'square'),
+        isGov: ca.isGov,
+        affiliatedOrg: ca.affiliatedOrg,
+        affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
+        text: String(c.body || ''),
+        timeAgo: relativeTime(c.created_at),
+        likes: Number(c.likes_count || 0),
+        reposts: Number(c.reposts_count || 0),
+        replies: [] as any[],
+      };
+      if (!c.parent_comment_id) topMap.set(node.id, node);
+      else {
+        const pid = String(c.parent_comment_id);
+        const arr = repliesByParent.get(pid) || [];
+        arr.push(node);
+        repliesByParent.set(pid, arr);
+      }
+    }
+    const comments = Array.from(topMap.values()).map((t) => ({ ...t, replies: repliesByParent.get(t.id) || [] }));
+    const vid = mediaItems.find((m) => m.type === 'video')?.url || mediaItems[0]?.url;
+    const poster = mediaItems[0]?.thumbnailUrl || mediaItems.find((m) => m.type === 'image')?.url;
+    return {
+      kind: 'reel',
+      reel: {
+        id: String(r.id),
+        creator: author,
+        caption: String(r.body || ''),
+        soundTitle: String(r.sound_title || 'Original audio'),
+        videoUrl: vid,
+        thumbnailUrl: poster,
+        videoPosterUrl: poster || '',
+        durationSec: Number(r.duration_sec || 0),
+        likes: Number(r.likes_count || 0),
+        commentCount: Math.max(Number(r.replies_count || 0), comments.length),
+        reposts: Number(r.reposts_count || 0),
+        shares: 0,
+        badgeText: r.is_live_pk ? 'LIVE PK' : 'REEL',
+        category: r.is_live_pk ? 'live' : 'for-you',
+        timeAgo: relativeTime(r.created_at),
+        comments,
+      },
+    };
+  }
+
+  if (kind === 'squad') {
+    const byId = new Map<string, any>();
+    const children = new Map<string, string[]>();
+    const roots: string[] = [];
+    for (const c of cRows) {
+      const isAnon = Boolean(c.anonymous_mask);
+      const ca = !isAnon && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Anonymous', handle: 'Anonymous' };
+      const id = String(c.id);
+      byId.set(id, {
+        id,
+        author: isAnon ? 'Anonymous' : ca.handle,
+        authorAvatarUrl: isAnon ? undefined : ca.avatarUrl,
+        authorAvatarShape: isAnon ? 'circle' : ca.avatarShape,
+        authorVerified: !isAnon && Boolean(ca.verified),
+        authorIsGov: !isAnon && Boolean(ca.isGov),
+        affiliatedOrg: isAnon ? undefined : ca.affiliatedOrg,
+        affiliatedOrgAvatarUrl: isAnon ? undefined : ca.affiliatedOrgAvatarUrl,
+        campus: r.campus || 'ALL',
+        timeAgo: relativeTime(c.created_at),
+        body: String(c.body || ''),
+        score: Number(c.likes_count || 0),
+        reposts: Number(c.reposts_count || 0),
+        quotes: Number(c.quotes_count || 0),
+        anonymousMask: isAnon,
+        children: [],
+      });
+      if (!c.parent_comment_id) roots.push(id);
+      else {
+        const pid = String(c.parent_comment_id);
+        children.set(pid, [...(children.get(pid) || []), id]);
+      }
+    }
+    const build = (cid: string): any => ({ ...byId.get(cid), children: (children.get(cid) || []).map(build) });
+    const comments = roots.filter((id) => byId.has(id)).map(build);
+    return {
+      kind: 'squad',
+      communitySlug: r.community_slug || 'k/general',
+      squad: {
+        id: String(r.id),
+        community: String(r.community_slug || 'k/general'),
+        communityColor: '#2C2C32',
+        campus: r.campus || 'ALL',
+        author: r.anonymous_mask ? 'Anonymous' : author.handle,
+        authorAvatarUrl: r.anonymous_mask ? undefined : author.avatarUrl,
+        authorAvatarShape: r.anonymous_mask ? 'circle' : author.avatarShape,
+        authorVerified: !r.anonymous_mask && Boolean(author.verified),
+        authorIsGov: !r.anonymous_mask && Boolean(author.isGov),
+        anonymousMask: Boolean(r.anonymous_mask),
+        timeAgo: relativeTime(r.created_at),
+        flair: r.flair || 'Discussion',
+        title: String(r.title || ''),
+        body: String(r.body || ''),
+        mediaItems,
+        imageUrl: mediaItems[0]?.url,
+        score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
+        reposts: Number(r.reposts_count || 0),
+        comments,
+      },
+    };
+  }
+
+  const byId = new Map<string, any>();
+  const children = new Map<string, string[]>();
+  const roots: string[] = [];
+  for (const c of cRows) {
+    const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
+    const id = String(c.id);
+    byId.set(id, {
+      id,
+      author: ca,
+      body: String(c.body || ''),
+      timeAgo: relativeTime(c.created_at),
+      likes: Number(c.likes_count || 0),
+      reposts: Number(c.reposts_count || 0),
+      bookmarks: Number(c.bookmarks_count || 0),
+      quotes: Number(c.quotes_count || 0),
+      mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
+      replies: [],
+    });
+    if (!c.parent_comment_id) roots.push(id);
+    else {
+      const pid = String(c.parent_comment_id);
+      children.set(pid, [...(children.get(pid) || []), id]);
+    }
+  }
+  const build = (cid: string): any => ({ ...byId.get(cid), replies: (children.get(cid) || []).map(build) });
+  return {
+    kind: 'pulse',
+    pulse: {
+      id: String(r.id),
+      author,
+      timeAgo: relativeTime(r.created_at),
+      timestampFull: relativeTime(r.created_at),
+      body: String(r.body || ''),
+      category: 'for-you',
+      tags: [],
+      views: Number(r.views_count || 0),
+      likes: Number(r.likes_count || 0),
+      reposts: Number(r.reposts_count || 0),
+      bookmarks: Number(r.bookmarks_count || 0),
+      mediaItems,
+      imageUrl: mediaItems[0]?.url,
+      replies: roots.filter((id) => byId.has(id)).map(build),
+    } as PulsePost,
+  };
+}
+
 export async function listBookmarkedComments(limit = 50): Promise<import('../types').BookmarkedCommentItem[]> {
   const { data, error } = await supabase.rpc('list_bookmarked_comments', { p_limit: limit });
   if (error || !Array.isArray(data)) return [];
@@ -1901,7 +2329,7 @@ export async function createSpace(args: {
   scheduledForIso: string | null;
   recordSpace: boolean;
   postBody: string | null;
-}): Promise<any | null> {
+}): Promise<{ data: any | null; error: string | null }> {
   const { data, error } = await supabase.rpc('create_space', {
     p_title: args.title,
     p_topic: args.topic,
@@ -1910,8 +2338,10 @@ export async function createSpace(args: {
     p_record_space: args.recordSpace,
     p_post_body: args.postBody,
   });
-  if (error || !data) return null;
-  return data;
+  if (error || !data) {
+    return { data: null, error: error?.message || 'Could not create Space' };
+  }
+  return { data, error: null };
 }
 
 export async function startScheduledSpace(spaceId: string): Promise<any | null> {
@@ -2303,6 +2733,106 @@ export function parseJoinVibeQueueResult(data: unknown): ParsedVibeJoinResult {
     roomKey,
     peer,
   };
+}
+
+export function formatProfileDayMonthYear(iso?: string | null): string {
+  if (!iso) return '';
+  const clean = String(iso).trim();
+  if (!clean) return '';
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (m) {
+    const year = Number(m[1]);
+    const monthIdx = Number(m[2]) - 1;
+    const day = Number(m[3]);
+    if (monthIdx >= 0 && monthIdx < 12 && day >= 1 && day <= 31) {
+      return `${day} ${months[monthIdx]} ${year}`;
+    }
+  }
+  const ms = Date.parse(clean);
+  if (Number.isFinite(ms)) {
+    const d = new Date(ms);
+    return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  }
+  return clean;
+}
+
+export async function fetchAchievementsSummary(handle: string): Promise<ProfileAchievementsSummary | null> {
+  const clean = String(handle || '').trim().replace(/^@+/, '');
+  if (!clean) return null;
+  const { data, error } = await supabase.rpc('get_profile_achievements_summary', { p_handle: clean });
+  if (error || !data || typeof data !== 'object') return null;
+  const d = data as any;
+  return {
+    totalCatalog: Math.max(0, Number(d.total_catalog ?? 29)),
+    unlockedCount: Math.max(0, Number(d.unlocked_count ?? 0)),
+    pinned: Array.isArray(d.pinned)
+      ? d.pinned.map((o: any) => ({
+          slug: String(o.slug || ''),
+          name: String(o.name || ''),
+          difficulty: String(o.difficulty || 'starter'),
+          difficultyRank: Number(o.difficulty_rank ?? 1),
+          emblemKey: String(o.emblem_key || 'star'),
+          enamelTop: String(o.enamel_top || '#475569'),
+          enamelBottom: String(o.enamel_bottom || '#1E293B'),
+          rim: String(o.rim || 'steel'),
+          tierLevel: Number(o.tier_level ?? 1),
+          isPinned: Boolean(o.is_pinned),
+        }))
+      : [],
+  };
+}
+
+export async function fetchProfileAchievements(handle: string): Promise<{ isOwner: boolean; items: AchievementItem[] }> {
+  const clean = String(handle || '').trim().replace(/^@+/, '');
+  if (!clean) return { isOwner: false, items: [] };
+  const { data, error } = await supabase.rpc('list_profile_achievements', { p_handle: clean });
+  if (error || !data || typeof data !== 'object') return { isOwner: false, items: [] };
+  const d = data as any;
+  const items: AchievementItem[] = Array.isArray(d.items)
+    ? d.items.map((o: any) => ({
+        slug: String(o.slug || ''),
+        name: String(o.name || ''),
+        category: String(o.category || 'started'),
+        difficulty: String(o.difficulty || 'starter'),
+        difficultyRank: Number(o.difficulty_rank ?? 1),
+        description: String(o.description || ''),
+        emblemKey: String(o.emblem_key || 'star'),
+        enamelTop: String(o.enamel_top || '#475569'),
+        enamelBottom: String(o.enamel_bottom || '#1E293B'),
+        baseRim: String(o.base_rim || 'steel'),
+        isStacked: Boolean(o.is_stacked),
+        tiers: Array.isArray(o.tier_thresholds)
+          ? o.tier_thresholds.map((t: any, idx: number) => ({
+              tier: Number(t.tier ?? idx + 1),
+              label: String(t.label || `x${idx + 1}`),
+              threshold: Number(t.threshold ?? 1),
+              rim: String(t.rim || 'steel'),
+              title: String(t.title || o.name || ''),
+            }))
+          : [],
+        rewardKz: Number(o.reward_kz ?? 0),
+        sortOrder: Number(o.sort_order ?? 100),
+        unlocked: Boolean(o.unlocked),
+        tierLevel: Number(o.tier_level ?? 0),
+        rim: String(o.rim || 'locked'),
+        progress: Number(o.progress ?? 0),
+        target: Math.max(1, Number(o.target ?? 1)),
+        unlockedAt: o.unlocked_at && String(o.unlocked_at) !== 'null' ? String(o.unlocked_at) : undefined,
+        isPinned: Boolean(o.is_pinned),
+        earnedMeta: o.earned_meta && typeof o.earned_meta === 'object' ? o.earned_meta : undefined,
+      }))
+    : [];
+  return { isOwner: Boolean(d.is_owner), items };
+}
+
+export async function togglePinAchievement(slug: string): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase.rpc('toggle_pin_achievement', { p_slug: String(slug || '').trim() });
+  if (error) return { ok: false, error: error.message || 'Could not update pinned achievement.' };
+  if (data && typeof data === 'object' && (data as any).ok === false) {
+    return { ok: false, error: String((data as any).error || 'Could not update pinned achievement.') };
+  }
+  return { ok: true };
 }
 
 export { uploadKruzMedia };

@@ -11,6 +11,11 @@ struct PulseFeedView: View {
     var userAvatarUrl: String? = nil
     var isSelfSquare: Bool = false
     @Binding var openPostId: String?
+    var initialFocusedReplyId: String? = nil
+    var focusCommentNonce: Int = 0
+    var repostedComments: [RepostedCommentItem] = []
+    var onOpenRepostedComment: (RepostedCommentItem) -> Void = { _ in }
+    var onOpenQuotedPost: ((QuotedPostSnapshot) -> Void)? = nil
 
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (PulsePostItem) -> Void = { _ in }
@@ -29,6 +34,7 @@ struct PulseFeedView: View {
     @State private var replyDraft = ""
     @State private var replySort = "Top"
     @State private var replyTargetId: String? = nil
+    @State private var highlightedReplyId: String? = nil
     @State private var followingAuthors: Set<String> = []
     @State private var repostTarget: PulsePostItem? = nil
     @State private var editingPost: PulsePostItem? = nil
@@ -239,6 +245,15 @@ struct PulseFeedView: View {
                     }
                     .padding(40)
                 } else {
+                    ForEach(repostedComments.prefix(6)) { rc in
+                        KruzRepostedCommentCard(
+                            palette: palette,
+                            item: rc,
+                            isSelfReposter: !userHandle.isEmpty && rc.reposterHandle.caseInsensitiveCompare(userHandle) == .orderedSame,
+                            onOpenTarget: onOpenRepostedComment,
+                            onOpenProfile: onOpenProfile
+                        )
+                    }
                     ForEach(visiblePosts) { item in
                         if let idx = posts.firstIndex(where: { $0.id == item.id }) {
                             KruzPulsePostCard(
@@ -246,7 +261,13 @@ struct PulseFeedView: View {
                                 post: $posts[idx],
                                 currentUserHandle: userHandle,
                                 onOpenPost: { openPostId = $0 },
-                                onOpenQuotedPost: { openPostId = $0 },
+                                onOpenQuotedPost: { q in
+                                    if let cb = onOpenQuotedPost {
+                                        cb(q)
+                                    } else {
+                                        openPostId = q.parentPostId ?? q.id
+                                    }
+                                },
                                 onOpenProfile: onOpenProfile,
                                 onOpenPostMarket: onOpenPostMarket,
                                 onOpenRepostMenu: { repostTarget = $0 },
@@ -334,9 +355,10 @@ struct PulseFeedView: View {
             .padding(.horizontal, 14)
             .frame(height: 54)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 12) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 11) {
                             Button { onOpenProfile(p.handle) } label: {
                                 KruzAvatar(initials: p.initials, colorHex: p.accentHex, imageName: p.avatarImage, avatarUrl: p.avatarUrl, size: 44, isSquare: p.isSquareAvatar)
@@ -609,6 +631,7 @@ struct PulseFeedView: View {
 
                     ForEach(Array(sortedReplies.enumerated()), id: \.element.id) { idx, reply in
                         replyTreeNode(reply, postBinding: post, rootHandle: p.handle, depth: 0)
+                            .id(reply.id)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         if idx < sortedReplies.count - 1 {
@@ -617,6 +640,32 @@ struct PulseFeedView: View {
                     }
                 }
                 .padding(.bottom, 24)
+                }
+                .onAppear {
+                    if let cid = initialFocusedReplyId, !cid.isEmpty {
+                        highlightedReplyId = cid
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(cid, anchor: .center)
+                            }
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                            if highlightedReplyId == cid { highlightedReplyId = nil }
+                        }
+                    }
+                }
+                .onChange(of: focusCommentNonce) { _ in
+                    guard let cid = initialFocusedReplyId, !cid.isEmpty else { return }
+                    highlightedReplyId = cid
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(cid, anchor: .center)
+                        }
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                        if highlightedReplyId == cid { highlightedReplyId = nil }
+                    }
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -682,6 +731,13 @@ struct PulseFeedView: View {
             .overlay(alignment: .top) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
         }
         .background(palette.bgCanvas)
+        .onChange(of: focusCommentNonce) { _ in
+            guard let cid = initialFocusedReplyId, !cid.isEmpty else { return }
+            highlightedReplyId = cid
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
+                if highlightedReplyId == cid { highlightedReplyId = nil }
+            }
+        }
     }
 
     private func replyRow(_ reply: PulseReplyItem, postBinding: Binding<PulsePostItem>, rootHandle: String, hasChild: Bool) -> some View {
@@ -753,6 +809,16 @@ struct PulseFeedView: View {
             }
         }
         .padding(.bottom, hasChild ? 6 : 0)
+        .padding(highlightedReplyId == reply.id ? 8 : 0)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(highlightedReplyId == reply.id ? palette.brand.opacity(0.12) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(highlightedReplyId == reply.id ? palette.brand.opacity(0.62) : Color.clear, lineWidth: 1)
+        )
+        .id(reply.id)
     }
 
     private func insertReply(into list: inout [PulseReplyItem], parentId: String, newReply: PulseReplyItem) -> Bool {

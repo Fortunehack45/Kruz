@@ -40,7 +40,15 @@ import {
 import type { ChatAttachment, ChatMessage, ChatThread, DiscordServer, MessageReader, PostMediaItem, PulsePost, SquadPost, SubscriptionTier } from '../types';
 import { maxPinnedChatsForTier, maxPinnedMessagesForTier } from '../types';
 import { supabase } from '../services/supabase';
-import { listGroupMembers, setGroupMemberRole, uploadKruzMedia } from '../services/kruzApi';
+import {
+  listGroupMembers,
+  listMessageRequests,
+  respondToMessageRequest,
+  setGroupMemberRole,
+  uploadKruzMedia,
+  type MessageRequestItem,
+} from '../services/kruzApi';
+import { friendlyError } from '../utils/friendlyError';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
@@ -283,7 +291,20 @@ export function ChatHubView({
   const [infoSearchOpen, setInfoSearchOpen] = useState(false);
   const [infoSearchQuery, setInfoSearchQuery] = useState('');
   const [query, setQuery] = useState('');
-  const [dmFilter, setDmFilter] = useState<'All' | 'Unread' | 'Groups'>('All');
+  const [dmFilter, setDmFilter] = useState<'All' | 'Unread' | 'Groups' | 'Requests'>('All');
+  const [pendingRequests, setPendingRequests] = useState<MessageRequestItem[]>([]);
+  const [requestsLoaded, setRequestsLoaded] = useState(false);
+  const [requestBusyId, setRequestBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    listMessageRequests().then(({ requests }) => {
+      if (!active) return;
+      setPendingRequests(requests);
+      setRequestsLoaded(true);
+    });
+    return () => { active = false; };
+  }, [dmFilter]);
   const [draft, setDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState<ChatReplyRef | null>(null);
   const selfBadge: ChatSenderBadge = {
@@ -2421,13 +2442,15 @@ export function ChatHubView({
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 8 }}>
-            {(['All', 'Unread', 'Groups'] as const).map((m) => {
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {(['All', 'Unread', 'Groups', 'Requests'] as const).map((m) => {
               const count = m === 'Unread'
                 ? threads.filter((t) => t.unread > 0).length
                 : m === 'Groups'
                   ? threads.filter((t) => t.type !== 'dm').length
-                  : 0;
+                  : m === 'Requests'
+                    ? pendingRequests.length
+                    : 0;
               return (
                 <button
                   key={m}
@@ -2448,7 +2471,115 @@ export function ChatHubView({
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {isLoading && filteredThreads.length === 0 ? (
+            {dmFilter === 'Requests' ? (
+              !requestsLoaded && pendingRequests.length === 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {[0, 1, 2].map((i) => <ChatRowSkeleton key={i} isGroup={false} />)}
+                </div>
+              ) : pendingRequests.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '32px 16px', color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 15.5, fontWeight: 800, color: 'var(--ink-primary)', marginBottom: 6 }}>
+                    No message requests
+                  </div>
+                  <div style={{ fontSize: 13 }}>
+                    Messages from people you don&apos;t follow appear here for you to review first.
+                  </div>
+                </div>
+              ) : (
+                pendingRequests.map((req) => {
+                  const reasonLabel =
+                    req.dm_request_reason === 'campus_match'
+                      ? req.campus ? `Same campus · ${req.campus}` : 'Same campus'
+                      : req.dm_request_reason === 'verified_sender'
+                        ? 'Verified account'
+                        : req.dm_request_reason === 'subscriber'
+                          ? 'Subscriber'
+                          : 'Not following';
+                  const ageLabel = req.account_age_days < 1 ? 'New today' : `Joined ${req.account_age_days}d ago`;
+                  const busy = requestBusyId === req.conversation_id;
+                  const act = async (action: 'accept' | 'decline' | 'block', okMsg: string) => {
+                    setRequestBusyId(req.conversation_id);
+                    const res = await respondToMessageRequest(req.conversation_id, action);
+                    setRequestBusyId(null);
+                    if (res.ok) {
+                      setPendingRequests((prev) => prev.filter((x) => x.conversation_id !== req.conversation_id));
+                      onToast?.(okMsg);
+                    } else {
+                      onToast?.(friendlyError(res.error));
+                    }
+                  };
+                  return (
+                    <div
+                      key={req.conversation_id}
+                      style={{
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border-hairline)',
+                        borderRadius: 16,
+                        padding: 14,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Avatar
+                          initials={req.display_name.slice(0, 1).toUpperCase()}
+                          color="var(--brand)"
+                          src={req.avatar_url}
+                          shape={req.account_tier.startsWith('org_') ? 'square' : 'circle'}
+                          size={44}
+                        />
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {req.display_name}
+                            </strong>
+                            {req.verified && (
+                              <VerifiedSeal
+                                size={13}
+                                variant={req.account_tier === 'gov_school' ? 'gov' : req.account_tier.startsWith('org_') ? 'org' : 'premium'}
+                              />
+                            )}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            @{req.handle} · {reasonLabel} · {ageLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', lineHeight: 1.4 }}>
+                        {req.last_message_body}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => act('accept', 'Message request accepted')}
+                          style={{ height: 32, padding: '0 16px', borderRadius: 99, background: 'var(--btn-solid-bg)', color: 'var(--btn-solid-ink)', fontSize: 12.5, fontWeight: 700 }}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => act('decline', 'Request deleted')}
+                          style={{ height: 32, padding: '0 16px', borderRadius: 99, background: 'var(--bg-subtle)', color: 'var(--ink-primary)', fontSize: 12.5, fontWeight: 600 }}
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => act('block', `Blocked @${req.handle}`)}
+                          style={{ height: 32, padding: '0 16px', borderRadius: 99, background: 'var(--bg-subtle)', color: '#FF4F04', fontSize: 12.5, fontWeight: 600 }}
+                        >
+                          Block
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )
+            ) : isLoading && filteredThreads.length === 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {[0, 1, 2, 3, 4, 5].map((i) => <ChatRowSkeleton key={i} isGroup={i === 1 || i === 4} />)}
               </div>

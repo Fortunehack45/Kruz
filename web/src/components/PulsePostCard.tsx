@@ -1,6 +1,6 @@
-import { CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { CaretRight, CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
-import type { AudioSpace, PostMediaItem, PostReply, PulsePost, UserProfile } from '../types';
+import type { AudioSpace, PostMediaItem, PostReply, PulsePost, RepostedCommentItem, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import {
   AffiliateBadge,
@@ -14,6 +14,7 @@ import {
 } from './Icons';
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
+import { InlinePostTombstone, resolveTombstoneReason } from './PostTombstone';
 import { RichText } from './RichText';
 
 function fmtCount(n: number) {
@@ -32,23 +33,11 @@ export function EmbeddedQuoteCard({
   quoted: NonNullable<PulsePost['quotedPost']>;
   onClick?: () => void;
 }) {
+  if (quoted.isDeleted) {
+    return <InlinePostTombstone reason={resolveTombstoneReason(quoted.deletedReason)} />;
+  }
   if ((quoted as any).authorSuspended || (quoted as any).isBanned) {
-    return (
-      <div
-        style={{
-          width: '100%',
-          marginTop: 8,
-          padding: '13px 14px',
-          borderRadius: 14,
-          border: '1px solid var(--border-hairline)',
-          background: 'var(--bg-subtle)',
-          fontSize: 13.5,
-          color: 'var(--ink-muted)',
-        }}
-      >
-        This post is from a suspended account.
-      </div>
-    );
+    return <InlinePostTombstone reason="author_suspended" />;
   }
   return (
     <button
@@ -139,6 +128,7 @@ export interface PulsePostCardProps {
   repostBannerText?: string;
   menuItems?: KruzMenuAction[];
   onOpenPost?: (postId: string) => void;
+  onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
   onOpenProfile?: (user: UserProfile) => void;
   onSearchHashtag?: (tag: string) => void;
   onOpenCommunity?: (slug: string) => void;
@@ -188,12 +178,12 @@ export interface PulsePostCardProps {
 
 export function PulsePostCard({
   post,
-  allPosts = [],
   currentUserHandle = '',
   isPinned = false,
   repostBannerText,
   menuItems,
   onOpenPost,
+  onOpenQuotedPost,
   onOpenProfile,
   onSearchHashtag,
   onOpenCommunity,
@@ -506,9 +496,12 @@ export function PulsePostCard({
             <EmbeddedQuoteCard
               quoted={post.quotedPost}
               onClick={() => {
-                const targetId = post.quotedPost?.parentPostId || post.quotedPost?.id;
-                if (targetId && (allPosts.length === 0 || allPosts.some((x) => x.id === targetId))) {
-                  onOpenPost?.(targetId);
+                if (!post.quotedPost) return;
+                if (onOpenQuotedPost) {
+                  onOpenQuotedPost(post.quotedPost);
+                } else {
+                  const targetId = post.quotedPost.parentPostId || post.quotedPost.id;
+                  if (targetId) onOpenPost?.(targetId);
                 }
               }}
             />
@@ -706,9 +699,12 @@ export function PulsePostCard({
                     <EmbeddedQuoteCard
                       quoted={part.quotedPost}
                       onClick={() => {
-                        const targetId = part.quotedPost?.parentPostId || part.quotedPost?.id;
-                        if (targetId && (allPosts.length === 0 || allPosts.some((x) => x.id === targetId))) {
-                          onOpenPost?.(targetId);
+                        if (!part.quotedPost) return;
+                        if (onOpenQuotedPost) {
+                          onOpenQuotedPost(part.quotedPost);
+                        } else {
+                          const targetId = part.quotedPost.parentPostId || part.quotedPost.id;
+                          if (targetId) onOpenPost?.(targetId);
                         }
                       }}
                     />
@@ -787,6 +783,158 @@ export function PulsePostCard({
           )}
         </div>
       )}
+    </article>
+  );
+}
+
+/** Matte Kruz card for a reposted comment/reply across Home feed and Profile Reposts tab. */
+export function RepostedCommentCard({
+  item,
+  isSelfReposter = false,
+  onOpenTarget,
+  onOpenProfile,
+}: {
+  item: RepostedCommentItem;
+  isSelfReposter?: boolean;
+  onOpenTarget: (item: RepostedCommentItem) => void;
+  onOpenProfile?: (handle: string) => void;
+}) {
+  const kindLabel =
+    item.parentPostKind === 'reel'
+      ? 'Reel comment'
+      : item.parentPostKind === 'squad'
+        ? 'Squad comment'
+        : 'reply';
+  const parentLabel =
+    item.parentPostKind === 'reel'
+      ? 'reel'
+      : item.parentPostKind === 'squad'
+        ? 'Squad post'
+        : 'post';
+  const initials =
+    item.authorName
+      .split(' ')
+      .map((s) => s[0])
+      .filter(Boolean)
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'K';
+  return (
+    <article
+      className="k-card"
+      style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 9 }}
+      onClick={() => onOpenTarget(item)}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          fontSize: 12,
+          fontWeight: 600,
+          color: 'var(--emerald)',
+        }}
+      >
+        <Repeat size={13} weight="bold" />
+        <span>
+          {isSelfReposter
+            ? `You reposted a ${kindLabel}`
+            : `${item.reposterName || `@${item.reposterHandle}`} reposted a ${kindLabel}`}
+        </span>
+      </div>
+      <div
+        style={{ display: 'flex', alignItems: 'center', gap: 9 }}
+        onClick={(e) => {
+          if (!onOpenProfile || !item.handle) return;
+          e.stopPropagation();
+          onOpenProfile(item.handle);
+        }}
+      >
+        <Avatar
+          initials={initials}
+          color={item.isOrg ? '#1F2430' : '#2E323B'}
+          src={item.avatarUrl}
+          shape={item.avatarShape === 'square' ? 'square' : 'circle'}
+          size={34}
+        />
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span className="t-author" style={{ fontSize: 14 }}>
+              {item.authorName || `@${item.handle}`}
+            </span>
+            {item.verified && (
+              <VerifiedSeal
+                size={13}
+                variant={item.isGov ? 'gov' : item.isOrg ? 'org' : 'premium'}
+              />
+            )}
+            {item.affiliatedOrg && (
+              <AffiliateBadge
+                orgName={item.affiliatedOrg}
+                avatarUrl={item.affiliatedOrgAvatarUrl}
+                size={13}
+              />
+            )}
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            @{item.handle}
+            {item.timeAgo ? ` · ${item.timeAgo}` : ''}
+          </div>
+        </div>
+      </div>
+      {item.body && (
+        <div style={{ fontSize: 14.5, lineHeight: 1.45, color: 'var(--ink-primary)' }}>
+          {item.body}
+        </div>
+      )}
+      {item.mediaUrl && (
+        <img
+          src={item.mediaUrl}
+          alt=""
+          style={{ width: '100%', maxHeight: 180, objectFit: 'cover', borderRadius: 12 }}
+        />
+      )}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '9px 11px',
+          borderRadius: 12,
+          border: '1px solid var(--border-hairline)',
+          background: 'var(--bg-canvas)',
+        }}
+      >
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div
+            style={{
+              fontSize: 11.5,
+              fontWeight: 700,
+              color: 'var(--brand)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {`View ${kindLabel} on ${item.parentPostAuthorHandle ? `@${item.parentPostAuthorHandle}'s ` : ''}${parentLabel}`}
+          </div>
+          {item.parentPostSnippet && (
+            <div
+              style={{
+                fontSize: 12,
+                color: 'var(--ink-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                marginTop: 2,
+              }}
+            >
+              {item.parentPostSnippet}
+            </div>
+          )}
+        </div>
+        <CaretRight size={14} color="var(--ink-muted)" />
+      </div>
     </article>
   );
 }

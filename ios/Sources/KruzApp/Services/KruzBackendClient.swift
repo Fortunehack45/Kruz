@@ -834,6 +834,28 @@ public final class KruzBackendClient {
         await callRPC("toggle_space_reminder", body: ["p_space_id": spaceId])
     }
 
+    public func listProfileRepostedComments(handle: String, limit: Int = 40) async -> [[String: Any]] {
+        let clean = handle.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "@", with: "")
+        guard !clean.isEmpty else { return [] }
+        return await callRPCArray("list_profile_reposted_comments", body: ["p_handle": clean, "p_limit": limit])
+    }
+
+    public func listFeedRepostedComments(limit: Int = 20) async -> [[String: Any]] {
+        await callRPCArray("list_feed_reposted_comments", body: ["p_limit": limit])
+    }
+
+    public func fetchSinglePostRowWithComments(postId: String) async -> ([String: Any]?, [[String: Any]]) {
+        guard postId.count == 36 else { return (nil, []) }
+        async let pRows = fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&id=eq.\(postId)&limit=1")
+        async let cRows = fetchTable(
+            "post_comments",
+            query: "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=eq.\(postId)&order=created_at.asc"
+        )
+        let fetchedPosts = await pRows
+        let fetchedComments = await cRows
+        return (fetchedPosts.first, fetchedComments)
+    }
+
     public func getSpaceRoomState(spaceId: String) async -> [String: Any]? {
         await callRPC("get_space_room_state", body: ["p_space_id": spaceId])
     }
@@ -867,6 +889,101 @@ public final class KruzBackendClient {
     public func startOrGetDm(otherUserId: String) async -> String? {
         guard let res = await callRPC("start_or_get_dm", body: ["p_other_user_id": otherUserId]) else { return nil }
         return (res["value"] as? String) ?? (res["id"] as? String)
+    }
+
+    public struct DmPrivacySettings: Equatable {
+        public var dmPolicy: String = "everyone"
+        public var minAccountAgeDays: Int = 0
+        public var routeNonMutualsToRequests: Bool = true
+        public var allowMediaInRequests: Bool = false
+        public var readReceiptsInRequests: Bool = false
+        public var allowGroupInvites: String = "following"
+
+        public init(
+            dmPolicy: String = "everyone",
+            minAccountAgeDays: Int = 0,
+            routeNonMutualsToRequests: Bool = true,
+            allowMediaInRequests: Bool = false,
+            readReceiptsInRequests: Bool = false,
+            allowGroupInvites: String = "following"
+        ) {
+            self.dmPolicy = dmPolicy
+            self.minAccountAgeDays = minAccountAgeDays
+            self.routeNonMutualsToRequests = routeNonMutualsToRequests
+            self.allowMediaInRequests = allowMediaInRequests
+            self.readReceiptsInRequests = readReceiptsInRequests
+            self.allowGroupInvites = allowGroupInvites
+        }
+    }
+
+    public struct MessageRequestItem: Identifiable {
+        public var id: String { conversationId }
+        public let conversationId: String
+        public let otherUserId: String
+        public let displayName: String
+        public let handle: String
+        public let avatarUrl: String?
+        public let accountTier: String
+        public let verified: Bool
+        public let campus: String?
+        public let accountAgeDays: Int
+        public let reason: String
+        public let lastMessageBody: String
+    }
+
+    public func getDmPrivacySettings() async -> DmPrivacySettings? {
+        guard let res = await callRPC("get_dm_privacy_settings", body: [:]) else { return nil }
+        return DmPrivacySettings(
+            dmPolicy: (res["dm_policy"] as? String) ?? "everyone",
+            minAccountAgeDays: (res["dm_min_account_age_days"] as? Int) ?? 0,
+            routeNonMutualsToRequests: (res["dm_route_non_mutuals_to_requests"] as? Bool) ?? true,
+            allowMediaInRequests: (res["dm_allow_media_in_requests"] as? Bool) ?? false,
+            readReceiptsInRequests: (res["dm_read_receipts_in_requests"] as? Bool) ?? false,
+            allowGroupInvites: (res["dm_allow_group_invites"] as? String) ?? "following"
+        )
+    }
+
+    public func updateDmPrivacySettings(_ settings: DmPrivacySettings) async -> Bool {
+        let body: [String: Any] = [
+            "p_dm_policy": settings.dmPolicy,
+            "p_min_account_age_days": settings.minAccountAgeDays,
+            "p_route_non_mutuals": settings.routeNonMutualsToRequests,
+            "p_allow_media_in_requests": settings.allowMediaInRequests,
+            "p_read_receipts_in_requests": settings.readReceiptsInRequests,
+            "p_allow_group_invites": settings.allowGroupInvites,
+        ]
+        return await callRPC("update_dm_privacy_settings", body: body) != nil
+    }
+
+    public func listMessageRequests() async -> [MessageRequestItem] {
+        guard let res = await callRPC("list_message_requests", body: [:]),
+              let rows = res["requests"] as? [[String: Any]] else {
+            return []
+        }
+        return rows.compactMap { row in
+            guard let cid = row["conversation_id"] as? String, !cid.isEmpty else { return nil }
+            return MessageRequestItem(
+                conversationId: cid,
+                otherUserId: (row["other_user_id"] as? String) ?? "",
+                displayName: (row["display_name"] as? String) ?? "Kruz user",
+                handle: (row["handle"] as? String) ?? "",
+                avatarUrl: row["avatar_url"] as? String,
+                accountTier: (row["account_tier"] as? String) ?? "free",
+                verified: (row["verified"] as? Bool) ?? false,
+                campus: row["campus"] as? String,
+                accountAgeDays: (row["account_age_days"] as? Int) ?? 0,
+                reason: (row["dm_request_reason"] as? String) ?? "not_following",
+                lastMessageBody: (row["last_message_body"] as? String) ?? "Wants to send you a message"
+            )
+        }
+    }
+
+    public func respondToMessageRequest(conversationId: String, action: String) async -> Bool {
+        let body: [String: Any] = [
+            "p_conversation_id": conversationId,
+            "p_action": action,
+        ]
+        return await callRPC("respond_to_message_request", body: body) != nil
     }
 
     public func sendMessage(
@@ -1058,15 +1175,48 @@ public final class KruzBackendClient {
 
     // MARK: - Follow, Profile, Analytics, Notifications & Push
 
+    public func fetchMyFollowingHandles() async -> [String] {
+        guard let url = URL(string: "\(KruzConfig.supabaseURL)/rest/v1/rpc/get_my_following_handles") else { return [] }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = "{}".data(using: .utf8)
+        applyAuthHeaders(&req)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let list = try? JSONSerialization.jsonObject(with: data) as? [String] else { return [] }
+        KruzFastCache.shared.setFollowingHandles(list)
+        return list
+    }
+
+    public func fetchPostAvailability(postId: String) async -> [String: Any]? {
+        let clean = postId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return nil }
+        return await callRPC("get_post_availability", body: ["p_post_id": clean])
+    }
+
+    public func listShareRecipients(query: String = "", limit: Int = 20) async -> [[String: Any]] {
+        let clean = query.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        return await callRPCArray("list_share_recipients", body: ["p_query": clean, "p_limit": max(1, min(limit, 60))])
+    }
+
     public func toggleFollow(handle: String) async -> [String: Any]? {
         let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
-        return await callRPC("toggle_follow", body: ["p_target_handle": clean])
+        guard let res = await callRPC("toggle_follow", body: ["p_target_handle": clean]) else { return nil }
+        let following = (res["following"] as? Bool) ?? false
+        let count = res["followers_count"] as? Int
+        KruzFastCache.shared.setFollowState(handle: clean, following: following, followersCount: count)
+        return res
     }
 
     public func getProfileRelationship(handle: String) async -> [String: Any]? {
         let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
         guard let res = await callRPC("get_profile_relationship", body: ["p_target_handle": clean]) else { return nil }
         KruzFastCache.shared.store(relationship: res, for: clean)
+        KruzFastCache.shared.setFollowState(
+            handle: clean,
+            following: (res["following"] as? Bool) ?? false,
+            followersCount: res["followers_count"] as? Int
+        )
         return res
     }
 
@@ -1117,6 +1267,32 @@ public final class KruzBackendClient {
             )
         }
         return (true, nil, appealModel)
+    }
+
+    public func fetchAchievementsSummary(handle: String) async -> KruzProfileAchievementsSummary? {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        guard !clean.isEmpty else { return nil }
+        guard let obj = await callRPC("get_profile_achievements_summary", body: ["p_handle": clean]) else { return nil }
+        return KruzAchievementParser.parseSummary(obj)
+    }
+
+    public func fetchProfileAchievements(handle: String) async -> (isOwner: Bool, items: [KruzAchievementItem]) {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ "))
+        guard !clean.isEmpty else { return (false, []) }
+        guard let obj = await callRPC("list_profile_achievements", body: ["p_handle": clean]) else { return (false, []) }
+        return KruzAchievementParser.parseProfileItems(obj)
+    }
+
+    public func togglePinAchievement(slug: String) async -> (ok: Bool, error: String?) {
+        let clean = slug.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return (false, "Invalid achievement.") }
+        guard let res = await callRPC("toggle_pin_achievement", body: ["p_slug": clean]) else {
+            return (false, "Could not update pinned achievement.")
+        }
+        if let ok = res["ok"] as? Bool, !ok {
+            return (false, (res["error"] as? String) ?? "Could not update pinned achievement.")
+        }
+        return (true, nil)
     }
 
     public func setPostNotificationMode(handle: String, mode: String) async -> Bool {

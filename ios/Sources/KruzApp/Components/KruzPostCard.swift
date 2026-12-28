@@ -8,7 +8,7 @@ struct KruzPulsePostCard: View {
     @Binding var post: PulsePostItem
     let currentUserHandle: String
     var onOpenPost: (String) -> Void = { _ in }
-    var onOpenQuotedPost: (String) -> Void = { _ in }
+    var onOpenQuotedPost: (QuotedPostSnapshot) -> Void = { _ in }
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (PulsePostItem) -> Void = { _ in }
     var onOpenRepostMenu: (PulsePostItem) -> Void = { _ in }
@@ -161,15 +161,9 @@ struct KruzPulsePostCard: View {
 
                         if let quoted = post.quotedPost {
                             if quoted.authorSuspended {
-                                Text("This post is from a suspended account.")
-                                    .font(.system(size: 13.5))
-                                    .foregroundColor(palette.inkMuted)
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.borderHairline, lineWidth: 1))
+                                KruzInlinePostTombstone(palette: palette, reason: .authorSuspended)
                             } else {
-                            Button { onOpenQuotedPost(quoted.id) } label: {
+                            Button { onOpenQuotedPost(quoted) } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     HStack(spacing: 6) {
                                         KruzAvatar(
@@ -582,5 +576,120 @@ struct KruzPulsePostCard: View {
         .background(palette.bgSubtle)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Matte Kruz card for a reposted comment/reply across Home feed and Profile Reposts tab.
+struct KruzRepostedCommentCard: View {
+    let palette: KruzPalette
+    let item: RepostedCommentItem
+    var isSelfReposter: Bool = false
+    var onOpenTarget: (RepostedCommentItem) -> Void = { _ in }
+    var onOpenProfile: (String) -> Void = { _ in }
+
+    private var kindLabel: String {
+        switch item.parentPostKind.lowercased() {
+        case "reel": return "Reel comment"
+        case "squad": return "Squad comment"
+        default: return "reply"
+        }
+    }
+
+    private var parentLabel: String {
+        switch item.parentPostKind.lowercased() {
+        case "reel": return "reel"
+        case "squad": return "Squad post"
+        default: return "post"
+        }
+    }
+
+    private var authorInitials: String {
+        let parts = item.authorName.split(separator: " ").compactMap { $0.first }
+        let raw = String(parts.prefix(2)).uppercased()
+        return raw.isEmpty ? "K" : raw
+    }
+
+    var body: some View {
+        Button { onOpenTarget(item) } label: {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.2.squarepath")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(palette.emerald)
+                    Text(
+                        isSelfReposter
+                            ? "You reposted a \(kindLabel)"
+                            : "\(item.reposterName.isEmpty ? "@\(item.reposterHandle)" : item.reposterName) reposted a \(kindLabel)"
+                    )
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(palette.emerald)
+                    .lineLimit(1)
+                }
+
+                HStack(spacing: 9) {
+                    KruzAvatar(
+                        initials: authorInitials,
+                        colorHex: item.isOrg ? 0x1F2430 : 0x2E323B,
+                        avatarUrl: item.avatarUrl,
+                        size: 34,
+                        isSquare: item.isSquareAvatar
+                    )
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(item.authorName.isEmpty ? "@\(item.handle)" : item.authorName)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                                .lineLimit(1)
+                            if item.verified {
+                                KruzVerifiedBadge(size: 12, isOrg: item.isOrg, isGov: item.isGov, palette: palette)
+                            }
+                        }
+                        Text("@\(item.handle)\(item.timeAgo.isEmpty ? "" : " · \(item.timeAgo)")")
+                            .font(.system(size: 12))
+                            .foregroundColor(palette.inkMuted)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .onTapGesture {
+                    if !item.handle.isEmpty { onOpenProfile(item.handle) }
+                }
+
+                if !item.body.isEmpty {
+                    Text(item.body)
+                        .font(.system(size: 14.5))
+                        .foregroundColor(palette.inkPrimary)
+                        .multilineTextAlignment(.leading)
+                }
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("View \(kindLabel) on \(item.parentPostAuthorHandle.isEmpty ? "" : "@\(item.parentPostAuthorHandle)'s ")\(parentLabel)")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(palette.brand)
+                            .lineLimit(1)
+                        if !item.parentPostSnippet.isEmpty {
+                            Text(item.parentPostSnippet)
+                                .font(.system(size: 12))
+                                .foregroundColor(palette.inkMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(palette.inkMuted)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgCanvas))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.borderHairline, lineWidth: 1))
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(palette.borderHairline, lineWidth: 1))
+            .padding(.horizontal, 14)
+        }
+        .buttonStyle(.plain)
     }
 }

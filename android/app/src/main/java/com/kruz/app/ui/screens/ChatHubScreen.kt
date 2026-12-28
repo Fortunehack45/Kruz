@@ -442,6 +442,19 @@ fun ChatHubScreen(
     var reactedMap by remember { mutableStateOf(mapOf<String, Boolean>()) }
     var showTextCh by remember { mutableStateOf(true) }
     var showVoiceCh by remember { mutableStateOf(true) }
+    val chatScope = rememberCoroutineScope()
+    var pendingRequests by remember { mutableStateOf<List<KruzSupabaseClient.MessageRequestItem>>(emptyList()) }
+    var requestsLoaded by remember { mutableStateOf(false) }
+    var requestBusyId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(dmFilter, KruzSupabaseClient.isSignedIn) {
+        if (!KruzSupabaseClient.isSignedIn) return@LaunchedEffect
+        KruzSupabaseClient.listMessageRequests().onSuccess { (_, list) ->
+            pendingRequests = list
+            requestsLoaded = true
+        }
+    }
+
     var activeCallMode by remember { mutableStateOf<String?>(null) }
     var showAttachStrip by remember { mutableStateOf(false) }
     var showEmojiStrip by remember { mutableStateOf(false) }
@@ -2671,12 +2684,14 @@ fun ChatHubScreen(
                     item(key = "filters") {
                         val unreadChatsCount = remember(threads) { threads.count { it.unread > 0 } }
                         val groupsCount = remember(threads) { threads.count { it.type != "dm" } }
+                        val reqCount = pendingRequests.size
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("All", "Unread", "Groups").forEach { mode ->
+                            listOf("All", "Unread", "Groups", "Requests").forEach { mode ->
                                 val active = dmFilter == mode
                                 val badgeCount = when (mode) {
                                     "Unread" -> unreadChatsCount
                                     "Groups" -> groupsCount
+                                    "Requests" -> reqCount
                                     else -> 0
                                 }
                                 Row(
@@ -2709,7 +2724,158 @@ fun ChatHubScreen(
                         }
                     }
 
-                    if (isLoading && filteredThreads.isEmpty()) {
+                    if (dmFilter == "Requests") {
+                        if (!requestsLoaded && pendingRequests.isEmpty()) {
+                            items(3, key = { "req-skel-$it" }) {
+                                com.kruz.app.ui.components.ChatRowSkeleton(isGroup = false)
+                            }
+                        } else if (pendingRequests.isEmpty()) {
+                            item(key = "empty-requests") {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text("No message requests", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(
+                                        "Messages from people you don't follow appear here for you to review first.",
+                                        color = p.inkMuted,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(pendingRequests, key = { "req-${it.conversationId}" }) { req ->
+                                val reasonLabel = when (req.reason) {
+                                    "campus_match" -> if (!req.campus.isNullOrBlank()) "Same campus · ${req.campus}" else "Same campus"
+                                    "verified_sender" -> "Verified account"
+                                    "subscriber" -> "Subscriber"
+                                    else -> "Not following"
+                                }
+                                val ageLabel = if (req.accountAgeDays < 1) "New today" else "Joined ${req.accountAgeDays}d ago"
+                                val busy = requestBusyId == req.conversationId
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(p.bgCard)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        KruzAvatar(
+                                            initials = req.displayName.take(1).uppercase(),
+                                            colorHex = 0xFFFF5A1F,
+                                            avatarUrl = req.avatarUrl,
+                                            size = 44.dp,
+                                            isSquare = req.accountTier.startsWith("org_"),
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(req.displayName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (req.verified) {
+                                                    VerifiedBadge(size = 13.dp, isOrg = req.accountTier.startsWith("org_"), isGov = req.accountTier == "gov_school")
+                                                }
+                                            }
+                                            Text(
+                                                "@${req.handle} · $reasonLabel · $ageLabel",
+                                                color = p.inkMuted,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        req.lastMessageBody,
+                                        color = p.inkSecondary,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "Accept",
+                                            color = p.btnSolidInk,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.btnSolidBg)
+                                                .clickable(enabled = !busy) {
+                                                    requestBusyId = req.conversationId
+                                                    chatScope.launch {
+                                                        KruzSupabaseClient.respondToMessageRequest(req.conversationId, "accept")
+                                                            .onSuccess {
+                                                                pendingRequests = pendingRequests.filterNot { it.conversationId == req.conversationId }
+                                                                onToast("Message request accepted")
+                                                            }
+                                                            .onFailure { err ->
+                                                                onToast(com.kruz.app.util.KruzErrorFormatter.friendly(err))
+                                                            }
+                                                        requestBusyId = null
+                                                    }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                                        )
+                                        Text(
+                                            "Delete",
+                                            color = p.inkPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.bgSubtle)
+                                                .clickable(enabled = !busy) {
+                                                    requestBusyId = req.conversationId
+                                                    chatScope.launch {
+                                                        KruzSupabaseClient.respondToMessageRequest(req.conversationId, "decline")
+                                                            .onSuccess {
+                                                                pendingRequests = pendingRequests.filterNot { it.conversationId == req.conversationId }
+                                                                onToast("Request deleted")
+                                                            }
+                                                            .onFailure { err ->
+                                                                onToast(com.kruz.app.util.KruzErrorFormatter.friendly(err))
+                                                            }
+                                                        requestBusyId = null
+                                                    }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                                        )
+                                        Text(
+                                            "Block",
+                                            color = p.crimson,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.bgSubtle)
+                                                .clickable(enabled = !busy) {
+                                                    requestBusyId = req.conversationId
+                                                    chatScope.launch {
+                                                        KruzSupabaseClient.respondToMessageRequest(req.conversationId, "block")
+                                                            .onSuccess {
+                                                                pendingRequests = pendingRequests.filterNot { it.conversationId == req.conversationId }
+                                                                onToast("Blocked @${req.handle}")
+                                                            }
+                                                            .onFailure { err ->
+                                                                onToast(com.kruz.app.util.KruzErrorFormatter.friendly(err))
+                                                            }
+                                                        requestBusyId = null
+                                                    }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (isLoading && filteredThreads.isEmpty()) {
                         items(6, key = { "chat-skel-$it" }) { idx ->
                             com.kruz.app.ui.components.ChatRowSkeleton(isGroup = idx == 1 || idx == 4)
                         }

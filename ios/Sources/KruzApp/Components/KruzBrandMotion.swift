@@ -575,7 +575,7 @@ struct KruzOnboardingAuthView: View {
                     HStack {
                         TextField("Full name", text: Binding(
                             get: { fullName },
-                            set: { fullName = String($0.prefix(16)) }
+                            set: { fullName = String($0.prefix(50)) }
                         ))
                         Text("\(fullName.count)/16")
                             .font(.system(size: 11.5, weight: .medium))
@@ -727,7 +727,7 @@ struct KruzOnboardingAuthView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .onChange(of: handle) { _, newValue in
-                                let clean = String(newValue.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
+                                let clean = String(newValue.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(15))
                                 if clean != newValue { handle = clean; return }
                                 if justPickedHandle == clean {
                                     justPickedHandle = nil
@@ -1035,7 +1035,7 @@ struct KruzOnboardingAuthView: View {
                             }
                             let meta: [String: Any] = [
                                 "handle": handle,
-                                "display_name": String(fullName.prefix(16)),
+                                "display_name": String(fullName.prefix(50)),
                                 "campus": selectedHub,
                                 "home_hub": selectedHub,
                                 "gender": selectedGender,
@@ -1059,7 +1059,7 @@ struct KruzOnboardingAuthView: View {
                                     let dobIso = String(format: "%04d-%02d-%02d", dobYear, dobMonthIdx + 1, min(dobDay, daysInMonth(monthIdx: dobMonthIdx, year: dobYear)))
                                     _ = await KruzBackendClient.shared.upsertProfile(
                                         handle: handle,
-                                        displayName: String(fullName.prefix(16)),
+                                        displayName: String(fullName.prefix(50)),
                                         campus: selectedHub,
                                         homeHub: selectedHub,
                                         interests: Array(selectedInterests),
@@ -1075,7 +1075,7 @@ struct KruzOnboardingAuthView: View {
                                     }
                                     await MainActor.run {
                                         authBusy = false
-                                        onComplete(String(fullName.prefix(16)), handle, selectedHub, pickedAvatarImage, true)
+                                        onComplete(String(fullName.prefix(50)), handle, selectedHub, pickedAvatarImage, true)
                                     }
                                 } else {
                                     await MainActor.run {

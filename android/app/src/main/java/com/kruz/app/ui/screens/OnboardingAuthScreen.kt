@@ -475,7 +475,7 @@ fun OnboardingAuthScreen(
         if (signupBusy) return
         val email = emailOrPhone.trim()
         val finalName = fullName.trim().take(16)
-        val finalHandle = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "").take(24)
+        val finalHandle = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
         if (finalName.isBlank() || usePhone || !AUTH_EMAIL_REGEX.matches(email)) {
             signupError = "Enter your name and a valid email address to create an account."
             stage = "signup_1"
@@ -486,7 +486,7 @@ fun OnboardingAuthScreen(
             stage = "signup_2"
             return
         }
-        if (finalHandle.length < 3 || handleStatus != "available") {
+        if (finalHandle.length < 4 || handleStatus != "available") {
             signupError = "Choose an available @username first."
             stage = "signup_3"
             return
@@ -773,7 +773,7 @@ fun OnboardingAuthScreen(
                             suggestionsLoading = suggestionsLoading,
                             onHandleChange = {
                                 justPickedHandle = null
-                                handle = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(24)
+                                handle = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(15)
                                 signupError = null
                             },
                             onPickSuggestion = { s ->
@@ -2044,7 +2044,7 @@ private fun ColumnScope.SignupUsernameStep(
     onNext: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val available = handle.length in 3..24 && handleStatus == "available"
+    val available = handle.length in 4..15 && handleStatus == "available"
 
     Column(
         modifier = Modifier

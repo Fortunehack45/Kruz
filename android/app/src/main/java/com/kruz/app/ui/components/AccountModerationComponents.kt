@@ -90,46 +90,71 @@ fun KruzRulesSheet(onDismiss: () -> Unit) {
 @Composable
 fun KruzSuspendedProfileBody(
     handle: String,
+    displayName: String = "",
+    bannerUrl: String? = null,
+    isSquareAvatar: Boolean = false,
     onLearnMore: () -> Unit,
     onBack: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val cleanHandle = handle.removePrefix("@")
+    val outerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f + 4.dp) else CircleShape
+    val innerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f) else CircleShape
+
     Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Box(modifier = Modifier.fillMaxWidth().height(152.dp).background(p.bgSubtle)) {
+            if (!bannerUrl.isNullOrBlank()) {
+                KruzMediaImage(
+                    resId = null,
+                    url = bannerUrl,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+            }
             Box(
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onBack),
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.46f))
+                    .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
             }
-            Text("@${handle.removePrefix("@")}", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.size(34.dp))
         }
-        Box(modifier = Modifier.fillMaxWidth().height(148.dp).background(p.bgSubtle))
+        // Unbounded container guarantees 88x88 cutout frame is NEVER squished into an oval
         Box(modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp)) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
                     .offset(y = (-40).dp)
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(p.bgCard)
-                    .border(4.dp, p.bgCanvas, CircleShape),
+                    .size(88.dp)
+                    .background(p.bgCanvas, outerShape)
+                    .padding(4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(KruzIcons.User, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(40.dp))
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(innerShape)
+                        .background(p.bgCard),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.UserFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(36.dp))
+                }
             }
         }
-        Text(
-            "@${handle.removePrefix("@")}",
-            color = p.inkPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (displayName.isNotBlank()) {
+                Text(displayName, color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+            }
+            Text("@$cleanHandle", color = if (displayName.isNotBlank()) p.inkMuted else p.inkPrimary, fontSize = if (displayName.isNotBlank()) 13.5.sp else 18.sp, fontWeight = if (displayName.isNotBlank()) FontWeight.Normal else FontWeight.ExtraBold)
+        }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 44.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -163,46 +188,70 @@ fun KruzSuspendedProfileBody(
 @Composable
 fun KruzRestrictedProfileGate(
     handle: String,
+    displayName: String = "",
+    bannerUrl: String? = null,
+    isSquareAvatar: Boolean = false,
     onReveal: () -> Unit,
     onBack: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val cleanHandle = handle.removePrefix("@")
+    val outerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f + 4.dp) else CircleShape
+    val innerShape = if (isSquareAvatar) RoundedCornerShape(80.dp * 0.24f) else CircleShape
+
     Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        Box(modifier = Modifier.fillMaxWidth().height(152.dp).background(p.bgSubtle)) {
+            if (!bannerUrl.isNullOrBlank()) {
+                KruzMediaImage(
+                    resId = null,
+                    url = bannerUrl,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f)))
+            }
             Box(
-                modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard).clickable(onClick = onBack),
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.46f))
+                    .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
+                Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
             }
-            Text("@${handle.removePrefix("@")}", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.size(34.dp))
         }
-        Box(modifier = Modifier.fillMaxWidth().height(148.dp).background(p.bgSubtle))
         Box(modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp)) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
                     .offset(y = (-40).dp)
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(p.bgCard)
-                    .border(4.dp, p.bgCanvas, CircleShape),
+                    .size(88.dp)
+                    .background(p.bgCanvas, outerShape)
+                    .padding(4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(KruzIcons.User, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(40.dp))
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(innerShape)
+                        .background(p.bgCard),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.UserFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(36.dp))
+                }
             }
         }
-        Text(
-            "@${handle.removePrefix("@")}",
-            color = p.inkPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-        )
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (displayName.isNotBlank()) {
+                Text(displayName, color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp)
+            }
+            Text("@$cleanHandle", color = if (displayName.isNotBlank()) p.inkMuted else p.inkPrimary, fontSize = if (displayName.isNotBlank()) 13.5.sp else 18.sp, fontWeight = if (displayName.isNotBlank()) FontWeight.Normal else FontWeight.ExtraBold)
+        }
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 34.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  getCachedAchievementsSummary,
   getCachedMonetization,
   getCachedProfile,
   getCachedRelationship,
+  getFollowingHandles,
+  isFollowingHandle,
   resolveEffectiveAccountStatus,
+  setCachedAchievementsSummary,
   setCachedMonetization,
+  setFollowState,
+  subscribeFollowingHandles,
 } from '../services/kruzCache';
 import { KruzRulesModal } from './AccountModerationViews';
+import { ProfileAchievementsMinimalRow } from './AchievementMedal';
 import {
   ShieldWarning,
   UserCircle,
@@ -42,24 +49,28 @@ import { CAMPUS_DIRECTORY } from '../data/constants';
 import { kzSpotPrice } from '../engine/rustCore';
 import {
   checkHandleAvailableWeb,
+  fetchAchievementsSummary,
   fetchProfileByHandle,
+  formatProfileDayMonthYear,
   getProfileRelationship,
   listProfileConnections,
+  listProfileRepostedComments,
   recordProfileVisit,
   setPostNotificationMode,
   toggleFollow,
   uploadKruzMedia,
 } from '../services/kruzApi';
-import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, PulsePost, ReelItem, SquadPost, UserProfile } from '../types';
+import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, ProfileAchievementsSummary, PulsePost, ReelItem, RepostedCommentItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { CampusPickerSheet } from './CampusPickerSheet';
 import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, RepostGlyph, ShareUpGlyph, VerifiedSeal } from './Icons';
 import { nativeShareUrl, profileShareUrl } from '../services/shareLinks';
+import { friendlyError } from '../utils/friendlyError';
 import { ImageCropModal, type CropAspect } from './ImageCropModal';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { KruzPullToRefresh } from './KruzBrandMotion';
 import { MediaGrid } from './MediaGrid';
-import { PulsePostCard } from './PulsePostCard';
+import { PulsePostCard, RepostedCommentCard } from './PulsePostCard';
 import { RichText } from './RichText';
 import { SquadPostCard } from './SquadPostCard';
 import { PersonRowSkeleton, ProfilePageSkeleton } from './KruzSkeleton';
@@ -84,6 +95,8 @@ interface ProfilePageProps {
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
   onOpenPost?: (postId: string) => void;
+  onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
+  onOpenCommentTarget?: (postId: string, commentId: string, postKind: 'pulse' | 'squad' | 'reel', communitySlug?: string) => void;
   onToggleLike?: (postId: string) => void;
   onOpenRepostMenu?: (post: PulsePost) => void;
   onToggleBookmark?: (postId: string) => void;
@@ -110,6 +123,7 @@ interface ProfilePageProps {
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onMessageUser: () => void;
   onOpenPremium?: () => void;
+  onOpenAchievements?: (handle: string, slug?: string | null) => void;
   onOpenMonetization?: () => void;
   onOpenTip?: (target: UserProfile) => void;
   onOpenSubscribe?: (target: UserProfile, plan: import('../types').CreatorSubscriptionPlan) => void;
@@ -139,6 +153,8 @@ export function ProfilePage({
   onTogglePinPost,
   onDeletePost,
   onOpenPost,
+  onOpenQuotedPost,
+  onOpenCommentTarget,
   onToggleLike,
   onOpenRepostMenu,
   onToggleBookmark,
@@ -165,6 +181,7 @@ export function ProfilePage({
   onUpdateProfile,
   onMessageUser,
   onOpenPremium,
+  onOpenAchievements,
   onOpenMonetization,
   onOpenTip,
   onOpenSubscribe,
@@ -183,12 +200,20 @@ export function ProfilePage({
   const [remoteLoading, setRemoteLoading] = useState(!isSelf && !initialCachedProf && Boolean(initialProfile.handle));
   const profile = !isSelf && liveProfile ? liveProfile : initialProfile;
   const [tab, setTab] = useState<'posts' | 'affiliates' | 'squads' | 'reels' | 'reposts' | 'replies' | 'likes' | 'kz'>(initialTab);
-  const [following, setFollowing] = useState(Boolean(initialCachedRel?.following));
+  const [following, setFollowing] = useState(() =>
+    Boolean(initialCachedRel?.following || (!isSelf && initialProfile.handle && isFollowingHandle(initialProfile.handle))),
+  );
   const [followsMe, setFollowsMe] = useState(Boolean(initialCachedRel?.followsMe));
   const [followersLive, setFollowersLive] = useState<number | null>(initialCachedRel?.followersCount ?? initialCachedProf?.followers ?? null);
   const [followingLive, setFollowingLive] = useState<number | null>(initialCachedRel?.followingCount ?? initialCachedProf?.following ?? null);
   const [postNotifMode, setPostNotifMode] = useState<'all_posts' | 'all_posts_and_replies' | 'live_only' | 'off'>(initialCachedRel?.postNotificationMode ?? 'off');
+  const [dmAccess, setDmAccess] = useState<'direct' | 'request' | 'restricted'>(initialCachedRel?.dmAccess ?? 'direct');
+  const [dmReasonCode, setDmReasonCode] = useState(initialCachedRel?.dmReasonCode ?? '');
   const [creatorMon, setCreatorMon] = useState<import('../types').CreatorPublicMonetization | null>(initialCachedMon ?? null);
+  const [achievementsSummary, setAchievementsSummary] = useState<ProfileAchievementsSummary | null>(() =>
+    initialProfile.handle ? getCachedAchievementsSummary(initialProfile.handle) : null,
+  );
+  const [profileRepostedComments, setProfileRepostedComments] = useState<RepostedCommentItem[]>([]);
   const [revealedRestricted, setRevealedRestricted] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showNotifSheet, setShowNotifSheet] = useState(false);
@@ -201,10 +226,38 @@ export function ProfilePage({
   const [connectionsTab, setConnectionsTab] = useState<'Followers' | 'Following' | 'Verified' | 'Karma' | null>(null);
   const [connectionsList, setConnectionsList] = useState<UserProfile[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(false);
-  const [followedHandles, setFollowedHandles] = useState<string[]>([]);
+  const [followedHandles, setFollowedHandles] = useState<string[]>(() => Array.from(getFollowingHandles()));
+
+  useEffect(() => {
+    return subscribeFollowingHandles((set) => {
+      setFollowedHandles(Array.from(set));
+      const h = (profile.handle || initialProfile.handle || '').trim().replace(/^@+/, '').toLowerCase();
+      if (!isSelf && h) setFollowing(set.has(h));
+    });
+  }, [isSelf, profile.handle, initialProfile.handle]);
   const [scrollY, setScrollY] = useState(0);
   const [tabsPinned, setTabsPinned] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const h = profile.handle || initialProfile.handle;
+    if (!h) return;
+    const cached = getCachedAchievementsSummary(h);
+    if (cached) setAchievementsSummary(cached);
+    let active = true;
+    void fetchAchievementsSummary(h).then((res) => {
+      if (!active || !res) return;
+      setCachedAchievementsSummary(h, res);
+      setAchievementsSummary(res);
+    });
+    void listProfileRepostedComments(h, 40).then((items) => {
+      if (!active) return;
+      setProfileRepostedComments(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile.handle, initialProfile.handle]);
 
   useEffect(() => {
     setRevealedRestricted(false);
@@ -246,6 +299,8 @@ export function ProfilePage({
           setFollowersLive(rel.followersCount);
           setFollowingLive(rel.followingCount);
           setPostNotifMode(rel.postNotificationMode);
+          setDmAccess(rel.dmAccess || 'direct');
+          setDmReasonCode(rel.dmReasonCode || '');
           if (rel.accountStatus && rel.accountStatus !== 'active') {
             setLiveProfile((prev) => {
               const base = prev || pRow || initialProfile;
@@ -353,12 +408,12 @@ export function ProfilePage({
 
   useEffect(() => {
     if (!editOpen) return;
-    const clean = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+    const clean = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15);
     if (clean === profile.handle.toLowerCase()) {
       setHandleState('current');
       return;
     }
-    if (clean.length < 3) {
+    if (clean.length < 4) {
       setHandleState('invalid');
       return;
     }
@@ -410,9 +465,9 @@ export function ProfilePage({
       const uploaded = await uploadKruzMedia(profile.id, editBannerFile, 'banners');
       if (uploaded) nextBannerUrl = uploaded;
     }
-    const cleanHandle = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+    const cleanHandle = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15);
     onUpdateProfile({
-      name: editName.trim() || profile.name,
+      name: (editName.trim() || profile.name).slice(0, 50),
       handle: cleanHandle.length >= 3 ? cleanHandle : profile.handle,
       bio: editBio.trim(),
       campus: editCampus,
@@ -556,7 +611,7 @@ export function ProfilePage({
                   maxLength={24}
                   placeholder="username"
                   value={editHandle}
-                  onChange={(e) => setEditHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24))}
+                  onChange={(e) => setEditHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15))}
                 />
               </div>
             </label>
@@ -851,7 +906,11 @@ export function ProfilePage({
                           setFollowedHandles((prev) => (prevFol ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
                           onToast('Could not update follow');
                         } else {
-                          setFollowedHandles((prev) => (res.following ? (prev.includes(person.handle) ? prev : [...prev, person.handle]) : prev.filter((x) => x !== person.handle)));
+                          setFollowState(person.handle, res.following);
+    setFollowedHandles((prev) => {
+      const k = person.handle.toLowerCase();
+      return res.following ? (prev.includes(k) ? prev : [...prev, k]) : prev.filter((x) => x.toLowerCase() !== k);
+    });
                           onToast(res.following ? `Following @${person.handle}` : `Unfollowed @${person.handle}`);
                         }
                       }}
@@ -879,43 +938,71 @@ export function ProfilePage({
     ? ownerModeration.restrictedFeatures
     : (profile.restrictedFeatures || []);
 
-  // Visitor View — Suspended Account (X/Instagram industry standard, matte Kruz style)
+  // Visitor View — Suspended Account (X-style normal frame + real banner, matte Kruz style)
   if (!isSelf && effectiveModStatus === 'suspended') {
+    const isOrgShape = profile.avatarShape === 'square';
+    const outerRadius = isOrgShape ? 'calc(80px * 0.24 + 4px)' : '50%';
+    const innerRadius = isOrgShape ? 'calc(80px * 0.24)' : '50%';
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-canvas)' }}>
-        <div className="profile-sticky-header" style={{ background: 'var(--bg-canvas)' }}>
-          <button className="profile-overlay-btn" style={{ background: 'var(--bg-input)', color: 'var(--ink-primary)' }} onClick={onBack} aria-label="Back">
+        <div style={{ position: 'relative', height: 156, width: '100%', background: 'var(--bg-subtle)', flexShrink: 0, overflow: 'hidden' }}>
+          {profile.bannerUrl && (
+            <>
+              <img src={profile.bannerUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.22)' }} />
+            </>
+          )}
+          <button
+            type="button"
+            className="profile-overlay-btn"
+            style={{ position: 'absolute', top: 12, left: 16, background: 'rgba(0,0,0,0.48)', color: '#FFFFFF' }}
+            onClick={onBack}
+            aria-label="Back"
+          >
             <ArrowLeft size={19} weight="bold" />
           </button>
-          <strong style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</strong>
-          <div style={{ width: 34 }} />
         </div>
-        <div style={{ height: 156, width: '100%', background: 'var(--bg-subtle)', flexShrink: 0 }} />
         <div style={{ position: 'relative', height: 52, padding: '0 16px' }}>
           <div
             style={{
               position: 'absolute',
               left: 16,
               top: -40,
-              width: 84,
-              height: 84,
-              borderRadius: '50%',
-              background: 'var(--bg-input)',
-              border: '4px solid var(--bg-canvas)',
+              width: 88,
+              height: 88,
+              borderRadius: outerRadius,
+              background: 'var(--bg-canvas)',
+              padding: 4,
+              boxSizing: 'border-box',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--ink-muted)',
             }}
           >
-            <UserCircle size={48} weight="light" />
+            <div
+              style={{
+                width: 80,
+                height: 80,
+                borderRadius: innerRadius,
+                background: 'var(--bg-card)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--ink-muted)',
+              }}
+            >
+              <UserCircle size={40} weight="fill" />
+            </div>
           </div>
         </div>
-        <div style={{ padding: '4px 16px 20px' }}>
-          <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</div>
+        <div style={{ padding: '4px 16px 18px' }}>
+          {profile.name && profile.name !== `@${profile.handle}` && (
+            <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--ink-primary)' }}>{profile.name}</div>
+          )}
+          <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
         </div>
-        <div style={{ padding: '48px 28px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-          <h2 style={{ margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-primary)' }}>
+        <div style={{ padding: '40px 28px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+          <h2 style={{ margin: 0, fontSize: 23, fontWeight: 800, letterSpacing: '-0.03em', color: 'var(--ink-primary)' }}>
             Account suspended
           </h2>
           <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.45, color: 'var(--ink-muted)', maxWidth: 320 }}>
@@ -944,40 +1031,68 @@ export function ProfilePage({
     );
   }
 
-  // Visitor View — Temporarily Restricted Interstitial Gate (X-style caution)
+  // Visitor View — Temporarily Restricted Interstitial Gate (X-style normal frame + real banner)
   if (!isSelf && effectiveModStatus === 'restricted' && !revealedRestricted) {
+    const isOrgShape = profile.avatarShape === 'square';
+    const outerRadius = isOrgShape ? 'calc(80px * 0.24 + 4px)' : '50%';
+    const innerRadius = isOrgShape ? 'calc(80px * 0.24)' : '50%';
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-canvas)' }}>
-        <div className="profile-sticky-header" style={{ background: 'var(--bg-canvas)' }}>
-          <button className="profile-overlay-btn" style={{ background: 'var(--bg-input)', color: 'var(--ink-primary)' }} onClick={onBack} aria-label="Back">
+        <div style={{ position: 'relative', height: 156, width: '100%', background: 'var(--bg-subtle)', flexShrink: 0, overflow: 'hidden' }}>
+          {profile.bannerUrl && (
+            <>
+              <img src={profile.bannerUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+              <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.22)' }} />
+            </>
+          )}
+          <button
+            type="button"
+            className="profile-overlay-btn"
+            style={{ position: 'absolute', top: 12, left: 16, background: 'rgba(0,0,0,0.48)', color: '#FFFFFF' }}
+            onClick={onBack}
+            aria-label="Back"
+          >
             <ArrowLeft size={19} weight="bold" />
           </button>
-          <strong style={{ fontSize: 16, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</strong>
-          <div style={{ width: 34 }} />
         </div>
-        <div style={{ height: 156, width: '100%', background: 'var(--bg-subtle)', flexShrink: 0 }} />
         <div style={{ position: 'relative', height: 52, padding: '0 16px' }}>
           <div
             style={{
               position: 'absolute',
               left: 16,
               top: -40,
-              width: 84,
-              height: 84,
-              borderRadius: '50%',
-              background: 'var(--bg-input)',
-              border: '4px solid var(--bg-canvas)',
+              width: 88,
+              height: 88,
+              borderRadius: outerRadius,
+              background: 'var(--bg-canvas)',
+              padding: 4,
+              boxSizing: 'border-box',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: 'var(--ink-muted)',
             }}
           >
-            <UserCircle size={48} weight="light" />
+            <div
+              style={{
+                width: 80,
+                height: 80,
+                borderRadius: innerRadius,
+                background: 'var(--bg-card)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--ink-muted)',
+              }}
+            >
+              <UserCircle size={40} weight="fill" />
+            </div>
           </div>
         </div>
         <div style={{ padding: '4px 16px 12px' }}>
-          <div style={{ fontSize: 17, fontWeight: 800, color: 'var(--ink-primary)' }}>@{profile.handle}</div>
+          {profile.name && profile.name !== `@${profile.handle}` && (
+            <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--ink-primary)' }}>{profile.name}</div>
+          )}
+          <div style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>@{profile.handle}</div>
         </div>
         <div style={{ padding: '36px 28px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
           <div
@@ -1197,10 +1312,15 @@ export function ProfilePage({
                     onToast("This account can't receive messages right now");
                     return;
                   }
+                  if (!isSelf && dmAccess === 'restricted') {
+                    onToast(friendlyError(dmReasonCode, "This account isn't accepting new messages right now."));
+                    return;
+                  }
                   onMessageUser();
                 }}
-                aria-label="Message"
-                style={{ width: 34, height: 34, flexShrink: 0 }}
+                aria-label={dmAccess === 'request' && !isSelf ? 'Send message request' : 'Message'}
+                title={dmAccess === 'request' && !isSelf ? 'Send message request' : 'Message'}
+                style={{ width: 34, height: 34, flexShrink: 0, opacity: !isSelf && dmAccess === 'restricted' ? 0.5 : 1 }}
               >
                 <ChatCircle size={17} />
               </button>
@@ -1357,18 +1477,20 @@ export function ProfilePage({
                   <LinkSimple size={14} /> {profile.website}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => setShowAboutAccount(true)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)', fontSize: 12.5, padding: 0 }}
-              >
-                <CalendarBlank size={14} /> Joined {(profile as any).joinedDate || new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-              </button>
+              {profile.joinedDate && (
+                <button
+                  type="button"
+                  onClick={() => setShowAboutAccount(true)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--ink-muted)', fontSize: 12.5, padding: 0 }}
+                >
+                  <CalendarBlank size={14} /> Joined {formatProfileDayMonthYear(profile.joinedDate)}
+                </button>
+              )}
             </div>
           );
         })()}
 
-        <div style={{ display: 'flex', gap: 16, fontSize: 13.5 }}>
+        <div style={{ display: 'flex', gap: 16, fontSize: 13.5, marginTop: 4 }}>
           <button type="button" onClick={() => setConnectionsTab('Following')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
             <strong>{(followingLive ?? profile.following).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Following</span>
           </button>
@@ -1376,9 +1498,16 @@ export function ProfilePage({
             <strong>{(followersLive ?? profile.followers).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Followers</span>
           </button>
           <button type="button" onClick={() => setConnectionsTab('Karma')} style={{ fontSize: 13.5, color: 'var(--ink-primary)', padding: 0 }}>
-            <strong>0</strong> <span style={{ color: 'var(--ink-muted)' }}>Karma</span>
+            <strong>{Number(profile.karmaScore ?? 0).toLocaleString()}</strong> <span style={{ color: 'var(--ink-muted)' }}>Karma</span>
           </button>
         </div>
+
+        {onOpenAchievements && achievementsSummary && (isSelf || achievementsSummary.unlockedCount > 0) && (
+          <ProfileAchievementsMinimalRow
+            summary={achievementsSummary}
+            onClick={() => onOpenAchievements(profile.handle)}
+          />
+        )}
 
         {!isSelf && ((creatorMon?.tips_enabled && onOpenTip) || (creatorMon?.subscription_plan?.enabled && onOpenSubscribe)) && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 }}>
@@ -1512,6 +1641,7 @@ export function ProfilePage({
                   currentUserHandle={isSelf ? profile.handle : ''}
                   isPinned={post.id === pinnedPostId}
                   onOpenPost={onOpenPost}
+                  onOpenQuotedPost={onOpenQuotedPost}
                   onOpenProfile={(u) => onOpenProfile?.(u.handle)}
                   onSearchHashtag={onSearchHashtag}
                   onOpenCommunity={onOpenCommunity}
@@ -1623,10 +1753,24 @@ export function ProfilePage({
               repostEntries.push({ post: p });
             }
           }
-          return repostEntries.length === 0 ? (
+          return repostEntries.length === 0 && profileRepostedComments.length === 0 ? (
             <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>Reposts and quote posts appear here.</div>
           ) : (
-            repostEntries.map(({ post: rp, banner }) => (
+            <>
+              {profileRepostedComments.map((rc) => (
+                <RepostedCommentCard
+                  key={`prc-${rc.repostKey}`}
+                  item={rc}
+                  isSelfReposter={isSelf}
+                  onOpenTarget={(item) =>
+                    onOpenCommentTarget
+                      ? onOpenCommentTarget(item.parentPostId, item.id, item.parentPostKind, item.parentCommunitySlug)
+                      : onOpenPost?.(item.parentPostId)
+                  }
+                  onOpenProfile={onOpenProfile}
+                />
+              ))}
+              {repostEntries.map(({ post: rp, banner }) => (
               <PulsePostCard
                 key={rp.id}
                 post={rp}
@@ -1634,6 +1778,7 @@ export function ProfilePage({
                 currentUserHandle={isSelf ? profile.handle : ''}
                 repostBannerText={banner}
                 onOpenPost={onOpenPost}
+                onOpenQuotedPost={onOpenQuotedPost}
                 onOpenProfile={(u) => onOpenProfile?.(u.handle)}
                 onSearchHashtag={onSearchHashtag}
                 onOpenCommunity={onOpenCommunity}
@@ -1650,7 +1795,8 @@ export function ProfilePage({
                 onOpenMedia={onOpenMedia}
                 onToast={onToast}
               />
-            ))
+              ))}
+            </>
           );
         })()}
 
@@ -1671,6 +1817,7 @@ export function ProfilePage({
                     allPosts={posts}
                     currentUserHandle={profile.handle}
                     onOpenPost={onOpenPost}
+                    onOpenQuotedPost={onOpenQuotedPost}
                     onOpenProfile={(u) => onOpenProfile?.(u.handle)}
                     onSearchHashtag={onSearchHashtag}
                     onOpenCommunity={onOpenCommunity}
@@ -1693,11 +1840,45 @@ export function ProfilePage({
           );
         })()}
 
-        {tab === 'replies' && (
-          <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
-            Replies appear here as you join threads.
-          </div>
-        )}
+        {tab === 'replies' && (() => {
+          const authored = posts.flatMap((post) =>
+            post.replies
+              .filter((r) => r.author.handle.toLowerCase() === profile.handle.toLowerCase())
+              .map((reply) => ({ post, reply })),
+          );
+          return authored.length === 0 ? (
+            <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+              Replies appear here as you join threads.
+            </div>
+          ) : (
+            authored.map(({ post, reply }) => (
+              <button
+                key={reply.id}
+                type="button"
+                onClick={() =>
+                  onOpenCommentTarget
+                    ? onOpenCommentTarget(post.id, reply.id, 'pulse')
+                    : onOpenPost?.(post.id)
+                }
+                style={{
+                  width: '100%',
+                  textAlign: 'left',
+                  padding: '12px 16px',
+                  borderBottom: '1px solid var(--border-hairline)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  Replying to @{post.author.handle} · {reply.timeAgo}
+                </span>
+                <span style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{reply.body}</span>
+              </button>
+            ))
+          );
+        })()}
 
         {tab === 'kz' && (() => {
           const invested = marketAssets.filter((a) => a.ownedShares > 0);

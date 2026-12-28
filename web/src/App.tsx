@@ -40,17 +40,22 @@ import {
   deleteOwnCommentAny,
   deleteOwnStory,
   endSpace,
+  fetchAchievementsSummary,
   fetchAllLiveData,
   fetchCommunities,
+  fetchMyFollowingHandles,
   fetchMyModerationStatus,
   fetchNotificationsWeb,
+  fetchProfileAchievements,
   fetchProfileByHandle,
+  fetchSinglePostByIdWithComments,
   insertComment,
   joinCommunity,
   joinSpace,
   leaveCommunity,
   leaveSpace,
   listBookmarkedComments,
+  listFeedRepostedComments,
   listMessageReaders,
   listStoryViewers,
   mapNotificationRows,
@@ -63,6 +68,8 @@ import {
   markNotificationsReadWeb,
   recordStoryView,
   removePulseOrThreadChild,
+  togglePinAchievement,
+  togglePostEngagementDetailed,
   resolveNotificationRoute,
   sendMessage,
   sendPasswordResetEmailWeb,
@@ -97,6 +104,7 @@ import {
   loadWebSnapshot,
   saveWebSnapshot,
   seedProfilesFromFeeds,
+  setCachedAchievementsSummary,
 } from './services/kruzCache';
 import {
   AccountAppealModal,
@@ -137,6 +145,8 @@ import { BookmarksPage } from './components/BookmarksPage';
 import { BottomTabBar } from './components/BottomTabBar';
 import { CampusPickerSheet } from './components/CampusPickerSheet';
 import { useDraggableSheet } from './components/useDraggableSheet';
+import { AchievementsPage } from './components/AchievementsPage';
+import { DeletedPostPage, resolveTombstoneReason, type PostTombstoneReason } from './components/PostTombstone';
 import { ChatHubView } from './components/ChatHubView';
 import { ComposeModal } from './components/ComposeModal';
 import { CreateSpaceModal } from './components/CreateSpaceModal';
@@ -215,9 +225,37 @@ export function App() {
   const [profileInitialTab, setProfileInitialTab] = useState<'posts' | 'replies' | 'kz' | 'saved'>('posts');
   const [profileInitialEdit, setProfileInitialEdit] = useState(initialView === 'edit-profile');
   const [profileInitialVerifiedSheet, setProfileInitialVerifiedSheet] = useState(false);
+  const [achievementsView, setAchievementsView] = useState<{ handle: string; initialSlug?: string | null } | null>(null);
+  const [achievementsItems, setAchievementsItems] = useState<import('./types').AchievementItem[]>([]);
+  const [achievementsIsOwner, setAchievementsIsOwner] = useState(false);
+  const [achievementsLoading, setAchievementsLoading] = useState(false);
+  const [unavailablePostReason, setUnavailablePostReason] = useState<PostTombstoneReason | null>(null);
+
+  useEffect(() => {
+    if (!achievementsView?.handle) return;
+    let active = true;
+    setAchievementsLoading(true);
+    void fetchProfileAchievements(achievementsView.handle)
+      .then((res) => {
+        if (!active) return;
+        setAchievementsIsOwner(res.isOwner || (Boolean(user.handle) && achievementsView.handle.toLowerCase() === user.handle.toLowerCase()));
+        setAchievementsItems(res.items);
+      })
+      .finally(() => {
+        if (active) setAchievementsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [achievementsView?.handle, user.handle]);
   const [showCreateSpace, setShowCreateSpace] = useState(false);
   const [openReelId, setOpenReelId] = useState<string | null>(null);
   const [openReelComments, setOpenReelComments] = useState(false);
+  const [openPulseCommentId, setOpenPulseCommentId] = useState<string | null>(null);
+  const [openSquadCommentId, setOpenSquadCommentId] = useState<string | null>(null);
+  const [openReelCommentId, setOpenReelCommentId] = useState<string | null>(null);
+  const [commentFocusNonce, setCommentFocusNonce] = useState(0);
+  const [feedRepostedComments, setFeedRepostedComments] = useState<import('./types').RepostedCommentItem[]>([]);
   const [expandSpacesNonce, setExpandSpacesNonce] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(initialView === 'drawer');
   const [squadSearchOpen, setSquadSearchOpen] = useState(false);
@@ -570,6 +608,7 @@ export function App() {
       if (uid) {
         void listBookmarkedComments(60).then(setBookmarkedComments);
       }
+      void listFeedRepostedComments(20).then(setFeedRepostedComments);
       setSpaces(data.spaces);
       setThreads(data.threads);
       setMarketAssets(data.marketAssets);
@@ -583,6 +622,7 @@ export function App() {
       let nextMod: AccountModerationStatus | null = null;
       if (uid) {
         nextMod = await fetchMyModerationStatus();
+        void fetchMyFollowingHandles();
         setOwnerModeration(nextMod);
         saveWebSnapshot(uid, {
           profile: data.profile || null,
@@ -932,6 +972,7 @@ export function App() {
     if (kind === 'u') {
       deepLinkHandledRef.current = true;
       const cleanHandle = target.replace(/^@+/, '').toLowerCase();
+      const achMatch = rawPath.match(/^\/u\/[^/?#]+\/achievements(?:\/([^/?#]+))?/i);
       supabase
         .from('profiles')
         .select('*')
@@ -941,6 +982,10 @@ export function App() {
           if (prof) {
             setProfileViewUser(mapProfileRow(prof));
             setProfileInitialTab('posts');
+          }
+          if (achMatch) {
+            const slug = achMatch[1] ? decodeURIComponent(achMatch[1]).trim() : null;
+            setAchievementsView({ handle: cleanHandle, initialSlug: slug });
           }
         });
       return;
@@ -1039,6 +1084,111 @@ export function App() {
     showToast(`Sent to ${friend.name}`);
   };
 
+  const openContentTarget = async (
+    rawPostId: string,
+    rawCommentId?: string | null,
+    rawKind?: 'pulse' | 'squad' | 'reel' | string | null,
+    rawSlug?: string | null,
+  ) => {
+    const postId = String(rawPostId || '').trim();
+    const commentId = rawCommentId ? String(rawCommentId).trim() : null;
+    if (!postId) return;
+    setProfileViewUser(null);
+    setShowSearch(false);
+    setSheet(null);
+    setLightbox(null);
+
+    const hasPulseReply = (list: any[], target: string): boolean =>
+      list.some((r) => r.id === target || (r.replies?.length ? hasPulseReply(r.replies, target) : false));
+    const hasSquadComment = (list: any[], target: string): boolean =>
+      list.some((c) => c.id === target || (c.children?.length ? hasSquadComment(c.children, target) : false));
+    const hasReelComment = (list: any[], target: string): boolean =>
+      list.some((c) => c.id === target || (c.replies?.length ? c.replies.some((rep: any) => rep.id === target) : false));
+
+    const routeLocal = (resolvedKind: 'pulse' | 'squad' | 'reel', slug?: string | null) => {
+      setCommentFocusNonce((n) => n + 1);
+      if (resolvedKind === 'reel') {
+        setActiveTab('reels');
+        setOpenReelId(postId);
+        setOpenReelComments(Boolean(commentId));
+        setOpenReelCommentId(commentId);
+      } else if (resolvedKind === 'squad') {
+        if (slug) openCommunityPage(slug);
+        else setActiveTab('squads');
+        setOpenSquadPostId(postId);
+        setOpenSquadCommentId(commentId);
+      } else {
+        setActiveTab('pulse');
+        setOpenPulsePostId(postId);
+        setOpenPulseCommentId(commentId);
+      }
+    };
+
+    const localPulse = findThreadRootForPost(posts, postId);
+    const localSquad = squadPosts.find((s) => s.id === postId);
+    const localReel = reels.find((r) => r.id === postId);
+    const needFetch = localReel
+      ? Boolean(commentId && !hasReelComment(localReel.comments || [], commentId))
+      : localSquad
+        ? Boolean(commentId && !hasSquadComment(localSquad.comments || [], commentId))
+        : localPulse
+          ? Boolean(commentId && !hasPulseReply(localPulse.replies || [], commentId))
+          : true;
+
+    if (!needFetch) {
+      routeLocal(
+        localReel ? 'reel' : localSquad ? 'squad' : 'pulse',
+        rawSlug || localSquad?.community,
+      );
+      return;
+    }
+
+    if (isUuid(postId)) {
+      const fetched = await fetchSinglePostByIdWithComments(postId, authUserId);
+      if (!fetched) {
+        setUnavailablePostReason('not_found');
+        return;
+      }
+      const rawDel = (fetched as any)?.pulse?.isDeleted || (fetched as any)?.squad?.isDeleted;
+      if (rawDel) {
+        setUnavailablePostReason(resolveTombstoneReason((fetched as any)?.pulse?.deletedReason || (fetched as any)?.squad?.deletedReason));
+        return;
+      }
+      if (fetched.kind === 'reel' && fetched.reel) {
+        setReels((prev) =>
+          prev.some((r) => r.id === postId)
+            ? prev.map((r) => (r.id === postId ? fetched.reel! : r))
+            : [fetched.reel!, ...prev],
+        );
+      } else if (fetched.kind === 'squad' && fetched.squad) {
+        setSquadPosts((prev) =>
+          prev.some((s) => s.id === postId)
+            ? prev.map((s) => (s.id === postId ? fetched.squad! : s))
+            : [fetched.squad!, ...prev],
+        );
+      } else if (fetched.pulse) {
+        setPosts((prev) =>
+          prev.some((p) => p.id === postId)
+            ? prev.map((p) => (p.id === postId ? fetched.pulse! : p))
+            : [...prev, fetched.pulse!],
+        );
+      }
+      routeLocal(fetched.kind, fetched.communitySlug || rawSlug);
+      return;
+    }
+
+    routeLocal(
+      rawKind === 'reel' || rawKind === 'squad' ? rawKind : 'pulse',
+      rawSlug,
+    );
+  };
+
+  const openQuotedPostTarget = (quoted: NonNullable<PulsePost['quotedPost']>) => {
+    const postId = quoted.parentPostId || quoted.id || '';
+    const commentId = quoted.isComment && quoted.parentPostId ? quoted.id || null : null;
+    void openContentTarget(postId, commentId, quoted.parentPostKind, quoted.parentCommunitySlug);
+  };
+
   const handleSelectNotificationTarget = (n: NotificationItem) => {
     setNotifications((prev) => prev.map((item) => (item.id === n.id ? { ...item, read: true } : item)));
     if (authUserId) void markNotificationsReadWeb(n.id);
@@ -1083,6 +1233,11 @@ export function App() {
     } else if (n.type === 'call') {
       void refreshCallsAndFriends();
       setShowCallsHub(true);
+    } else if (n.type === 'achievement') {
+      const targetHandle = user.handle || '';
+      if (targetHandle) {
+        setAchievementsView({ handle: targetHandle, initialSlug: null });
+      }
     } else if (n.type === 'verification' || n.type === 'affiliate') {
       setProfileInitialEdit(false);
       setProfileInitialTab('posts');
@@ -1104,20 +1259,24 @@ export function App() {
     } else if (n.targetTab === 'vibe') {
       setActiveTab('vibe');
     } else if (n.targetTab === 'reels') {
-      setOpenReelId(n.targetPostId || null);
-      setOpenReelComments(['reply', 'comment', 'comment_reply', 'comment_like', 'mention'].includes(n.type));
-      setActiveTab('reels');
+      if (n.targetPostId) {
+        void openContentTarget(n.targetPostId, n.targetCommentId || n.metadata?.comment_id || null, 'reel');
+      } else {
+        setActiveTab('reels');
+      }
     } else if (n.targetTab === 'squads' || n.type === 'community_join') {
-      if (n.targetCommunitySlug) openCommunityPage(n.targetCommunitySlug);
-      else setActiveTab('squads');
-      if (n.targetPostId) setOpenSquadPostId(n.targetPostId);
+      if (n.targetPostId) {
+        void openContentTarget(n.targetPostId, n.targetCommentId || n.metadata?.comment_id || null, 'squad', n.targetCommunitySlug);
+      } else {
+        if (n.targetCommunitySlug) openCommunityPage(n.targetCommunitySlug);
+        else setActiveTab('squads');
+      }
     } else if (n.targetCommunitySlug) {
       openCommunityPage(n.targetCommunitySlug);
     } else if (n.targetTab === 'chat') {
       setActiveTab('chat');
     } else if (n.targetPostId) {
-      setActiveTab('pulse');
-      setOpenPulsePostId(n.targetPostId);
+      void openContentTarget(n.targetPostId, n.targetCommentId || n.metadata?.comment_id || null, n.targetTab, n.targetCommunitySlug);
     } else if (n.actorHandle) {
       openProfileByHandle(n.actorHandle, n.actorName, n.actorAvatarUrl);
     } else {
@@ -1126,7 +1285,23 @@ export function App() {
   };
 
   const deletePostEverywhere = (postId: string) => {
-    setPosts((prev) => removePulseOrThreadChild(prev, postId));
+    setPosts((prev) =>
+      removePulseOrThreadChild(prev, postId).map((p) =>
+        p.quotedPost?.id === postId
+          ? {
+              ...p,
+              quotedPost: {
+                ...p.quotedPost,
+                isDeleted: true,
+                deletedReason: 'author',
+                body: '',
+                mediaItems: [],
+                avatarUrl: undefined,
+              },
+            }
+          : p,
+      ),
+    );
     setSquadPosts((prev) => prev.filter((s) => s.id !== postId));
     setReels((prev) => prev.filter((r) => r.id !== postId));
     setOpenPulsePostId((cur) => (cur === postId ? null : cur));
@@ -1179,12 +1354,32 @@ export function App() {
   };
 
   const syncEngagement = (postId: string, kind: 'like' | 'repost' | 'bookmark', active: boolean) => {
-    if (!authUserId) return;
-    if (active) {
-      void supabase.from('post_engagements').upsert({ post_id: postId, user_id: authUserId, kind });
-    } else {
-      void supabase.from('post_engagements').delete().eq('post_id', postId).eq('user_id', authUserId).eq('kind', kind);
-    }
+    if (!authUserId || !isUuid(postId)) return;
+    void togglePostEngagementDetailed(postId, kind).then((res) => {
+      if (res.ok) return;
+      if (res.code === 'POST_DELETED' || res.code === 'POST_NOT_FOUND') {
+        setPosts((prev) =>
+          removePulseOrThreadChild(prev, postId).map((p) =>
+            p.quotedPost?.id === postId
+              ? { ...p, quotedPost: { ...p.quotedPost, isDeleted: true, deletedReason: (res.deletedReason as any) || 'author', body: '', mediaItems: [] } }
+              : p,
+          ),
+        );
+        setSquadPosts((prev) => prev.filter((s) => s.id !== postId));
+        setReels((prev) => prev.filter((r) => r.id !== postId));
+        showToast(res.message || 'This post is no longer available.');
+        return;
+      }
+      // Roll back optimistic state on transient error
+      setPosts((prev) =>
+        prev.map((p) => {
+          if (p.id !== postId) return p;
+          if (kind === 'like') return { ...p, liked: !active, likes: Math.max(0, p.likes + (active ? -1 : 1)) };
+          if (kind === 'repost') return { ...p, reposted: !active, reposts: Math.max(0, p.reposts + (active ? -1 : 1)) };
+          return { ...p, bookmarked: !active };
+        }),
+      );
+    });
   };
 
   const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
@@ -1349,9 +1544,9 @@ export function App() {
       showToast('Sign in to host a Space');
       return;
     }
-    const created = await createSpace({ ...args, campus });
+    const { data: created, error: createErr } = await createSpace({ ...args, campus });
     if (!created?.id) {
-      showToast('Could not create Space');
+      showToast(friendlyError(createErr, 'Could not start Space. Please try again.'));
       return;
     }
     const isLiveNow = !args.scheduledForIso;
@@ -2129,7 +2324,64 @@ export function App() {
             setFeedScrolled(st > nextOffset + 4);
           }}
         >
-          {profileViewUser ? (
+          {unavailablePostReason ? (
+            <DeletedPostPage
+              reason={unavailablePostReason}
+              onBack={() => setUnavailablePostReason(null)}
+              onGoHome={() => {
+                setUnavailablePostReason(null);
+                setOpenPulsePostId(null);
+                setOpenSquadPostId(null);
+                setOpenReelId(null);
+                setActiveTab('pulse');
+              }}
+              onSearch={() => {
+                setUnavailablePostReason(null);
+                setShowSearch(true);
+              }}
+            />
+          ) : achievementsView ? (
+            <AchievementsPage
+              handle={achievementsView.handle}
+              items={achievementsItems}
+              isOwner={achievementsIsOwner}
+              initialSlug={achievementsView.initialSlug}
+              loading={achievementsLoading}
+              onTogglePin={(slug) => {
+                const target = achievementsItems.find((i) => i.slug === slug);
+                if (!target || !target.unlocked) return;
+                const pinnedCount = achievementsItems.filter((i) => i.isPinned).length;
+                if (!target.isPinned && pinnedCount >= 4) {
+                  showToast('You can pin up to 4 achievements on your profile.');
+                  return;
+                }
+                const nextPin = !target.isPinned;
+                setAchievementsItems((prev) => prev.map((i) => (i.slug === slug ? { ...i, isPinned: nextPin } : i)));
+                void togglePinAchievement(slug).then(async (res) => {
+                  if (!res.ok) {
+                    setAchievementsItems((prev) => prev.map((i) => (i.slug === slug ? { ...i, isPinned: !nextPin } : i)));
+                    showToast(res.error || 'Could not update pinned achievement.');
+                    return;
+                  }
+                  const sum = await fetchAchievementsSummary(achievementsView.handle);
+                  if (sum) setCachedAchievementsSummary(achievementsView.handle, sum);
+                });
+              }}
+              onShareBadge={(badge) => {
+                const url = `${window.location.origin}/u/${achievementsView.handle.replace(/^@+/, '')}/achievements/${badge.slug}`;
+                const text = badge.unlocked
+                  ? `Earned "${badge.name}" on Kruz! ${url}`
+                  : `Check out the "${badge.name}" achievement on Kruz: ${url}`;
+                if (navigator.share) {
+                  void navigator.share({ title: badge.name, text, url }).catch(() => {});
+                } else {
+                  void navigator.clipboard?.writeText(text);
+                  showToast('Achievement link copied');
+                }
+              }}
+              onBack={() => setAchievementsView(null)}
+            />
+          ) : profileViewUser ? (
             <ProfilePage
               profile={profileViewUser.id === user.id ? user : profileViewUser}
               isSelf={profileViewUser.id === user.id}
@@ -2153,7 +2405,12 @@ export function App() {
               onOpenPost={(id) => {
                 setProfileViewUser(null);
                 setActiveTab('pulse');
+                setOpenPulseCommentId(null);
                 setOpenPulsePostId(id);
+              }}
+              onOpenQuotedPost={openQuotedPostTarget}
+              onOpenCommentTarget={(postId, commentId, postKind, commSlug) => {
+                void openContentTarget(postId, commentId, postKind, commSlug);
               }}
               onToggleLike={(id) => {
                 const target = posts.find((p) => p.id === id);
@@ -2384,6 +2641,10 @@ export function App() {
                 setProfileViewUser(null);
                 setSheet('premium');
               }}
+              onOpenAchievements={(h, slug) => {
+                const clean = h.replace(/^@+/, '') || user.handle;
+                setAchievementsView({ handle: clean, initialSlug: slug ?? null });
+              }}
               onOpenMonetization={() => { setProfileViewUser(null); setSheet('creator-studio'); }}
               onOpenTip={(target) => {
                 if (!target.id || !isUuid(target.id)) { showToast('Sign in to tip creators'); return; }
@@ -2414,8 +2675,18 @@ export function App() {
                   campus={campus}
                   currentUser={user}
                   openPostId={openPulsePostId}
+                  initialFocusedReplyId={openPulseCommentId}
+                  focusCommentNonce={commentFocusNonce}
                   expandSpacesNonce={expandSpacesNonce}
-                  onOpenPost={setOpenPulsePostId}
+                  repostedComments={feedRepostedComments}
+                  onOpenRepostedComment={(rc) => {
+                    void openContentTarget(rc.parentPostId, rc.id, rc.parentPostKind, rc.parentCommunitySlug);
+                  }}
+                  onOpenPost={(id) => {
+                    setOpenPulseCommentId(null);
+                    setOpenPulsePostId(id);
+                  }}
+                  onOpenQuotedPost={openQuotedPostTarget}
                   onOpenStory={(idx) => setOpenStoryIdx(idx)}
                   onOpenStoryComposer={() => setShowStoryComposer(true)}
                   onJoinSpace={handleJoinSpace}
@@ -2520,7 +2791,11 @@ export function App() {
                         })),
                       })),
                     );
-                    if (authUserId && isUuid(replyId)) void toggleCommentEngagement(replyId, 'repost');
+                    if (authUserId && isUuid(replyId)) {
+                      void toggleCommentEngagement(replyId, 'repost').then(() =>
+                        listFeedRepostedComments(20).then(setFeedRepostedComments),
+                      );
+                    }
                   }}
                   onToggleReplyBookmark={(postId, replyId) => {
                     let nowSaved = false;
@@ -2560,6 +2835,7 @@ export function App() {
                       body: reply.body,
                       isComment: true,
                       parentPostId: parentPost.id,
+                      parentPostKind: 'pulse',
                     })
                   }
                   onVotePoll={(postId, optionId) => {
@@ -2696,6 +2972,8 @@ export function App() {
                   currentUserHandle={user.handle}
                   showSearch={squadSearchOpen}
                   openPostId={openSquadPostId}
+                  initialFocusCommentId={openSquadCommentId}
+                  focusCommentNonce={commentFocusNonce}
                   initialOpenCommunityPage={openCommunityPageSlug}
                   onClearInitialCommunityPage={() => setOpenCommunityPageSlug(null)}
                   onOpenPost={setOpenSquadPostId}
@@ -2880,7 +3158,11 @@ export function App() {
                           : s,
                       ),
                     );
-                    if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'repost');
+                    if (authUserId && isUuid(commentId)) {
+                      void toggleCommentEngagement(commentId, 'repost').then(() =>
+                        listFeedRepostedComments(20).then(setFeedRepostedComments),
+                      );
+                    }
                   }}
                   onToggleCommentBookmark={(postId, commentId) => {
                     let nowSaved = false;
@@ -2916,6 +3198,8 @@ export function App() {
                       body: c.body,
                       isComment: true,
                       parentPostId: sq.id,
+                      parentPostKind: 'squad',
+                      parentCommunitySlug: sq.community,
                     })
                   }
                   onToggleBookmarkSquad={(id) => {
@@ -2989,6 +3273,8 @@ export function App() {
                   dataSaver={dataSaver}
                   initialReelId={openReelId}
                   initialOpenComments={openReelComments}
+                  initialCommentId={openReelCommentId}
+                  focusCommentNonce={commentFocusNonce}
                   initialCommentReelId={initialThread === 'reel-comments' ? 'rl-1' : null}
                   repostedReelNotes={repostedReelNotes}
                   onToggleLike={(id) => {
@@ -3050,7 +3336,11 @@ export function App() {
                             },
                       ),
                     );
-                    if (authUserId && isUuid(commentId)) void toggleCommentEngagement(commentId, 'repost');
+                    if (authUserId && isUuid(commentId)) {
+                      void toggleCommentEngagement(commentId, 'repost').then(() =>
+                        listFeedRepostedComments(20).then(setFeedRepostedComments),
+                      );
+                    }
                   }}
                   onToggleCommentBookmark={(reelId, commentId) => {
                     let nowSaved = false;
@@ -3104,6 +3394,7 @@ export function App() {
                       body: c.text,
                       isComment: true,
                       parentPostId: reel.id,
+                      parentPostKind: 'reel',
                     })
                   }
                   onToggleFollow={async (id) => {
@@ -3321,17 +3612,7 @@ export function App() {
                   onOpenWallet={() => setSheet('wallet')}
                   onOpenSharedPost={(pid, kind) => {
                     setChatRoomOpen(false);
-                    if (kind === 'squad') {
-                      setActiveTab('squads');
-                      setOpenSquadPostId(pid);
-                    } else if (kind === 'reel') {
-                      setOpenReelId(pid);
-                      setOpenReelComments(false);
-                      setActiveTab('reels');
-                    } else {
-                      setActiveTab('pulse');
-                      setOpenPulsePostId(pid);
-                    }
+                    void openContentTarget(pid, null, kind, null);
                   }}
                   onSendRichMessage={(threadId, opts) => {
                     const msgId = `m-${Date.now()}`;
@@ -3941,13 +4222,10 @@ export function App() {
               setActiveTab('reels');
             }}
             savedComments={bookmarkedComments}
-            onOpenCommentPost={(postKind, postId) => {
-              setSheet(null);
-              setProfileViewUser(null);
-              if (postKind === 'squad') { setActiveTab('squads'); setOpenSquadPostId(postId); }
-              else if (postKind === 'reel') setActiveTab('reels');
-              else { setActiveTab('pulse'); setOpenPulsePostId(postId); }
+            onOpenCommentPost={(postKind, postId, commentId) => {
+              void openContentTarget(postId, commentId || null, postKind);
             }}
+            onOpenQuotedPost={openQuotedPostTarget}
             onToggleBookmarkPulse={(id) => {
               const target = posts.find((p) => p.id === id);
               const nextActive = !target?.bookmarked;
@@ -4812,17 +5090,7 @@ export function App() {
               onOpenSharedPost={(kind, pid) => {
                 setOpenStoryIdx(null);
                 setOpenStorySlideId(null);
-                if (kind === 'reel') {
-                  setOpenReelId(pid);
-                  setOpenReelComments(false);
-                  setActiveTab('reels');
-                } else if (kind === 'squad') {
-                  setOpenSquadPostId(pid);
-                  setActiveTab('squads');
-                } else {
-                  setOpenPulsePostId(pid);
-                  setActiveTab('pulse');
-                }
+                void openContentTarget(pid, null, kind, null);
               }}
               onMarkSeen={(gid) => {
                 if (selfStory && gid === selfStory.id) return;

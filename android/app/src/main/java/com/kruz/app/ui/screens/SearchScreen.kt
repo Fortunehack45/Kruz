@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.R
+import com.kruz.app.data.KruzFastCache
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.CommunityItem
 import com.kruz.app.model.PulsePostItem
@@ -112,6 +113,7 @@ fun SearchScreen(
     initialQuery: String = "",
     initialTab: Int = 0, // 0=Top, 1=Posts, 2=Reels, 3=Squads, 4=People
     onOpenPost: (String) -> Unit,
+    onOpenQuotedPost: (com.kruz.app.model.QuotedPostSnapshot) -> Unit = { q -> onOpenPost(q.parentPostId?.takeIf { it.isNotBlank() } ?: q.id) },
     onOpenReel: (String) -> Unit,
     onOpenSquad: (String) -> Unit,
     onOpenCommunity: (String) -> Unit = {},
@@ -138,7 +140,9 @@ fun SearchScreen(
     var query by remember { mutableStateOf(initialQuery) }
     var activeTab by remember { mutableIntStateOf(initialTab.coerceIn(0, tabs.lastIndex)) }
     var recents by remember { mutableStateOf(emptyList<String>()) }
-    var followedHandles by remember { mutableStateOf(setOf<String>()) }
+    val globalFollowed by KruzFastCache.followingHandlesFlow.collectAsState()
+    var followedHandles by remember { mutableStateOf(globalFollowed) }
+    LaunchedEffect(globalFollowed) { followedHandles = globalFollowed }
     var livePeople by remember { mutableStateOf<List<SearchPersonItem>>(emptyList()) }
     var suggestedPeople by remember { mutableStateOf<List<SearchPersonItem>>(emptyList()) }
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -150,22 +154,19 @@ fun SearchScreen(
     var isLoadingDiscovery by remember { mutableStateOf(true) }
     var isSearchingPeople by remember { mutableStateOf(false) }
 
+    // Hydrate real followed handles whenever currentUserHandle settles or account switches
+    LaunchedEffect(currentUserHandle) {
+        if (KruzSupabaseClient.isSignedIn) {
+            runCatching {
+                val mine = KruzSupabaseClient.fetchMyFollowingHandles()
+                if (mine.isNotEmpty()) followedHandles = mine
+            }
+        }
+    }
+
     // Live-fetch public communities (even with 0 posts) & public group chats from Supabase
     LaunchedEffect(Unit) {
         isLoadingDiscovery = true
-        // Hydrate real followed handles from Supabase so Follow/Following state is always accurate
-        if (KruzSupabaseClient.isSignedIn && currentUserHandle.isNotBlank()) {
-            runCatching {
-                val arr = KruzSupabaseClient.listProfileConnections(currentUserHandle, "following", 200)
-                val set = buildSet {
-                    for (i in 0 until arr.length()) {
-                        val h = KruzSupabaseClient.optClean(arr.optJSONObject(i), "handle")?.lowercase()
-                        if (!h.isNullOrBlank()) add(h)
-                    }
-                }
-                if (set.isNotEmpty()) followedHandles = followedHandles + set
-            }
-        }
         runCatching {
             val sugArr = KruzSupabaseClient.fetchSuggestedCreators(8).getOrNull()
             if (sugArr != null && sugArr.length() > 0) {
@@ -178,7 +179,10 @@ fun SearchScreen(
                         val tier = KruzSupabaseClient.optClean(u, "account_tier") ?: "free"
                         val isOrg = tier.startsWith("org_")
                         val isGov = tier == "gov_school"
-                        if (u.optBoolean("is_following", false)) preFollowed.add(h.lowercase())
+                        if (u.optBoolean("is_following", false)) {
+                            preFollowed.add(h.lowercase())
+                            KruzFastCache.setFollowState(h, true)
+                        }
                         add(
                             SearchPersonItem(
                                 handle = h,
@@ -323,6 +327,9 @@ fun SearchScreen(
                     val h = KruzSupabaseClient.optClean(o, "handle") ?: continue
                     val tier = o.optString("account_tier", "free")
                     val shape = o.optString("badge_shape", "circle")
+                    if (o.has("is_following")) {
+                        KruzFastCache.setFollowState(h, o.optBoolean("is_following", false))
+                    }
                     add(
                         SearchPersonItem(
                             handle = h,
@@ -627,7 +634,7 @@ fun SearchScreen(
                         }
                         items(suggestedPeople.take(5), key = { "sug-${it.handle}" }) { user ->
                             val key = user.handle.lowercase()
-                            val isFollowing = followedHandles.contains(key)
+                            val isFollowing = globalFollowed.contains(key) || followedHandles.contains(key)
                             SearchPersonRow(
                                 user = user,
                                 isFollowing = isFollowing,
@@ -809,7 +816,7 @@ fun SearchScreen(
                             val peopleList = if (activeTab == 0) matchedPeople.take(2) else matchedPeople
                             items(peopleList, key = { "pe-${it.handle}" }) { user ->
                                 val key = user.handle.lowercase()
-                                val isFollowing = followedHandles.contains(key)
+                                val isFollowing = globalFollowed.contains(key) || followedHandles.contains(key)
                                 SearchPersonRow(
                                     user = user,
                                     isFollowing = isFollowing,
@@ -943,11 +950,7 @@ fun SearchScreen(
                                     post = post,
                                     currentUserHandle = currentUserHandle,
                                     onOpenPost = onOpenPost,
-                                    onOpenQuotedPost = { qid ->
-                                        if (posts.any { it.id == qid }) onOpenPost(qid)
-                                        else if (threads.any { it.id == qid }) onOpenSquad(qid)
-                                        else onOpenPost(qid)
-                                    },
+                                    onOpenQuotedPost = onOpenQuotedPost,
                                     onOpenProfile = onOpenProfile,
                                     onSearchHashtag = { selectQuery(it) },
                                     onOpenCommunity = onOpenCommunity,

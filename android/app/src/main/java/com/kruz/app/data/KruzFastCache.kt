@@ -1,6 +1,9 @@
 package com.kruz.app.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -19,8 +22,35 @@ object KruzFastCache {
     private val profileByHandle = ConcurrentHashMap<String, TimedEntry<JSONObject>>()
     private val relationshipByHandle = ConcurrentHashMap<String, TimedEntry<JSONObject>>()
     private val monetizationByHandle = ConcurrentHashMap<String, TimedEntry<JSONObject>>()
+    private val achievementsSummaryByHandle = ConcurrentHashMap<String, TimedEntry<JSONObject>>()
+    private val _followingHandles = MutableStateFlow<Set<String>>(emptySet())
+    val followingHandlesFlow: StateFlow<Set<String>> = _followingHandles.asStateFlow()
 
     private fun norm(handle: String): String = handle.trim().removePrefix("@").lowercase()
+
+    fun isFollowing(handle: String): Boolean {
+        val key = norm(handle)
+        return key.isNotEmpty() && _followingHandles.value.contains(key)
+    }
+
+    fun setFollowingHandles(handles: Collection<String>) {
+        val normalized = handles.map { norm(it) }.filter { it.isNotEmpty() }.toSet()
+        _followingHandles.value = normalized
+    }
+
+    fun setFollowState(handle: String, following: Boolean, followersCount: Int? = null) {
+        val key = norm(handle)
+        if (key.isEmpty()) return
+        val current = _followingHandles.value
+        _followingHandles.value = if (following) current + key else current - key
+        val existing = relationshipByHandle[key]?.value?.let { runCatching { JSONObject(it.toString()) }.getOrNull() }
+            ?: JSONObject()
+        existing.put("following", following)
+        if (followersCount != null && followersCount >= 0) {
+            existing.put("followers_count", followersCount)
+        }
+        relationshipByHandle[key] = TimedEntry(existing, System.currentTimeMillis())
+    }
 
     fun getProfile(handle: String): JSONObject? {
         val key = norm(handle)
@@ -83,6 +113,24 @@ object KruzFastCache {
         monetizationByHandle[key] = TimedEntry(JSONObject(mon.toString()), System.currentTimeMillis())
     }
 
+    fun getAchievementsSummary(handle: String): JSONObject? {
+        val key = norm(handle)
+        if (key.isEmpty()) return null
+        val entry = achievementsSummaryByHandle[key] ?: return null
+        if (System.currentTimeMillis() - entry.tsMs > TTL_MS) {
+            achievementsSummaryByHandle.remove(key)
+            return null
+        }
+        return runCatching { JSONObject(entry.value.toString()) }.getOrNull()
+    }
+
+    fun putAchievementsSummary(handle: String, summary: JSONObject?) {
+        if (summary == null) return
+        val key = norm(handle)
+        if (key.isEmpty()) return
+        achievementsSummaryByHandle[key] = TimedEntry(JSONObject(summary.toString()), System.currentTimeMillis())
+    }
+
     fun saveSnapshot(context: Context, userId: String, payload: JSONObject) {
         if (userId.isBlank()) return
         runCatching {
@@ -108,6 +156,8 @@ object KruzFastCache {
         profileByHandle.clear()
         relationshipByHandle.clear()
         monetizationByHandle.clear()
+        achievementsSummaryByHandle.clear()
+        _followingHandles.value = emptySet()
         if (context != null) {
             runCatching {
                 if (!userId.isNullOrBlank()) {
