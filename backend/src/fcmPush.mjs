@@ -3,18 +3,83 @@ import crypto from 'node:crypto';
 let cachedToken = null;
 let cachedTokenExpiry = 0;
 
-function parseServiceAccount() {
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '';
-  if (!raw.trim()) return null;
-  try {
-    const obj = raw.trim().startsWith('{')
-      ? JSON.parse(raw)
-      : JSON.parse(Buffer.from(raw.trim(), 'base64').toString('utf8'));
-    if (obj.project_id && obj.client_email && obj.private_key) return obj;
-    return null;
-  } catch {
-    return null;
+function repairJsonControlChars(str) {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (inStr) {
+      if (esc) {
+        out += ch;
+        esc = false;
+      } else if (ch === '\\') {
+        out += ch;
+        esc = true;
+      } else if (ch === '"') {
+        out += ch;
+        inStr = false;
+      } else if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        out += '\\r';
+      } else if (ch === '\t') {
+        out += '\\t';
+      } else {
+        out += ch;
+      }
+    } else {
+      if (ch === '"') inStr = true;
+      out += ch;
+    }
   }
+  return out;
+}
+
+function parseServiceAccountWithDiag() {
+  let raw = String(process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!raw) {
+    const pid = String(process.env.FIREBASE_PROJECT_ID || '').trim();
+    const email = String(process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+    const pk = String(process.env.FIREBASE_PRIVATE_KEY || '').trim().replace(/\\n/g, '\n');
+    if (pid && email && pk) {
+      return { sa: { project_id: pid, client_email: email, private_key: pk }, diagnostic: 'ok' };
+    }
+    return { sa: null, diagnostic: 'env_missing' };
+  }
+  if ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))) {
+    raw = raw.slice(1, -1).trim();
+  }
+  let obj = null;
+  const tryParseJson = (s) => {
+    try { return JSON.parse(s); } catch { /* retry repaired */ }
+    try { return JSON.parse(repairJsonControlChars(s)); } catch { return null; }
+  };
+  if (raw.startsWith('{')) {
+    obj = tryParseJson(raw);
+  } else {
+    try {
+      const decoded = Buffer.from(raw.replace(/\s+/g, ''), 'base64').toString('utf8').trim();
+      if (decoded.startsWith('{')) obj = tryParseJson(decoded);
+    } catch {
+      obj = null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') {
+    return { sa: null, diagnostic: 'parse_error' };
+  }
+  if (obj.project_info && Array.isArray(obj.client)) {
+    return { sa: null, diagnostic: 'wrong_file_google_services_json' };
+  }
+  if (!obj.project_id || !obj.client_email || !obj.private_key) {
+    return { sa: null, diagnostic: 'missing_required_fields' };
+  }
+  obj.private_key = String(obj.private_key).replace(/\\n/g, '\n');
+  return { sa: obj, diagnostic: 'ok' };
+}
+
+function parseServiceAccount() {
+  return parseServiceAccountWithDiag().sa;
 }
 
 function base64Url(input) {
@@ -132,9 +197,11 @@ function isStaleTokenError(errText, status) {
 }
 
 export function getPushHealth() {
+  const { sa, diagnostic } = parseServiceAccountWithDiag();
   return {
     ok: true,
-    fcmConfigured: Boolean(parseServiceAccount()),
+    fcmConfigured: Boolean(sa),
+    fcmDiagnostic: diagnostic,
     supabaseConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),
     webhookSecretConfigured: Boolean(process.env.KRUZ_PUSH_WEBHOOK_SECRET),
   };

@@ -943,6 +943,8 @@ fun KruzAppRoot(
     var notifPrefs by remember { mutableStateOf(NotificationPrefs()) }
     var settingsInitialSection by remember { mutableStateOf<String?>(null) }
     var osNotifEnabled by remember { mutableStateOf(if (isRobolectric) true else checkOsNotifEnabled(ctx)) }
+    var activeSessionUid by remember { mutableStateOf(KruzSupabaseClient.currentUserId) }
+    var activeSessionToken by remember { mutableStateOf(KruzSupabaseClient.accessToken) }
     var activeSpace by remember { mutableStateOf<SpaceItem?>(if (initialPreviewRoute == "space") spaces.firstOrNull() else null) }
     var spaceExpanded by remember { mutableStateOf(initialPreviewRoute == "space" && activeSpace != null) }
     var chatRoomOpen by remember { mutableStateOf(initialPreviewRoute in listOf("chat_room", "chat_room_scrolled", "chat_dm_info", "chat_msg_actions")) }
@@ -1014,7 +1016,10 @@ fun KruzAppRoot(
     var lastToastText by remember { mutableStateOf("") }
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         osNotifEnabled = granted || checkOsNotifEnabled(ctx)
-        if (granted) toastMsg = "Notifications enabled"
+        if (granted) {
+            toastMsg = "Notifications enabled"
+            com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
+        }
     }
     LaunchedEffect(authStage) {
         if (!isRobolectric && authStage == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1479,10 +1484,15 @@ fun KruzAppRoot(
         com.kruz.app.push.KruzNotificationHelper.ensureChannels(ctx)
         val valid = KruzSupabaseClient.validateSession(ctx)
         if (!valid) {
+            activeSessionUid = null
+            activeSessionToken = null
             authStage = "welcome"
             return@LaunchedEffect
         }
         val uid = KruzSupabaseClient.currentUserId
+        activeSessionUid = uid
+        activeSessionToken = KruzSupabaseClient.accessToken
+        com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
         val myUid = uid
         if (!uid.isNullOrBlank()) {
             launch {
@@ -2603,9 +2613,9 @@ fun KruzAppRoot(
     }
 
     // Real-time Supabase WebSocket listener (<100ms instant notifications, messages, calls & profile updates)
-    DisposableEffect(authStage, accountSwitchNonce) {
-        val uid = KruzSupabaseClient.currentUserId
-        val tok = KruzSupabaseClient.accessToken
+    DisposableEffect(authStage, accountSwitchNonce, activeSessionUid, activeSessionToken) {
+        val uid = activeSessionUid ?: KruzSupabaseClient.currentUserId
+        val tok = activeSessionToken ?: KruzSupabaseClient.accessToken
         if (previewData != null || initialPreviewRoute != null || isRobolectric || authStage != null || uid.isNullOrBlank() || tok.isNullOrBlank()) {
             onDispose { }
         } else {
