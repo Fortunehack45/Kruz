@@ -90,44 +90,63 @@ flowchart TB
 
 ### Programming Languages
 <p>
-  <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin" />
-  <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift" />
-  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Rust-2021-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
-  <img src="https://img.shields.io/badge/JavaScript-Node.js%2022-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript" />
-  <img src="https://img.shields.io/badge/PostgreSQL-PL%2FpgSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL" />
-  <img src="https://img.shields.io/badge/Lean%204-Formal%20Proofs-2B3137?style=flat-square" alt="Lean 4" />
-  <img src="https://img.shields.io/badge/HTML5%20%2F%20CSS3%20%2F%20XML-UI%20%26%20Resources-E34F26?style=flat-square&logo=html5&logoColor=white" alt="HTML5 CSS3 XML" />
+  <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/Swift-5.9%2B-F05138?style=for-the-badge&logo=swift&logoColor=white" alt="Swift" />
+  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Rust-Edition%202021-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/JavaScript-ES%20Modules-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript" />
+  <img src="https://img.shields.io/badge/SQL%20%2F%20PL%2FpgSQL-PostgreSQL%2017-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL SQL" />
+  <img src="https://img.shields.io/badge/WebAssembly-kruz__core.wasm-654FF0?style=for-the-badge&logo=webassembly&logoColor=white" alt="WebAssembly" />
+  <img src="https://img.shields.io/badge/C%20FFI-iOS%20Header-A8B9CC?style=for-the-badge&logo=c&logoColor=black" alt="C FFI" />
+  <img src="https://img.shields.io/badge/Lean%204-Formal%20Verification-2B3137?style=for-the-badge" alt="Lean 4" />
+  <img src="https://img.shields.io/badge/HTML5-Web%20%26%20RTC-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5" />
+  <img src="https://img.shields.io/badge/CSS3-Adaptive%20UI-1572B6?style=for-the-badge&logo=css3&logoColor=white" alt="CSS3" />
+  <img src="https://img.shields.io/badge/XML%20%2F%20SVG-Vectors%20%26%20Manifests-FF6600?style=for-the-badge" alt="XML and SVG" />
 </p>
 
-### Frameworks, SDKs & Infrastructure
+### Frameworks & Client SDKs
 <p>
-  <img src="https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.10.01-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
-  <img src="https://img.shields.io/badge/SwiftUI-iOS%2017%2B-007AFF?style=flat-square&logo=swift&logoColor=white" alt="SwiftUI" />
-  <img src="https://img.shields.io/badge/React-19.1-20232A?style=flat-square&logo=react&logoColor=61DAFB" alt="React" />
-  <img src="https://img.shields.io/badge/Vite-6.3-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
-  <img src="https://img.shields.io/badge/Supabase-Postgres%20%2B%20RLS-3FCF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
-  <img src="https://img.shields.io/badge/Firebase-FCM%20HTTP%20v1-FFCA28?style=flat-square&logo=firebase&logoColor=black" alt="Firebase" />
-  <img src="https://img.shields.io/badge/WebRTC-Audio%20%26%20Video-333333?style=flat-square&logo=webrtc&logoColor=white" alt="WebRTC" />
-  <img src="https://img.shields.io/badge/Paystack-NGN%20Payments-00C3F7?style=flat-square" alt="Paystack" />
-  <img src="https://img.shields.io/badge/Railway-Backend-0B0D0E?style=flat-square&logo=railway&logoColor=white" alt="Railway" />
-  <img src="https://img.shields.io/badge/Vercel-Web%20%26%20Admin-000000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
-  <img src="https://img.shields.io/badge/Docker-Containers-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-  <img src="https://img.shields.io/badge/GitHub%20Actions-CI%2FCD-2088FF?style=flat-square&logo=githubactions&logoColor=white" alt="GitHub Actions" />
+  <img src="https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.10.01-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Material%203-Adaptive%20UI-757575?style=for-the-badge&logo=materialdesign&logoColor=white" alt="Material 3" />
+  <img src="https://img.shields.io/badge/SwiftUI-iOS%2017%2B-007AFF?style=for-the-badge&logo=swift&logoColor=white" alt="SwiftUI" />
+  <img src="https://img.shields.io/badge/ActivityKit%20%26%20WidgetKit-Dynamic%20Island-111111?style=for-the-badge&logo=apple&logoColor=white" alt="ActivityKit and WidgetKit" />
+  <img src="https://img.shields.io/badge/React-19.1%20%2F%2018.3-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React" />
+  <img src="https://img.shields.io/badge/Vite-6.3-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite" />
+  <img src="https://img.shields.io/badge/Node.js-22%20LTS-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="Node.js" />
+  <img src="https://img.shields.io/badge/WebRTC-Spaces%20%26%20Calls-333333?style=for-the-badge&logo=webrtc&logoColor=white" alt="WebRTC" />
+  <img src="https://img.shields.io/badge/OkHttp-4.12-000000?style=for-the-badge" alt="OkHttp" />
+  <img src="https://img.shields.io/badge/Phosphor%20Icons-Unified%20Icon%20Set-111827?style=for-the-badge" alt="Phosphor Icons" />
 </p>
 
-### Full Stack Matrix
+### Cloud, Payments, Build & Testing Tools
+<p>
+  <img src="https://img.shields.io/badge/Supabase-Postgres%20%7C%20Auth%20%7C%20Realtime%20%7C%20Storage-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" />
+  <img src="https://img.shields.io/badge/Firebase-FCM%20HTTP%20v1-FFCA28?style=for-the-badge&logo=firebase&logoColor=black" alt="Firebase FCM" />
+  <img src="https://img.shields.io/badge/APNs-Apple%20Push-000000?style=for-the-badge&logo=apple&logoColor=white" alt="APNs" />
+  <img src="https://img.shields.io/badge/Paystack-NGN%20Wallet%20%26%20Transfers-00C3F7?style=for-the-badge" alt="Paystack" />
+  <img src="https://img.shields.io/badge/Railway-Docker%20Backend-0B0D0E?style=for-the-badge&logo=railway&logoColor=white" alt="Railway" />
+  <img src="https://img.shields.io/badge/Vercel-Web%20%26%20Admin-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Vercel" />
+  <img src="https://img.shields.io/badge/Gradle-8.14.3%20%7C%20AGP%208.7.2-02303A?style=for-the-badge&logo=gradle&logoColor=white" alt="Gradle" />
+  <img src="https://img.shields.io/badge/Cargo-Rust%20LTO-DEA584?style=for-the-badge&logo=rust&logoColor=black" alt="Cargo" />
+  <img src="https://img.shields.io/badge/SwiftPM-Package%20Manager-F05138?style=for-the-badge&logo=swift&logoColor=white" alt="SwiftPM" />
+  <img src="https://img.shields.io/badge/Docker-node%3A22--slim-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker" />
+  <img src="https://img.shields.io/badge/GitHub%20Actions-CI%2FCD-2088FF?style=for-the-badge&logo=githubactions&logoColor=white" alt="GitHub Actions" />
+  <img src="https://img.shields.io/badge/R8%20%2F%20ProGuard-Minification-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="R8" />
+  <img src="https://img.shields.io/badge/JUnit%204%20%26%20Robolectric-4.14.1-25A162?style=for-the-badge&logo=junit5&logoColor=white" alt="JUnit and Robolectric" />
+</p>
 
-| Layer | Languages & Runtimes | Frameworks, Libraries & Tools |
+### Detailed Languages, Frameworks & Tooling Breakdown
+
+| Category | Technologies & Exact Versions | Purpose in Kruz |
 |---|---|---|
-| **Android Client** | Kotlin `2.0.21`, JVM `17`, XML | Jetpack Compose (`BOM 2024.10.01`), Material 3, Adaptive `WindowSizeClass`, Jetpack WindowManager `1.3.0`, AndroidX Core KTX `1.15.0`, Activity Compose `1.9.3`, OkHttp `4.12.0`, Firebase Messaging `24.1.0`, MediaSession / PiP, WebRTC Bridge, Gradle `8.14.3`, AGP `8.7.2`, R8 Minification |
-| **iOS Client** | Swift `5.9+` (iOS `17+`) | SwiftUI, Swift Package Manager, ActivityKit & WidgetKit (Dynamic Island), AVFoundation, UserNotifications (APNs), CryptoKit, Security (Keychain), ImageIO |
-| **Web Client** | TypeScript `5.8.3`, HTML5, CSS3 | React `19.1`, Vite `6.3`, `@supabase/supabase-js` `2.121`, `@phosphor-icons/react` `2.1`, WebAssembly (`kruz_core.wasm`), MediaSession API |
-| **Admin Console** | TypeScript `5.6.3`, HTML5, CSS3 | React `18.3`, Vite `6.0`, `@phosphor-icons/react` `2.1` |
-| **Backend API** | Node.js `>= 22` (ESM JavaScript) | Native Node HTTP/Fetch server, RS256 OAuth2 JWT signer for FCM HTTP v1, `@resvg/resvg-js` `2.6.2` (SVG→PNG rendering), Paystack REST & Webhook integration, Docker |
-| **Core Engine** | Rust (`edition = 2021`), Lean `4` | Zero-dependency `kruz_core` (`cdylib` / `rlib` / `staticlib`, `opt-level = 3`, `lto = "fat"`), Newton-Raphson Post Market bonding curve, 1024-slot batch ranker, Lean 4 exact integer conservation proofs |
-| **Database & Cloud** | SQL, PL/pgSQL | Supabase (PostgreSQL, Row-Level Security, Auth, Realtime, Storage, transactional RPCs, `push_outbox` triggers), Railway, Vercel, Firebase, GitHub Actions |
-| **Testing & QA** | Kotlin, JavaScript, Swift | JUnit 4, Robolectric `4.14.1`, Jetpack Compose UI Test, Node.js `node:test`, custom cross-platform iOS/Web parity scripts |
+| **Languages** | **Kotlin** `2.0.21` (`.kt`, `.kts`), **Swift** `5.9+`, **TypeScript** `5.8.3` / `5.6.3`, **Rust** `2021`, **JavaScript** (Node `22` ESM), **SQL / PL/pgSQL** (PostgreSQL `17`), **WebAssembly** (`.wasm`), **C** (`.h` FFI), **Lean 4**, **HTML5**, **CSS3**, **XML**, **SVG**, **YAML**, **TOML**, **JSON** | End-to-end native mobile clients, desktop/web clients, zero-dependency math/ranking core, backend services, database logic, and formal economic proofs |
+| **Android Stack** | **Jetpack Compose** (`BOM 2024.10.01`), **Material 3**, `material3-window-size-class`, **Jetpack WindowManager** `1.3.0`, **AndroidX Core KTX** `1.15.0`, **Activity Compose** `1.9.3`, **Kotlin Coroutines**, **OkHttp** `4.12.0`, **Firebase Cloud Messaging** `24.1.0`, **Google Services Plugin** `4.4.2`, **MediaSession / PiP**, **WebRTC**, **Canvas 3D**, **R8 / ProGuard** | 60–120 Hz native Android UI, foldable/tablet adaptive panes, multi-account push & inline reply actions, PiP video, Space replays, and release APK/AAB optimization |
+| **iOS Stack** | **SwiftUI**, **Swift Concurrency** (`async/await`), **ActivityKit**, **WidgetKit** (Dynamic Island & Live Activities), **AVFoundation**, **MediaPlayer** (`MPNowPlayingInfoCenter`), **UserNotifications (APNs)**, **CryptoKit**, **Security (Keychain)**, **ImageIO**, **Swift Package Manager** | 1:1 native iOS & iPadOS client, lock-screen & Dynamic Island live call/Space capsules, downsampled 2 GB RAM image caching, and multi-account APNs switching |
+| **Web & Admin Stack** | **React** `19.1` (`web/`) & `18.3` (`admin/`), **Vite** `6.3` / `6.0`, **TypeScript Compiler (`tsc`)**, **`@supabase/supabase-js`** `2.121.0`, **`@phosphor-icons/react`** `2.1.10`, **WebAssembly Runtime**, **MediaSession API**, **WebRTC** | Responsive mobile + full desktop web client, internal moderation/payout operations console, and bot-aware OpenGraph share-card routing |
+| **Backend & Services** | **Node.js `>= 22`** (`node:22-slim` Docker), Native HTTP/Fetch server, **Google OAuth2 RS256 JWT** (FCM HTTP v1), **`@resvg/resvg-js`** `2.6.2` (SVG→PNG receipt & OG card renderer), **Paystack API** (NGN charges, P2P, transfers, DVA, webhooks) | Zero-delay push outbox worker, multi-account FCM/APNs delivery, NGN payment processing, dynamic OG preview cards, and auth fallback endpoints |
+| **Core Engine & Proofs** | **Rust `kruz_core`** (`cdylib`, `rlib`, `staticlib`; `opt-level = 3`, `lto = "fat"`, `panic = "abort"`), **WASM / JNI / C-FFI**, **Lean 4** (`formal/KruzEconomy.lean`) | NaN-safe Newton-Raphson Post Market bonding curve, 1024-slot batch ranking for Pulse/Reels/Stories/Squads, Wilson score sorting, and formal conservation proofs |
+| **Database & Infrastructure** | **Supabase** (PostgreSQL `17`, Row-Level Security, Auth + PKCE OAuth2, Realtime WebSockets, Storage buckets, RPCs & triggers), **Railway**, **Vercel**, **Docker**, **Firebase**, **Gradle `8.14.3` / AGP `8.7.2`**, **Cargo**, **GitHub Actions** | Primary transactional database, real-time messaging/presence/calls, media CDN, cloud hosting, and automated Android Debug APK + signed Play Store AAB builds |
+| **Testing & Verification** | **JUnit 4** `4.13.2`, **Robolectric** `4.14.1`, **Jetpack Compose UI Test**, **Node.js `node:test`**, **Swift XCTest**, custom iOS/Web parity & memory budget scripts (`scripts/verify_ios_parity.mjs`) | Automated Android unit/Compose/memory/notification tests, backend FCM & route regression tests, 64-file iOS syntax/parity verification, and Web parity tests |
 
 ---
 
