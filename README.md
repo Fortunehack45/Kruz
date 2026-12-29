@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./web/public/icon-512.png" alt="Kruz" width="104" height="104" />
+<img src="./design-system/kruz-logo-transparent.png" alt="Kruz" width="96" />
 
 # kruz.
 
