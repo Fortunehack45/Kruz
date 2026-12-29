@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { applyAuthorDiversity, rankForYouBatch } from '../engine/rustCore';
+import { fetchMyFollowingHandles, toggleFollow } from '../services/kruzApi';
 import {
   ArrowLeft,
   ArrowUp,
@@ -178,6 +179,43 @@ export function PulseFeedView({
   const [highlightedReplyId, setHighlightedReplyId] = useState<string | null>(null);
   const [replySort, setReplySort] = useState<ReplySort>('relevant');
   const [followingAuthor, setFollowingAuthor] = useState<Record<string, boolean>>({});
+  const normHandle = (h: string) => h.trim().replace(/^@/, '').toLowerCase();
+
+  useEffect(() => {
+    let active = true;
+    void fetchMyFollowingHandles().then((handles) => {
+      if (!active || !handles.length) return;
+      setFollowingAuthor((prev) => {
+        const next = { ...prev };
+        for (const h of handles) {
+          const k = normHandle(h);
+          if (k) next[k] = true;
+        }
+        return next;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleFollowAuthor = (handle: string) => {
+    const clean = handle.trim().replace(/^@/, '');
+    const key = clean.toLowerCase();
+    if (!key) return;
+    const wasFollowed = Boolean(followingAuthor[key]);
+    const nextFollowed = !wasFollowed;
+    setFollowingAuthor((prev) => ({ ...prev, [key]: nextFollowed }));
+    onToast(nextFollowed ? `Following @${clean}` : `Unfollowed @${clean}`);
+    void toggleFollow(clean).then((res) => {
+      if (!res) {
+        setFollowingAuthor((prev) => ({ ...prev, [key]: wasFollowed }));
+        onToast("Couldn't update follow right now");
+        return;
+      }
+      setFollowingAuthor((prev) => ({ ...prev, [key]: res.following }));
+    });
+  };
   const [hiddenPostIds, setHiddenPostIds] = useState<string[]>([]);
   const [mutedHandles, setMutedHandles] = useState<string[]>([]);
   const [hiddenReplyIds, setHiddenReplyIds] = useState<string[]>([]);
@@ -189,7 +227,7 @@ export function PulseFeedView({
   const [appendThreadDraft, setAppendThreadDraft] = useState('');
 
   const buildPostMenuItems = (post: PulsePost) => {
-    const isSelf = post.author.handle === currentUser.handle;
+    const isSelf = normHandle(post.author.handle) === normHandle(currentUser.handle);
     if (isSelf) {
       const isPinned = pinnedPostId === post.id;
       const curPerm = replyPermMap[post.id] || 'Everyone';
@@ -224,15 +262,12 @@ export function PulseFeedView({
       ];
     }
 
-    const isFollowed = Boolean(followingAuthor[post.author.handle]);
+    const isFollowed = Boolean(followingAuthor[normHandle(post.author.handle)]);
     return [
       {
         label: isFollowed ? `Unfollow @${post.author.handle}` : `Follow @${post.author.handle}`,
         icon: isFollowed ? <Check size={17} weight="bold" /> : <User size={17} />,
-        onClick: () => {
-          setFollowingAuthor((prev) => ({ ...prev, [post.author.handle]: !isFollowed }));
-          onToast(isFollowed ? `Unfollowed @${post.author.handle}` : `Following @${post.author.handle}`);
-        },
+        onClick: () => handleToggleFollowAuthor(post.author.handle),
       },
       {
         label: 'Not interested',
@@ -380,8 +415,8 @@ export function PulseFeedView({
       return (b.likes + (b.replies?.length ?? 0) * 12) - (a.likes + (a.replies?.length ?? 0) * 12);
     });
 
-    const isSelf = focalAuthor.handle === currentUser.handle;
-    const isFollowing = Boolean(followingAuthor[focalAuthor.handle]);
+    const isSelf = normHandle(focalAuthor.handle) === normHandle(currentUser.handle);
+    const isFollowing = Boolean(followingAuthor[normHandle(focalAuthor.handle)]);
     const maxVotes = activePost.poll ? Math.max(...activePost.poll.options.map((o) => o.votes), 0) : 0;
 
     const handleBack = () => {
@@ -722,7 +757,7 @@ export function PulseFeedView({
                 <button
                   className={isFollowing ? 'r-chip' : 'btn-primary'}
                   style={{ padding: '6px 15px', fontSize: 13 }}
-                  onClick={() => setFollowingAuthor((prev) => ({ ...prev, [focalAuthor.handle]: !isFollowing }))}
+                  onClick={() => handleToggleFollowAuthor(focalAuthor.handle)}
                 >
                   {isFollowing ? 'Following' : 'Follow'}
                 </button>

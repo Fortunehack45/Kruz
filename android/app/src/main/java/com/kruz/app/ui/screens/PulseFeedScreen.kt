@@ -75,6 +75,7 @@ import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.components.textFieldValueAtEnd
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -177,7 +178,53 @@ fun PulseFeedScreen(
         }
     }
     var replySort by remember { mutableStateOf("Top") }
+    val globalFollowed by com.kruz.app.data.KruzFastCache.followingHandlesFlow.collectAsState()
+    val followScope = rememberCoroutineScope()
     var following by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(Unit) {
+        if (globalFollowed.isEmpty() && com.kruz.app.data.KruzSupabaseClient.isSignedIn) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.kruz.app.data.KruzSupabaseClient.fetchMyFollowingHandles() }
+            }
+        }
+    }
+    fun normHandle(h: String): String = h.trim().removePrefix("@").lowercase()
+    fun isHandleFollowed(h: String): Boolean {
+        val key = normHandle(h)
+        if (key.isEmpty()) return false
+        return globalFollowed.contains(key) ||
+            following.contains(key) ||
+            com.kruz.app.data.KruzFastCache.isFollowing(key) ||
+            (com.kruz.app.data.KruzFastCache.getRelationship(key)?.optBoolean("following", false) == true)
+    }
+    fun toggleFollowHandle(h: String) {
+        val clean = h.trim().removePrefix("@")
+        val key = clean.lowercase()
+        if (key.isEmpty()) return
+        val wasFollowing = isHandleFollowed(key)
+        val nextFollowing = !wasFollowing
+        following = if (nextFollowing) following + key else following - key
+        com.kruz.app.data.KruzFastCache.setFollowState(key, nextFollowing)
+        onToast(if (nextFollowing) "Following @$clean" else "Unfollowed @$clean")
+        followScope.launch {
+            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.kruz.app.data.KruzSupabaseClient.toggleFollow(clean)
+            }
+            res.onSuccess { obj ->
+                val srvFol = obj.optBoolean("following", nextFollowing)
+                following = if (srvFol) following + key else following - key
+                com.kruz.app.data.KruzFastCache.setFollowState(
+                    handle = key,
+                    following = srvFol,
+                    followersCount = if (obj.has("followers_count")) obj.optInt("followers_count", -1) else null,
+                )
+            }.onFailure {
+                following = if (wasFollowing) following + key else following - key
+                com.kruz.app.data.KruzFastCache.setFollowState(key, wasFollowing)
+                onToast("Couldn't update follow right now")
+            }
+        }
+    }
     var hiddenPostIds by remember { mutableStateOf(setOf<String>()) }
     var mutedHandles by remember { mutableStateOf(setOf<String>()) }
     var hiddenReplyIds by remember { mutableStateOf(setOf<String>()) }
@@ -186,7 +233,7 @@ fun PulseFeedScreen(
     var repostSheetReply by remember { mutableStateOf<PulseReplyItem?>(null) }
 
     fun postMenuActions(post: PulsePostItem): List<KruzMenuAction> {
-        val isSelf = currentUserHandle.isNotBlank() && post.handle == currentUserHandle
+        val isSelf = currentUserHandle.isNotBlank() && normHandle(post.handle) == normHandle(currentUserHandle)
         if (isSelf) {
             val isPinned = pinnedPostId == post.id
             val curPerm = replyPermMap[post.id] ?: "Everyone"
@@ -211,11 +258,10 @@ fun PulseFeedScreen(
                 },
             )
         }
-        val isFollowed = following.contains(post.handle)
+        val isFollowed = isHandleFollowed(post.handle)
         return listOf(
             KruzMenuAction(if (isFollowed) "Unfollow @${post.handle}" else "Follow @${post.handle}", if (isFollowed) KruzIcons.CheckBold else KruzIcons.User) {
-                following = if (isFollowed) following - post.handle else following + post.handle
-                onToast(if (isFollowed) "Unfollowed @${post.handle}" else "Following @${post.handle}")
+                toggleFollowHandle(post.handle)
             },
             KruzMenuAction("Not interested", KruzIcons.EyeSlash) {
                 hiddenPostIds = hiddenPostIds + post.id
@@ -289,7 +335,7 @@ fun PulseFeedScreen(
             else -> focalRepliesRaw.sortedByDescending { it.likes + it.replies.size * 12 }
         }
         val visibleRootReplies = sortedReplies.filter { !hiddenReplyIds.contains(it.id) && !mutedHandles.contains(it.handle) }
-        val isFollowing = following.contains(focalHandle)
+        val isFollowing = isHandleFollowed(focalHandle)
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
             KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
@@ -471,7 +517,7 @@ fun PulseFeedScreen(
                                     )
                                 }
                             }
-                            if (currentUserHandle.isBlank() || focalHandle != currentUserHandle) {
+                            if (currentUserHandle.isBlank() || normHandle(focalHandle) != normHandle(currentUserHandle)) {
                                 Text(
                                     if (isFollowing) "Following" else "Follow",
                                     color = if (isFollowing) p.inkPrimary else p.btnSolidInk,
@@ -480,7 +526,7 @@ fun PulseFeedScreen(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(if (isFollowing) p.bgCard else p.btnSolidBg)
-                                        .clickable { following = if (isFollowing) following - focalHandle else following + focalHandle }
+                                        .clickable { toggleFollowHandle(focalHandle) }
                                         .padding(horizontal = 15.dp, vertical = 6.dp),
                                 )
                             }
