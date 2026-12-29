@@ -28,6 +28,37 @@ public struct KruzHashedContactEntry: Hashable {
 /// matching Postgres, Node, Kotlin & Web), and Contacts framework reader for iOS.
 public enum KruzContactsManager {
     private static let hashPrefix = "kruz_phone_v1:"
+    private static let syncEnabledKey = "kruz_contacts_sync_enabled"
+    private static let lastSyncKey = "kruz_contacts_last_sync_ms"
+
+    public static var isContactsSyncEnabled: Bool {
+        if UserDefaults.standard.object(forKey: syncEnabledKey) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: syncEnabledKey)
+    }
+
+    public static func setContactsSyncEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: syncEnabledKey)
+    }
+
+    public static func markSyncedNow() {
+        UserDefaults.standard.set(Date().timeIntervalSince1970 * 1000.0, forKey: lastSyncKey)
+    }
+
+    public static func syncIfAuthorizedAndEnabled(defaultDialCode: String = "+234", minIntervalMs: Double = 12 * 60 * 60 * 1000) async {
+        guard isContactsSyncEnabled else { return }
+        let last = UserDefaults.standard.double(forKey: lastSyncKey)
+        guard (Date().timeIntervalSince1970 * 1000.0) - last >= minIntervalMs else { return }
+        #if canImport(Contacts)
+        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { return }
+        let res = await requestAccessAndReadContacts(defaultDialCode: defaultDialCode)
+        if res.granted && !res.entries.isEmpty {
+            let synced = await KruzBackendClient.shared.syncUserContacts(res.entries)
+            if synced.ok { markSyncedNow() }
+        }
+        #endif
+    }
 
     public static let countryDialCodes: [KruzCountryDialCode] = [
         .init(code: "NG", dial: "+234", label: "NG +234"),

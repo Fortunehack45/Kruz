@@ -743,10 +743,13 @@ fun SettingsPrivacySheet(
                         ) { onUpdateNotifPrefs(notifPrefs.copy(accountAlerts = it)) }
 
                         SectionHeading("Contacts & Discovery")
+                        val contactsCtx = androidx.compose.ui.platform.LocalContext.current
+                        var contactsSyncEnabled by remember {
+                            mutableStateOf(com.kruz.app.data.KruzContactsManager.isContactsSyncEnabled(contactsCtx))
+                        }
                         var contactsStatus by remember { mutableStateOf("Sync contacts to find friends on Kruz") }
                         var contactsBusy by remember { mutableStateOf(false) }
                         val contactsScope = rememberCoroutineScope()
-                        val contactsCtx = androidx.compose.ui.platform.LocalContext.current
                         val contactsPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                             androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
                         ) { granted ->
@@ -755,6 +758,7 @@ fun SettingsPrivacySheet(
                                 contactsScope.launch {
                                     val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(contactsCtx)
                                     val res = com.kruz.app.data.KruzSupabaseClient.syncUserContacts(entries)
+                                    if (res.isSuccess) com.kruz.app.data.KruzContactsManager.markSyncedNow(contactsCtx)
                                     contactsBusy = false
                                     contactsStatus = res.fold(
                                         onSuccess = { m -> "Synced ${entries.size} contacts · ${m.size} friends on Kruz" },
@@ -763,6 +767,33 @@ fun SettingsPrivacySheet(
                                 }
                             } else {
                                 contactsStatus = "Contacts permission was not granted."
+                            }
+                        }
+                        SettingsToggleItem(
+                            "Sync contacts",
+                            "Automatically sync phonebook contacts so friends can find you",
+                            contactsSyncEnabled,
+                        ) { next ->
+                            contactsSyncEnabled = next
+                            com.kruz.app.data.KruzContactsManager.setContactsSyncEnabled(contactsCtx, next)
+                            if (next) {
+                                if (com.kruz.app.data.KruzContactsManager.hasContactsPermission(contactsCtx)) {
+                                    contactsBusy = true
+                                    contactsScope.launch {
+                                        val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(contactsCtx)
+                                        val res = com.kruz.app.data.KruzSupabaseClient.syncUserContacts(entries)
+                                        if (res.isSuccess) com.kruz.app.data.KruzContactsManager.markSyncedNow(contactsCtx)
+                                        contactsBusy = false
+                                        contactsStatus = res.fold(
+                                            onSuccess = { m -> "Synced ${entries.size} contacts · ${m.size} friends on Kruz" },
+                                            onFailure = { e -> e.message ?: "Could not sync contacts right now." },
+                                        )
+                                    }
+                                } else {
+                                    contactsPermLauncher.launch(android.Manifest.permission.READ_CONTACTS)
+                                }
+                            } else {
+                                contactsStatus = "Automatic contacts sync turned off."
                             }
                         }
                         AccountActionRow(

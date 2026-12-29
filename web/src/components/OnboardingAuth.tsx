@@ -41,6 +41,7 @@ import {
   looksLikePhoneNumber,
   normalizePhoneE164,
   pickDeviceContactsWeb,
+  setContactsSyncEnabledWeb,
   type HashedContactEntry,
 } from '../utils/phoneContacts';
 import { friendlyError } from '../utils/friendlyError';
@@ -280,14 +281,15 @@ export function OnboardingAuth({
 
   // Signup state
   const [fullName, setFullName] = useState('');
-  const [usePhone, setUsePhone] = useState(false);
   const [countryCode, setCountryCode] = useState('NG');
   const [dialCode, setDialCode] = useState('+234');
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [pendingContacts, setPendingContacts] = useState<HashedContactEntry[]>([]);
+  const [contactsSyncOn, setContactsSyncOn] = useState(true);
   const [contactsBusy, setContactsBusy] = useState(false);
   const [contactsStatus, setContactsStatus] = useState<string | null>(null);
-  const [emailOrPhone, setEmailOrPhone] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [optionalEmail, setOptionalEmail] = useState('');
   const [dobMonthIdx, setDobMonthIdx] = useState(2); // Mar
   const [dobDay, setDobDay] = useState(14);
   const [dobYear, setDobYear] = useState(2004);
@@ -484,20 +486,25 @@ export function OnboardingAuth({
     if (signupBusy) return;
     const cleanName = fullName.trim().slice(0, 50) || 'Kruz User';
     const cleanHandle = handle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15) || 'kruz_user';
-    const rawContact = emailOrPhone.trim();
-    const normalizedPhone = usePhone ? normalizePhoneE164(rawContact, dialCode) : null;
-    if (usePhone ? !normalizedPhone : !rawContact || !rawContact.includes('@')) {
-      setSignupErr(
-        usePhone
-          ? 'Please enter a valid phone number in step 1 to create your account.'
-          : 'Please enter a valid email address in step 1 to create your account.',
-      );
+    const normalizedPhone = normalizePhoneE164(phoneNumber.trim(), dialCode);
+    const cleanOptionalEmail = optionalEmail.trim().toLowerCase();
+    if (!normalizedPhone) {
+      setSignupErr('Please enter a valid phone number in step 1 to create your account.');
+      setStage('signup_1');
+      return;
+    }
+    if (cleanOptionalEmail && !EMAIL_RE.test(cleanOptionalEmail)) {
+      setSignupErr('Enter a valid email address or leave it blank.');
       setStage('signup_1');
       return;
     }
     if (pw.length < 8) {
       setSignupErr('Password must be at least 8 characters.');
       setStage('signup_2');
+      return;
+    }
+    if (starterCreators.length > 0 && creators.length === 0) {
+      setSignupErr('Follow at least 1 person to continue.');
       return;
     }
     setSignupBusy(true);
@@ -532,46 +539,21 @@ export function OnboardingAuth({
         gender,
         interests,
       };
-      let uid: string | undefined;
-      let hasSession = false;
-      if (usePhone && normalizedPhone) {
-        const res = await signUpWithPhoneWeb({
-          phone: normalizedPhone,
-          dial_code: dialCode,
-          country_code: countryCode,
-          password: pw,
-          data: meta,
-        });
-        if (!res.ok) {
-          setSignupErr(res.error || 'Could not create account.');
-          setSignupBusy(false);
-          return;
-        }
-        uid = (res.user as { id?: string } | undefined)?.id;
-        hasSession = Boolean(res.access_token && uid);
-      } else {
-        const { data, error } = await supabase.auth.signUp({
-          email: rawContact,
-          password: pw,
-          options: {
-            emailRedirectTo: window.location.origin,
-            data: meta,
-          },
-        });
-        if (error) {
-          setSignupErr(friendlyError(error, 'Could not create account.'));
-          setSignupBusy(false);
-          return;
-        }
-        uid = data.user?.id;
-        hasSession = Boolean(uid && data.session);
-        if (uid && data.session) {
-          await supabase.auth.setSession({
-            access_token: data.session.access_token,
-            refresh_token: data.session.refresh_token,
-          });
-        }
+      const res = await signUpWithPhoneWeb({
+        phone: normalizedPhone,
+        dial_code: dialCode,
+        country_code: countryCode,
+        email: cleanOptionalEmail || undefined,
+        password: pw,
+        data: meta,
+      });
+      if (!res.ok) {
+        setSignupErr(res.error || 'Could not create account.');
+        setSignupBusy(false);
+        return;
       }
+      const uid = (res.user as { id?: string } | undefined)?.id;
+      const hasSession = Boolean(res.access_token && uid);
       if (uid && hasSession) {
         let uploadedAvatar = '';
         if (avatarFileRef.current) {
@@ -589,10 +571,9 @@ export function OnboardingAuth({
           avatar_shape: 'circle',
           avatar_url: uploadedAvatar || null,
         });
-        if (usePhone && normalizedPhone) {
-          await registerUserPhoneWeb(normalizedPhone, countryCode).catch(() => {});
-        }
-        if (pendingContacts.length > 0) {
+        await registerUserPhoneWeb(normalizedPhone, countryCode).catch(() => {});
+        setContactsSyncEnabledWeb(contactsSyncOn);
+        if (contactsSyncOn && pendingContacts.length > 0) {
           await syncUserContactsWeb(pendingContacts).catch(() => {});
         }
         for (const sq of squads) {
@@ -816,32 +797,9 @@ export function OnboardingAuth({
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <button
-              onClick={async () => {
-                setLoginErr(null);
-                try {
-                  const res = await fetch(`${KRUZ_SUPABASE_URL}/auth/v1/settings`, {
-                    headers: { apikey: KRUZ_SUPABASE_PUBLISHABLE_KEY },
-                  });
-                  if (res.ok) {
-                    const settings = await res.json();
-                    if (settings?.external?.google === false) {
-                      setLoginErr('Google sign-in is temporarily unavailable. Please sign in with your email for now.');
-                      return;
-                    }
-                  }
-                } catch {
-                  // Proceed to OAuth attempt directly
-                }
-                const { error } = await supabase.auth.signInWithOAuth({
-                  provider: 'google',
-                  options: {
-                    redirectTo: window.location.origin,
-                    queryParams: { prompt: 'select_account' },
-                  },
-                });
-                if (error) setLoginErr(friendlyError(error, 'Could not start Google sign-in.'));
-              }}
-              style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
+              type="button"
+              onClick={() => setLoginErr('Continue with Google is currently unavailable. Please sign in with your phone number or email.')}
+              style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', opacity: 0.52, cursor: 'not-allowed' }}
             >
               <GoogleLogoMark />
               Google
@@ -924,88 +882,80 @@ export function OnboardingAuth({
               <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 500, flexShrink: 0 }}>{fullName.length}/16</span>
             </div>
 
-            {usePhone ? (
-              <div style={{ marginTop: 10 }}>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowCountryPicker((v) => !v)}
-                    style={{
-                      height: 48,
-                      padding: '0 12px',
-                      borderRadius: 14,
-                      background: 'var(--bg-subtle)',
-                      border: `1px solid ${showCountryPicker ? '#FF4F04' : 'var(--border-hairline)'}`,
-                      color: 'var(--ink-primary)',
-                      fontSize: 13,
-                      fontWeight: 700,
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {countryCode} {dialCode}
-                  </button>
-                  <div style={{ ...fieldStyle('contact'), height: 48, flex: 1 }}>
-                    <input
-                      value={emailOrPhone}
-                      onChange={(e) => setEmailOrPhone(e.target.value)}
-                      onFocus={() => setFocusedField('contact')}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder="803 123 4567"
-                      inputMode="tel"
-                      style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
-                    />
-                  </div>
-                </div>
-                {showCountryPicker && (
-                  <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingTop: 8, scrollbarWidth: 'none' }}>
-                    {COUNTRY_DIAL_CODES.map((cc) => {
-                      const active = cc.code === countryCode && cc.dial === dialCode;
-                      return (
-                        <button
-                          key={`${cc.code}-${cc.dial}`}
-                          type="button"
-                          onClick={() => { setCountryCode(cc.code); setDialCode(cc.dial); setShowCountryPicker(false); }}
-                          style={{
-                            flexShrink: 0,
-                            whiteSpace: 'nowrap',
-                            padding: '6px 12px',
-                            borderRadius: 999,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            background: active ? '#FF4F04' : 'var(--bg-subtle)',
-                            color: active ? '#FFFFFF' : 'var(--ink-primary)',
-                            border: '1px solid var(--border-hairline)',
-                          }}
-                        >
-                          {cc.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+            <div style={{ marginTop: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Phone number</span>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: normalizePhoneE164(phoneNumber.trim(), dialCode) ? '#10B981' : '#FF4F04' }}>Required</span>
               </div>
-            ) : (
-              <div style={{ ...fieldStyle('contact'), height: 48, marginTop: 10 }}>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowCountryPicker((v) => !v)}
+                  style={{
+                    height: 48,
+                    padding: '0 12px',
+                    borderRadius: 14,
+                    background: 'var(--bg-subtle)',
+                    border: `1px solid ${showCountryPicker ? '#FF4F04' : 'var(--border-hairline)'}`,
+                    color: 'var(--ink-primary)',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  {countryCode} {dialCode}
+                </button>
+                <div style={{ ...fieldStyle('contact'), height: 48, flex: 1 }}>
+                  <input
+                    value={phoneNumber}
+                    onChange={(e) => { setPhoneNumber(e.target.value); setSignupErr(null); }}
+                    onFocus={() => setFocusedField('contact')}
+                    onBlur={() => setFocusedField(null)}
+                    placeholder="803 123 4567"
+                    inputMode="tel"
+                    style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+                  />
+                </div>
+              </div>
+              {showCountryPicker && (
+                <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingTop: 8, scrollbarWidth: 'none' }}>
+                  {COUNTRY_DIAL_CODES.map((cc) => {
+                    const active = cc.code === countryCode && cc.dial === dialCode;
+                    return (
+                      <button
+                        key={`${cc.code}-${cc.dial}`}
+                        type="button"
+                        onClick={() => { setCountryCode(cc.code); setDialCode(cc.dial); setShowCountryPicker(false); }}
+                        style={{
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                          padding: '6px 12px',
+                          borderRadius: 999,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          background: active ? '#FF4F04' : 'var(--bg-subtle)',
+                          color: active ? '#FFFFFF' : 'var(--ink-primary)',
+                          border: '1px solid var(--border-hairline)',
+                        }}
+                      >
+                        {cc.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div style={{ ...fieldStyle('optEmail'), height: 48, marginTop: 10, marginBottom: 12 }}>
                 <input
-                  value={emailOrPhone}
-                  onChange={(e) => setEmailOrPhone(e.target.value)}
-                  onFocus={() => setFocusedField('contact')}
+                  value={optionalEmail}
+                  onChange={(e) => { setOptionalEmail(e.target.value); setSignupErr(null); }}
+                  onFocus={() => setFocusedField('optEmail')}
                   onBlur={() => setFocusedField(null)}
-                  placeholder="Email address"
+                  placeholder="Email address (optional)"
                   inputMode="email"
                   style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
                 />
               </div>
-            )}
-
-            <div style={{ textAlign: 'right', margin: '6px 0 12px' }}>
-              <button
-                onClick={() => { setUsePhone((v) => !v); setEmailOrPhone(''); }}
-                style={{ color: '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
-              >
-                {usePhone ? 'Use email instead' : 'Use phone instead'}
-              </button>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
@@ -1057,11 +1007,9 @@ export function OnboardingAuth({
               </div>
             )}
 
-            {usePhone && (
-              <div style={{ color: 'var(--ink-muted)', fontSize: 12, marginTop: 6, lineHeight: '16px' }}>
-                We&apos;ll use your phone number for sign-in and private contact matching. It&apos;s never shown publicly.
-              </div>
-            )}
+            <div style={{ color: 'var(--ink-muted)', fontSize: 12, marginTop: 6, lineHeight: '16px' }}>
+              Your phone number is required so friends can find you on Kruz. It is never shown publicly.
+            </div>
             <p style={{ fontSize: 12, color: 'var(--ink-muted)', margin: '8px 0 10px' }}>This won&apos;t be shown publicly.</p>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)' }}>Gender</span>
@@ -1110,7 +1058,7 @@ export function OnboardingAuth({
               setHandle(fullName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 14) || 'kruz_user');
             }
             setStage('signup_2');
-          }, Boolean(fullName.trim()) && (usePhone ? Boolean(normalizePhoneE164(emailOrPhone.trim(), dialCode)) : EMAIL_RE.test(emailOrPhone.trim())) && Boolean(gender))}
+          }, Boolean(fullName.trim()) && Boolean(normalizePhoneE164(phoneNumber.trim(), dialCode)) && (!optionalEmail.trim() || EMAIL_RE.test(optionalEmail.trim())) && Boolean(gender))}
           <div style={{ textAlign: 'center', paddingTop: 10, fontSize: 13.5, color: 'var(--ink-muted)' }}>
             Already have an account?{' '}
             <button onClick={() => setStage('login')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Log in</button>
@@ -1495,6 +1443,26 @@ export function OnboardingAuth({
               <strong style={{ display: 'block', color: 'var(--ink-primary)', fontSize: 13.5, marginBottom: 4 }}>Private by design</strong>
               Phone numbers are hashed privately on your device before syncing. Your address book is never shown publicly, and you can delete synced contacts anytime in Settings.
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: 14, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ color: 'var(--ink-primary)', fontSize: 14, fontWeight: 700 }}>Sync contacts automatically</div>
+                <div style={{ color: 'var(--ink-muted)', fontSize: 12, marginTop: 2 }}>
+                  {contactsSyncOn ? 'On · finds friends and notifies you when they join' : 'Off · you can turn this on anytime in Settings'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle-btn ${contactsSyncOn ? 'on' : ''}`}
+                onClick={() => {
+                  const next = !contactsSyncOn;
+                  setContactsSyncOn(next);
+                  setContactsSyncEnabledWeb(next);
+                }}
+                aria-label="Toggle automatic contacts sync"
+              >
+                <span className="toggle-knob" />
+              </button>
+            </div>
             {contactsStatus && (
               <div style={{ fontSize: 13, fontWeight: 600, color: pendingContacts.length > 0 ? '#10B981' : 'var(--ink-secondary)' }}>
                 {contactsStatus}
@@ -1540,7 +1508,7 @@ export function OnboardingAuth({
       {step === 7 && (
         <>
           <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>Start with a few favorites</h1>
-          <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Join active Squads and follow creators so your feed feels alive.</p>
+          <p style={{ fontSize: 13.5, color: 'var(--ink-muted)', margin: '0 0 14px' }}>Follow at least 1 person to personalize your feed, and join Squads you like.</p>
 
           <div style={{ flex: 1, overflowY: 'auto', marginBottom: 12 }}>
             {starterError && !starterLoading && starterSquads.length === 0 && starterCreators.length === 0 ? (
@@ -1630,8 +1598,24 @@ export function OnboardingAuth({
               </>
             )}
           </div>
-          {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginBottom: 8 }}>{signupErr}</div>}
-          {primaryBtn(signupBusy ? 'Creating account...' : 'Enter Kruz', () => { void finishSignup(); }, !signupBusy)}
+          {(() => {
+            const needsFollow = starterCreators.length > 0 && creators.length === 0;
+            const canFinish = !signupBusy && !starterLoading && !needsFollow && !(Boolean(starterError) && starterCreators.length === 0);
+            return (
+              <>
+                {signupErr ? (
+                  <div style={{ color: '#FF4F04', fontSize: 12.5, marginBottom: 8 }}>{signupErr}</div>
+                ) : needsFollow ? (
+                  <div style={{ color: '#FF4F04', fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>Follow at least 1 person to continue</div>
+                ) : creators.length > 0 ? (
+                  <div style={{ color: '#10B981', fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>
+                    Following {creators.length} {creators.length === 1 ? 'person' : 'people'}
+                  </div>
+                ) : null}
+                {primaryBtn(signupBusy ? 'Creating account...' : 'Enter Kruz', () => { void finishSignup(); }, canFinish)}
+              </>
+            );
+          })()}
         </>
       )}
     </div>

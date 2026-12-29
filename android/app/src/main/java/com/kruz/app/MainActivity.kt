@@ -2029,6 +2029,20 @@ fun KruzAppRoot(
             val dPosts = async { runCatching { KruzSupabaseClient.fetchTable("posts", "select=*,author:profiles!posts_author_id_fkey(*),space:audio_spaces!posts_space_id_fkey(*,host:profiles!audio_spaces_host_id_fkey(*))&deleted_at=is.null&order=created_at.desc&limit=40") }.getOrDefault(org.json.JSONArray()) }
             launch { if (!uid.isNullOrBlank()) runCatching { KruzSupabaseClient.fetchMyFollowingHandles() } }
             launch {
+                if (!uid.isNullOrBlank() && !isRobolectric &&
+                    com.kruz.app.data.KruzContactsManager.isContactsSyncEnabled(ctx) &&
+                    com.kruz.app.data.KruzContactsManager.hasContactsPermission(ctx) &&
+                    com.kruz.app.data.KruzContactsManager.shouldAutoSyncNow(ctx)
+                ) {
+                    runCatching {
+                        val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(ctx)
+                        if (entries.isNotEmpty() && KruzSupabaseClient.syncUserContacts(entries).isSuccess) {
+                            com.kruz.app.data.KruzContactsManager.markSyncedNow(ctx)
+                        }
+                    }
+                }
+            }
+            launch {
                 if (!uid.isNullOrBlank()) {
                     runCatching { KruzSupabaseClient.fetchMyRankingSignals() }.getOrNull()?.let { sig ->
                         rankingSignals = sig

@@ -410,6 +410,7 @@ object KruzSupabaseClient {
         dialCode: String,
         countryCode: String,
         password: String,
+        email: String? = null,
         metadata: JSONObject? = null,
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         runCatching {
@@ -420,6 +421,10 @@ object KruzSupabaseClient {
                 .put("dial_code", dialCode)
                 .put("country_code", countryCode)
                 .put("password", password)
+            val cleanEmail = email?.trim()?.lowercase().orEmpty()
+            if (cleanEmail.isNotBlank()) {
+                body.put("email", cleanEmail)
+            }
             if (metadata != null && metadata.length() > 0) {
                 body.put("data", metadata)
             }

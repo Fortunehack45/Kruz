@@ -272,11 +272,7 @@ struct KruzWelcomeView: View {
                 }
                 HStack(spacing: 10) {
                     Button {
-                        if let url = KruzBackendClient.shared.googleOAuthURL() {
-                            openURL(url)
-                        } else {
-                            noticeMessage = "Could not open Google sign-in."
-                        }
+                        noticeMessage = "Continue with Google is currently unavailable. Please sign in with your phone number or email."
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: "g.circle.fill").font(.system(size: 16))
@@ -287,6 +283,7 @@ struct KruzWelcomeView: View {
                         .frame(height: 48)
                         .background(Capsule().fill(Color(red: 0.12, green: 0.12, blue: 0.14)))
                         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+                        .opacity(0.55)
                     }
                     Button {
                         noticeMessage = "Sign in with Apple is coming soon."
@@ -364,13 +361,15 @@ struct KruzOnboardingAuthView: View {
     @State private var loginShowPw = false
 
     @State private var fullName = ""
-    @State private var usePhone = false
     @State private var selectedCountryCode = "NG"
     @State private var selectedDialCode = "+234"
     @State private var pendingContacts: [KruzHashedContactEntry] = []
+    @State private var contactsSyncOn = true
+    @State private var contactsAutoPrompted = false
     @State private var contactsBusy = false
     @State private var contactsStatus: String = ""
-    @State private var emailOrPhone = ""
+    @State private var phoneNumber = ""
+    @State private var optionalEmail = ""
     @State private var dobMonthIdx = 2
     @State private var dobDay = 14
     @State private var dobYear = 2004
@@ -596,37 +595,38 @@ default:
                             .foregroundColor(palette.inkMuted)
                     }
                     .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                    if usePhone {
-                        HStack(spacing: 8) {
-                            Menu {
-                                ForEach(KruzContactsManager.countryDialCodes) { cc in
-                                    Button(cc.label) {
-                                        selectedCountryCode = cc.code
-                                        selectedDialCode = cc.dial
-                                    }
+                    HStack {
+                        Text("Phone number").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                        Spacer()
+                        let phoneOk = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode) != nil
+                        Text("Required").font(.system(size: 11.5, weight: .semibold)).foregroundColor(phoneOk ? Color(hex: 0x10B981) : brandOrange)
+                    }
+                    HStack(spacing: 8) {
+                        Menu {
+                            ForEach(KruzContactsManager.countryDialCodes) { cc in
+                                Button(cc.label) {
+                                    selectedCountryCode = cc.code
+                                    selectedDialCode = cc.dial
                                 }
-                            } label: {
-                                Text("\(selectedCountryCode) \(selectedDialCode)")
-                                    .font(.system(size: 13.5, weight: .bold))
-                                    .foregroundColor(palette.inkPrimary)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 52)
-                                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                             }
-                            TextField("803 123 4567", text: $emailOrPhone)
-                                .padding(.horizontal, 15)
+                        } label: {
+                            Text("\(selectedCountryCode) \(selectedDialCode)")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                                .padding(.horizontal, 12)
                                 .frame(height: 52)
                                 .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                         }
-                    } else {
-                        TextField("Email address", text: $emailOrPhone)
-                            .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        TextField("803 123 4567", text: $phoneNumber)
+                            .padding(.horizontal, 15)
+                            .frame(height: 52)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                     }
-                    HStack {
-                        Spacer()
-                        Button(usePhone ? "Use email instead" : "Use phone instead") { usePhone.toggle() }
-                            .font(.system(size: 13, weight: .semibold)).foregroundColor(brandOrange)
-                    }
+                    TextField("Email address (optional)", text: $optionalEmail)
+                        .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    Text("Your phone number is required so friends can find you on Kruz. It is never shown publicly.")
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.inkMuted)
                     HStack {
                         Text("Date of birth").font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
                         Spacer()
@@ -708,7 +708,10 @@ default:
                     }
                     .padding(.top, 6)
                     Spacer()
-                    nextButton("Next", enabled: !fullName.trimmingCharacters(in: .whitespaces).isEmpty && !emailOrPhone.trimmingCharacters(in: .whitespaces).isEmpty && !selectedGender.isEmpty) { stage = "signup_2" }
+                    let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let phoneOk = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode) != nil
+                    let emailOk = cleanOptEmail.isEmpty || cleanOptEmail.contains("@")
+                    nextButton("Next", enabled: !fullName.trimmingCharacters(in: .whitespaces).isEmpty && phoneOk && emailOk && !selectedGender.isEmpty) { stage = "signup_2" }
                 }
             case 2:
                 VStack(alignment: .leading, spacing: 14) {
@@ -976,6 +979,22 @@ default:
                     }
                     .padding(14)
                     .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                    Toggle(isOn: $contactsSyncOn) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Sync contacts automatically")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(palette.inkPrimary)
+                            Text(contactsSyncOn ? "On · finds friends and notifies you when they join" : "Off · you can turn this on anytime in Settings")
+                                .font(.system(size: 12))
+                                .foregroundColor(palette.inkMuted)
+                        }
+                    }
+                    .tint(brandOrange)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                    .onChange(of: contactsSyncOn) { next in
+                        KruzContactsManager.setContactsSyncEnabled(next)
+                    }
                     if !contactsStatus.isEmpty {
                         Text(contactsStatus)
                             .font(.system(size: 13, weight: .semibold))
@@ -984,6 +1003,8 @@ default:
                     Spacer()
                     if pendingContacts.isEmpty {
                         nextButton(contactsBusy ? "Reading contacts..." : "Allow contacts access", enabled: !contactsBusy) {
+                            contactsSyncOn = true
+                            KruzContactsManager.setContactsSyncEnabled(true)
                             contactsBusy = true
                             Task {
                                 let res = await KruzContactsManager.requestAccessAndReadContacts(defaultDialCode: selectedDialCode)
@@ -1000,13 +1021,39 @@ default:
                                 }
                             }
                         }
-                        Button("Continue without contacts") { stage = "signup_7" }
+                        Button("Continue without contacts") {
+                            KruzContactsManager.setContactsSyncEnabled(contactsSyncOn)
+                            stage = "signup_7"
+                        }
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(palette.inkMuted)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                     } else {
-                        nextButton("Continue") { stage = "signup_7" }
+                        nextButton("Continue") {
+                            KruzContactsManager.setContactsSyncEnabled(contactsSyncOn)
+                            stage = "signup_7"
+                        }
+                    }
+                }
+                .onAppear {
+                    if contactsSyncOn && !contactsAutoPrompted {
+                        contactsAutoPrompted = true
+                        contactsBusy = true
+                        Task {
+                            let res = await KruzContactsManager.requestAccessAndReadContacts(defaultDialCode: selectedDialCode)
+                            await MainActor.run {
+                                contactsBusy = false
+                                if res.granted {
+                                    pendingContacts = res.entries
+                                    contactsStatus = res.entries.isEmpty
+                                        ? "No phone contacts found on this device."
+                                        : "\(res.entries.count) contacts ready. We'll notify you when friends join!"
+                                } else {
+                                    contactsStatus = "No problem — you can sync contacts later in Settings."
+                                }
+                            }
+                        }
                     }
                 }
             default:
@@ -1092,19 +1139,27 @@ default:
                             loadOnboardingSuggestions()
                         }
                     }
+                    let needsFollow = !suggestedCreators.isEmpty && followedCreators.isEmpty
+                    let canFinish = !authBusy && !suggestionsLoadingStep6 && !needsFollow
                     if let err = authError {
                         Text(err).font(.system(size: 12.5, weight: .medium)).foregroundColor(brandOrange)
+                    } else if needsFollow {
+                        Text("Follow at least 1 person to continue").font(.system(size: 12.5, weight: .semibold)).foregroundColor(brandOrange)
+                    } else if !followedCreators.isEmpty {
+                        Text("Following \(followedCreators.count) \(followedCreators.count == 1 ? "person" : "people")").font(.system(size: 12.5, weight: .semibold)).foregroundColor(Color(hex: 0x10B981))
                     }
-                    nextButton(authBusy ? "Creating account..." : "Create account", enabled: !authBusy) {
+                    nextButton(authBusy ? "Creating account..." : "Create account", enabled: canFinish) {
                         guard !authBusy else { return }
-                        let rawContact = emailOrPhone.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let normalizedPhone = usePhone ? KruzContactsManager.normalizePhoneE164(rawContact, defaultDialCode: selectedDialCode) : nil
-                        guard !fullName.trimmingCharacters(in: .whitespaces).isEmpty,
-                              (usePhone ? normalizedPhone != nil : rawContact.contains("@")),
+                        let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        guard let normalizedPhone = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode),
+                              !fullName.trimmingCharacters(in: .whitespaces).isEmpty,
+                              (cleanOptEmail.isEmpty || cleanOptEmail.contains("@")),
                               password.count >= 8 else {
-                            authError = usePhone
-                                ? "Enter your name, valid phone number, and 8+ character password."
-                                : "Enter your name, valid email, and 8+ character password."
+                            authError = "Enter your name, valid phone number, and 8+ character password."
+                            return
+                        }
+                        if !suggestedCreators.isEmpty && followedCreators.isEmpty {
+                            authError = "Follow at least 1 person to continue."
                             return
                         }
                         guard handle.count >= 3, handleStatus == "available" else {
@@ -1135,18 +1190,14 @@ default:
                                 "gender": selectedGender,
                                 "interests": Array(selectedInterests),
                             ]
-                            let res: Result<[String: Any], Error>
-                            if let phoneE164 = normalizedPhone, usePhone {
-                                res = await KruzBackendClient.shared.signUpWithPhone(
-                                    phone: phoneE164,
-                                    dialCode: selectedDialCode,
-                                    countryCode: selectedCountryCode,
-                                    password: password,
-                                    metadata: meta
-                                )
-                            } else {
-                                res = await KruzBackendClient.shared.signUp(email: rawContact, password: password, metadata: meta)
-                            }
+                            let res = await KruzBackendClient.shared.signUpWithPhone(
+                                phone: normalizedPhone,
+                                dialCode: selectedDialCode,
+                                countryCode: selectedCountryCode,
+                                password: password,
+                                email: cleanOptEmail.isEmpty ? nil : cleanOptEmail,
+                                metadata: meta
+                            )
                             switch res {
                             case .failure(let e):
                                 await MainActor.run {
@@ -1172,11 +1223,11 @@ default:
                                         gender: selectedGender,
                                         avatarUrl: avatarUrl
                                     )
-                                    if usePhone, let phoneE164 = normalizedPhone {
-                                        _ = await KruzBackendClient.shared.registerUserPhone(phoneE164: phoneE164, countryCode: selectedCountryCode)
-                                    }
-                                    if !pendingContacts.isEmpty {
+                                    _ = await KruzBackendClient.shared.registerUserPhone(phoneE164: normalizedPhone, countryCode: selectedCountryCode)
+                                    KruzContactsManager.setContactsSyncEnabled(contactsSyncOn)
+                                    if contactsSyncOn && !pendingContacts.isEmpty {
                                         _ = await KruzBackendClient.shared.syncUserContacts(pendingContacts)
+                                        KruzContactsManager.markSyncedNow()
                                     }
                                     for slug in joinedSquads {
                                         _ = await KruzBackendClient.shared.joinCommunity(slug: slug)

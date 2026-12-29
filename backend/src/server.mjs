@@ -1558,11 +1558,15 @@ const server = http.createServer(async (req, res) => {
       const countryCode = String(body.country_code || body.countryCode || 'NG').trim().toUpperCase().slice(0, 4);
       const dialCode = String(body.dial_code || body.dialCode || '+234').trim();
       const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
+      const optionalEmail = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
       const metadata = body.data && typeof body.data === 'object' ? body.data : {};
 
       if (!phoneE164) {
         return sendJson(req, res, 400, { ok: false, error: 'Enter a valid phone number.' });
+      }
+      if (optionalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(optionalEmail)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Enter a valid email address or leave it blank.' });
       }
       if (password.length < 8) {
         return sendJson(req, res, 400, { ok: false, error: 'Password must be at least 8 characters.' });
@@ -1580,15 +1584,16 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const syntheticEmail = phoneSyntheticEmail(phoneE164);
+      const authEmail = optionalEmail || phoneSyntheticEmail(phoneE164);
       const created = await createAuthUserAdmin({
-        email: syntheticEmail,
+        email: authEmail,
         password,
         metadata: {
           ...metadata,
           phone_e164: phoneE164,
           country_code: countryCode,
           signup_method: 'phone',
+          ...(optionalEmail ? { contact_email: optionalEmail } : {}),
         },
       });
       if (!created.ok) {
@@ -1598,7 +1603,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const login = await signInWithPassword(syntheticEmail, password);
+      const login = await signInWithPassword(authEmail, password);
       if (!login.ok || !login.data?.access_token) {
         return sendJson(req, res, 200, {
           ok: true,

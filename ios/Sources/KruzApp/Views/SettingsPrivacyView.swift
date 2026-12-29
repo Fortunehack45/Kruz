@@ -239,11 +239,33 @@ struct SettingsPrivacyView: View {
             }
 
             Section("Contacts & Discovery") {
+                Toggle("Sync Contacts", isOn: $contactsSyncEnabled)
+                    .tint(palette.brand)
+                    .onChange(of: contactsSyncEnabled) { enabled in
+                        KruzContactsManager.setContactsSyncEnabled(enabled)
+                        if enabled {
+                            Task {
+                                let res = await KruzContactsManager.requestAccessAndReadContacts()
+                                if res.granted {
+                                    let synced = await KruzBackendClient.shared.syncUserContacts(res.entries)
+                                    if synced.ok { KruzContactsManager.markSyncedNow() }
+                                    contactsMsg = synced.ok
+                                        ? "Synced \(res.entries.count) contacts · \(synced.matchCount) on Kruz"
+                                        : "Could not sync contacts right now."
+                                } else {
+                                    contactsMsg = "Contacts access was not granted."
+                                }
+                            }
+                        } else {
+                            contactsMsg = "Automatic contacts sync turned off."
+                        }
+                    }
                 Button {
                     Task {
                         let res = await KruzContactsManager.requestAccessAndReadContacts()
                         if res.granted {
                             let synced = await KruzBackendClient.shared.syncUserContacts(res.entries)
+                            if synced.ok { KruzContactsManager.markSyncedNow() }
                             contactsMsg = synced.ok
                                 ? "Synced \(res.entries.count) contacts · \(synced.matchCount) on Kruz"
                                 : "Could not sync contacts right now."
@@ -291,6 +313,7 @@ struct SettingsPrivacyView: View {
 
     @State private var dmSettings = KruzBackendClient.DmPrivacySettings()
     @State private var dmLoaded = false
+    @State private var contactsSyncEnabled = KruzContactsManager.isContactsSyncEnabled
     @State private var contactsMsg = ""
 
     private var dmPrivacyView: some View {

@@ -35,6 +35,25 @@ export const COUNTRY_DIAL_CODES: CountryDialCode[] = [
 
 const E164_RE = /^\+[1-9][0-9]{6,14}$/;
 const HASH_PREFIX = 'kruz_phone_v1:';
+const CONTACTS_SYNC_KEY = 'kruz_contacts_sync_enabled';
+
+export function isContactsSyncEnabledWeb(): boolean {
+  try {
+    const raw = window.localStorage.getItem(CONTACTS_SYNC_KEY);
+    if (raw === null) return true;
+    return raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function setContactsSyncEnabledWeb(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(CONTACTS_SYNC_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function normalizePhoneE164(raw: string, defaultDialCode = '+234'): string | null {
   const input = String(raw || '').trim();

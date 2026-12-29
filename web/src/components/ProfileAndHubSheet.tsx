@@ -21,6 +21,7 @@ import {
   updateDmPrivacySettings,
   type DmPrivacySettings,
 } from '../services/kruzApi';
+import { isContactsSyncEnabledWeb, setContactsSyncEnabledWeb } from '../utils/phoneContacts';
 import { friendlyError } from '../utils/friendlyError';
 import { BRAND } from '../config/brand';
 import {
@@ -126,6 +127,7 @@ export function ProfileAndHubSheet({
   const [dmSettings, setDmSettings] = useState<DmPrivacySettings>(DEFAULT_DM_PRIVACY_SETTINGS);
   const [dmLoaded, setDmLoaded] = useState(false);
   const [dmSaving, setDmSaving] = useState(false);
+  const [contactsSyncEnabled, setContactsSyncEnabled] = useState(() => isContactsSyncEnabledWeb());
 
   useEffect(() => {
     if (section !== 'dm_privacy' || dmLoaded) return;
@@ -616,9 +618,26 @@ export function ProfileAndHubSheet({
               </div>
             ))}
             <div style={{ padding: '14px 16px', borderTop: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="settings-row-title">Contacts &amp; Discovery</div>
-              <div className="settings-row-sub">
-                Get notified using your saved contact name when friends join Kruz. Phone numbers are hashed privately on your device.
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="settings-row-title">Contacts &amp; Discovery</div>
+                  <div className="settings-row-sub">
+                    Get notified using your saved contact name when friends join Kruz. Phone numbers are hashed privately on your device.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle-btn ${contactsSyncEnabled ? 'on' : ''}`}
+                  onClick={() => {
+                    const next = !contactsSyncEnabled;
+                    setContactsSyncEnabled(next);
+                    setContactsSyncEnabledWeb(next);
+                    onToast?.(next ? 'Automatic contacts sync turned on.' : 'Automatic contacts sync turned off.');
+                  }}
+                  aria-label="Toggle contacts sync"
+                >
+                  <span className="toggle-knob" />
+                </button>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 4 }}>
                 <button

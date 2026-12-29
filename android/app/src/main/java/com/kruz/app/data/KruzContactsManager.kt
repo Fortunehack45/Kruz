@@ -37,7 +37,34 @@ data class MatchedContactFriend(
  */
 object KruzContactsManager {
     private const val HASH_PREFIX = "kruz_phone_v1:"
+    private const val PREFS_NAME = "kruz_contacts_prefs"
+    private const val KEY_SYNC_ENABLED = "contacts_sync_enabled"
+    private const val KEY_LAST_SYNC_MS = "contacts_last_sync_ms"
     private val E164_REGEX = Regex("^\\+[1-9][0-9]{6,14}$")
+
+    fun isContactsSyncEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SYNC_ENABLED, true)
+
+    fun setContactsSyncEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SYNC_ENABLED, enabled)
+            .apply()
+    }
+
+    fun shouldAutoSyncNow(context: Context, minIntervalMs: Long = 12L * 60L * 60L * 1000L): Boolean {
+        val last = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_LAST_SYNC_MS, 0L)
+        return System.currentTimeMillis() - last >= minIntervalMs
+    }
+
+    fun markSyncedNow(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+            .apply()
+    }
 
     val COUNTRY_DIAL_CODES: List<CountryDialCode> = listOf(
         CountryDialCode("NG", "+234", "NG +234"),

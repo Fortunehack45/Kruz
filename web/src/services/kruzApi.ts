@@ -2977,14 +2977,21 @@ export async function signUpWithPhoneWeb(payload: {
   phone: string;
   dial_code: string;
   country_code: string;
+  email?: string;
   password: string;
   data?: Record<string, unknown>;
 }): Promise<{ ok: boolean; error?: string; access_token?: string; refresh_token?: string; user?: unknown }> {
   try {
+    const cleanBody: Record<string, unknown> = { ...payload };
+    if (payload.email && payload.email.trim()) {
+      cleanBody.email = payload.email.trim().toLowerCase();
+    } else {
+      delete cleanBody.email;
+    }
     const res = await fetch(`${KRUZ_API_BASE}/v1/auth/phone-signup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(cleanBody),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.ok === false) {

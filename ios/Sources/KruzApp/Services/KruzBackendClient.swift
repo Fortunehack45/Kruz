@@ -427,6 +427,7 @@ public final class KruzBackendClient {
         dialCode: String,
         countryCode: String,
         password: String,
+        email: String? = nil,
         metadata: [String: Any] = [:]
     ) async -> Result<[String: Any], Error> {
         guard let e164 = KruzContactsManager.normalizePhoneE164(phone, defaultDialCode: dialCode) else {
@@ -438,6 +439,9 @@ public final class KruzBackendClient {
             "country_code": countryCode,
             "password": password,
         ]
+        if let e = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !e.isEmpty {
+            body["email"] = e
+        }
         if !metadata.isEmpty { body["data"] = metadata }
         guard let req = buildRequest(method: "POST", urlString: "\(railwayBaseURL)/v1/auth/phone-signup", body: body, bearer: nil) else {
             return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not create your account. Please try again."]))
