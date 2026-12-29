@@ -16,9 +16,9 @@ Built natively for **Android**, **iOS**, and **Web** — powered by a shared **R
 </p>
 
 <p>
+  <a href="#technology-stack">Tech Stack</a> &nbsp;·&nbsp;
   <a href="#core-capabilities">Capabilities</a> &nbsp;·&nbsp;
   <a href="#system-architecture">Architecture</a> &nbsp;·&nbsp;
-  <a href="#technology-stack">Tech Stack</a> &nbsp;·&nbsp;
   <a href="#repository-structure">Structure</a> &nbsp;·&nbsp;
   <a href="#local-development">Development</a> &nbsp;·&nbsp;
   <a href="#verification--testing">Verification</a> &nbsp;·&nbsp;
@@ -32,57 +32,6 @@ Built natively for **Android**, **iOS**, and **Web** — powered by a shared **R
 > [!CAUTION]
 > **Proprietary Software — All Rights Reserved.**  
 > This codebase is closed-source intellectual property owned exclusively by **Kruz**. Unauthorized copying, cloning, modification, redistribution, or commercial use is strictly prohibited and will be prosecuted in court. See **[LEGAL.md](./LEGAL.md)** for full terms.
-
----
-
-## Core Capabilities
-
-| Module | Highlights |
-|---|---|
-| **Pulse & Threads** | *For You*, *Campus*, *Following*, and *Live* feeds; linked multi-post threads; polls; quote posts; reposts with commentary notes; deep-linked comment reposts; bookmarks; HD media viewer. |
-| **Squads** | Campus and interest communities (`k/...`), upvote/downvote karma, **Mask Mode** anonymous posting, moderation roles, and nested collapsible discussions. |
-| **Reels** | Full-screen 9:16 vertical video stream with drag scrubbing, double-tap likes, share-to-story, 1080p HD uploads, Picture-in-Picture (PiP), and system MediaSession controls. |
-| **Kruz Spaces** | Instant and scheduled live audio rooms via WebRTC with host/co-host/speaker moderation, live chat, reactions, and X-style recorded **Space Replays** with background playback. |
-| **Calls & VibeMatch** | 1-on-1 voice/video calls, group calls, multi-user calls, scheduled call invites, native device ringtone delivery, Dynamic Island / Live Capsules, and campus video/voice matching. |
-| **Chat Hub** | 1-on-1 DMs, group chats, message requests & DM privacy controls, reply jump-to-message, story replies, HD media with captions, voice notes, read receipts, and tier-scaled pinned chats/messages. |
-| **Dual Wallet & Monetization** | Real **NGN Cash Wallet** (Paystack deposits, P2P transfers, creator tips, subscriptions, bank resolution, withdrawals, downloadable PDF/image receipts, PIN protection, **Hide Balance** privacy toggle) + non-cash **Kruz Points (KZ)** streaks and the **Post Market** bonding curve. |
-| **3D Achievements & Identity** | Milled 3D collectible achievement coins with color-matched Kruz mascot reverse plates, verified/organization/affiliate badges, and a **10-account vault** with automatic account-switching push notifications. |
-| **Adaptive Cross-Platform UX** | True OLED Black (`#000000`), Dim, and Light themes; unified Phosphor iconography; phone, tablet, iPad, foldable, and desktop layouts; adaptive low-RAM budget targeting **3%–5% on 2 GB devices**. |
-
----
-
-## System Architecture
-
-```mermaid
-flowchart TB
-    subgraph Clients["Native & Web Clients"]
-        AND["Android App<br/>Kotlin · Jetpack Compose · R8"]
-        IOS["iOS App & Live Activities<br/>Swift · SwiftUI · ActivityKit"]
-        WEB["Web & Desktop App<br/>React 19 · TypeScript · Vite"]
-        ADM["Admin Console<br/>React 18 · TypeScript · Vite"]
-    end
-
-    subgraph Core["Shared Native Engine & Formal Proofs"]
-        RUST["kruz_core (Rust)<br/>Bonding Curve · Batch Ranker<br/>WASM / JNI / C-FFI"]
-        LEAN["Lean 4 Formal Spec<br/>Exact Ledger Invariants"]
-    end
-
-    subgraph Cloud["Backend, Realtime & Data Infrastructure"]
-        SUPA["Supabase (PostgreSQL 15+)<br/>RLS · RPCs · Auth · Realtime · Storage"]
-        NODE["Railway Backend (Node.js 22)<br/>FCM HTTP v1 · APNs · Paystack · RTC · Resvg"]
-        PUSH["Firebase Cloud Messaging & APNs<br/>Multi-Account Data Pushes"]
-        PAY["Paystack NGN Gateway<br/>Charges · Transfers · DVA · Webhooks"]
-    end
-
-    AND & IOS & WEB --> RUST
-    LEAN -. verifies .-> RUST
-    AND & IOS & WEB & ADM --> SUPA
-    AND & IOS & WEB & ADM --> NODE
-    SUPA -->|push_outbox & webhooks| NODE
-    NODE --> PUSH
-    NODE --> PAY
-    PUSH --> AND & IOS
-```
 
 ---
 
@@ -147,6 +96,57 @@ flowchart TB
 | **Core Engine & Proofs** | **Rust `kruz_core`** (`cdylib`, `rlib`, `staticlib`; `opt-level = 3`, `lto = "fat"`, `panic = "abort"`), **WASM / JNI / C-FFI**, **Lean 4** (`formal/KruzEconomy.lean`) | NaN-safe Newton-Raphson Post Market bonding curve, 1024-slot batch ranking for Pulse/Reels/Stories/Squads, Wilson score sorting, and formal conservation proofs |
 | **Database & Infrastructure** | **Supabase** (PostgreSQL `17`, Row-Level Security, Auth + PKCE OAuth2, Realtime WebSockets, Storage buckets, RPCs & triggers), **Railway**, **Vercel**, **Docker**, **Firebase**, **Gradle `8.14.3` / AGP `8.7.2`**, **Cargo**, **GitHub Actions** | Primary transactional database, real-time messaging/presence/calls, media CDN, cloud hosting, and automated Android Debug APK + signed Play Store AAB builds |
 | **Testing & Verification** | **JUnit 4** `4.13.2`, **Robolectric** `4.14.1`, **Jetpack Compose UI Test**, **Node.js `node:test`**, **Swift XCTest**, custom iOS/Web parity & memory budget scripts (`scripts/verify_ios_parity.mjs`) | Automated Android unit/Compose/memory/notification tests, backend FCM & route regression tests, 64-file iOS syntax/parity verification, and Web parity tests |
+
+---
+
+## Core Capabilities
+
+| Module | Highlights |
+|---|---|
+| **Pulse & Threads** | *For You*, *Campus*, *Following*, and *Live* feeds; linked multi-post threads; polls; quote posts; reposts with commentary notes; deep-linked comment reposts; bookmarks; HD media viewer. |
+| **Squads** | Campus and interest communities (`k/...`), upvote/downvote karma, **Mask Mode** anonymous posting, moderation roles, and nested collapsible discussions. |
+| **Reels** | Full-screen 9:16 vertical video stream with drag scrubbing, double-tap likes, share-to-story, 1080p HD uploads, Picture-in-Picture (PiP), and system MediaSession controls. |
+| **Kruz Spaces** | Instant and scheduled live audio rooms via WebRTC with host/co-host/speaker moderation, live chat, reactions, and X-style recorded **Space Replays** with background playback. |
+| **Calls & VibeMatch** | 1-on-1 voice/video calls, group calls, multi-user calls, scheduled call invites, native device ringtone delivery, Dynamic Island / Live Capsules, and campus video/voice matching. |
+| **Chat Hub** | 1-on-1 DMs, group chats, message requests & DM privacy controls, reply jump-to-message, story replies, HD media with captions, voice notes, read receipts, and tier-scaled pinned chats/messages. |
+| **Dual Wallet & Monetization** | Real **NGN Cash Wallet** (Paystack deposits, P2P transfers, creator tips, subscriptions, bank resolution, withdrawals, downloadable PDF/image receipts, PIN protection, **Hide Balance** privacy toggle) + non-cash **Kruz Points (KZ)** streaks and the **Post Market** bonding curve. |
+| **3D Achievements & Identity** | Milled 3D collectible achievement coins with color-matched Kruz mascot reverse plates, verified/organization/affiliate badges, and a **10-account vault** with automatic account-switching push notifications. |
+| **Adaptive Cross-Platform UX** | True OLED Black (`#000000`), Dim, and Light themes; unified Phosphor iconography; phone, tablet, iPad, foldable, and desktop layouts; adaptive low-RAM budget targeting **3%–5% on 2 GB devices**. |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TB
+    subgraph Clients["Native & Web Clients"]
+        AND["Android App<br/>Kotlin · Jetpack Compose · R8"]
+        IOS["iOS App & Live Activities<br/>Swift · SwiftUI · ActivityKit"]
+        WEB["Web & Desktop App<br/>React 19 · TypeScript · Vite"]
+        ADM["Admin Console<br/>React 18 · TypeScript · Vite"]
+    end
+
+    subgraph Core["Shared Native Engine & Formal Proofs"]
+        RUST["kruz_core (Rust)<br/>Bonding Curve · Batch Ranker<br/>WASM / JNI / C-FFI"]
+        LEAN["Lean 4 Formal Spec<br/>Exact Ledger Invariants"]
+    end
+
+    subgraph Cloud["Backend, Realtime & Data Infrastructure"]
+        SUPA["Supabase (PostgreSQL 17)<br/>RLS · RPCs · Auth · Realtime · Storage"]
+        NODE["Railway Backend (Node.js 22)<br/>FCM HTTP v1 · APNs · Paystack · RTC · Resvg"]
+        PUSH["Firebase Cloud Messaging & APNs<br/>Multi-Account Data Pushes"]
+        PAY["Paystack NGN Gateway<br/>Charges · Transfers · DVA · Webhooks"]
+    end
+
+    AND & IOS & WEB --> RUST
+    LEAN -. verifies .-> RUST
+    AND & IOS & WEB & ADM --> SUPA
+    AND & IOS & WEB & ADM --> NODE
+    SUPA -->|push_outbox & webhooks| NODE
+    NODE --> PUSH
+    NODE --> PAY
+    PUSH --> AND & IOS
+```
 
 ---
 
