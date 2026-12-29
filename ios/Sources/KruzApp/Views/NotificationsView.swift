@@ -32,6 +32,8 @@ func groupNotifications(_ items: [NotificationItem]) -> [GroupedNotification] {
             key = "repost:\(target)"
         case "follow":
             key = "follow"
+        case "contact_joined":
+            key = "contact_joined"
         case "profile_visit":
             key = "profile_visit"
         case "community_post":
@@ -99,6 +101,10 @@ private func buildNotificationGroupHeadline(type: String, items: [NotificationIt
         if actorCount == 2, let s = secondName { return "\(primary) and \(s) followed you" }
         if actorCount > 2 { return "\(primary) and \(actorCount - 1) others followed you" }
         return "\(primary) followed you"
+    case "contact_joined":
+        if actorCount == 2, let s = secondName { return "\(primary) and \(s) joined Kruz" }
+        if actorCount > 2 { return "\(primary) and \(actorCount - 1) other contacts joined Kruz" }
+        return items[0].title.isEmpty ? "\(primary) just joined Kruz!" : items[0].title
     case "profile_visit":
         if actorCount == 2, let s = secondName { return "\(primary) and \(s) viewed your profile" }
         if actorCount > 2 { return "\(primary) and \(actorCount - 1) others viewed your profile" }
@@ -510,7 +516,7 @@ struct NotificationsView: View {
         case "like", "story_like", "comment_like": return "heart.fill"
         case "reply", "comment", "comment_reply": return "bubble.left.fill"
         case "repost", "quote": return "arrow.2.squarepath"
-        case "follow", "profile_visit": return "person.fill"
+        case "follow", "contact_joined", "profile_visit": return "person.fill"
         case "mention": return "at"
         case "message", "message_reaction", "pinned_message", "group_join": return "bubble.left.and.bubble.right.fill"
         case "vibe", "call": return "video.fill"
@@ -530,6 +536,7 @@ struct NotificationsView: View {
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward", "repost", "quote": return palette.emerald
         case "vibe", "call": return palette.downvote
         case "follow": return Color(hex: 0x1D9BF0)
+        case "contact_joined": return Color(hex: 0x10B981)
         case "profile_visit": return Color(hex: 0x8B5CF6)
         case "suggested_post", "suggested", "achievement": return palette.amber
         default: return palette.brand

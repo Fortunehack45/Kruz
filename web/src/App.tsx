@@ -2090,7 +2090,16 @@ export function App() {
   const isViewportLocked =
     !authStage &&
     !profileViewUser &&
-    (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub);
+    (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub || isThreadOpen);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (profileViewUser && window.location.pathname.startsWith('/post/')) {
+      window.history.replaceState({}, '', `/u/${profileViewUser.handle.replace(/^@+/, '')}`);
+    } else if (!isThreadOpen && window.location.pathname.startsWith('/post/') && !openPulsePostId && !openSquadPostId) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, [profileViewUser, isThreadOpen, openPulsePostId, openSquadPostId]);
 
   const submitDesktopSearch = (rawQuery: string) => {
     const q = rawQuery.trim();

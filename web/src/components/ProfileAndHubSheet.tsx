@@ -63,6 +63,7 @@ const NOTIF_TOGGLE_ITEMS: Array<{ key: keyof NotificationPrefs; title: string; s
   { key: 'mentions_replies', title: 'Mentions & replies', sub: 'When someone mentions you or replies to your post' },
   { key: 'likes_reposts', title: 'Likes, reposts & quotes', sub: 'Reactions and quote activity on your posts' },
   { key: 'new_followers', title: 'New followers', sub: 'When someone starts following your account' },
+  { key: 'contact_joined', title: 'Contacts joined Kruz', sub: 'Get notified using your saved contact name when friends join' },
   { key: 'profile_visits', title: 'Profile visits', sub: 'When someone views your profile' },
   { key: 'direct_messages', title: 'Direct & group messages', sub: 'Messages, reactions, pinned messages & group joins' },
   { key: 'vibe_calls', title: 'VibeMatch & calls', sub: 'Incoming voice/video calls and new matches' },
@@ -614,6 +615,54 @@ export function ProfileAndHubSheet({
                 </button>
               </div>
             ))}
+            <div style={{ padding: '14px 16px', borderTop: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="settings-row-title">Contacts &amp; Discovery</div>
+              <div className="settings-row-sub">
+                Get notified using your saved contact name when friends join Kruz. Phone numbers are hashed privately on your device.
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', paddingTop: 4 }}>
+                <button
+                  type="button"
+                  className="k-pill-btn primary"
+                  onClick={async () => {
+                    const { isWebContactPickerSupported, pickDeviceContactsWeb } = await import('../utils/phoneContacts');
+                    if (!isWebContactPickerSupported()) {
+                      onToast?.('Use the Kruz mobile app to sync your full address book.');
+                      return;
+                    }
+                    try {
+                      const picked = await pickDeviceContactsWeb('+234');
+                      if (picked.length === 0) {
+                        onToast?.('No contacts selected.');
+                        return;
+                      }
+                      const { syncUserContactsWeb } = await import('../services/kruzApi');
+                      const res = await syncUserContactsWeb(picked);
+                      onToast?.(
+                        res.ok
+                          ? `Synced ${res.syncedCount} contacts · ${res.matches.length} on Kruz`
+                          : res.error || 'Could not sync contacts right now.',
+                      );
+                    } catch {
+                      onToast?.('Could not read contacts right now.');
+                    }
+                  }}
+                >
+                  Sync contacts now
+                </button>
+                <button
+                  type="button"
+                  className="k-pill-btn"
+                  onClick={async () => {
+                    const { deleteSyncedContactsWeb } = await import('../services/kruzApi');
+                    const res = await deleteSyncedContactsWeb();
+                    onToast?.(res.ok ? 'Synced contacts deleted.' : res.error || 'Could not delete synced contacts.');
+                  }}
+                >
+                  Delete synced contacts
+                </button>
+              </div>
+            </div>
             {onSendTestNotification && (
               <div style={{ padding: '14px 16px' }}>
                 <button

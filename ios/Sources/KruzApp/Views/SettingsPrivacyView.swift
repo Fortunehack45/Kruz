@@ -234,7 +234,40 @@ struct SettingsPrivacyView: View {
                 prefToggle("Mentions & Replies", $notifPrefs.mentionsReplies)
                 prefToggle("Likes, Reposts & Quotes", $notifPrefs.likesReposts)
                 prefToggle("New Followers", $notifPrefs.newFollowers)
+                prefToggle("Contacts Joined Kruz", $notifPrefs.contactJoined)
                 prefToggle("Profile Visits", $notifPrefs.profileVisits)
+            }
+
+            Section("Contacts & Discovery") {
+                Button {
+                    Task {
+                        let res = await KruzContactsManager.requestAccessAndReadContacts()
+                        if res.granted {
+                            let synced = await KruzBackendClient.shared.syncUserContacts(res.entries)
+                            contactsMsg = synced.ok
+                                ? "Synced \(res.entries.count) contacts · \(synced.matchCount) on Kruz"
+                                : "Could not sync contacts right now."
+                        } else {
+                            contactsMsg = "Contacts access was not granted."
+                        }
+                    }
+                } label: {
+                    Label("Sync contacts now", systemImage: "person.2.badge.plus")
+                        .foregroundColor(palette.brand)
+                }
+                Button(role: .destructive) {
+                    Task {
+                        let ok = await KruzBackendClient.shared.deleteSyncedContacts()
+                        contactsMsg = ok ? "Synced contacts deleted." : "Could not delete synced contacts."
+                    }
+                } label: {
+                    Label("Delete synced contacts", systemImage: "trash")
+                }
+                if !contactsMsg.isEmpty {
+                    Text(contactsMsg)
+                        .font(.system(size: 12.5))
+                        .foregroundColor(palette.inkMuted)
+                }
             }
 
             Section("Messaging, Calls & Wallet") {
@@ -258,6 +291,7 @@ struct SettingsPrivacyView: View {
 
     @State private var dmSettings = KruzBackendClient.DmPrivacySettings()
     @State private var dmLoaded = false
+    @State private var contactsMsg = ""
 
     private var dmPrivacyView: some View {
         let policyOptions: [(String, String, String)] = [

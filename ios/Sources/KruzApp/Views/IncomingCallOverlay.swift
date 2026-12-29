@@ -1,11 +1,39 @@
 import SwiftUI
+import AVFoundation
+import AudioToolbox
 
-/// Full-screen incoming call overlay with caller/group avatars and Accept / Decline actions.
+/// Full-screen incoming call overlay with caller/group avatars, looping ringtone alert, and Accept / Decline actions.
 struct IncomingCallOverlay: View {
     let call: KruzCallItem
     let currentUserId: String
     let onAccept: () -> Void
     let onDecline: () -> Void
+
+    @State private var ringTimer: Timer? = nil
+
+    private func startRinging() {
+        stopRinging()
+        #if os(iOS)
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setActive(true)
+        } catch {
+            // Continue with system alert sound fallback
+        }
+        AudioServicesPlaySystemSound(1005)
+        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        ringTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in
+            AudioServicesPlaySystemSound(1005)
+            AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        }
+        #endif
+    }
+
+    private func stopRinging() {
+        ringTimer?.invalidate()
+        ringTimer = nil
+    }
 
     private var titleText: String {
         if let gn = call.groupName, !gn.isEmpty { return gn }
@@ -49,7 +77,7 @@ struct IncomingCallOverlay: View {
                 Spacer()
 
                 HStack(spacing: 48) {
-                    Button(action: onDecline) {
+                    Button(action: { stopRinging(); onDecline() }) {
                         VStack(spacing: 8) {
                             Image(systemName: "phone.down.fill")
                                 .font(.system(size: 24, weight: .bold))
@@ -63,7 +91,7 @@ struct IncomingCallOverlay: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button(action: onAccept) {
+                    Button(action: { stopRinging(); onAccept() }) {
                         VStack(spacing: 8) {
                             Image(systemName: call.callType == "video" ? "video.fill" : "phone.fill")
                                 .font(.system(size: 24, weight: .bold))
@@ -80,5 +108,7 @@ struct IncomingCallOverlay: View {
                 .padding(.bottom, 48)
             }
         }
+        .onAppear { startRinging() }
+        .onDisappear { stopRinging() }
     }
 }

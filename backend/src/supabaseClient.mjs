@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY =
   process.env.SUPABASE_PUBLISHABLE_KEY ||
@@ -318,4 +320,91 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   });
   const data = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, data };
+}
+
+export function normalizePhoneE164(raw, defaultDialCode = '+234') {
+  const input = String(raw || '').trim();
+  if (!input) return null;
+  const cleaned = input.replace(/[^\d+]/g, '');
+  let candidate = cleaned;
+  if (candidate.startsWith('00')) {
+    candidate = `+${candidate.slice(2)}`;
+  } else if (!candidate.startsWith('+')) {
+    const dial = String(defaultDialCode || '+234').replace(/[^\d]/g, '') || '234';
+    let local = candidate.replace(/\D/g, '');
+    if (local.startsWith('0')) local = local.slice(1);
+    if (local.startsWith(dial) && local.length > dial.length + 6) {
+      candidate = `+${local}`;
+    } else {
+      candidate = `+${dial}${local}`;
+    }
+  } else {
+    candidate = `+${candidate.slice(1).replace(/\D/g, '')}`;
+  }
+  return /^\+[1-9][0-9]{6,14}$/.test(candidate) ? candidate : null;
+}
+
+export function hashPhoneE164(e164) {
+  return crypto.createHash('sha256').update(`kruz_phone_v1:${e164}`).digest('hex');
+}
+
+export function phoneSyntheticEmail(e164) {
+  const digits = String(e164 || '').replace(/\D/g, '');
+  return `phone_${digits}@phone.kruzsocial.xyz`;
+}
+
+function serviceHeaders(extra = {}) {
+  const headers = {
+    'Content-Type': 'application/json',
+    apikey: SUPABASE_SERVICE_KEY,
+    ...extra,
+  };
+  if (isJwtLike(SUPABASE_SERVICE_KEY)) {
+    headers.Authorization = `Bearer ${SUPABASE_SERVICE_KEY}`;
+  }
+  return headers;
+}
+
+export async function fetchServiceTable(table, queryString = '') {
+  if (!hasServiceRoleKey()) return [];
+  const qs = queryString ? `?${queryString.replace(/^\?/, '')}` : '';
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${encodeURIComponent(table)}${qs}`, {
+    headers: serviceHeaders(),
+  });
+  if (!res.ok) return [];
+  return res.json().catch(() => []);
+}
+
+export async function createAuthUserAdmin({ email, password, metadata = {} }) {
+  if (!hasServiceRoleKey()) {
+    return { ok: false, status: 503, error: 'Phone signup is temporarily unavailable.' };
+  }
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+    method: 'POST',
+    headers: serviceHeaders(),
+    body: JSON.stringify({
+      email: String(email || '').trim(),
+      password: String(password || ''),
+      email_confirm: true,
+      user_metadata: metadata && typeof metadata === 'object' ? metadata : {},
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: res.status,
+      error: data.msg || data.error_description || data.message || data.error || 'Could not create account.',
+    };
+  }
+  return { ok: true, status: 200, data };
+}
+
+export async function getAuthUserByIdAdmin(userId) {
+  if (!hasServiceRoleKey() || !isUuid(userId)) return null;
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    headers: serviceHeaders(),
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
 }

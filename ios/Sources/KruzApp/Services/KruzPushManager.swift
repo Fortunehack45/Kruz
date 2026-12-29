@@ -205,7 +205,7 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
             target.communitySlug = commSlug
             return target
         }
-        if !actorHandle.isEmpty && (kind == "profile_visit" || kind == "follow") {
+        if !actorHandle.isEmpty && (kind == "profile_visit" || kind == "follow" || kind == "contact_joined") {
             target.profileHandle = actorHandle
             return target
         }

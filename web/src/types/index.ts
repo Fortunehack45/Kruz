@@ -792,6 +792,7 @@ export interface NotificationPrefs {
   mentions_replies: boolean;
   likes_reposts: boolean;
   new_followers: boolean;
+  contact_joined: boolean;
   profile_visits: boolean;
   direct_messages: boolean;
   vibe_calls: boolean;
@@ -809,6 +810,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   mentions_replies: true,
   likes_reposts: true,
   new_followers: true,
+  contact_joined: true,
   profile_visits: true,
   direct_messages: true,
   vibe_calls: true,

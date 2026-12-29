@@ -50,6 +50,7 @@ function groupKeyFor(n: NotificationItem): string | null {
     return `repost:${target}`;
   }
   if (t === 'follow') return 'follow';
+  if (t === 'contact_joined') return 'contact_joined';
   if (t === 'profile_visit') return 'profile_visit';
   if (t === 'community_post') {
     const slug = (n.targetCommunitySlug && n.targetCommunitySlug.trim()) || (n.title || '').trim().toLowerCase();
@@ -89,6 +90,11 @@ function buildGroupHeadline(type: string, items: NotificationItem[], uniqueActor
     if (actorCount === 2 && second) return `${primary} and ${second} followed you`;
     if (actorCount > 2) return `${primary} and ${actorCount - 1} others followed you`;
     return `${primary} followed you`;
+  }
+  if (t === 'contact_joined') {
+    if (actorCount === 2 && second) return `${primary} and ${second} joined Kruz`;
+    if (actorCount > 2) return `${primary} and ${actorCount - 1} other contacts joined Kruz`;
+    return items[0].title || `${primary} just joined Kruz!`;
   }
   if (t === 'profile_visit') {
     if (actorCount === 2 && second) return `${primary} and ${second} viewed your profile`;
@@ -165,6 +171,7 @@ function getTypeStyle(type: string, iconSize = 10): { bg: string; icon: ReactNod
     mention: { bg: '#FF5A36', icon: <At size={iconSize} weight="bold" color="currentColor" /> },
     quote: { bg: '#22C55E', icon: <PencilSimpleLine size={iconSize} weight="bold" color="currentColor" /> },
     follow: { bg: '#1D9BF0', icon: <User size={iconSize} weight="fill" color="currentColor" /> },
+    contact_joined: { bg: '#10B981', icon: <User size={iconSize} weight="fill" color="currentColor" /> },
     profile_visit: { bg: '#8B5CF6', icon: <User size={iconSize} weight="fill" color="currentColor" /> },
     message: { bg: '#6366F1', icon: <ChatCircleDots size={iconSize} weight="fill" color="currentColor" /> },
     message_reaction: { bg: '#0EA5E9', icon: <ChatCircleDots size={iconSize} weight="fill" color="currentColor" /> },

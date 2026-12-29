@@ -14,14 +14,20 @@ import {
 import {
   callSupabaseRpc,
   callSupabaseRpcService,
+  createAuthUserAdmin,
   fetchCommunityForOg,
   fetchGroupForOg,
   fetchPostForOg,
   fetchProfileForOg,
+  fetchServiceTable,
   fetchSupabaseTable,
+  getAuthUserByIdAdmin,
   hasServiceRoleKey,
+  hashPhoneE164,
   isSupabaseConfigured,
   isUuid,
+  normalizePhoneE164,
+  phoneSyntheticEmail,
   refreshAccessToken,
   signInWithPassword,
   signUpWithPassword,
@@ -1545,6 +1551,119 @@ const server = http.createServer(async (req, res) => {
         return sendJson(req, res, login.status || 401, { ok: false, error: sanitizeUserError(login.error, 'Incorrect email or password.') });
       }
       return sendJson(req, res, 200, { ok: true, ...login.data });
+    }
+
+    if (req.method === 'POST' && (url.pathname === '/v1/auth/phone-signup' || url.pathname === '/api/auth/phone-signup')) {
+      const body = await readJsonBody(req);
+      const countryCode = String(body.country_code || body.countryCode || 'NG').trim().toUpperCase().slice(0, 4);
+      const dialCode = String(body.dial_code || body.dialCode || '+234').trim();
+      const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
+      const password = String(body.password || '');
+      const metadata = body.data && typeof body.data === 'object' ? body.data : {};
+
+      if (!phoneE164) {
+        return sendJson(req, res, 400, { ok: false, error: 'Enter a valid phone number.' });
+      }
+      if (password.length < 8) {
+        return sendJson(req, res, 400, { ok: false, error: 'Password must be at least 8 characters.' });
+      }
+
+      const phoneHash = hashPhoneE164(phoneE164);
+      const existingRows = await fetchServiceTable(
+        'user_phone_identities',
+        `phone_hash=eq.${encodeURIComponent(phoneHash)}&select=user_id&limit=1`,
+      );
+      if (Array.isArray(existingRows) && existingRows.length > 0) {
+        return sendJson(req, res, 409, {
+          ok: false,
+          error: 'This phone number is already linked to another Kruz account.',
+        });
+      }
+
+      const syntheticEmail = phoneSyntheticEmail(phoneE164);
+      const created = await createAuthUserAdmin({
+        email: syntheticEmail,
+        password,
+        metadata: {
+          ...metadata,
+          phone_e164: phoneE164,
+          country_code: countryCode,
+          signup_method: 'phone',
+        },
+      });
+      if (!created.ok) {
+        return sendJson(req, res, created.status || 400, {
+          ok: false,
+          error: sanitizeUserError(created.error, 'Could not create your account. Please try again.'),
+        });
+      }
+
+      const login = await signInWithPassword(syntheticEmail, password);
+      if (!login.ok || !login.data?.access_token) {
+        return sendJson(req, res, 200, {
+          ok: true,
+          user: created.data,
+          phone_e164: phoneE164,
+        });
+      }
+
+      // Register phone hash & trigger real-time "contact joined" notifications
+      await callSupabaseRpc(
+        'register_user_phone',
+        {
+          p_phone_e164: phoneE164,
+          p_country_code: countryCode,
+          p_verified: false,
+        },
+        login.data.access_token,
+      ).catch(() => {});
+
+      return sendJson(req, res, 200, {
+        ok: true,
+        ...login.data,
+        phone_e164: phoneE164,
+      });
+    }
+
+    if (req.method === 'POST' && (url.pathname === '/v1/auth/phone-login' || url.pathname === '/api/auth/phone-login')) {
+      const body = await readJsonBody(req);
+      const dialCode = String(body.dial_code || body.dialCode || '+234').trim();
+      const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
+      const password = String(body.password || '');
+
+      if (!phoneE164 || !password) {
+        return sendJson(req, res, 400, { ok: false, error: 'Phone number and password are required.' });
+      }
+
+      const candidates = [phoneSyntheticEmail(phoneE164)];
+      try {
+        const phoneHash = hashPhoneE164(phoneE164);
+        const rows = await fetchServiceTable(
+          'user_phone_identities',
+          `phone_hash=eq.${encodeURIComponent(phoneHash)}&select=user_id&limit=1`,
+        );
+        const uid = Array.isArray(rows) && rows[0]?.user_id;
+        if (uid) {
+          const authUser = await getAuthUserByIdAdmin(uid);
+          if (authUser?.email && !candidates.includes(authUser.email)) {
+            candidates.unshift(authUser.email);
+          }
+        }
+      } catch {
+        // fall through to synthetic email login
+      }
+
+      for (const email of candidates) {
+        const login = await signInWithPassword(email, password);
+        if (login.ok) {
+          return sendJson(req, res, 200, { ok: true, ...login.data });
+        }
+      }
+
+      return sendJson(req, res, 401, {
+        ok: false,
+        error: 'Incorrect phone number or password.',
+      });
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/auth/check-handle') {

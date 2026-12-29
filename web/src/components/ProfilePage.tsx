@@ -815,7 +815,7 @@ export function ProfilePage({
           </div>
         </header>
 
-        <div style={{ display: 'flex', gap: 8, padding: '6px 14px 10px', background: 'var(--bg-canvas)' }}>
+        <div style={{ display: 'flex', gap: 8, padding: '8px 14px 10px', background: 'var(--bg-canvas)', overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 }}>
           {(['Followers', 'Following', 'Verified', 'Karma'] as const).map((tLabel) => (
             <button
               key={tLabel}
@@ -1351,7 +1351,7 @@ export function ProfilePage({
         </div>
       </div>
 
-      <div style={{ padding: '2px 16px 12px' }}>
+      <div style={{ padding: '2px 16px 12px', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <h1 style={{ margin: 0, fontSize: 21, fontWeight: 800, letterSpacing: '-0.025em' }}>
             {profile.name}
@@ -1591,7 +1591,7 @@ export function ProfilePage({
         ] as const;
         return (
           <>
-            <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`} style={{ overflowX: 'auto', scrollbarWidth: 'none' }}>
+            <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`}>
               {profileTabs.map((t) => (
                 <button
                   key={t}

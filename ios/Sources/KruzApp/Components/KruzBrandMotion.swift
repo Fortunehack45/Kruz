@@ -365,6 +365,11 @@ struct KruzOnboardingAuthView: View {
 
     @State private var fullName = ""
     @State private var usePhone = false
+    @State private var selectedCountryCode = "NG"
+    @State private var selectedDialCode = "+234"
+    @State private var pendingContacts: [KruzHashedContactEntry] = []
+    @State private var contactsBusy = false
+    @State private var contactsStatus: String = ""
     @State private var emailOrPhone = ""
     @State private var dobMonthIdx = 2
     @State private var dobDay = 14
@@ -452,7 +457,7 @@ struct KruzOnboardingAuthView: View {
                 )
             case "login":
                 loginView
-            default:
+default:
                 let step = Int(stage.replacingOccurrences(of: "signup_", with: "")) ?? 1
                 signupScaffold(step: step)
             }
@@ -512,22 +517,28 @@ struct KruzOnboardingAuthView: View {
 
                     Button {
                         guard !authBusy else { return }
-                        let email = loginId.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard email.contains("@"), loginPw.count >= 6 else {
-                            authError = "Enter a valid email and 6+ character password."
+                        let rawId = loginId.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let isPhone = KruzContactsManager.looksLikePhoneNumber(rawId)
+                        guard (isPhone || rawId.contains("@")), loginPw.count >= 6 else {
+                            authError = "Enter your email or phone number and 6+ character password."
                             return
                         }
                         authBusy = true
                         authError = nil
                         Task {
-                            let res = await KruzBackendClient.shared.signIn(email: email, password: loginPw)
+                            let res: Result<[String: Any], Error>
+                            if isPhone {
+                                res = await KruzBackendClient.shared.signInWithPhone(phone: rawId, dialCode: selectedDialCode, password: loginPw)
+                            } else {
+                                res = await KruzBackendClient.shared.signIn(email: rawId, password: loginPw)
+                            }
                             await MainActor.run {
                                 authBusy = false
                                 switch res {
                                 case .failure(let e):
-                                    authError = KruzErrorFormatter.friendly(error: e, fallback: "Incorrect email or password.")
+                                    authError = KruzErrorFormatter.friendly(error: e, fallback: "Incorrect login details.")
                                 case .success:
-                                    onComplete("Kruz User", email.components(separatedBy: "@").first ?? "kruz_user", selectedHub, nil, false)
+                                    onComplete("Kruz User", rawId.components(separatedBy: "@").first ?? "kruz_user", selectedHub, nil, false)
                                 }
                             }
                         }
@@ -585,8 +596,32 @@ struct KruzOnboardingAuthView: View {
                             .foregroundColor(palette.inkMuted)
                     }
                     .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                    TextField(usePhone ? "Phone number" : "Email address", text: $emailOrPhone)
-                        .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    if usePhone {
+                        HStack(spacing: 8) {
+                            Menu {
+                                ForEach(KruzContactsManager.countryDialCodes) { cc in
+                                    Button(cc.label) {
+                                        selectedCountryCode = cc.code
+                                        selectedDialCode = cc.dial
+                                    }
+                                }
+                            } label: {
+                                Text("\(selectedCountryCode) \(selectedDialCode)")
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(palette.inkPrimary)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 52)
+                                    .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                            }
+                            TextField("803 123 4567", text: $emailOrPhone)
+                                .padding(.horizontal, 15)
+                                .frame(height: 52)
+                                .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        }
+                    } else {
+                        TextField("Email address", text: $emailOrPhone)
+                            .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                    }
                     HStack {
                         Spacer()
                         Button(usePhone ? "Use email instead" : "Use phone instead") { usePhone.toggle() }
@@ -757,7 +792,7 @@ struct KruzOnboardingAuthView: View {
                             case "available": return Color(red: 0.06, green: 0.73, blue: 0.51)
                             case "checking": return palette.inkMuted
                             case "error": return brandOrange
-                            default: return Color.red
+                default: return Color.red
                             }
                         }()
                         let statusText: String = {
@@ -767,7 +802,7 @@ struct KruzOnboardingAuthView: View {
                             case "reserved": return "@\(handle) is reserved. Pick another username."
                             case "invalid": return "Use 3 to 24 letters, numbers, or underscores"
                             case "error": return "Couldn't check username · Tap to retry"
-                            default: return "@\(handle) is available"
+                default: return "@\(handle) is available"
                             }
                         }()
                         Text(statusText)
@@ -839,7 +874,7 @@ struct KruzOnboardingAuthView: View {
                                 case "Universities": kindOk = (item.2 == "University")
                                 case "Polytechnics": kindOk = (item.2 == "Polytechnic")
                                 case "Colleges": kindOk = (item.2 == "College")
-                                default: kindOk = true
+                    default: kindOk = true
                                 }
                                 let qOk = hubQuery.isEmpty
                                     || item.0.localizedCaseInsensitiveContains(hubQuery)
@@ -853,7 +888,7 @@ struct KruzOnboardingAuthView: View {
                                                 switch phase {
                                                 case .success(let image):
                                                     image.resizable().scaledToFit().padding(3)
-                                                default:
+                                    default:
                                                     Text(h.3).font(.system(size: 12.5, weight: .heavy)).foregroundColor(Color(white: 0.35))
                                                 }
                                             }
@@ -922,6 +957,57 @@ struct KruzOnboardingAuthView: View {
                         }
                     }
                     nextButton("Continue") { stage = "signup_6" }
+                }
+            case 6:
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Find friends from your contacts")
+                        .font(.system(size: 26, weight: .heavy))
+                        .foregroundColor(palette.inkPrimary)
+                    Text("Get notified right away when someone you know joins Kruz — using the exact name you saved them under.")
+                        .font(.system(size: 14.5))
+                        .foregroundColor(palette.inkSecondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Private by design")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(palette.inkPrimary)
+                        Text("Phone numbers are hashed privately on your device before syncing. Your address book is never shown publicly, and you can delete synced contacts anytime in Settings.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                    if !contactsStatus.isEmpty {
+                        Text(contactsStatus)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(pendingContacts.isEmpty ? palette.inkSecondary : Color(hex: 0x10B981))
+                    }
+                    Spacer()
+                    if pendingContacts.isEmpty {
+                        nextButton(contactsBusy ? "Reading contacts..." : "Allow contacts access", enabled: !contactsBusy) {
+                            contactsBusy = true
+                            Task {
+                                let res = await KruzContactsManager.requestAccessAndReadContacts(defaultDialCode: selectedDialCode)
+                                await MainActor.run {
+                                    contactsBusy = false
+                                    if res.granted {
+                                        pendingContacts = res.entries
+                                        contactsStatus = res.entries.isEmpty
+                                            ? "No phone contacts found on this device."
+                                            : "\(res.entries.count) contacts ready. We'll notify you when friends join!"
+                                    } else {
+                                        contactsStatus = "No problem — you can sync contacts later in Settings."
+                                    }
+                                }
+                            }
+                        }
+                        Button("Continue without contacts") { stage = "signup_7" }
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(palette.inkMuted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    } else {
+                        nextButton("Continue") { stage = "signup_7" }
+                    }
                 }
             default:
                 VStack(alignment: .leading, spacing: 14) {
@@ -1011,9 +1097,14 @@ struct KruzOnboardingAuthView: View {
                     }
                     nextButton(authBusy ? "Creating account..." : "Create account", enabled: !authBusy) {
                         guard !authBusy else { return }
-                        let email = emailOrPhone.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !fullName.trimmingCharacters(in: .whitespaces).isEmpty, email.contains("@"), password.count >= 8 else {
-                            authError = "Enter your name, valid email, and 8+ character password."
+                        let rawContact = emailOrPhone.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let normalizedPhone = usePhone ? KruzContactsManager.normalizePhoneE164(rawContact, defaultDialCode: selectedDialCode) : nil
+                        guard !fullName.trimmingCharacters(in: .whitespaces).isEmpty,
+                              (usePhone ? normalizedPhone != nil : rawContact.contains("@")),
+                              password.count >= 8 else {
+                            authError = usePhone
+                                ? "Enter your name, valid phone number, and 8+ character password."
+                                : "Enter your name, valid email, and 8+ character password."
                             return
                         }
                         guard handle.count >= 3, handleStatus == "available" else {
@@ -1044,7 +1135,18 @@ struct KruzOnboardingAuthView: View {
                                 "gender": selectedGender,
                                 "interests": Array(selectedInterests),
                             ]
-                            let res = await KruzBackendClient.shared.signUp(email: email, password: password, metadata: meta)
+                            let res: Result<[String: Any], Error>
+                            if let phoneE164 = normalizedPhone, usePhone {
+                                res = await KruzBackendClient.shared.signUpWithPhone(
+                                    phone: phoneE164,
+                                    dialCode: selectedDialCode,
+                                    countryCode: selectedCountryCode,
+                                    password: password,
+                                    metadata: meta
+                                )
+                            } else {
+                                res = await KruzBackendClient.shared.signUp(email: rawContact, password: password, metadata: meta)
+                            }
                             switch res {
                             case .failure(let e):
                                 await MainActor.run {
@@ -1070,6 +1172,12 @@ struct KruzOnboardingAuthView: View {
                                         gender: selectedGender,
                                         avatarUrl: avatarUrl
                                     )
+                                    if usePhone, let phoneE164 = normalizedPhone {
+                                        _ = await KruzBackendClient.shared.registerUserPhone(phoneE164: phoneE164, countryCode: selectedCountryCode)
+                                    }
+                                    if !pendingContacts.isEmpty {
+                                        _ = await KruzBackendClient.shared.syncUserContacts(pendingContacts)
+                                    }
                                     for slug in joinedSquads {
                                         _ = await KruzBackendClient.shared.joinCommunity(slug: slug)
                                     }

@@ -380,11 +380,23 @@ export function SquadPostCard({
 
       <div className="r-actions" onClick={(e) => e.stopPropagation()}>
         <div className={`r-vote-pill ${voteClass}`}>
-          <button type="button" className="r-vote-btn" onClick={() => onVote?.(post.id, 1)} aria-label="Upvote">
+          <button
+            type="button"
+            className="r-vote-btn"
+            onClick={() => onVote?.(post.id, 1)}
+            aria-label={post.userVote === 1 ? 'Remove upvote' : 'Upvote'}
+            aria-pressed={post.userVote === 1}
+          >
             <VoteUpGlyph size={16} active={post.userVote === 1} />
           </button>
           <span className="r-vote-count">{formatVoteScore(post.score)}</span>
-          <button type="button" className="r-vote-btn" onClick={() => onVote?.(post.id, -1)} aria-label="Downvote">
+          <button
+            type="button"
+            className="r-vote-btn"
+            onClick={() => onVote?.(post.id, -1)}
+            aria-label={post.userVote === -1 ? 'Remove downvote' : 'Downvote'}
+            aria-pressed={post.userVote === -1}
+          >
             <VoteDownGlyph size={16} active={post.userVote === -1} />
           </button>
         </div>

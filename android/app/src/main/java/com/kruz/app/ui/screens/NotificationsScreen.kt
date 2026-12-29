@@ -64,6 +64,7 @@ private fun notificationGroupKey(n: NotificationItem): String? {
             "repost:$target"
         }
         "follow" -> "follow"
+        "contact_joined" -> "contact_joined"
         "profile_visit" -> "profile_visit"
         "community_post" -> {
             val slug = n.targetCommunitySlug?.takeIf { it.isNotBlank() } ?: n.title.trim().lowercase()
@@ -108,6 +109,11 @@ private fun buildGroupHeadline(type: String, items: List<NotificationItem>, uniq
             actorCount == 2 && second != null -> "$primary and $second followed you"
             actorCount > 2 -> "$primary and ${actorCount - 1} others followed you"
             else -> "$primary followed you"
+        }
+        "contact_joined" -> when {
+            actorCount == 2 && second != null -> "$primary and $second joined Kruz"
+            actorCount > 2 -> "$primary and ${actorCount - 1} other contacts joined Kruz"
+            else -> items.first().title.ifBlank { "$primary just joined Kruz!" }
         }
         "profile_visit" -> when {
             actorCount == 2 && second != null -> "$primary and $second viewed your profile"
@@ -363,6 +369,7 @@ private fun notificationCategoryStyle(type: String): Pair<Color, ImageVector> {
         "repost" -> p.emerald to KruzIcons.RepeatBold
         "quote" -> p.emerald to KruzIcons.PencilSimpleLine
         "follow" -> Color(0xFF1D9BF0) to KruzIcons.UserFill
+        "contact_joined" -> Color(0xFF10B981) to KruzIcons.UserFill
         "profile_visit" -> Color(0xFF8B5CF6) to KruzIcons.UserFill
         "mention" -> p.brand to KruzIcons.At
         "message", "message_reaction", "group_join" -> Color(0xFF0EA5E9) to KruzIcons.ChatCircleDotsFill

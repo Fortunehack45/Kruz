@@ -9547,10 +9547,12 @@ fun KruzAppRoot(
                         }
                     }
 
+                    var lastObservedIncomingCallId by remember { mutableStateOf<String?>(null) }
                     LaunchedEffect(incomingCall?.id, activeCall?.id) {
                         if (isRobolectric || previewData != null || initialPreviewRoute != null) return@LaunchedEffect
                         val cur = incomingCall
                         if (cur != null && activeCall == null) {
+                            lastObservedIncomingCallId = cur.id
                             val host = cur.participants.firstOrNull { it.role == "host" } ?: cur.participants.firstOrNull()
                             val callMode = when (com.kruz.app.ui.screens.resolveCallVisualKind(cur)) {
                                 com.kruz.app.ui.screens.KruzCallVisualKind.GROUP -> "group"
@@ -9583,7 +9585,10 @@ fun KruzAppRoot(
                                 if (partArr.length() > 0) put("participant_avatars", partArr.toString())
                             }
                             com.kruz.app.push.KruzIncomingCallService.startIncomingCall(ctx, data)
-                        } else {
+                        } else if (activeCall != null || lastObservedIncomingCallId != null) {
+                            // Only stop ringing when a call is actually answered or an observed incoming call ended;
+                            // never kill an FCM-started ringtone during cold start while listMyCalls() is still loading.
+                            lastObservedIncomingCallId = null
                             com.kruz.app.push.KruzIncomingCallService.stop(ctx)
                         }
                     }

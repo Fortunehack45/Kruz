@@ -819,6 +819,7 @@ data class NotificationPrefs(
     val mentionsReplies: Boolean = true,
     val likesReposts: Boolean = true,
     val newFollowers: Boolean = true,
+    val contactJoined: Boolean = true,
     val profileVisits: Boolean = true,
     val directMessages: Boolean = true,
     val vibeCalls: Boolean = true,
@@ -832,6 +833,7 @@ data class NotificationPrefs(
         "mention", "reply", "comment", "comment_reply" -> mentionsReplies
         "like", "repost", "quote", "story_like", "comment_like" -> likesReposts
         "follow" -> newFollowers
+        "contact_joined" -> contactJoined && newFollowers
         "message", "message_reaction", "pinned_message", "group_join" -> directMessages
         "vibe", "call" -> vibeCalls
         "live", "space" -> liveSpaces

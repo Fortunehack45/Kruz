@@ -52,8 +52,9 @@ import kotlin.math.abs
 object KruzNotificationHelper {
     const val LEGACY_CHANNEL_CALLS = "kruz_calls"
     const val LEGACY_CHANNEL_CALLS_V2 = "kruz_calls_v2"
-    const val CHANNEL_CALLS = "kruz_calls_v3"
-    const val CHANNEL_CALLS_FGS = "kruz_calls_v3_fgs"
+    const val LEGACY_CHANNEL_CALLS_V3 = "kruz_calls_v3"
+    const val CHANNEL_CALLS = "kruz_calls_v4"
+    const val CHANNEL_CALLS_FGS = "kruz_calls_v4_fgs"
     const val CHANNEL_MESSAGES = "kruz_messages"
     const val CHANNEL_SOCIAL = "kruz_social_v2"
     const val CHANNEL_ACCOUNT = "kruz_account"
@@ -170,11 +171,14 @@ object KruzNotificationHelper {
 
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CALLS) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CALLS_V2) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_CALLS_V3) }
 
-        val ringtoneUri = runCatching {
-            RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        }.getOrNull() ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val ringtoneUri = android.provider.Settings.System.DEFAULT_RINGTONE_URI
+            ?: runCatching {
+                RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            }.getOrNull()
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
 
         val ringtoneAudioAttrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -570,7 +574,7 @@ object KruzNotificationHelper {
         val rawChannel = data["channel"].orEmpty()
         val resolvedChannel = when {
             rawChannel.isBlank() || rawChannel == "kruz_social" -> channelForKind(kind)
-            rawChannel == LEGACY_CHANNEL_CALLS || rawChannel == LEGACY_CHANNEL_CALLS_V2 -> CHANNEL_CALLS
+            rawChannel == LEGACY_CHANNEL_CALLS || rawChannel == LEGACY_CHANNEL_CALLS_V2 || rawChannel == LEGACY_CHANNEL_CALLS_V3 -> CHANNEL_CALLS
             else -> rawChannel
         }
 
@@ -770,14 +774,14 @@ object KruzNotificationHelper {
                 }
             }
 
-            "profile_visit" -> {
+            "profile_visit", "contact_joined" -> {
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText(rawBody))
                 builder.setCategory(NotificationCompat.CATEGORY_SOCIAL)
                 if (actorHandle.isNotBlank()) {
                     val viewAccountPi = buildMainActivityPendingIntent(
                         context = context,
-                        requestCode = ("view_account_${actorHandle}$acctSuffix").hashCode(),
-                        kind = "profile_visit",
+                        requestCode = ("view_account_${kind}_${actorHandle}$acctSuffix").hashCode(),
+                        kind = kind,
                         targetTab = "profile",
                         postId = "",
                         commentId = "",
@@ -792,7 +796,7 @@ object KruzNotificationHelper {
                     builder.addAction(
                         NotificationCompat.Action.Builder(
                             android.R.drawable.ic_menu_myplaces,
-                            "View account",
+                            if (kind == "contact_joined") "View profile" else "View account",
                             viewAccountPi,
                         ).build(),
                     )

@@ -310,9 +310,9 @@ class KruzNotificationAndServiceTest {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val callChannel = nm.getNotificationChannel(KruzNotificationHelper.CHANNEL_CALLS)
         assertNotNull(callChannel)
-        assertEquals("kruz_calls_v3", callChannel!!.id)
+        assertEquals("kruz_calls_v4", callChannel!!.id)
         assertEquals(NotificationManager.IMPORTANCE_HIGH, callChannel.importance)
-        assertNotNull("kruz_calls_v3 must carry device ringtone URI", callChannel.sound)
+        assertNotNull("kruz_calls_v4 must carry device ringtone URI", callChannel.sound)
         assertEquals(
             android.media.AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
             callChannel.audioAttributes?.usage,

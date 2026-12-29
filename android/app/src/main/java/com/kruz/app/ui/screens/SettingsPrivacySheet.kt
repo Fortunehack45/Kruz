@@ -687,6 +687,11 @@ fun SettingsPrivacySheet(
                             notifPrefs.newFollowers,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(newFollowers = it)) }
                         SettingsToggleItem(
+                            "Contacts joined Kruz",
+                            "Get notified using your saved contact name when friends join",
+                            notifPrefs.contactJoined,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(contactJoined = it)) }
+                        SettingsToggleItem(
                             "Profile visits",
                             "When someone views your profile",
                             notifPrefs.profileVisits,
@@ -736,6 +741,67 @@ fun SettingsPrivacySheet(
                             "Account status, verification & organization badges",
                             notifPrefs.accountAlerts,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(accountAlerts = it)) }
+
+                        SectionHeading("Contacts & Discovery")
+                        var contactsStatus by remember { mutableStateOf("Sync contacts to find friends on Kruz") }
+                        var contactsBusy by remember { mutableStateOf(false) }
+                        val contactsScope = rememberCoroutineScope()
+                        val contactsCtx = androidx.compose.ui.platform.LocalContext.current
+                        val contactsPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                        ) { granted ->
+                            if (granted) {
+                                contactsBusy = true
+                                contactsScope.launch {
+                                    val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(contactsCtx)
+                                    val res = com.kruz.app.data.KruzSupabaseClient.syncUserContacts(entries)
+                                    contactsBusy = false
+                                    contactsStatus = res.fold(
+                                        onSuccess = { m -> "Synced ${entries.size} contacts · ${m.size} friends on Kruz" },
+                                        onFailure = { e -> e.message ?: "Could not sync contacts right now." },
+                                    )
+                                }
+                            } else {
+                                contactsStatus = "Contacts permission was not granted."
+                            }
+                        }
+                        AccountActionRow(
+                            if (contactsBusy) "Syncing contacts..." else "Sync contacts now",
+                            contactsStatus,
+                            onClick = {
+                                if (contactsBusy) return@AccountActionRow
+                                if (com.kruz.app.data.KruzContactsManager.hasContactsPermission(contactsCtx)) {
+                                    contactsBusy = true
+                                    contactsScope.launch {
+                                        val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(contactsCtx)
+                                        val res = com.kruz.app.data.KruzSupabaseClient.syncUserContacts(entries)
+                                        contactsBusy = false
+                                        contactsStatus = res.fold(
+                                            onSuccess = { m -> "Synced ${entries.size} contacts · ${m.size} friends on Kruz" },
+                                            onFailure = { e -> e.message ?: "Could not sync contacts right now." },
+                                        )
+                                    }
+                                } else {
+                                    contactsPermLauncher.launch(android.Manifest.permission.READ_CONTACTS)
+                                }
+                            },
+                        )
+                        AccountActionRow(
+                            "Delete synced contacts",
+                            "Remove hashed contact data stored on Kruz",
+                            onClick = {
+                                if (contactsBusy) return@AccountActionRow
+                                contactsBusy = true
+                                contactsScope.launch {
+                                    val res = com.kruz.app.data.KruzSupabaseClient.deleteSyncedContacts()
+                                    contactsBusy = false
+                                    contactsStatus = res.fold(
+                                        onSuccess = { "Synced contacts deleted." },
+                                        onFailure = { e -> e.message ?: "Could not delete synced contacts." },
+                                    )
+                                }
+                            },
+                        )
 
                         SectionHeading("Diagnostics")
                         AccountActionRow(

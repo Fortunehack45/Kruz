@@ -422,6 +422,111 @@ public final class KruzBackendClient {
         return true
     }
 
+    public func signUpWithPhone(
+        phone: String,
+        dialCode: String,
+        countryCode: String,
+        password: String,
+        metadata: [String: Any] = [:]
+    ) async -> Result<[String: Any], Error> {
+        guard let e164 = KruzContactsManager.normalizePhoneE164(phone, defaultDialCode: dialCode) else {
+            return .failure(NSError(domain: "KruzAuth", code: 400, userInfo: [NSLocalizedDescriptionKey: "Enter a valid phone number."]))
+        }
+        var body: [String: Any] = [
+            "phone": e164,
+            "dial_code": dialCode,
+            "country_code": countryCode,
+            "password": password,
+        ]
+        if !metadata.isEmpty { body["data"] = metadata }
+        guard let req = buildRequest(method: "POST", urlString: "\(railwayBaseURL)/v1/auth/phone-signup", body: body, bearer: nil) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not create your account. Please try again."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req, isAuthEndpoint: true)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) || (obj["ok"] as? Bool) == false {
+                let raw = obj["error"] as? String
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(raw, fallback: "Could not create your account. Please try again.")]))
+            }
+            if let token = obj["access_token"] as? String,
+               let user = obj["user"] as? [String: Any],
+               let uid = user["id"] as? String {
+                persistSession(access: token, refresh: obj["refresh_token"] as? String, userId: uid, email: user["email"] as? String)
+            }
+            return .success(obj)
+        } catch {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
+    }
+
+    public func signInWithPhone(phone: String, dialCode: String = "+234", password: String) async -> Result<[String: Any], Error> {
+        guard let e164 = KruzContactsManager.normalizePhoneE164(phone, defaultDialCode: dialCode) else {
+            return .failure(NSError(domain: "KruzAuth", code: 400, userInfo: [NSLocalizedDescriptionKey: "Enter a valid phone number."]))
+        }
+        let body: [String: Any] = ["phone": e164, "dial_code": dialCode, "password": password]
+        guard let req = buildRequest(method: "POST", urlString: "\(railwayBaseURL)/v1/auth/phone-login", body: body, bearer: nil) else {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Incorrect phone number or password."]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req, isAuthEndpoint: true)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            if !(200...299).contains(http.statusCode) || (obj["ok"] as? Bool) == false {
+                let raw = obj["error"] as? String
+                return .failure(NSError(domain: "KruzAuth", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(raw, fallback: "Incorrect phone number or password.")]))
+            }
+            if let token = obj["access_token"] as? String,
+               let user = obj["user"] as? [String: Any],
+               let uid = user["id"] as? String {
+                persistSession(access: token, refresh: obj["refresh_token"] as? String, userId: uid, email: user["email"] as? String)
+            }
+            return .success(obj)
+        } catch {
+            return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: KruzErrorFormatter.friendly(error: error)]))
+        }
+    }
+
+    public func registerUserPhone(phoneE164: String, countryCode: String = "NG") async -> Bool {
+        guard let token = accessToken,
+              let req = buildRequest(
+                method: "POST",
+                urlString: "\(supabaseURL)/rest/v1/rpc/register_user_phone",
+                body: ["p_phone_e164": phoneE164, "p_country_code": countryCode, "p_verified": false],
+                bearer: token
+              ) else { return false }
+        guard let (_, http) = try? await performWithRefresh(req) else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
+    public func syncUserContacts(_ entries: [KruzHashedContactEntry]) async -> (ok: Bool, matchCount: Int) {
+        guard let token = accessToken else { return (false, 0) }
+        let payload = entries.prefix(2000).map { ["phone_hash": $0.phoneHash, "contact_name": $0.contactName] }
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/rpc/sync_user_contacts",
+            body: ["p_contacts": payload],
+            bearer: token
+        ) else { return (false, 0) }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["ok"] as? Bool) == true else { return (false, 0) }
+        let matches = obj["matches"] as? [[String: Any]] ?? []
+        return (true, matches.count)
+    }
+
+    public func deleteSyncedContacts() async -> Bool {
+        guard let token = accessToken,
+              let req = buildRequest(
+                method: "POST",
+                urlString: "\(supabaseURL)/rest/v1/rpc/delete_synced_contacts",
+                body: [:],
+                bearer: token
+              ) else { return false }
+        guard let (_, http) = try? await performWithRefresh(req) else { return false }
+        return (200...299).contains(http.statusCode)
+    }
+
     public func validateSession() async -> Bool {
         guard let token = accessToken, !token.isEmpty,
               let req = buildRequest(method: "GET", urlString: "\(supabaseURL)/auth/v1/user", bearer: token) else {

@@ -1119,6 +1119,9 @@ fun StoryComposerOverlay(
     var locationStyle by remember { mutableIntStateOf(0) } // 0 white | 1 dark | 2 coral
     var locationOffsetX by remember { mutableFloatStateOf(0f) }
     var locationOffsetY by remember { mutableFloatStateOf(0f) }
+    var textOffsetX by remember { mutableFloatStateOf(0f) }
+    var textOffsetY by remember { mutableFloatStateOf(0f) }
+    var activeDragTarget by remember { mutableStateOf<String?>(null) }
     var isDraggingSticker by remember { mutableStateOf(false) }
     var isOverTrash by remember { mutableStateOf(false) }
     var selectedMusic by remember { mutableStateOf<String?>(null) }
@@ -1660,20 +1663,71 @@ fun StoryComposerOverlay(
                     2 -> Color(0xFFFF4F04)
                     else -> Color.Transparent
                 }
-                Text(
-                    if (fontSpec.id == 4) textOverlay.uppercase() else textOverlay,
-                    color = if (pill == 1) Color(0xFF121216) else Color.White,
-                    fontSize = 22.sp,
-                    fontFamily = fontSpec.family,
-                    fontWeight = fontSpec.weight,
-                    letterSpacing = if (fontSpec.id == 4) 0.8.sp else 0.sp,
-                    textAlign = TextAlign.Center,
+                val txtFg = if (pill == 1) Color(0xFF121216) else Color.White
+                Row(
                     modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (textOffsetX * canvasW).roundToInt(),
+                                y = (textOffsetY * canvasH).roundToInt(),
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    activeDragTarget = "text"
+                                    isDraggingSticker = true
+                                },
+                                onDragCancel = {
+                                    activeDragTarget = null
+                                    isDraggingSticker = false
+                                    isOverTrash = false
+                                },
+                                onDragEnd = {
+                                    if (isOverTrash && activeDragTarget == "text") {
+                                        textOverlay = ""
+                                        textOffsetX = 0f
+                                        textOffsetY = 0f
+                                    }
+                                    activeDragTarget = null
+                                    isDraggingSticker = false
+                                    isOverTrash = false
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    textOffsetX = (textOffsetX + dragAmount.x / canvasW).coerceIn(-0.4f, 0.4f)
+                                    textOffsetY = (textOffsetY + dragAmount.y / canvasH).coerceIn(-0.4f, 0.4f)
+                                    isOverTrash = textOffsetY > 0.24f
+                                },
+                            )
+                        }
                         .clip(RoundedCornerShape(12.dp))
                         .background(txtBg)
-                        .clickable { textStyle = fontSpec.id * 3 + ((pill + 1) % 3) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                )
+                        .clickable { editingTextOverlay = true }
+                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (fontSpec.id == 4) textOverlay.uppercase() else textOverlay,
+                        color = txtFg,
+                        fontSize = 22.sp,
+                        fontFamily = fontSpec.family,
+                        fontWeight = fontSpec.weight,
+                        letterSpacing = if (fontSpec.id == 4) 0.8.sp else 0.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (pill == 1) Color(0x1F000000) else Color.White.copy(alpha = 0.24f))
+                            .clickable { textStyle = fontSpec.id * 3 + ((pill + 1) % 3) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Aa", color = txtFg, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
             }
             if (!selectedMusic.isNullOrBlank()) {
                 Row(
@@ -1723,17 +1777,22 @@ fun StoryComposerOverlay(
                     }
                     .pointerInput(Unit) {
                         detectDragGestures(
-                            onDragStart = { isDraggingSticker = true },
+                            onDragStart = {
+                                activeDragTarget = "location"
+                                isDraggingSticker = true
+                            },
                             onDragCancel = {
+                                activeDragTarget = null
                                 isDraggingSticker = false
                                 isOverTrash = false
                             },
                             onDragEnd = {
-                                if (isOverTrash) {
+                                if (isOverTrash && activeDragTarget == "location") {
                                     locationLabel = null
                                     locationOffsetX = 0f
                                     locationOffsetY = 0f
                                 }
+                                activeDragTarget = null
                                 isDraggingSticker = false
                                 isOverTrash = false
                             },

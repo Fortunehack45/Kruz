@@ -130,7 +130,7 @@ async function getFcmAccessToken(sa) {
 function normalizeAndroidChannel(channel) {
   const clean = String(channel || '').trim();
   if (!clean || clean === 'kruz_social') return 'kruz_social_v2';
-  if (clean === 'kruz_calls' || clean === 'kruz_calls_v2') return 'kruz_calls_v3';
+  if (clean === 'kruz_calls' || clean === 'kruz_calls_v2' || clean === 'kruz_calls_v3') return 'kruz_calls_v4';
   return clean;
 }
 
@@ -247,6 +247,10 @@ function enforceDataBudget(stringData, rawData) {
     'silent',
     'recipient_user_id',
     'recipient_handle',
+    'actor_handle',
+    'actor_avatar_url',
+    'contact_name',
+    'target_tab',
   ]);
   const trimOrder = Object.keys(stringData)
     .filter((k) => !protectedKeys.has(k))
@@ -303,11 +307,13 @@ export function buildFcmMessage({
   enforceDataBudget(stringData, data);
 
   if (resolvedPlatform === 'ios') {
+    const kindLower = String(stringData.kind || '').trim().toLowerCase();
     const isSilentCallDismiss =
-      String(stringData.kind || '').trim().toLowerCase() === 'call' &&
+      kindLower === 'call' &&
       (String(stringData.status || '').trim().toLowerCase() === 'ended' ||
         String(stringData.status || '').trim().toLowerCase() === 'declined' ||
         String(stringData.silent || '').trim().toLowerCase() === 'true');
+    const isIncomingCall = kindLower === 'call' && !isSilentCallDismiss;
 
     if (isSilentCallDismiss) {
       return {
@@ -342,6 +348,7 @@ export function buildFcmMessage({
               body: stringData.body,
             },
             sound: 'default',
+            ...(isIncomingCall ? { 'interruption-level': 'time-sensitive' } : {}),
             'content-available': 1,
           },
         },
@@ -349,7 +356,11 @@ export function buildFcmMessage({
     };
   }
 
-  const isCallChannel = resolvedChannel === 'kruz_calls' || resolvedChannel === 'kruz_calls_v2' || resolvedChannel === 'kruz_calls_v3';
+  const isCallChannel =
+    resolvedChannel === 'kruz_calls' ||
+    resolvedChannel === 'kruz_calls_v2' ||
+    resolvedChannel === 'kruz_calls_v3' ||
+    resolvedChannel === 'kruz_calls_v4';
   return {
     token,
     data: stringData,

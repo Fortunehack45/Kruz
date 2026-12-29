@@ -404,6 +404,142 @@ object KruzSupabaseClient {
             }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not sign in. Check your connection.")) }
         }
 
+    suspend fun signUpWithPhone(
+        context: Context,
+        phone: String,
+        dialCode: String,
+        countryCode: String,
+        password: String,
+        metadata: JSONObject? = null,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val e164 = KruzContactsManager.normalizePhoneE164(phone, dialCode)
+                ?: throw IllegalStateException("Enter a valid phone number.")
+            val body = JSONObject()
+                .put("phone", e164)
+                .put("dial_code", dialCode)
+                .put("country_code", countryCode)
+                .put("password", password)
+            if (metadata != null && metadata.length() > 0) {
+                body.put("data", metadata)
+            }
+            val res = requestRailwayRaw("POST", "/v1/auth/phone-signup", body.toString(), null)
+            val json = runCatching { JSONObject(res.second) }.getOrNull() ?: JSONObject()
+            if (res.first !in 200..299 || json.optBoolean("ok", true).not()) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not create your account. Please try again."))
+            }
+            saveSession(context, json)
+            json
+        }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not create account. Check your connection.")) }
+    }
+
+    suspend fun signInWithPhone(
+        context: Context,
+        phone: String,
+        dialCode: String = "+234",
+        password: String,
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val e164 = KruzContactsManager.normalizePhoneE164(phone, dialCode)
+                ?: throw IllegalStateException("Enter a valid phone number.")
+            val body = JSONObject()
+                .put("phone", e164)
+                .put("dial_code", dialCode)
+                .put("password", password)
+            val res = requestRailwayRaw("POST", "/v1/auth/phone-login", body.toString(), null)
+            val json = runCatching { JSONObject(res.second) }.getOrNull() ?: JSONObject()
+            if (res.first !in 200..299 || json.optBoolean("ok", true).not()) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Incorrect phone number or password."))
+            }
+            saveSession(context, json)
+            json
+        }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not sign in. Check your connection.")) }
+    }
+
+    suspend fun registerUserPhone(
+        phoneE164: String,
+        countryCode: String = "NG",
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = accessToken ?: throw IllegalStateException("Please sign in first.")
+            val body = JSONObject()
+                .put("p_phone_e164", phoneE164)
+                .put("p_country_code", countryCode)
+                .put("p_verified", false)
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/register_user_phone", body.toString(), token)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not save your phone number."))
+            }
+            JSONObject(res.second)
+        }
+    }
+
+    suspend fun syncUserContacts(entries: List<HashedContactEntry>): Result<List<MatchedContactFriend>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val token = accessToken ?: throw IllegalStateException("Please sign in first.")
+                val arr = JSONArray()
+                entries.take(2000).forEach { e ->
+                    arr.put(
+                        JSONObject()
+                            .put("phone_hash", e.phoneHash)
+                            .put("contact_name", e.contactName),
+                    )
+                }
+                val body = JSONObject().put("p_contacts", arr)
+                val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/sync_user_contacts", body.toString(), token)
+                if (res.first !in 200..299) {
+                    throw IllegalStateException(parseErrorMessage(res.second, "Could not sync your contacts right now."))
+                }
+                val json = JSONObject(res.second)
+                if (!json.optBoolean("ok", false)) {
+                    throw IllegalStateException(json.optString("error").ifBlank { "Could not sync your contacts right now." })
+                }
+                val matches = json.optJSONArray("matches") ?: JSONArray()
+                buildList {
+                    for (i in 0 until matches.length()) {
+                        val o = matches.optJSONObject(i) ?: continue
+                        val id = optClean(o, "id") ?: continue
+                        val handle = optClean(o, "handle") ?: continue
+                        add(
+                            MatchedContactFriend(
+                                id = id,
+                                handle = handle,
+                                displayName = optClean(o, "display_name") ?: handle,
+                                avatarUrl = optClean(o, "avatar_url"),
+                                avatarShape = optClean(o, "avatar_shape") ?: "circle",
+                                accountTier = optClean(o, "account_tier") ?: "free",
+                                contactName = optClean(o, "contact_name") ?: handle,
+                                isFollowing = o.optBoolean("is_following", false),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun deleteSyncedContacts(): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = accessToken ?: throw IllegalStateException("Please sign in first.")
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/delete_synced_contacts", "{}", token)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not remove synced contacts."))
+            }
+            JSONObject(res.second).optInt("deleted_count", 0)
+        }
+    }
+
+    suspend fun getPhoneAndContactsStatus(): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = accessToken ?: throw IllegalStateException("Please sign in first.")
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/get_my_phone_and_contacts_status", "{}", token)
+            if (res.first !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(res.second, "Could not load contacts status."))
+            }
+            JSONObject(res.second)
+        }
+    }
+
     suspend fun refreshSession(context: Context): Boolean = withContext(Dispatchers.IO) {
         val rt = refreshToken
         if (rt.isNullOrBlank()) return@withContext false

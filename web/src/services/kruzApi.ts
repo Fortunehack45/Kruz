@@ -2970,3 +2970,94 @@ export async function togglePinAchievement(slug: string): Promise<{ ok: boolean;
 }
 
 export { uploadKruzMedia };
+
+export const KRUZ_API_BASE = 'https://kruz-production.up.railway.app';
+
+export async function signUpWithPhoneWeb(payload: {
+  phone: string;
+  dial_code: string;
+  country_code: string;
+  password: string;
+  data?: Record<string, unknown>;
+}): Promise<{ ok: boolean; error?: string; access_token?: string; refresh_token?: string; user?: unknown }> {
+  try {
+    const res = await fetch(`${KRUZ_API_BASE}/v1/auth/phone-signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) {
+      return { ok: false, error: json.error || 'Could not create your account. Please try again.' };
+    }
+    if (json.access_token && json.refresh_token) {
+      await supabase.auth.setSession({
+        access_token: json.access_token,
+        refresh_token: json.refresh_token,
+      });
+    }
+    return { ok: true, ...json };
+  } catch {
+    return { ok: false, error: 'Could not connect. Check your internet and try again.' };
+  }
+}
+
+export async function signInWithPhoneWeb(payload: {
+  phone: string;
+  dial_code: string;
+  password: string;
+}): Promise<{ ok: boolean; error?: string; access_token?: string; refresh_token?: string; user?: unknown }> {
+  try {
+    const res = await fetch(`${KRUZ_API_BASE}/v1/auth/phone-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) {
+      return { ok: false, error: json.error || 'Incorrect phone number or password.' };
+    }
+    if (json.access_token && json.refresh_token) {
+      await supabase.auth.setSession({
+        access_token: json.access_token,
+        refresh_token: json.refresh_token,
+      });
+    }
+    return { ok: true, ...json };
+  } catch {
+    return { ok: false, error: 'Could not connect. Check your internet and try again.' };
+  }
+}
+
+export async function registerUserPhoneWeb(phoneE164: string, countryCode = 'NG'): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase.rpc('register_user_phone', {
+    p_phone_e164: phoneE164,
+    p_country_code: countryCode,
+    p_verified: false,
+  });
+  if (error) return { ok: false, error: 'Could not save your phone number.' };
+  if (data && typeof data === 'object' && (data as { ok?: boolean }).ok === false) {
+    return { ok: false, error: String((data as { error?: string }).error || 'Could not save your phone number.') };
+  }
+  return { ok: true };
+}
+
+export async function syncUserContactsWeb(
+  contacts: Array<{ phone_hash: string; contact_name: string }>,
+): Promise<{ ok: boolean; syncedCount: number; matches: import('../utils/phoneContacts').MatchedContactFriend[]; error?: string }> {
+  const { data, error } = await supabase.rpc('sync_user_contacts', { p_contacts: contacts.slice(0, 2000) });
+  if (error) return { ok: false, syncedCount: 0, matches: [], error: 'Could not sync contacts right now.' };
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  if (d.ok === false) return { ok: false, syncedCount: 0, matches: [], error: String(d.error || 'Could not sync contacts.') };
+  return {
+    ok: true,
+    syncedCount: Number(d.synced_count ?? 0),
+    matches: Array.isArray(d.matches) ? (d.matches as import('../utils/phoneContacts').MatchedContactFriend[]) : [],
+  };
+}
+
+export async function deleteSyncedContactsWeb(): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('delete_synced_contacts');
+  if (error) return { ok: false, error: 'Could not delete synced contacts.' };
+  return { ok: true };
+}

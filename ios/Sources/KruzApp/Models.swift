@@ -1271,6 +1271,7 @@ public struct NotificationPrefs: Codable, Hashable {
     public var mentionsReplies: Bool = true
     public var likesReposts: Bool = true
     public var newFollowers: Bool = true
+    public var contactJoined: Bool = true
     public var profileVisits: Bool = true
     public var directMessages: Bool = true
     public var vibeCalls: Bool = true
@@ -1287,6 +1288,7 @@ public struct NotificationPrefs: Codable, Hashable {
         mentionsReplies: Bool = true,
         likesReposts: Bool = true,
         newFollowers: Bool = true,
+        contactJoined: Bool = true,
         profileVisits: Bool = true,
         directMessages: Bool = true,
         vibeCalls: Bool = true,
@@ -1302,6 +1304,7 @@ public struct NotificationPrefs: Codable, Hashable {
         self.mentionsReplies = mentionsReplies
         self.likesReposts = likesReposts
         self.newFollowers = newFollowers
+        self.contactJoined = contactJoined
         self.profileVisits = profileVisits
         self.directMessages = directMessages
         self.vibeCalls = vibeCalls
@@ -1317,6 +1320,7 @@ public struct NotificationPrefs: Codable, Hashable {
         case "mention", "reply", "comment", "comment_reply": return mentionsReplies
         case "like", "repost", "quote", "story_like", "comment_like": return likesReposts
         case "follow": return newFollowers
+        case "contact_joined": return contactJoined && newFollowers
         case "message", "message_reaction", "pinned_message", "group_join": return directMessages
         case "vibe", "call": return vibeCalls
         case "live", "space": return liveSpaces
@@ -1339,6 +1343,7 @@ public struct NotificationPrefs: Codable, Hashable {
             "mentions_replies": mentionsReplies,
             "likes_reposts": likesReposts,
             "new_followers": newFollowers,
+            "contact_joined": contactJoined,
             "profile_visits": profileVisits,
             "direct_messages": directMessages,
             "vibe_calls": vibeCalls,
@@ -1359,6 +1364,7 @@ public struct NotificationPrefs: Codable, Hashable {
             mentionsReplies: (d["mentions_replies"] as? Bool) ?? true,
             likesReposts: (d["likes_reposts"] as? Bool) ?? true,
             newFollowers: (d["new_followers"] as? Bool) ?? true,
+            contactJoined: (d["contact_joined"] as? Bool) ?? true,
             profileVisits: (d["profile_visits"] as? Bool) ?? true,
             directMessages: (d["direct_messages"] as? Bool) ?? true,
             vibeCalls: (d["vibe_calls"] as? Bool) ?? true,

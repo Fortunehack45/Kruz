@@ -673,8 +673,14 @@ img { display: block; }
    FULL-SCREEN X-STYLE EDIT PROFILE PAGE (KRUZ BREATHE)
    ============================================================================ */
 .edit-profile-page {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 460px;
+  height: var(--kruz-vh, 100dvh);
   z-index: 90;
   background: var(--bg-canvas);
   display: flex;
@@ -937,12 +943,19 @@ img { display: block; }
    FULL-SCREEN THREAD EXPANSION PAGES (X & REDDIT NATIVE STYLE)
    ============================================================================ */
 .thread-page {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 460px;
+  height: var(--kruz-vh, 100dvh);
   z-index: 65;
   background: var(--bg-canvas);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   animation: slideInRight 0.16s ease-out;
 }
 @keyframes slideInRight { from { transform: translateX(18px); opacity: 0.8; } to { transform: translateX(0); opacity: 1; } }
@@ -1217,7 +1230,8 @@ img { display: block; }
 /* TikTok Comment Bottom Sheet (100% opaque — zero bleed-through) */
 .tt-comment-sheet {
   width: 100%;
-  height: 66%;
+  height: 62%;
+  max-height: 78%;
   background: #151518;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 24px 24px 0 0;
@@ -1261,6 +1275,7 @@ img { display: block; }
 
 .tt-comment-list {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 12px 14px 16px;
   display: flex;
@@ -2091,13 +2106,19 @@ img { display: block; }
    CHAT HUB & SHARED NATIVE CONTROLS
    ============================================================================ */
 .full-page-overlay {
-  position: absolute;
-  inset: 0;
-  bottom: var(--kruz-kbd-inset, 0px);
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 460px;
+  height: var(--kruz-vh, 100dvh);
   z-index: 88;
   background: var(--bg-canvas);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   animation: slideInRight 0.16s ease-out;
 }
 .full-page-header {
@@ -2533,7 +2554,7 @@ img { display: block; }
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
 }
-.sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80; display: flex; flex-direction: column; justify-content: flex-end; }
+.sheet-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80; display: flex; flex-direction: column; justify-content: flex-end; }
 .sheet-panel { width: 100%; max-height: 88%; background: var(--bg-canvas); border-top: 1px solid var(--border-strong); border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden; padding-bottom: var(--safe-bottom); animation: kruzSheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .sheet-handle { width: 34px; height: 4px; border-radius: 99px; background: var(--border-strong); margin: 10px auto 4px; flex-shrink: 0; }
 .sheet-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 18px 12px; border-bottom: 1px solid var(--border-hairline); flex-shrink: 0; }
@@ -3023,15 +3044,19 @@ img { display: block; }
   position: sticky;
   top: 56px;
   z-index: 20;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
   padding: 8px 14px;
   background: var(--bg-canvas);
   border-bottom: none;
   flex-shrink: 0;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
 }
+.profile-pill-tabs::-webkit-scrollbar { display: none; }
 
 .profile-pill-tabs::after {
   content: '';
@@ -3064,6 +3089,9 @@ img { display: block; }
 
 .profile-pill-tab {
   height: 34px;
+  padding: 0 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: 999px;
   display: flex;
   align-items: center;
@@ -4457,6 +4485,11 @@ img { display: block; }
 
   .mobile-shell .thread-page,
   .mobile-shell .full-page-overlay {
+    position: absolute;
+    inset: 0;
+    left: 0;
+    transform: none;
+    height: 100%;
     max-width: 100%;
     width: 100%;
     border-radius: 0;

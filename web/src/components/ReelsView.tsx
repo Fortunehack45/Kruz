@@ -121,8 +121,8 @@ export function ReelsView({
   const lastTapRef = useRef<number>(0);
   const commentSheet = useDraggableSheet({
     allowExpand: true,
-    defaultHeight: '66%',
-    expandedHeight: '92%',
+    defaultHeight: '62%',
+    expandedHeight: '82%',
     onDismiss: () => { setCommentReelId(null); setReplyTo(null); },
   });
 

@@ -321,7 +321,34 @@ fun OnboardingAuthScreen(
     // Multi-step signup state
     var fullName by remember { mutableStateOf("") }
     var usePhone by remember { mutableStateOf(false) }
+    var selectedCountryCode by remember { mutableStateOf("NG") }
+    var selectedDialCode by remember { mutableStateOf("+234") }
     var emailOrPhone by remember { mutableStateOf("") }
+    var pendingHashedContacts by remember { mutableStateOf<List<com.kruz.app.data.HashedContactEntry>>(emptyList()) }
+    var contactsStatusMsg by remember { mutableStateOf<String?>(null) }
+    var contactsBusy by remember { mutableStateOf(false) }
+    var contactsGranted by remember { mutableStateOf(com.kruz.app.data.KruzContactsManager.hasContactsPermission(ctx)) }
+    val contactsPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        contactsGranted = granted
+        if (granted) {
+            contactsBusy = true
+            contactsStatusMsg = null
+            scope.launch {
+                val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(ctx, selectedDialCode)
+                pendingHashedContacts = entries
+                contactsBusy = false
+                contactsStatusMsg = if (entries.isNotEmpty()) {
+                    "${entries.size} contacts ready. We'll notify you when friends join Kruz!"
+                } else {
+                    "No phone contacts found on this device."
+                }
+            }
+        } else {
+            contactsStatusMsg = "No problem — you can sync contacts later in Settings."
+        }
+    }
     var dobMonthIdx by remember { mutableIntStateOf(2) } // Mar
     var dobDay by remember { mutableIntStateOf(14) }
     var dobYear by remember { mutableIntStateOf(2004) }
@@ -473,11 +500,18 @@ fun OnboardingAuthScreen(
 
     fun submitRealSignup() {
         if (signupBusy) return
-        val email = emailOrPhone.trim()
+        val rawContact = emailOrPhone.trim()
+        val normalizedPhone = if (usePhone) {
+            com.kruz.app.data.KruzContactsManager.normalizePhoneE164(rawContact, selectedDialCode)
+        } else null
         val finalName = fullName.trim().take(16)
         val finalHandle = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
-        if (finalName.isBlank() || usePhone || !AUTH_EMAIL_REGEX.matches(email)) {
-            signupError = "Enter your name and a valid email address to create an account."
+        if (finalName.isBlank() || (usePhone && normalizedPhone == null) || (!usePhone && !AUTH_EMAIL_REGEX.matches(rawContact))) {
+            signupError = if (usePhone) {
+                "Enter your name and a valid phone number to create an account."
+            } else {
+                "Enter your name and a valid email address to create an account."
+            }
             stage = "signup_1"
             return
         }
@@ -523,7 +557,18 @@ fun OnboardingAuthScreen(
                 .put("dob", dobIso)
                 .put("gender", selectedGender)
                 .put("interests", org.json.JSONArray(selectedInterests.toList()))
-            val res = KruzSupabaseClient.signUpWithEmail(ctx, email, password, metadata = signupMeta)
+            val res = if (usePhone && normalizedPhone != null) {
+                KruzSupabaseClient.signUpWithPhone(
+                    ctx,
+                    phone = normalizedPhone,
+                    dialCode = selectedDialCode,
+                    countryCode = selectedCountryCode,
+                    password = password,
+                    metadata = signupMeta,
+                )
+            } else {
+                KruzSupabaseClient.signUpWithEmail(ctx, rawContact, password, metadata = signupMeta)
+            }
             if (res.isFailure) {
                 signupError = res.exceptionOrNull()?.message ?: "Could not create account. Check your connection."
                 signupBusy = false
@@ -533,7 +578,11 @@ fun OnboardingAuthScreen(
             val hasSession = !json?.optString("access_token").isNullOrBlank() && KruzSupabaseClient.isSignedIn
             if (!hasSession) {
                 signupBusy = false
-                loginError = "Account created! Check your email to confirm, then log in — your name and @$finalHandle are saved."
+                loginError = if (usePhone) {
+                    "Account created! Log in with your phone number to finish setup."
+                } else {
+                    "Account created! Check your email to confirm, then log in — your name and @$finalHandle are saved."
+                }
                 stage = "login"
                 return@launch
             }
@@ -562,6 +611,12 @@ fun OnboardingAuthScreen(
                 signupBusy = false
                 return@launch
             }
+            if (usePhone && normalizedPhone != null) {
+                KruzSupabaseClient.registerUserPhone(normalizedPhone, selectedCountryCode)
+            }
+            if (pendingHashedContacts.isNotEmpty()) {
+                KruzSupabaseClient.syncUserContacts(pendingHashedContacts)
+            }
             val uid = KruzSupabaseClient.currentUserId
             if (!uid.isNullOrBlank()) {
                 joinedSquads.forEach { slug ->
@@ -584,6 +639,7 @@ fun OnboardingAuthScreen(
             "signup_4" -> "signup_3"
             "signup_5" -> "signup_4"
             "signup_6" -> "signup_5"
+            "signup_7" -> "signup_6"
             else -> "welcome"
         }
     }
@@ -672,18 +728,23 @@ fun OnboardingAuthScreen(
                 },
                 onSubmit = {
                     if (loginBusy) return@LoginAuthScreen
-                    val email = loginIdentifier.trim()
-                    if (!AUTH_EMAIL_REGEX.matches(email)) {
-                        loginError = "Enter the email address registered with your account."
+                    val rawId = loginIdentifier.trim()
+                    val isPhoneLogin = com.kruz.app.data.KruzContactsManager.looksLikePhoneNumber(rawId)
+                    if (!isPhoneLogin && !AUTH_EMAIL_REGEX.matches(rawId)) {
+                        loginError = "Enter your email address or phone number."
                     } else if (loginPassword.length < 6) {
                         loginError = "Password must be at least 6 characters."
                     } else {
                         loginBusy = true
                         loginError = null
                         scope.launch {
-                            val res = KruzSupabaseClient.signInWithEmail(ctx, email, loginPassword)
+                            val res = if (isPhoneLogin) {
+                                KruzSupabaseClient.signInWithPhone(ctx, rawId, selectedDialCode, loginPassword)
+                            } else {
+                                KruzSupabaseClient.signInWithEmail(ctx, rawId, loginPassword)
+                            }
                             if (res.isFailure) {
-                                loginError = res.exceptionOrNull()?.message ?: "Invalid email or password."
+                                loginError = res.exceptionOrNull()?.message ?: "Incorrect login details."
                                 loginBusy = false
                                 return@launch
                             }
@@ -692,7 +753,7 @@ fun OnboardingAuthScreen(
                                 KruzSupabaseClient.fetchTable("profiles", "id=eq.$uid&limit=1").optJSONObject(0)
                             } else null
                             val resolvedName = prof?.let { KruzSupabaseClient.optClean(it, "display_name") }?.take(16) ?: "Kruz User"
-                            val resolvedHandle = prof?.let { KruzSupabaseClient.optClean(it, "handle") } ?: email.substringBefore("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
+                            val resolvedHandle = prof?.let { KruzSupabaseClient.optClean(it, "handle") } ?: rawId.substringBefore("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
                             val resolvedHub = prof?.let { KruzSupabaseClient.optClean(it, "campus") } ?: selectedHub
                             val resolvedAvatarUrl = prof?.let { KruzSupabaseClient.optClean(it, "avatar_url") }
                             loginBusy = false
@@ -705,8 +766,8 @@ fun OnboardingAuthScreen(
                 val step = cur.removePrefix("signup_").toIntOrNull() ?: 1
                 SignupOnboardingScaffold(
                     step = step,
-                    totalSteps = 6,
-                    showSkip = step in 4..5,
+                    totalSteps = 7,
+                    showSkip = step in 4..6,
                     onBack = {
                         if (step <= 1) {
                             if (onCancelToApp != null) onCancelToApp() else stage = "welcome"
@@ -715,7 +776,7 @@ fun OnboardingAuthScreen(
                         }
                     },
                     onSkip = {
-                        if (step in 4..5) {
+                        if (step in 4..6) {
                             stage = "signup_${step + 1}"
                         }
                     },
@@ -726,6 +787,12 @@ fun OnboardingAuthScreen(
                             onFullNameChange = { if (it.length <= 16) fullName = it; signupError = null },
                             usePhone = usePhone,
                             onToggleUsePhone = { usePhone = !usePhone; emailOrPhone = ""; signupError = null },
+                            countryCode = selectedCountryCode,
+                            dialCode = selectedDialCode,
+                            onSelectCountry = { cc, dial ->
+                                selectedCountryCode = cc
+                                selectedDialCode = dial
+                            },
                             emailOrPhone = emailOrPhone,
                             onEmailOrPhoneChange = { emailOrPhone = it; signupError = null },
                             monthIdx = dobMonthIdx,
@@ -804,6 +871,32 @@ fun OnboardingAuthScreen(
                                 selectedInterests = if (selectedInterests.contains(topic)) selectedInterests - topic else selectedInterests + topic
                             },
                             onNext = { stage = "signup_6" },
+                        )
+                        6 -> SignupContactsStep(
+                            contactsGranted = contactsGranted,
+                            contactsCount = pendingHashedContacts.size,
+                            busy = contactsBusy,
+                            statusMessage = contactsStatusMsg,
+                            onAllowContacts = {
+                                if (com.kruz.app.data.KruzContactsManager.hasContactsPermission(ctx)) {
+                                    contactsGranted = true
+                                    contactsBusy = true
+                                    contactsStatusMsg = null
+                                    scope.launch {
+                                        val entries = com.kruz.app.data.KruzContactsManager.readDeviceContacts(ctx, selectedDialCode)
+                                        pendingHashedContacts = entries
+                                        contactsBusy = false
+                                        contactsStatusMsg = if (entries.isNotEmpty()) {
+                                            "${entries.size} contacts ready. We'll notify you when friends join Kruz!"
+                                        } else {
+                                            "No phone contacts found on this device."
+                                        }
+                                    }
+                                } else {
+                                    contactsPermLauncher.launch(android.Manifest.permission.READ_CONTACTS)
+                                }
+                            },
+                            onContinue = { stage = "signup_7" },
                         )
                         else -> SignupStarterPackStep(
                             squads = starterSquads,
@@ -1318,7 +1411,9 @@ private fun LoginAuthScreen(
 ) {
     val p = LocalKruzPalette.current
     val (_, _, blinkY) = rememberMascotAnimation(4400)
-    val canLogin = !busy && AUTH_EMAIL_REGEX.matches(identifier.trim()) && password.length >= 6
+    val canLogin = !busy &&
+        (AUTH_EMAIL_REGEX.matches(identifier.trim()) || com.kruz.app.data.KruzContactsManager.looksLikePhoneNumber(identifier.trim())) &&
+        password.length >= 6
 
     Column(
         modifier = Modifier
@@ -1593,6 +1688,9 @@ private fun ColumnScope.SignupAccountStep(
     onFullNameChange: (String) -> Unit,
     usePhone: Boolean,
     onToggleUsePhone: () -> Unit,
+    countryCode: String,
+    dialCode: String,
+    onSelectCountry: (String, String) -> Unit,
     emailOrPhone: String,
     onEmailOrPhoneChange: (String) -> Unit,
     monthIdx: Int,
@@ -1609,10 +1707,14 @@ private fun ColumnScope.SignupAccountStep(
 ) {
     val p = LocalKruzPalette.current
     var activeDobPicker by remember { mutableStateOf<String?>(null) } // null | "month" | "day" | "year"
+    var showCountryPicker by remember { mutableStateOf(false) }
     val maxDay = daysInGregorianMonth(monthIdx, year)
     val safeDay = day.coerceIn(1, maxDay)
     val age = exactAgeYears(monthIdx, safeDay, year)
-    val canProceed = fullName.trim().isNotEmpty() && !usePhone && AUTH_EMAIL_REGEX.matches(emailOrPhone.trim()) && gender.isNotBlank()
+    val phoneValid = com.kruz.app.data.KruzContactsManager.normalizePhoneE164(emailOrPhone.trim(), dialCode) != null
+    val canProceed = fullName.trim().isNotEmpty() &&
+        (if (usePhone) phoneValid else AUTH_EMAIL_REGEX.matches(emailOrPhone.trim())) &&
+        gender.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -1651,13 +1753,78 @@ private fun ColumnScope.SignupAccountStep(
 
         Spacer(Modifier.height(14.dp))
 
-        // Email or Phone field + toggle
-        AuthCleanField(
-            value = emailOrPhone,
-            onValueChange = onEmailOrPhoneChange,
-            placeholder = if (usePhone) "Phone number" else "Email address",
-            keyboardType = if (usePhone) KeyboardType.Phone else KeyboardType.Email,
-        )
+        // Email or Phone field + Country code selector + toggle
+        if (usePhone) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.bgSubtle)
+                        .border(1.dp, if (showCountryPicker) KruzBrandOrange else p.borderHairline, RoundedCornerShape(14.dp))
+                        .clickable { showCountryPicker = !showCountryPicker }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "$countryCode $dialCode",
+                        color = p.inkPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Box(modifier = Modifier.weight(1f)) {
+                    AuthCleanField(
+                        value = emailOrPhone,
+                        onValueChange = onEmailOrPhoneChange,
+                        placeholder = "803 123 4567",
+                        keyboardType = KeyboardType.Phone,
+                    )
+                }
+            }
+            if (showCountryPicker) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    com.kruz.app.data.KruzContactsManager.COUNTRY_DIAL_CODES.forEach { cc ->
+                        val active = cc.code == countryCode && cc.dial == dialCode
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) KruzBrandOrange else p.bgSubtle)
+                                .border(1.dp, if (active) Color.Transparent else p.borderHairline, CircleShape)
+                                .clickable {
+                                    onSelectCountry(cc.code, cc.dial)
+                                    showCountryPicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                cc.label,
+                                color = if (active) Color.White else p.inkPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            AuthCleanField(
+                value = emailOrPhone,
+                onValueChange = onEmailOrPhoneChange,
+                placeholder = "Email address",
+                keyboardType = KeyboardType.Email,
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1809,13 +1976,14 @@ private fun ColumnScope.SignupAccountStep(
         }
         if (usePhone) {
             Text(
-                "Phone SMS verification is not enabled yet. Use email to create an account.",
-                color = KruzBrandOrange,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
+                "We'll use your phone number for sign-in and private contact matching. It's never shown on your profile.",
+                color = p.inkMuted,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-        } else if (error != null) {
+        }
+        if (error != null) {
             Text(
                 error,
                 color = KruzBrandOrange,
@@ -2572,7 +2740,112 @@ private fun ColumnScope.SignupInterestsStep(
     Spacer(Modifier.height(16.dp))
 }
 
-/** Step 6: Starter Pack Squads & Creators (clean hairline list rows, zero clipping). */
+/** Step 6: Opt-in privacy-safe Contacts discovery step (skippable). */
+@Composable
+private fun ColumnScope.SignupContactsStep(
+    contactsGranted: Boolean,
+    contactsCount: Int,
+    busy: Boolean,
+    statusMessage: String?,
+    onAllowContacts: () -> Unit,
+    onContinue: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Spacer(Modifier.height(12.dp))
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(KruzBrandOrange.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                KruzIcons.UsersThreeFill,
+                contentDescription = null,
+                tint = KruzBrandOrange,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Text(
+            "Find friends from your contacts",
+            color = p.inkPrimary,
+            fontFamily = KruzFontFamily,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 26.sp,
+            letterSpacing = (-0.8).sp,
+        )
+        Text(
+            "Get notified right away when someone you know joins Kruz — using the name you saved them under.",
+            color = p.inkSecondary,
+            fontSize = 14.5.sp,
+            lineHeight = 20.sp,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(p.bgSubtle)
+                .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Private by design",
+                color = p.inkPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                "Phone numbers are hashed privately on your device before syncing. Your address book is never shown publicly, and you can delete synced contacts anytime in Settings.",
+                color = p.inkMuted,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+            )
+        }
+        if (statusMessage != null) {
+            Text(
+                statusMessage,
+                color = if (contactsGranted && contactsCount > 0) Color(0xFF10B981) else p.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+    if (!contactsGranted || contactsCount == 0) {
+        AuthPrimaryButton(
+            label = if (busy) "Syncing contacts..." else "Allow contacts access",
+            enabled = !busy,
+            onClick = onAllowContacts,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Continue without contacts",
+            color = p.inkMuted,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onContinue)
+                .padding(vertical = 10.dp),
+        )
+    } else {
+        AuthPrimaryButton(
+            label = "Continue",
+            enabled = !busy,
+            onClick = onContinue,
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+}
+
+/** Step 7: Starter Pack Squads & Creators (clean hairline list rows, zero clipping). */
 @Composable
 private fun ColumnScope.SignupStarterPackStep(
     squads: List<OnboardSquad>,
