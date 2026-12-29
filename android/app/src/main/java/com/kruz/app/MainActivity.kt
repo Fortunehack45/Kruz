@@ -2649,7 +2649,8 @@ fun KruzAppRoot(
                             title = KruzSupabaseClient.optClean(r, "title") ?: "",
                             body = KruzSupabaseClient.optClean(r, "body") ?: "",
                             mediaItems = mediaList,
-                            score = r.optInt("upvotes_count", 0) - r.optInt("downvotes_count", 0),
+                            score = r.optInt("upvotes_count", 0),
+                            downvotes = r.optInt("downvotes_count", 0),
                             userVote = mySquadVotes[postId] ?: 0,
                             joined = slugKey in joinedLowerSet,
                             bookmarked = postId in myBookmarkedPosts,
@@ -3371,7 +3372,8 @@ fun KruzAppRoot(
                                 title = KruzSupabaseClient.optClean(row, "title").orEmpty(),
                                 body = KruzSupabaseClient.optClean(row, "body").orEmpty(),
                                 mediaItems = mediaItems,
-                                score = row.optInt("upvotes_count", 0) - row.optInt("downvotes_count", 0),
+                                score = row.optInt("upvotes_count", 0),
+                                downvotes = row.optInt("downvotes_count", 0),
                                 reposts = row.optInt("reposts_count", 0),
                                 commentCount = maxOf(row.optInt("replies_count", 0), cRows.size),
                                 comments = sqComments,
@@ -4390,22 +4392,28 @@ fun KruzAppRoot(
                     val voteSquad: (String, Int) -> Unit = { id, dir ->
                         val current = threads.find { it.id == id }
                         val prevVote = current?.userVote ?: 0
-                        val next = com.kruz.app.ui.screens.nextSquadVote(prevVote, dir)
+                        val updated = com.kruz.app.ui.screens.applySilentSquadVote(
+                            upvotes = current?.score ?: 0,
+                            downvotes = current?.downvotes ?: 0,
+                            currentVote = prevVote,
+                            direction = dir,
+                        )
                         val seq = (voteSeqByPost[id] ?: 0) + 1
                         voteSeqByPost[id] = seq
                         threads = threads.map {
                             if (it.id == id) {
-                                it.copy(userVote = next, score = it.score + (next - it.userVote))
+                                it.copy(userVote = updated.vote, score = updated.upvotes, downvotes = updated.downvotes)
                             } else it
                         }
                         if (KruzSupabaseClient.isSignedIn) {
                             scope.launch {
-                                KruzSupabaseClient.setSquadVoteRpc(id, next).onSuccess { res ->
+                                KruzSupabaseClient.setSquadVoteRpc(id, updated.vote).onSuccess { res ->
                                     if (voteSeqByPost[id] == seq) {
-                                        val authVote = res.optInt("vote", next)
-                                        val authScore = res.optInt("score", threads.find { it.id == id }?.score ?: 0)
+                                        val authVote = res.optInt("vote", updated.vote)
+                                        val authUp = res.optInt("upvotes_count", updated.upvotes)
+                                        val authDown = res.optInt("downvotes_count", updated.downvotes)
                                         threads = threads.map {
-                                            if (it.id == id) it.copy(userVote = authVote, score = authScore) else it
+                                            if (it.id == id) it.copy(userVote = authVote, score = authUp, downvotes = authDown) else it
                                         }
                                     }
                                 }

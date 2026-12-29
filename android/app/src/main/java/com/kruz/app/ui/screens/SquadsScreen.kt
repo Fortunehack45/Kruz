@@ -88,11 +88,39 @@ private fun countTree(c: SquadCommentItem): Int = 1 + c.children.sumOf { countTr
 private fun squadAvatarFor(author: String, anonymousMask: Boolean): Int? = null
 
 /**
- * Single-step Squads vote transition.
- * Every tap moves the vote by at most 1 so downvoting an upvoted post goes 3 -> 2 -> 1 (never 3 -> 1).
+ * 1-tap Squads vote toggle/switch for silent downvote UX:
+ *  - Tapping the active arrow removes the vote (0).
+ *  - Tapping the opposite arrow switches straight to that direction (-1 <-> +1) in 1 tap.
  */
-fun nextSquadVote(currentVote: Int, direction: Int): Int =
-    if (currentVote == 0) direction.coerceIn(-1, 1) else 0
+fun nextSquadVote(currentVote: Int, direction: Int): Int {
+    val dir = direction.coerceIn(-1, 1)
+    return if (currentVote == dir) 0 else dir
+}
+
+data class SquadVoteResult(val vote: Int, val upvotes: Int, val downvotes: Int) {
+    val netScore: Int get() = upvotes - downvotes
+}
+
+/**
+ * Computes optimistic silent-downvote state with equal 1:1 ranking weight:
+ *  - `upvotes` (displayed count) only reflects upvotes (never drops on silent downvote, never goes negative).
+ *  - `downvotes` tracks real downvotes silently so `netScore = upvotes - downvotes` keeps equal 1:1 weight.
+ */
+fun applySilentSquadVote(
+    upvotes: Int,
+    downvotes: Int,
+    currentVote: Int,
+    direction: Int,
+): SquadVoteResult {
+    val next = nextSquadVote(currentVote, direction)
+    val upDelta = (if (next == 1) 1 else 0) - (if (currentVote == 1) 1 else 0)
+    val downDelta = (if (next == -1) 1 else 0) - (if (currentVote == -1) 1 else 0)
+    return SquadVoteResult(
+        vote = next,
+        upvotes = (upvotes + upDelta).coerceAtLeast(0),
+        downvotes = (downvotes + downDelta).coerceAtLeast(0),
+    )
+}
 
 /** Full-bleed Reddit-style Squads feed & collapsible comment tree with KZ Post Market pill. */
 @Composable
@@ -1364,9 +1392,9 @@ fun SquadsScreen(
             }
             .let { list ->
                 when (sortBy) {
-                    "Top" -> list.sortedByDescending { it.score }
+                    "Top" -> list.sortedByDescending { it.score - it.downvotes }
                     "New" -> list.sortedByDescending { if (it.timeAgo == "now") 1 else 0 }
-                    "Rising" -> list.sortedByDescending { (if (it.timeAgo == "now") 10_000 else 0) + (it.commentCount + it.reposts) * 2 + it.score / 4 }
+                    "Rising" -> list.sortedByDescending { (if (it.timeAgo == "now") 10_000 else 0) + (it.commentCount + it.reposts) * 2 + (it.score - it.downvotes) / 4 }
                     else -> list.sortedByDescending { sq ->
                         if (sq.timeAgo == "now") 1_000_000.0
                         else {
@@ -1377,7 +1405,7 @@ fun SquadsScreen(
                             KruzRustEngine.rankSquadHotV16(
                                 com.kruz.app.core.SquadRankInputV16(
                                     upvotes = sq.score.coerceAtLeast(0).toDouble(),
-                                    downvotes = (-sq.score).coerceAtLeast(0).toDouble(),
+                                    downvotes = sq.downvotes.coerceAtLeast(0).toDouble(),
                                     comments = sq.commentCount.toDouble(),
                                     dwellSecs = sq.avgDwellMs / 1000.0,
                                     interestMatch = overlap * 0.5 + tw * 0.5 + joinedBoost,
@@ -1809,7 +1837,7 @@ private fun CommentBranch(
     val isSelfComment = (!currentUserId.isNullOrBlank() && comment.authorId == currentUserId) ||
         (!comment.anonymousMask && currentUserHandle.isNotBlank() && comment.author.equals(currentUserHandle, ignoreCase = true))
     val vote = commentVotes[comment.id] ?: comment.userVote
-    val score = comment.score + vote - comment.userVote
+    val score = (comment.score + (if (vote == 1) 1 else 0) - (if (comment.userVote == 1) 1 else 0)).coerceAtLeast(0)
     val hasChildren = comment.children.isNotEmpty()
     val drawRail = hasChildren && depth < 4
 

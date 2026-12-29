@@ -197,12 +197,12 @@ struct SquadsView: View {
                 }
                 let filtered: [SquadThreadItem] = {
                     switch feedSort {
-                    case "Top": return baseFiltered.sorted { $0.score > $1.score }
+                    case "Top": return baseFiltered.sorted { ($0.score - $0.downvotes) > ($1.score - $1.downvotes) }
                     case "New": return baseFiltered.sorted { ($0.timeAgo == "now" ? 1 : 0) > ($1.timeAgo == "now" ? 1 : 0) }
                     case "Rising":
                         return baseFiltered.sorted {
-                            (($0.timeAgo == "now" ? 10_000 : 0) + ($0.commentCount + $0.reposts) * 2 + $0.score / 4) >
-                            (($1.timeAgo == "now" ? 10_000 : 0) + ($1.commentCount + $1.reposts) * 2 + $1.score / 4)
+                            (($0.timeAgo == "now" ? 10_000 : 0) + ($0.commentCount + $0.reposts) * 2 + ($0.score - $0.downvotes) / 4) >
+                            (($1.timeAgo == "now" ? 10_000 : 0) + ($1.commentCount + $1.reposts) * 2 + ($1.score - $1.downvotes) / 4)
                         }
                     default:
                         return baseFiltered.sorted { a, b in
@@ -214,7 +214,7 @@ struct SquadsView: View {
                                 return KruzRustEngine.rankSquadHotV16(
                                     SquadRankInputV16(
                                         upvotes: Double(max(0, sq.score)),
-                                        downvotes: Double(max(0, -sq.score)),
+                                        downvotes: Double(max(0, sq.downvotes)),
                                         comments: Double(sq.commentCount),
                                         dwellSecs: Double(sq.avgDwellMs) / 1000.0,
                                         interestMatch: overlap * 0.5 + tw * 0.5 + joinedBoost,
@@ -336,8 +336,12 @@ struct SquadsView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Button {
-                        let next = nextSquadVote(current: val.userVote, direction: 1)
-                        item.wrappedValue.score += (next - val.userVote)
+                        let prev = val.userVote
+                        let next = nextSquadVote(current: prev, direction: 1)
+                        let upDelta = (next == 1 ? 1 : 0) - (prev == 1 ? 1 : 0)
+                        let downDelta = (next == -1 ? 1 : 0) - (prev == -1 ? 1 : 0)
+                        item.wrappedValue.score = max(0, val.score + upDelta)
+                        item.wrappedValue.downvotes = max(0, val.downvotes + downDelta)
                         item.wrappedValue.userVote = next
                         Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
                     } label: {
@@ -348,8 +352,12 @@ struct SquadsView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(val.userVote == 1 ? palette.upvote : (val.userVote == -1 ? palette.downvote : palette.inkSecondary))
                     Button {
-                        let next = nextSquadVote(current: val.userVote, direction: -1)
-                        item.wrappedValue.score += (next - val.userVote)
+                        let prev = val.userVote
+                        let next = nextSquadVote(current: prev, direction: -1)
+                        let upDelta = (next == 1 ? 1 : 0) - (prev == 1 ? 1 : 0)
+                        let downDelta = (next == -1 ? 1 : 0) - (prev == -1 ? 1 : 0)
+                        item.wrappedValue.score = max(0, val.score + upDelta)
+                        item.wrappedValue.downvotes = max(0, val.downvotes + downDelta)
                         item.wrappedValue.userVote = next
                         Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
                     } label: {
@@ -759,13 +767,13 @@ struct SquadsView: View {
     }
 
     private func nextSquadVote(current: Int, direction: Int) -> Int {
-        current == 0 ? direction : 0
+        current == direction ? 0 : direction
     }
 
     private func commentBranch(_ comment: SquadCommentItem, depth: Int, threadBinding: Binding<SquadThreadItem>) -> AnyView {
         let isCollapsed = collapsedIds.contains(comment.id)
         let vote = commentVotes[comment.id] ?? comment.userVote
-        let score = comment.score + vote - comment.userVote
+        let score = max(0, comment.score + (vote == 1 ? 1 : 0) - (comment.userVote == 1 ? 1 : 0))
         let hasChildren = !comment.children.isEmpty
         let drawRail = hasChildren && depth < 4
         let railColor = comment.isOp ? palette.brand.opacity(0.42) : (depth == 0 ? palette.borderStrong : palette.borderHairline)

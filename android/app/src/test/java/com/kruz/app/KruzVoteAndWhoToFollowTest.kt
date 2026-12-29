@@ -3,13 +3,13 @@ package com.kruz.app
 import com.kruz.app.model.PulseReplyItem
 import com.kruz.app.ui.screens.MAX_WHO_TO_FOLLOW
 import com.kruz.app.ui.screens.PINNED_WHO_TO_FOLLOW_ID
+import com.kruz.app.ui.screens.applySilentSquadVote
 import com.kruz.app.ui.screens.nextSquadVote
 import com.kruz.app.ui.screens.orderWhoToFollow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.abs
 import kotlin.random.Random
 
 class KruzVoteAndWhoToFollowTest {
@@ -17,25 +17,47 @@ class KruzVoteAndWhoToFollowTest {
     private data class Candidate(val id: String, val handle: String, val featured: Boolean = false)
 
     @Test
-    fun nextSquadVoteAlwaysStepsByExactlyOne() {
-        // Specifically verify downvoting an upvoted post (score 3) goes 3 -> 2 (delta -1), never 3 -> 1 (delta -2)
-        assertEquals(0, nextSquadVote(currentVote = 1, direction = -1))
-        assertEquals(-1, nextSquadVote(currentVote = 0, direction = -1))
-        assertEquals(0, nextSquadVote(currentVote = -1, direction = 1))
-        assertEquals(1, nextSquadVote(currentVote = 0, direction = 1))
-        assertEquals(0, nextSquadVote(currentVote = 1, direction = 1))
-        assertEquals(0, nextSquadVote(currentVote = -1, direction = -1))
+    fun applySilentSquadVoteKeepsDisplayedUpvotesCleanAndWeightsDownvoteOneToOne() {
+        // Neutral (2 up, 0 down) -> Upvote (+1) => displayed 3, net 3
+        val up = applySilentSquadVote(upvotes = 2, downvotes = 0, currentVote = 0, direction = 1)
+        assertEquals(1, up.vote)
+        assertEquals(3, up.upvotes)
+        assertEquals(0, up.downvotes)
+        assertEquals(3, up.netScore)
 
-        for (cur in listOf(-1, 0, 1)) {
-            for (dir in listOf(-1, 1)) {
-                val next = nextSquadVote(cur, dir)
-                assertEquals(
-                    "Transition ($cur, $dir) -> $next must change score by 1",
-                    1,
-                    abs(next - cur),
-                )
-            }
-        }
+        // Upvoted (3 up, 0 down) -> Downvote (-1) in 1 tap => purple (-1), displayed 2 (NOT 1!), net 1
+        val switchDown = applySilentSquadVote(upvotes = 3, downvotes = 0, currentVote = 1, direction = -1)
+        assertEquals(-1, switchDown.vote)
+        assertEquals(2, switchDown.upvotes)
+        assertEquals(1, switchDown.downvotes)
+        assertEquals(1, switchDown.netScore)
+
+        // Neutral (2 up, 0 down) -> Downvote (-1) => silent purple (-1), displayed stays 2, net drops to 1
+        val silentDown = applySilentSquadVote(upvotes = 2, downvotes = 0, currentVote = 0, direction = -1)
+        assertEquals(-1, silentDown.vote)
+        assertEquals(2, silentDown.upvotes)
+        assertEquals(1, silentDown.downvotes)
+        assertEquals(1, silentDown.netScore)
+
+        // Downvoted (2 up, 1 down) -> Remove downvote (-1) => neutral (0), displayed 2, net returns to 2
+        val removeDown = applySilentSquadVote(upvotes = 2, downvotes = 1, currentVote = -1, direction = -1)
+        assertEquals(0, removeDown.vote)
+        assertEquals(2, removeDown.upvotes)
+        assertEquals(0, removeDown.downvotes)
+        assertEquals(2, removeDown.netScore)
+
+        // Downvoted (2 up, 1 down) -> Upvote (+1) in 1 tap => orange (+1), displayed 3, net 3
+        val switchUp = applySilentSquadVote(upvotes = 2, downvotes = 1, currentVote = -1, direction = 1)
+        assertEquals(1, switchUp.vote)
+        assertEquals(3, switchUp.upvotes)
+        assertEquals(0, switchUp.downvotes)
+        assertEquals(3, switchUp.netScore)
+
+        // Check toggle helper directly
+        assertEquals(0, nextSquadVote(1, 1))
+        assertEquals(0, nextSquadVote(-1, -1))
+        assertEquals(-1, nextSquadVote(1, -1))
+        assertEquals(1, nextSquadVote(-1, 1))
     }
 
     @Test

@@ -549,6 +549,7 @@ public struct SquadThreadItem: Identifiable, Hashable {
     public var imageName: String? = nil
     public var mediaItems: [PostMediaItem] = []
     public var score: Int
+    public var downvotes: Int = 0
     public var userVote: Int = 0
     public var joined: Bool = false
     public var bookmarked: Bool = false

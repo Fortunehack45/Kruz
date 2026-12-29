@@ -645,7 +645,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         mediaItems: mediaList,
         affiliatedOrg: isAnonPost ? undefined : author.affiliatedOrg,
         affiliatedOrgAvatarUrl: isAnonPost ? undefined : author.affiliatedOrgAvatarUrl,
-        score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
+        score: Number(r.upvotes_count || 0),
+        downvotes: Number(r.downvotes_count || 0),
         replyCount: Math.max(Number(r.replies_count || 0), rawComments.length),
         userVote: squadVoteMap.get(pid) || 0,
         joined: joinedCommSet.has(slugRaw.toLowerCase()),
@@ -1776,13 +1777,31 @@ export const PINNED_WHO_TO_FOLLOW_ID = 'b388ea86-562a-4059-93e1-a396942860a1';
 export const MAX_WHO_TO_FOLLOW = 10;
 
 /**
- * Single-step Squads vote transition.
- * Every tap moves the vote by at most 1:
- *  (0, +1) -> +1, (+1, +1) -> 0, (+1, -1) -> 0,
- *  (0, -1) -> -1, (-1, -1) -> 0, (-1, +1) -> 0.
+ * 1-tap Squads vote toggle/switch for silent downvote UX:
+ *  - Tapping the active arrow removes the vote (0).
+ *  - Tapping the opposite arrow switches straight to that direction (-1 <-> +1) in 1 tap.
  */
 export function nextSquadVote(currentVote: -1 | 0 | 1, direction: -1 | 1): -1 | 0 | 1 {
-  return currentVote === 0 ? direction : 0;
+  return currentVote === direction ? 0 : direction;
+}
+
+/**
+ * Computes optimistic silent-downvote state with equal 1:1 ranking weight:
+ *  - Displayed count (`upvotes`) only reflects upvotes (never drops on silent downvote, never goes negative).
+ *  - `downvotes` tracks real downvotes silently so `netScore = upvotes - downvotes` gives exact 1:1 weight.
+ */
+export function applySilentSquadVote(
+  upvotes: number,
+  downvotes: number,
+  currentVote: -1 | 0 | 1,
+  direction: -1 | 1,
+): { vote: -1 | 0 | 1; upvotes: number; downvotes: number; netScore: number } {
+  const vote = nextSquadVote(currentVote, direction);
+  const upDelta = (vote === 1 ? 1 : 0) - (currentVote === 1 ? 1 : 0);
+  const downDelta = (vote === -1 ? 1 : 0) - (currentVote === -1 ? 1 : 0);
+  const nextUp = Math.max(0, upvotes + upDelta);
+  const nextDown = Math.max(0, downvotes + downDelta);
+  return { vote, upvotes: nextUp, downvotes: nextDown, netScore: nextUp - nextDown };
 }
 
 /**
@@ -1831,15 +1850,19 @@ export function buildWhoToFollowList<T extends { id?: string; handle: string; is
 export async function setSquadVote(
   postId: string,
   direction: -1 | 0 | 1,
-): Promise<{ ok: boolean; vote: -1 | 0 | 1; score: number } | null> {
+): Promise<{ ok: boolean; vote: -1 | 0 | 1; upvotes: number; downvotes: number; score: number } | null> {
   const { data, error } = await supabase.rpc('set_squad_vote', { p_post_id: postId, p_direction: direction });
   if (error || !data) return null;
   const r: any = data;
   const v = Number(r.vote ?? direction);
+  const up = Number(r.upvotes_count ?? Math.max(0, Number(r.score ?? 0)));
+  const down = Number(r.downvotes_count ?? 0);
   return {
     ok: Boolean(r.ok),
     vote: v === 1 ? 1 : v === -1 ? -1 : 0,
-    score: Number(r.score ?? 0),
+    upvotes: up,
+    downvotes: down,
+    score: Number(r.score ?? (up - down)),
   };
 }
 
@@ -2377,7 +2400,8 @@ export async function fetchSinglePostByIdWithComments(
         body: String(r.body || ''),
         mediaItems,
         imageUrl: mediaItems[0]?.url,
-        score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
+        score: Number(r.upvotes_count || 0),
+        downvotes: Number(r.downvotes_count || 0),
         replyCount: Math.max(Number(r.replies_count || 0), cRows.length),
         reposts: Number(r.reposts_count || 0),
         comments,

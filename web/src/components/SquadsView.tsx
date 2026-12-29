@@ -156,7 +156,7 @@ function CommentNode({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const curVote = votes[comment.id] ?? comment.userVote ?? 0;
-  const displayScore = comment.score + curVote - (comment.userVote ?? 0);
+  const displayScore = Math.max(0, comment.score + (curVote === 1 ? 1 : 0) - ((comment.userVote ?? 0) === 1 ? 1 : 0));
   const hasChildren = Boolean(comment.children?.length);
   const drawRail = hasChildren && depth < 4;
   const avatarSrc = comment.anonymousMask ? undefined : (comment.authorAvatarUrl || squadAvatarFor(comment.author, comment.anonymousMask));
@@ -648,7 +648,8 @@ export function SquadsView({
         p.community.toLowerCase().includes(query.toLowerCase());
       return boardOk && qOk;
     });
-    if (sortBy === 'top') return base.slice().sort((a, b) => b.score - a.score).map((p) => p.id);
+    const netOf = (p: SquadPost) => p.score - (p.downvotes || 0);
+    if (sortBy === 'top') return base.slice().sort((a, b) => netOf(b) - netOf(a)).map((p) => p.id);
     if (sortBy === 'new') {
       return base
         .slice()
@@ -666,15 +667,15 @@ export function SquadsView({
         .sort((a, b) => {
           const aNow = a.timeAgo === 'now' ? 1 : 0;
           const bNow = b.timeAgo === 'now' ? 1 : 0;
-          return (bNow * 10000 + ((b.replyCount ?? b.comments.length) + (b.reposts ?? 0)) * 2 + b.score / 4) -
-            (aNow * 10000 + ((a.replyCount ?? a.comments.length) + (a.reposts ?? 0)) * 2 + a.score / 4);
+          return (bNow * 10000 + ((b.replyCount ?? b.comments.length) + (b.reposts ?? 0)) * 2 + netOf(b) / 4) -
+            (aNow * 10000 + ((a.replyCount ?? a.comments.length) + (a.reposts ?? 0)) * 2 + netOf(a) / 4);
         })
         .map((p) => p.id);
     }
     const scores = rankSquadsV16Batch(
       base.map((p) => {
         const up = Math.max(0, p.score);
-        const down = Math.max(0, -p.score);
+        const down = Math.max(0, p.downvotes || 0);
         const topics = inferPostTopics(p.flair, p.community, `${p.title} ${p.body}`);
         const { interestOverlap, topicWeight } = rankingSignals
           ? computeTopicAffinityInputs(rankingSignals, topics)

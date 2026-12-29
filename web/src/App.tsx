@@ -68,11 +68,11 @@ import {
   markConversationUnread,
   markNotificationsReadWeb,
   recordStoryView,
+  applySilentSquadVote,
   batchRecordPostViews,
   buildWhoToFollowList,
   fetchMyRankingSignals,
   MAX_WHO_TO_FOLLOW,
-  nextSquadVote,
   seedOnboardingInterestSignals,
   removePulseOrThreadChild,
   togglePinAchievement,
@@ -2647,17 +2647,21 @@ export function App() {
               onVoteSquad={(id, dir) => {
                 const target = squadPosts.find((p) => p.id === id);
                 const cur = (target?.userVote || 0) as -1 | 0 | 1;
-                const next = nextSquadVote(cur, dir);
+                const updated = applySilentSquadVote(target?.score || 0, target?.downvotes || 0, cur, dir);
                 const seq = (squadVoteSeqRef.current[id] || 0) + 1;
                 squadVoteSeqRef.current[id] = seq;
                 setSquadPosts((prev) =>
-                  prev.map((p) => (p.id === id ? { ...p, userVote: next, score: p.score + (next - (p.userVote || 0)) } : p)),
+                  prev.map((p) =>
+                    p.id === id ? { ...p, userVote: updated.vote, score: updated.upvotes, downvotes: updated.downvotes } : p,
+                  ),
                 );
                 if (authUserId && isUuid(id)) {
-                  void setSquadVote(id, next).then((res) => {
+                  void setSquadVote(id, updated.vote).then((res) => {
                     if (res && res.ok && squadVoteSeqRef.current[id] === seq) {
                       setSquadPosts((prev) =>
-                        prev.map((p) => (p.id === id ? { ...p, userVote: res.vote, score: res.score } : p)),
+                        prev.map((p) =>
+                          p.id === id ? { ...p, userVote: res.vote, score: res.upvotes, downvotes: res.downvotes } : p,
+                        ),
                       );
                     }
                   });
@@ -3259,17 +3263,21 @@ export function App() {
                   onVote={(id, dir) => {
                     const target = squadPosts.find((p) => p.id === id);
                     const cur = (target?.userVote || 0) as -1 | 0 | 1;
-                    const next = nextSquadVote(cur, dir);
+                    const updated = applySilentSquadVote(target?.score || 0, target?.downvotes || 0, cur, dir);
                     const seq = (squadVoteSeqRef.current[id] || 0) + 1;
                     squadVoteSeqRef.current[id] = seq;
                     setSquadPosts((prev) =>
-                      prev.map((p) => (p.id === id ? { ...p, userVote: next, score: p.score + (next - (p.userVote || 0)) } : p)),
+                      prev.map((p) =>
+                        p.id === id ? { ...p, userVote: updated.vote, score: updated.upvotes, downvotes: updated.downvotes } : p,
+                      ),
                     );
                     if (authUserId && isUuid(id)) {
-                      void setSquadVote(id, next).then((res) => {
+                      void setSquadVote(id, updated.vote).then((res) => {
                         if (res && res.ok && squadVoteSeqRef.current[id] === seq) {
                           setSquadPosts((prev) =>
-                            prev.map((p) => (p.id === id ? { ...p, userVote: res.vote, score: res.score } : p)),
+                            prev.map((p) =>
+                              p.id === id ? { ...p, userVote: res.vote, score: res.upvotes, downvotes: res.downvotes } : p,
+                            ),
                           );
                         }
                       });
@@ -5719,10 +5727,14 @@ export function App() {
                 } else {
                   const sq = squadPosts.find((s) => s.id === pid);
                   if (sq) {
-                    const nextVote: 1 | 0 = sq.userVote === 1 ? 0 : 1;
-                    const delta = nextVote - (sq.userVote ?? 0);
-                    setSquadPosts((prev) => prev.map((s) => (s.id === pid ? { ...s, userVote: nextVote, score: s.score + delta } : s)));
-                    if (authUserId && isUuid(pid)) void supabase.rpc('set_squad_vote', { p_post_id: pid, p_vote: nextVote });
+                    const cur = (sq.userVote ?? 0) as -1 | 0 | 1;
+                    const updated = applySilentSquadVote(sq.score || 0, sq.downvotes || 0, cur, 1);
+                    setSquadPosts((prev) =>
+                      prev.map((s) =>
+                        s.id === pid ? { ...s, userVote: updated.vote, score: updated.upvotes, downvotes: updated.downvotes } : s,
+                      ),
+                    );
+                    if (authUserId && isUuid(pid)) void setSquadVote(pid, updated.vote);
                   }
                 }
               }}

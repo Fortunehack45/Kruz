@@ -283,6 +283,7 @@ export interface SquadComment {
   timeAgo: string;
   body: string;
   score: number;
+  downvotes?: number;
   replyCount?: number;
   userVote?: 1 | -1 | 0;
   liked?: boolean;
@@ -318,6 +319,7 @@ export interface SquadPost {
   affiliatedOrg?: string;
   affiliatedOrgAvatarUrl?: string;
   score: number;
+  downvotes?: number;
   replyCount?: number;
   userVote?: 1 | -1 | 0;
   joined?: boolean;

@@ -333,6 +333,7 @@ data class SquadThreadItem(
     @DrawableRes val imageRes: Int? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
     val score: Int,
+    val downvotes: Int = 0,
     val userVote: Int = 0,
     val joined: Boolean = false,
     val bookmarked: Boolean = false,
