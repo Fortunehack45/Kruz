@@ -118,6 +118,66 @@ suspend fun applyPhotoFilterToFile(context: Context, sourceUri: Uri, filterName:
         }.getOrDefault(sourceUri)
     }
 
+/** Maximum single Story video duration (2 minutes = 120,000 ms). */
+const val MAX_STORY_VIDEO_SECONDS = 120
+const val MAX_STORY_VIDEO_DURATION_MS = 120_000L
+/** Story-safe HD bitrate (~5 Mbps = ~75 MB max for a full 2-minute 1080p video, comfortably under the 100 MB storage cap). */
+const val STORY_VIDEO_MAX_BITRATE_BPS = 5_000_000
+
+/**
+ * Pure helper to clamp a video trim window [startFrac, endFrac] so the selected clip
+ * stays within [minClipMs, maxSelectionMs] (when maxSelectionMs > 0).
+ * Moving start shifts end forward only if needed; moving end pulls start only if needed.
+ */
+fun clampTrimFractions(
+    totalDurationMs: Long,
+    newStartFrac: Float,
+    newEndFrac: Float,
+    maxSelectionMs: Long = 0L,
+    movingStart: Boolean = false,
+    minClipMs: Long = 1_000L,
+): Pair<Float, Float> {
+    if (totalDurationMs <= 0L) return 0f to 1f
+    val minFrac = (minClipMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0.01f, 0.5f)
+    val maxFrac = if (maxSelectionMs in 1L until totalDurationMs) {
+        (maxSelectionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(minFrac, 1f)
+    } else 1f
+    var s = newStartFrac.coerceIn(0f, (1f - minFrac).coerceAtLeast(0f))
+    var e = newEndFrac.coerceIn(minFrac, 1f)
+    if (e - s < minFrac) {
+        if (movingStart) {
+            e = (s + minFrac).coerceAtMost(1f)
+            s = (e - minFrac).coerceAtLeast(0f)
+        } else {
+            s = (e - minFrac).coerceAtLeast(0f)
+            e = (s + minFrac).coerceAtMost(1f)
+        }
+    }
+    if (e - s > maxFrac) {
+        if (movingStart) {
+            e = (s + maxFrac).coerceAtMost(1f)
+            s = (e - maxFrac).coerceAtLeast(0f)
+        } else {
+            s = (e - maxFrac).coerceAtLeast(0f)
+            e = (s + maxFrac).coerceAtMost(1f)
+        }
+    }
+    return s.coerceIn(0f, 1f) to e.coerceIn(0f, 1f)
+}
+
+/** Reads the exact media duration in milliseconds for any local content/file URI. */
+suspend fun readVideoDurationMs(context: Context, sourceUri: Uri): Long = withContext(Dispatchers.IO) {
+    val mmr = MediaMetadataRetriever()
+    return@withContext runCatching {
+        if (sourceUri.scheme.equals("file", ignoreCase = true) && !sourceUri.path.isNullOrBlank()) {
+            mmr.setDataSource(sourceUri.path!!)
+        } else {
+            mmr.setDataSource(context, sourceUri)
+        }
+        mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    }.getOrDefault(0L).also { runCatching { mmr.release() } }
+}
+
 /** Pure Android MediaExtractor + MediaMuxer trimmer preserving rotation and optionally stripping audio. */
 suspend fun trimMp4Video(
     context: Context,
@@ -171,7 +231,8 @@ suspend fun trimMp4Video(
         val info = MediaCodec.BufferInfo()
         val startUs = (startMs * 1000L).coerceAtLeast(0L)
         val endUs = if (endMs > startMs) endMs * 1000L else Long.MAX_VALUE
-        if (startUs > 0L) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        if (startUs > 0L) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        var basePtsUs = -1L
 
         while (true) {
             val trackIdx = extractor.sampleTrackIndex
@@ -186,11 +247,10 @@ suspend fun trimMp4Video(
             if (info.size < 0) break
             val pts = extractor.sampleTime
             if (pts > endUs) break
-            if (pts >= startUs) {
-                info.presentationTimeUs = (pts - startUs).coerceAtLeast(0L)
-                info.flags = extractor.sampleFlags
-                muxer!!.writeSampleData(dstTrack, buf, info)
-            }
+            if (basePtsUs < 0L) basePtsUs = pts
+            info.presentationTimeUs = (pts - basePtsUs).coerceAtLeast(0L)
+            info.flags = extractor.sampleFlags
+            muxer!!.writeSampleData(dstTrack, buf, info)
             extractor.advance()
         }
         muxer!!.stop()
@@ -219,6 +279,7 @@ fun KruzMediaEditToolbar(
     videoDurationMs: Long = 0L,
     trimStartFrac: Float = 0f,
     trimEndFrac: Float = 1f,
+    maxSelectionMs: Long = 0L,
     onTrimChange: (startFrac: Float, endFrac: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
@@ -297,21 +358,51 @@ fun KruzMediaEditToolbar(
             if (videoDurationMs > 1_000L) {
                 val startMs = (videoDurationMs * trimStartFrac).toLong()
                 val endMs = (videoDurationMs * trimEndFrac).toLong()
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val selectedMs = (endMs - startMs).coerceAtLeast(0L)
+                val isCapped = maxSelectionMs in 1L until videoDurationMs
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Trim", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${formatEditorMs(startMs)} - ${formatEditorMs(endMs)}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (isCapped) "Trim · ${formatEditorMs(maxSelectionMs)} max" else "Trim",
+                            color = if (isCapped) brand else Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "${formatEditorMs(startMs)} - ${formatEditorMs(endMs)} (${formatEditorMs(selectedMs)})",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Slider(
                             value = trimStartFrac,
-                            onValueChange = { v -> onTrimChange(v.coerceIn(0f, (trimEndFrac - 0.1f).coerceAtLeast(0f)), trimEndFrac) },
+                            onValueChange = { v ->
+                                val (s, e) = clampTrimFractions(
+                                    totalDurationMs = videoDurationMs,
+                                    newStartFrac = v,
+                                    newEndFrac = trimEndFrac,
+                                    maxSelectionMs = maxSelectionMs,
+                                    movingStart = true,
+                                )
+                                onTrimChange(s, e)
+                            },
                             colors = SliderDefaults.colors(thumbColor = brand, activeTrackColor = brand, inactiveTrackColor = Color(0x33FFFFFF)),
                             modifier = Modifier.weight(1f).height(24.dp),
                         )
                         Slider(
                             value = trimEndFrac,
-                            onValueChange = { v -> onTrimChange(trimStartFrac, v.coerceIn((trimStartFrac + 0.1f).coerceAtMost(1f), 1f)) },
+                            onValueChange = { v ->
+                                val (s, e) = clampTrimFractions(
+                                    totalDurationMs = videoDurationMs,
+                                    newStartFrac = trimStartFrac,
+                                    newEndFrac = v,
+                                    maxSelectionMs = maxSelectionMs,
+                                    movingStart = false,
+                                )
+                                onTrimChange(s, e)
+                            },
                             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x33FFFFFF)),
                             modifier = Modifier.weight(1f).height(24.dp),
                         )

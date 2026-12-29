@@ -1,6 +1,38 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import AVKit
+import AVFoundation
+import UniformTypeIdentifiers
+
+private let kruzMaxStoryVideoSeconds: Double = 120.0
+
+private struct KruzPickedStoryVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kruz_story_pick_\(UUID().uuidString).mp4")
+            try? FileManager.default.removeItem(at: copy)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return Self(url: copy)
+        }
+    }
+}
+
+private func formatStorySeconds(_ seconds: Double) -> String {
+    let total = max(0, Int(seconds.rounded(.down)))
+    return String(format: "%d:%02d", total / 60, total % 60)
+}
+
+private func isStoryVideoSlide(_ slide: StorySlideItem) -> Bool {
+    if slide.type == "video" { return true }
+    guard let raw = slide.mediaUrl?.split(separator: "?").first?.lowercased() else { return false }
+    return raw.hasSuffix(".mp4") || raw.hasSuffix(".mov") || raw.hasSuffix(".webm") || raw.hasSuffix(".mkv") || raw.hasSuffix(".m4v")
+}
 
 /// Clean borderless Stories rail directly under the Pulse filter pills.
 struct KruzStoriesRail: View {
@@ -123,6 +155,8 @@ struct KruzStoryViewerOverlay: View {
     @State private var viewers: [StoryViewerItem] = []
     @State private var loadingViewers = false
     @State private var dragY: CGFloat = 0
+    @State private var videoPlayer: AVPlayer? = nil
+    @State private var videoSlideAdvanced = false
 
     private var safeGroupIdx: Int { min(max(0, groupIndex), max(0, groups.count - 1)) }
     private var group: StoryUserGroup? { groups.indices.contains(safeGroupIdx) ? groups[safeGroupIdx] : nil }
@@ -143,6 +177,19 @@ struct KruzStoryViewerOverlay: View {
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
+                        .ignoresSafeArea()
+                    } else if isStoryVideoSlide(s), let urlStr = s.mediaUrl, !urlStr.isEmpty {
+                        ZStack {
+                            LinearGradient(
+                                colors: [Color(hex: s.bgHexStart), Color(hex: s.bgHexEnd)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                            if let player = videoPlayer {
+                                VideoPlayer(player: player)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .ignoresSafeArea()
                     } else if let url = s.mediaUrl, !url.isEmpty {
                         KruzBannerImage(urlString: url)
@@ -369,19 +416,59 @@ struct KruzStoryViewerOverlay: View {
                 )
                 .onAppear {
                     onRecordView(s.id)
+                    setupVideoPlayerIfNeeded(for: s)
+                }
+                .onDisappear {
+                    videoPlayer?.pause()
+                    videoPlayer = nil
                 }
                 .onChange(of: slideIndex) { _ in
                     progress = 0
-                    if let cur = slide { onRecordView(cur.id) }
+                    videoSlideAdvanced = false
+                    if let cur = slide {
+                        onRecordView(cur.id)
+                        setupVideoPlayerIfNeeded(for: cur)
+                    }
+                }
+                .onChange(of: groupIndex) { _ in
+                    progress = 0
+                    videoSlideAdvanced = false
+                    if let cur = slide {
+                        onRecordView(cur.id)
+                        setupVideoPlayerIfNeeded(for: cur)
+                    }
+                }
+                .onChange(of: paused) { isPaused in
+                    if isPaused { videoPlayer?.pause() } else { videoPlayer?.play() }
                 }
                 .task(id: "\(safeGroupIdx)-\(slideIndex)-\(paused)") {
-                    while !paused && !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 50_000_000)
-                        let step = CGFloat(50.0 / Double(max(2000, s.durationMs)))
-                        progress = min(1.0, progress + step)
-                        if progress >= 1.0 {
-                            nextSlide()
-                            break
+                    if isStoryVideoSlide(s) {
+                        if !paused { videoPlayer?.play() } else { videoPlayer?.pause() }
+                        while !paused && !Task.isCancelled {
+                            try? await Task.sleep(nanoseconds: 100_000_000)
+                            guard let player = videoPlayer, let item = player.currentItem else { continue }
+                            let curSec = CMTimeGetSeconds(player.currentTime())
+                            let rawDur = CMTimeGetSeconds(item.duration)
+                            if rawDur.isFinite && rawDur > 0.2 {
+                                let effDur = min(rawDur, kruzMaxStoryVideoSeconds)
+                                progress = CGFloat(min(1.0, max(0.0, curSec / effDur)))
+                                if !videoSlideAdvanced && curSec >= effDur - 0.15 {
+                                    videoSlideAdvanced = true
+                                    player.pause()
+                                    nextSlide()
+                                    break
+                                }
+                            }
+                        }
+                    } else {
+                        while !paused && !Task.isCancelled {
+                            try? await Task.sleep(nanoseconds: 50_000_000)
+                            let step = CGFloat(50.0 / Double(max(2000, s.durationMs)))
+                            progress = min(1.0, progress + step)
+                            if progress >= 1.0 {
+                                nextSlide()
+                                break
+                            }
                         }
                     }
                 }
@@ -416,6 +503,17 @@ struct KruzStoryViewerOverlay: View {
             } else {
                 Color.clear.onAppear { onClose() }
             }
+        }
+    }
+
+    private func setupVideoPlayerIfNeeded(for currentSlide: StorySlideItem) {
+        videoPlayer?.pause()
+        if isStoryVideoSlide(currentSlide), let urlStr = currentSlide.mediaUrl, let url = URL(string: urlStr) {
+            let player = AVPlayer(url: url)
+            videoPlayer = player
+            if !paused { player.play() }
+        } else {
+            videoPlayer = nil
         }
     }
 
@@ -455,13 +553,19 @@ struct KruzStoryComposerView: View {
     let onToast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
-    @State private var storyType = "text" // "text" | "photo"
+    @State private var storyType = "text" // "text" | "photo" | "video"
     @State private var caption = ""
     @State private var textOverlay = ""
     @State private var closeFriends = false
     @State private var presetIdx = 0
     @State private var pickerItem: PhotosPickerItem? = nil
     @State private var pickedData: Data? = nil
+    @State private var videoPickerItem: PhotosPickerItem? = nil
+    @State private var pickedVideoUrl: URL? = nil
+    @State private var previewPlayer: AVPlayer? = nil
+    @State private var videoDurationSec: Double = 0
+    @State private var trimStartSec: Double = 0
+    @State private var trimEndSec: Double = 0
     @State private var publishing = false
 
     private let bgPresets: [(String, UInt32, UInt32)] = [
@@ -477,6 +581,7 @@ struct KruzStoryComposerView: View {
                 Picker("Type", selection: $storyType) {
                     Text("Text").tag("text")
                     Text("Photo").tag("photo")
+                    Text("Video").tag("video")
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
@@ -511,7 +616,7 @@ struct KruzStoryComposerView: View {
                         }
                         .padding(.horizontal, 16)
                     }
-                } else {
+                } else if storyType == "photo" {
                     PhotosPicker(selection: $pickerItem, matching: .images) {
                         ZStack {
                             RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle).frame(height: 280)
@@ -534,6 +639,106 @@ struct KruzStoryComposerView: View {
                         Task {
                             if let data = try? await item?.loadTransferable(type: Data.self) {
                                 await MainActor.run { pickedData = data }
+                            }
+                        }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        if let player = previewPlayer {
+                            VideoPlayer(player: player)
+                                .frame(height: 240)
+                                .clipShape(RoundedRectangle(cornerRadius: 20))
+                                .padding(.horizontal, 16)
+                            PhotosPicker(selection: $videoPickerItem, matching: .videos) {
+                                Text("Choose different video")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundColor(palette.brand)
+                            }
+                        } else {
+                            PhotosPicker(selection: $videoPickerItem, matching: .videos) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 20).fill(palette.bgSubtle).frame(height: 240)
+                                    VStack(spacing: 8) {
+                                        Image(systemName: "video.badge.plus").font(.system(size: 28)).foregroundColor(palette.brand)
+                                        Text("Select video for story (up to 2:00)").font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                        Text("Longer videos can be trimmed to any 2-minute clip").font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+                        }
+
+                        if videoDurationSec > 1.0 {
+                            VStack(spacing: 6) {
+                                if videoDurationSec > kruzMaxStoryVideoSeconds {
+                                    Text("Story videos can be up to 2:00 — drag to pick any 2-minute clip.")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(palette.brand)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                HStack {
+                                    Text(videoDurationSec > kruzMaxStoryVideoSeconds ? "Trim · 2:00 max" : "Trim")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(palette.inkSecondary)
+                                    Spacer()
+                                    Text("\(formatStorySeconds(trimStartSec)) - \(formatStorySeconds(trimEndSec)) (\(formatStorySeconds(max(0, trimEndSec - trimStartSec))))")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                        .foregroundColor(palette.inkPrimary)
+                                }
+                                HStack(spacing: 10) {
+                                    Slider(
+                                        value: Binding(
+                                            get: { trimStartSec },
+                                            set: { newStart in
+                                                let maxStart = max(0, videoDurationSec - 1.0)
+                                                trimStartSec = min(max(0, newStart), maxStart)
+                                                if trimEndSec - trimStartSec < 1.0 {
+                                                    trimEndSec = min(videoDurationSec, trimStartSec + 1.0)
+                                                }
+                                                if trimEndSec - trimStartSec > kruzMaxStoryVideoSeconds {
+                                                    trimEndSec = min(videoDurationSec, trimStartSec + kruzMaxStoryVideoSeconds)
+                                                }
+                                                previewPlayer?.seek(to: CMTime(seconds: trimStartSec, preferredTimescale: 600))
+                                            }
+                                        ),
+                                        in: 0...max(1.0, videoDurationSec)
+                                    )
+                                    .tint(palette.brand)
+
+                                    Slider(
+                                        value: Binding(
+                                            get: { trimEndSec },
+                                            set: { newEnd in
+                                                trimEndSec = min(videoDurationSec, max(1.0, newEnd))
+                                                if trimEndSec - trimStartSec < 1.0 {
+                                                    trimStartSec = max(0, trimEndSec - 1.0)
+                                                }
+                                                if trimEndSec - trimStartSec > kruzMaxStoryVideoSeconds {
+                                                    trimStartSec = max(0, trimEndSec - kruzMaxStoryVideoSeconds)
+                                                }
+                                            }
+                                        ),
+                                        in: 0...max(1.0, videoDurationSec)
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
+                    }
+                    .onChange(of: videoPickerItem) { item in
+                        Task {
+                            guard let picked = try? await item?.loadTransferable(type: KruzPickedStoryVideo.self) else { return }
+                            let asset = AVURLAsset(url: picked.url)
+                            let dur = (try? await asset.load(.duration)).map { CMTimeGetSeconds($0) } ?? 0
+                            await MainActor.run {
+                                previewPlayer?.pause()
+                                pickedVideoUrl = picked.url
+                                videoDurationSec = dur.isFinite && dur > 0 ? dur : 0
+                                trimStartSec = 0
+                                trimEndSec = min(videoDurationSec, kruzMaxStoryVideoSeconds)
+                                let player = AVPlayer(url: picked.url)
+                                previewPlayer = player
+                                player.play()
                             }
                         }
                     }
@@ -567,8 +772,34 @@ struct KruzStoryComposerView: View {
             .background(palette.bgCanvas)
             .navigationTitle("Add to Story")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { previewPlayer?.pause(); dismiss() } } }
+            .onDisappear { previewPlayer?.pause() }
         }
+    }
+
+    private func trimStoryVideoIfNeeded(sourceUrl: URL, startSec: Double, endSec: Double, totalDur: Double) async -> URL {
+        let clampedStart = max(0, min(startSec, max(0, totalDur - 1.0)))
+        let clampedEnd = min(totalDur, min(max(clampedStart + 1.0, endSec), clampedStart + kruzMaxStoryVideoSeconds))
+        let needsTrim = totalDur > kruzMaxStoryVideoSeconds || clampedStart > 0.25 || clampedEnd < totalDur - 0.25
+        guard needsTrim else { return sourceUrl }
+        let asset = AVURLAsset(url: sourceUrl)
+        let outUrl = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kruz_story_trim_\(UUID().uuidString).mp4")
+        try? FileManager.default.removeItem(at: outUrl)
+        let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)
+            ?? AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality)
+        guard let exporter = session else { return sourceUrl }
+        exporter.outputURL = outUrl
+        exporter.outputFileType = .mp4
+        exporter.shouldOptimizeForNetworkUse = true
+        exporter.timeRange = CMTimeRange(
+            start: CMTime(seconds: clampedStart, preferredTimescale: 600),
+            duration: CMTime(seconds: max(1.0, clampedEnd - clampedStart), preferredTimescale: 600)
+        )
+        await withCheckedContinuation { cont in
+            exporter.exportAsynchronously { cont.resume() }
+        }
+        return exporter.status == .completed ? outUrl : sourceUrl
     }
 
     private func publishStory() {
@@ -581,14 +812,39 @@ struct KruzStoryComposerView: View {
             onToast("Pick a photo first")
             return
         }
+        if storyType == "video" && pickedVideoUrl == nil {
+            onToast("Pick a video first")
+            return
+        }
         publishing = true
+        previewPlayer?.pause()
         let uploadId = "story-\(UUID().uuidString)"
         KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: "Story", statusLabel: "Publishing story...", progress: 0.25)
         Task {
             var mediaUrl: String? = nil
-            if let data = pickedData {
+            if storyType == "photo", let data = pickedData {
                 KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: "Story", statusLabel: "Uploading photo...", progress: 0.55)
                 mediaUrl = await KruzBackendClient.shared.uploadMedia(folder: "stories", fileName: "story.jpg", data: data, contentType: "image/jpeg")
+            } else if storyType == "video", let videoUrl = pickedVideoUrl {
+                KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: "Story", statusLabel: "Preparing video...", progress: 0.40)
+                let finalUrl = await trimStoryVideoIfNeeded(
+                    sourceUrl: videoUrl,
+                    startSec: trimStartSec,
+                    endSec: trimEndSec,
+                    totalDur: videoDurationSec
+                )
+                if let data = try? Data(contentsOf: finalUrl) {
+                    if data.count > 100 * 1024 * 1024 {
+                        KruzLiveActivityManager.shared.finishUpload(uploadId: uploadId, label: "Video too large")
+                        await MainActor.run {
+                            publishing = false
+                            onToast("Video exceeds 100 MB. Try trimming a shorter clip.")
+                        }
+                        return
+                    }
+                    KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: "Story", statusLabel: "Uploading video...", progress: 0.65)
+                    mediaUrl = await KruzBackendClient.shared.uploadMedia(folder: "stories", fileName: "story.mp4", data: data, contentType: "video/mp4")
+                }
             }
             let preset = bgPresets[presetIdx]
             let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(24 * 3600))

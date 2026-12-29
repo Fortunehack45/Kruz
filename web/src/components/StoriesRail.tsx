@@ -14,6 +14,14 @@ import {
   X,
 } from '@phosphor-icons/react';
 
+const MAX_STORY_VIDEO_SECONDS = 120;
+const MAX_STORY_VIDEO_BYTES = 100 * 1024 * 1024;
+
+function formatStorySecs(sec: number): string {
+  const s = Math.max(0, Math.floor(sec || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 const STORY_LOCATIONS = [
   'FUTA, Akure',
   'UNILAG, Akoka',
@@ -282,11 +290,19 @@ export function StoryViewerModal({
   const [showPostPrompt, setShowPostPrompt] = useState(false);
   const [liveViewers, setLiveViewers] = useState<StoryViewerRow[]>([]);
   const [viewersLoading, setViewersLoading] = useState(false);
+  const viewerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const videoAdvancedRef = useRef(false);
 
   const activeGroup = groups[groupIdx];
   const slide = activeGroup?.slides[Math.min(slideIdx, Math.max(0, (activeGroup?.slides.length || 1) - 1))];
+  const isVideoSlide = !!(
+    slide &&
+    slide.mediaUrl &&
+    (slide.type === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(slide.mediaUrl))
+  );
 
   useEffect(() => {
+    videoAdvancedRef.current = false;
     if (activeGroup) onMarkSeen(activeGroup.id);
     if (activeGroup && slide && !activeGroup.isSelf && onViewSlide) {
       onViewSlide(activeGroup.id, slide.id);
@@ -295,6 +311,16 @@ export function StoryViewerModal({
     setShowPostPrompt(false);
     setProgress(0);
   }, [groupIdx, slideIdx]);
+
+  useEffect(() => {
+    const v = viewerVideoRef.current;
+    if (!v || !isVideoSlide) return;
+    if (paused || replyFocused || showViewers || showPostPrompt) {
+      v.pause();
+    } else {
+      v.play().catch(() => {});
+    }
+  }, [paused, replyFocused, showViewers, showPostPrompt, isVideoSlide, groupIdx, slideIdx]);
 
   useEffect(() => {
     if (!showViewers || !activeGroup?.isSelf || !slide || !onLoadViewers) return;
@@ -330,7 +356,7 @@ export function StoryViewerModal({
   };
 
   useEffect(() => {
-    if (!slide || paused || replyFocused || showViewers || showPostPrompt) return;
+    if (!slide || isVideoSlide || paused || replyFocused || showViewers || showPostPrompt) return;
     const t = window.setInterval(() => {
       setProgress((p) => {
         if (p >= 100) {
@@ -341,7 +367,7 @@ export function StoryViewerModal({
       });
     }, 100);
     return () => window.clearInterval(t);
-  }, [groupIdx, slideIdx, paused, replyFocused, showViewers, showPostPrompt]);
+  }, [groupIdx, slideIdx, isVideoSlide, paused, replyFocused, showViewers, showPostPrompt]);
 
   if (!activeGroup || !slide) return null;
 
@@ -413,12 +439,28 @@ export function StoryViewerModal({
               background: `linear-gradient(180deg, ${slide.bgStart || '#141720'}, ${slide.bgEnd || '#0A0B0E'})`,
             }}
           />
-          {(slide.type === 'video' || /\.(mp4|mov|webm|mkv|m4v)(\?|$)/i.test(slide.mediaUrl || '')) ? (
+          {isVideoSlide ? (
             <video
+              ref={viewerVideoRef}
               src={slide.mediaUrl}
               autoPlay
-              loop
               playsInline
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                const dur = Number.isFinite(v.duration) && v.duration > 0 ? Math.min(v.duration, MAX_STORY_VIDEO_SECONDS) : MAX_STORY_VIDEO_SECONDS;
+                setProgress(Math.min(100, (v.currentTime / dur) * 100));
+                if (!videoAdvancedRef.current && v.currentTime >= MAX_STORY_VIDEO_SECONDS) {
+                  videoAdvancedRef.current = true;
+                  v.pause();
+                  goNext();
+                }
+              }}
+              onEnded={() => {
+                if (!videoAdvancedRef.current) {
+                  videoAdvancedRef.current = true;
+                  goNext();
+                }
+              }}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: slide.mediaFit === 'fill' ? 'cover' : 'contain', background: 'transparent' }}
             />
           ) : (
@@ -705,6 +747,8 @@ export function StoryComposerModal({
   const [videoSpeed, setVideoSpeed] = useState(1);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(100);
+  const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [videoSizeBytes, setVideoSizeBytes] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recChunksRef = useRef<Blob[]>([]);
   const previewPlayerRef = useRef<HTMLVideoElement | null>(null);
@@ -808,7 +852,21 @@ export function StoryComposerModal({
       setRecSecs(0);
       return;
     }
-    const timer = window.setInterval(() => setRecSecs((s) => s + 1), 1000);
+    const timer = window.setInterval(() => {
+      setRecSecs((s) => {
+        const next = s + 1;
+        if (next >= MAX_STORY_VIDEO_SECONDS) {
+          try {
+            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+              mediaRecorderRef.current.stop();
+            }
+          } catch {}
+          setIsRecording(false);
+          return MAX_STORY_VIDEO_SECONDS;
+        }
+        return next;
+      });
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [isRecording]);
 
@@ -831,7 +889,12 @@ export function StoryComposerModal({
     }
     try {
       recChunksRef.current = [];
-      const mr = new MediaRecorder(stream);
+      let mr: MediaRecorder;
+      try {
+        mr = new MediaRecorder(stream, { videoBitsPerSecond: 4_500_000 });
+      } catch {
+        mr = new MediaRecorder(stream);
+      }
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
       };
@@ -839,6 +902,8 @@ export function StoryComposerModal({
         const blob = new Blob(recChunksRef.current, { type: mr.mimeType || 'video/webm' });
         if (blob.size > 0) {
           setMediaIsVideo(true);
+          setVideoSizeBytes(blob.size);
+          setVideoDurationSec(0);
           setMediaUrl(URL.createObjectURL(blob));
           setFilterName('Original');
           setTrimStart(0);
@@ -878,6 +943,10 @@ export function StoryComposerModal({
     const isVid = file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v)$/i.test(file.name);
     setMediaIsVideo(isVid);
     setMode(isVid ? 'video' : 'photo');
+    setVideoDurationSec(0);
+    setVideoSizeBytes(file.size || 0);
+    setTrimStart(0);
+    setTrimEnd(100);
     if (isVid) {
       setMediaUrl(URL.createObjectURL(file));
     } else {
@@ -942,9 +1011,21 @@ export function StoryComposerModal({
                 loop
                 muted={muteVideo}
                 playsInline
+                onLoadedMetadata={(e) => {
+                  const dur = e.currentTarget.duration;
+                  if (Number.isFinite(dur) && dur > 0) {
+                    setVideoDurationSec(dur);
+                    if (dur > MAX_STORY_VIDEO_SECONDS) {
+                      const maxPct = Math.min(100, (MAX_STORY_VIDEO_SECONDS / dur) * 100);
+                      setTrimStart(0);
+                      setTrimEnd(maxPct);
+                      setShowEditor(true);
+                    }
+                  }
+                }}
                 onTimeUpdate={(e) => {
                   const v = e.currentTarget;
-                  if (v.duration > 1 && trimEnd < 99 && v.currentTime >= (v.duration * trimEnd) / 100) {
+                  if (v.duration > 1 && trimEnd < 99.5 && v.currentTime >= (v.duration * trimEnd) / 100) {
                     v.currentTime = (v.duration * trimStart) / 100;
                   }
                 }}
@@ -1157,7 +1238,14 @@ export function StoryComposerModal({
             {isRecording && (
               <div style={{ alignSelf: 'center', display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 99, background: 'rgba(10,11,14,0.85)', fontSize: 12.5, fontWeight: 800 }}>
                 <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#FF4F04' }} />
-                {Math.floor(recSecs / 60)}:{String(recSecs % 60).padStart(2, '0')}
+                {formatStorySecs(recSecs)} / 2:00
+              </div>
+            )}
+            {mediaIsVideo && mediaUrl && (videoDurationSec > MAX_STORY_VIDEO_SECONDS + 0.5 || videoSizeBytes > MAX_STORY_VIDEO_BYTES) && (
+              <div style={{ borderRadius: 12, background: 'rgba(26,18,14,0.92)', border: '1px solid rgba(255,79,4,0.55)', padding: '9px 12px', fontSize: 12, lineHeight: 1.4, color: '#fff', fontWeight: 600 }}>
+                {videoDurationSec > MAX_STORY_VIDEO_SECONDS + 0.5
+                  ? `This video is ${formatStorySecs(videoDurationSec)}. Story videos can be up to 2:00 at once — pick a clip 2:00 or shorter here, or use the Kruz mobile app to trim longer videos automatically.`
+                  : 'This video is larger than 100 MB. Please choose a smaller video (up to 2:00) for your Story.'}
               </div>
             )}
             {showEditor && mediaUrl && (
@@ -1197,10 +1285,50 @@ export function StoryComposerModal({
                         ))}
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>
-                      <span>Trim</span>
-                      <input type="range" min={0} max={Math.max(0, trimEnd - 10)} value={trimStart} onChange={(e) => setTrimStart(Number(e.target.value))} style={{ flex: 1 }} />
-                      <input type="range" min={Math.min(100, trimStart + 10)} max={100} value={trimEnd} onChange={(e) => setTrimEnd(Number(e.target.value))} style={{ flex: 1 }} />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'rgba(255,255,255,0.75)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ color: videoDurationSec > MAX_STORY_VIDEO_SECONDS ? '#FF4F04' : undefined, fontWeight: 700 }}>
+                          {videoDurationSec > MAX_STORY_VIDEO_SECONDS ? 'Trim · 2:00 max' : 'Trim'}
+                        </span>
+                        {videoDurationSec > 0 && (
+                          <span style={{ color: '#fff', fontWeight: 700 }}>
+                            {formatStorySecs((videoDurationSec * trimStart) / 100)} - {formatStorySecs((videoDurationSec * trimEnd) / 100)} ({formatStorySecs((videoDurationSec * (trimEnd - trimStart)) / 100)})
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(0, trimEnd - 2)}
+                          step={0.5}
+                          value={trimStart}
+                          onChange={(e) => {
+                            const nextStart = Number(e.target.value);
+                            const maxPct = videoDurationSec > MAX_STORY_VIDEO_SECONDS ? (MAX_STORY_VIDEO_SECONDS / videoDurationSec) * 100 : 100;
+                            setTrimStart(nextStart);
+                            if (trimEnd - nextStart > maxPct) setTrimEnd(Math.min(100, nextStart + maxPct));
+                            if (previewPlayerRef.current && videoDurationSec > 0) {
+                              previewPlayerRef.current.currentTime = (videoDurationSec * nextStart) / 100;
+                            }
+                          }}
+                          style={{ flex: 1 }}
+                        />
+                        <input
+                          type="range"
+                          min={Math.min(100, trimStart + 2)}
+                          max={100}
+                          step={0.5}
+                          value={trimEnd}
+                          onChange={(e) => {
+                            const nextEnd = Number(e.target.value);
+                            const maxPct = videoDurationSec > MAX_STORY_VIDEO_SECONDS ? (MAX_STORY_VIDEO_SECONDS / videoDurationSec) * 100 : 100;
+                            setTrimEnd(nextEnd);
+                            if (nextEnd - trimStart > maxPct) setTrimStart(Math.max(0, nextEnd - maxPct));
+                          }}
+                          style={{ flex: 1 }}
+                        />
+                      </div>
                     </div>
                   </>
                 )}
@@ -1354,9 +1482,14 @@ export function StoryComposerModal({
               Post
             </button>
           )}
+          {(() => {
+            const videoTooLong = mediaIsVideo && videoDurationSec > MAX_STORY_VIDEO_SECONDS + 0.5;
+            const videoTooLarge = mediaIsVideo && videoSizeBytes > MAX_STORY_VIDEO_BYTES;
+            const shareDisabled = (mode !== 'text' && mode !== 'post' && !mediaUrl) || videoTooLong || videoTooLarge;
+            return (
           <button
             type="button"
-            disabled={mode !== 'text' && mode !== 'post' && !mediaUrl}
+            disabled={shareDisabled}
             onClick={() =>
               onPublish(
                 {
@@ -1381,10 +1514,12 @@ export function StoryComposerModal({
                 closeFriends,
               )
             }
-            style={{ flex: 1, height: 48, borderRadius: 99, opacity: mode !== 'text' && mode !== 'post' && !mediaUrl ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14, fontWeight: 800 }}
+            style={{ flex: 1, height: 48, borderRadius: 99, opacity: shareDisabled ? 0.45 : 1, background: closeFriends ? '#22C55E' : '#fff', color: closeFriends ? '#fff' : '#0A0B0E', fontSize: 14, fontWeight: 800 }}
           >
             Share Story
           </button>
+            );
+          })()}
         </div>
       </div>
 

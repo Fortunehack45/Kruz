@@ -253,6 +253,13 @@ fun StoryViewerOverlay(
     val safeSlideIdx = slideIdx.coerceIn(0, activeGroup.slides.lastIndex)
     val slide = activeGroup.slides[safeSlideIdx]
     val paused = isHolding || replyFocused || showViewersSheet || showPostTooltip
+    val isVideoSlide = (
+        slide.type == "video" ||
+            slide.mediaUri?.substringBefore('?')?.substringBefore('#')?.lowercase()?.let {
+                it.endsWith(".mp4") || it.endsWith(".mov") || it.endsWith(".webm") || it.endsWith(".mkv") || it.endsWith(".m4v")
+            } == true
+        ) && !slide.mediaUri.isNullOrBlank()
+    var videoSlideAdvanced by remember(groupIdx, safeSlideIdx) { mutableStateOf(false) }
 
     val progress = remember(groupIdx, safeSlideIdx, autoAdvance) { Animatable(if (autoAdvance) 0f else 0.42f) }
 
@@ -297,8 +304,8 @@ fun StoryViewerOverlay(
         }
     }
 
-    LaunchedEffect(groupIdx, safeSlideIdx, paused, autoAdvance) {
-        if (autoAdvance && !paused) {
+    LaunchedEffect(groupIdx, safeSlideIdx, paused, autoAdvance, isVideoSlide) {
+        if (autoAdvance && !paused && !isVideoSlide) {
             val remainingFrac = (1f - progress.value).coerceAtLeast(0f)
             val dur = (slide.durationMs * remainingFrac).toInt().coerceAtLeast(200)
             progress.animateTo(1f, tween(dur, easing = LinearEasing))
@@ -402,10 +409,6 @@ fun StoryViewerOverlay(
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(Color(slide.bgHexStart), Color(slide.bgHexEnd)))),
             )
-            val isVideoSlide = slide.type == "video" ||
-                slide.mediaUri?.substringBefore('?')?.substringBefore('#')?.lowercase()?.let {
-                    it.endsWith(".mp4") || it.endsWith(".mov") || it.endsWith(".webm") || it.endsWith(".mkv") || it.endsWith(".m4v")
-                } == true
             val fitMode = if (slide.mediaFit.equals("fill", ignoreCase = true)) "fill" else "fit"
             if (isVideoSlide && !slide.mediaUri.isNullOrBlank()) {
                 KruzVideoPlayer(
@@ -413,8 +416,19 @@ fun StoryViewerOverlay(
                     fallbackResId = slide.mediaRes,
                     isPlaying = !isHolding && !showViewersSheet && !replyFocused && !showPostTooltip,
                     isMuted = false,
-                    looping = true,
+                    looping = false,
                     scaleMode = fitMode,
+                    onTimeUpdate = { posMs, durMs ->
+                        if (durMs > 0L) {
+                            val effectiveDur = durMs.coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
+                            val frac = (posMs.toFloat() / effectiveDur.toFloat()).coerceIn(0f, 1f)
+                            scope.launch { progress.snapTo(frac) }
+                            if (autoAdvance && !paused && !videoSlideAdvanced && posMs >= (effectiveDur - 250L).coerceAtLeast(0L)) {
+                                videoSlideAdvanced = true
+                                goNext()
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -1080,9 +1094,33 @@ fun StoryComposerOverlay(
         if (mode == "video" && selectedMediaUri == null && !isRecordingVideo) {
             cameraController.startVideoRecording(
                 ctx,
+                maxDurationMs = MAX_STORY_VIDEO_DURATION_MS.toInt(),
+                maxBitrateBps = STORY_VIDEO_MAX_BITRATE_BPS,
                 onStarted = { isRecordingVideo = true },
                 onError = {},
             )
+        }
+    }
+
+    LaunchedEffect(selectedMediaUri, selectedIsVideo) {
+        val uri = selectedMediaUri
+        if (uri != null && selectedIsVideo) {
+            val durMs = readVideoDurationMs(ctx, uri)
+            if (durMs > 0L) {
+                videoDurationMs = durMs
+                if (durMs > MAX_STORY_VIDEO_DURATION_MS) {
+                    val (s, e) = clampTrimFractions(
+                        totalDurationMs = durMs,
+                        newStartFrac = 0f,
+                        newEndFrac = 1f,
+                        maxSelectionMs = MAX_STORY_VIDEO_DURATION_MS,
+                        movingStart = true,
+                    )
+                    trimStartFrac = s
+                    trimEndFrac = e
+                    showEditor = true
+                }
+            }
         }
     }
 
@@ -1092,7 +1130,7 @@ fun StoryComposerOverlay(
             return@LaunchedEffect
         }
         recSeconds = 0
-        while (isRecordingVideo && recSeconds < 60) {
+        while (isRecordingVideo && recSeconds < MAX_STORY_VIDEO_SECONDS) {
             delay(1000)
             recSeconds += 1
         }
@@ -1244,8 +1282,24 @@ fun StoryComposerOverlay(
                             seekToMs = seekToMs,
                             seekNonce = seekNonce,
                             onTimeUpdate = { posMs, durMs ->
-                                if (durMs > 0L && videoDurationMs != durMs) videoDurationMs = durMs
-                                if (durMs > 1_000L && trimEndFrac < 0.99f && posMs >= (durMs * trimEndFrac).toLong()) {
+                                if (durMs > 0L && videoDurationMs != durMs) {
+                                    videoDurationMs = durMs
+                                    if (durMs > MAX_STORY_VIDEO_DURATION_MS &&
+                                        ((trimEndFrac - trimStartFrac) * durMs).toLong() > MAX_STORY_VIDEO_DURATION_MS + 500L
+                                    ) {
+                                        val (s, e) = clampTrimFractions(
+                                            totalDurationMs = durMs,
+                                            newStartFrac = trimStartFrac,
+                                            newEndFrac = trimEndFrac,
+                                            maxSelectionMs = MAX_STORY_VIDEO_DURATION_MS,
+                                            movingStart = true,
+                                        )
+                                        trimStartFrac = s
+                                        trimEndFrac = e
+                                        showEditor = true
+                                    }
+                                }
+                                if (durMs > 1_000L && trimEndFrac < 0.999f && posMs >= (durMs * trimEndFrac).toLong()) {
                                     seekToMs = (durMs * trimStartFrac).toLong()
                                     seekNonce += 1
                                 }
@@ -1349,7 +1403,7 @@ fun StoryComposerOverlay(
                         ) {
                             Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF4F04)))
                             Text(
-                                "${recSeconds / 60}:${(recSeconds % 60).toString().padStart(2, '0')}",
+                                "${recSeconds / 60}:${(recSeconds % 60).toString().padStart(2, '0')} / 2:00",
                                 color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1419,6 +1473,8 @@ fun StoryComposerOverlay(
                                             } else {
                                                 cameraController.startVideoRecording(
                                                     ctx,
+                                                    maxDurationMs = MAX_STORY_VIDEO_DURATION_MS.toInt(),
+                                                    maxBitrateBps = STORY_VIDEO_MAX_BITRATE_BPS,
                                                     onStarted = { isRecordingVideo = true },
                                                     onError = {},
                                                 )
@@ -1865,6 +1921,27 @@ fun StoryComposerOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (mode == "photo" || mode == "video") {
+                if (selectedIsVideo && selectedMediaUri != null && videoDurationMs > MAX_STORY_VIDEO_DURATION_MS) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xD91A120E))
+                            .border(1.dp, Color(0xFFFF4F04).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(KruzIcons.VideoCamera, contentDescription = null, tint = Color(0xFFFF4F04), modifier = Modifier.size(14.dp))
+                        Text(
+                            "Story videos can be up to 2:00 — drag the trim sliders to pick any 2-minute clip.",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
                 if (showEditor && selectedMediaUri != null) {
                     KruzMediaEditToolbar(
                         isVideo = selectedIsVideo,
@@ -1877,7 +1954,15 @@ fun StoryComposerOverlay(
                         videoDurationMs = videoDurationMs,
                         trimStartFrac = trimStartFrac,
                         trimEndFrac = trimEndFrac,
-                        onTrimChange = { s, e -> trimStartFrac = s; trimEndFrac = e },
+                        maxSelectionMs = MAX_STORY_VIDEO_DURATION_MS,
+                        onTrimChange = { s, e ->
+                            trimStartFrac = s
+                            trimEndFrac = e
+                            if (videoDurationMs > 0L) {
+                                seekToMs = (videoDurationMs * s).toLong()
+                                seekNonce += 1
+                            }
+                        },
                     )
                     if (mediaFit == "fit") {
                         Row(
@@ -2136,11 +2221,22 @@ fun StoryComposerOverlay(
                             val rawUri = selectedMediaUri
                             editorScope.launch {
                                 isExporting = true
+                                var resolvedClipMs = 5500L
                                 val finalUri = if (mode != "text" && mode != "post" && rawUri != null) {
                                     if (selectedIsVideo) {
-                                        val sMs = (videoDurationMs * trimStartFrac).toLong()
-                                        val eMs = (videoDurationMs * trimEndFrac).toLong()
-                                        trimMp4Video(ctx, rawUri, sMs, eMs, muteVideo) ?: rawUri
+                                        val totalDurMs = videoDurationMs.takeIf { it > 0L } ?: readVideoDurationMs(ctx, rawUri)
+                                        if (totalDurMs > 0L) {
+                                            val rawSMs = (totalDurMs * trimStartFrac).toLong().coerceIn(0L, totalDurMs)
+                                            val rawEMs = (totalDurMs * trimEndFrac).toLong().coerceIn(rawSMs, totalDurMs)
+                                            val clampedEMs = minOf(rawEMs, rawSMs + MAX_STORY_VIDEO_DURATION_MS, totalDurMs)
+                                            resolvedClipMs = (clampedEMs - rawSMs).coerceIn(1_000L, MAX_STORY_VIDEO_DURATION_MS)
+                                            val needsTrim = muteVideo || rawSMs > 250L || clampedEMs < totalDurMs - 250L || totalDurMs > MAX_STORY_VIDEO_DURATION_MS
+                                            if (needsTrim) {
+                                                trimMp4Video(ctx, rawUri, rawSMs, clampedEMs, muteVideo) ?: rawUri
+                                            } else rawUri
+                                        } else {
+                                            if (muteVideo) trimMp4Video(ctx, rawUri, 0L, MAX_STORY_VIDEO_DURATION_MS, true) ?: rawUri else rawUri
+                                        }
                                     } else {
                                         applyPhotoFilterToFile(ctx, rawUri, selectedFilter) ?: rawUri
                                     }
@@ -2178,6 +2274,7 @@ fun StoryComposerOverlay(
                                     textOverlay = textOverlay.trim(),
                                     textStyle = textStyle,
                                     timeAgo = "now",
+                                    durationMs = if (mode != "text" && selectedIsVideo) resolvedClipMs else 5500L,
                                     viewers = emptyList(),
                                 )
                                 onPublish(slide, closeFriends)

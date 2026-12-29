@@ -83,6 +83,8 @@ class KruzCameraController {
     @SuppressLint("MissingPermission")
     fun startVideoRecording(
         context: Context,
+        maxDurationMs: Int = 0,
+        maxBitrateBps: Int? = null,
         onStarted: () -> Unit = {},
         onError: (String) -> Unit = {},
     ) {
@@ -113,6 +115,9 @@ class KruzCameraController {
                         r.setAudioEncodingBitRate(128_000)
                         r.setAudioSamplingRate(48_000)
                     }
+                    if (maxDurationMs > 0) {
+                        r.setMaxDuration(maxDurationMs)
+                    }
                     r.setOrientationHint(orientHint)
                     r.prepare()
                     return r
@@ -126,9 +131,11 @@ class KruzCameraController {
             val is1080p = vSize.width >= 1920 || vSize.height >= 1080
             val targetW = vSize.width.coerceAtMost(1920)
             val targetH = vSize.height.coerceAtMost(1080)
-            val targetBitrate = if (is1080p) 10_000_000 else 8_000_000
+            val defaultBitrate = if (is1080p) 10_000_000 else 8_000_000
+            val targetBitrate = maxBitrateBps?.let { minOf(defaultBitrate, it) } ?: defaultBitrate
+            val fallbackBitrate = maxBitrateBps?.let { minOf(6_000_000, it) } ?: 6_000_000
             val mr = runCatching { prepareRecorder(targetW, targetH, targetBitrate) }.getOrElse {
-                prepareRecorder(1280, 720, 6_000_000)
+                prepareRecorder(1280, 720, fallbackBitrate)
             }
             val recSurface = mr.surface
             h.recorder = mr
