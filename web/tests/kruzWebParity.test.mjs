@@ -623,4 +623,6 @@ test('v71 wallet hide balance toggle persists preference and masks values', () =
   assert.ok(walletSrc.includes('maskBalance'));
   assert.ok(walletSrc.includes('Hide balance'));
   assert.ok(walletSrc.includes('Show balance'));
+  const drawerSrc = fs.readFileSync(path.join(webRoot, 'src/components/SideDrawer.tsx'), 'utf8');
+  assert.ok(!drawerSrc.includes('₦{(availableNgnKobo'));
 });

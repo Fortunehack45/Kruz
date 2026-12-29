@@ -621,7 +621,6 @@ fun KruzPermanentNavigationRail(
                     icon = KruzIcons.Wallet,
                     label = "Wallet",
                     active = activeSheet == "wallet",
-                    metaPill = walletBalanceLabel,
                     onClick = onOpenWallet,
                 )
                 PermRailNavItem(

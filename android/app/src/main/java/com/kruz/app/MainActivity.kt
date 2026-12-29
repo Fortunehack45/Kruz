@@ -9718,7 +9718,7 @@ fun KruzAppRoot(
                             unreadNotifs = unreadNotifs,
                             bookmarkedCount = bookmarkedCount,
                             campus = campus,
-                            walletBalanceLabel = "₦${String.format("%,d", (monetizationStatus?.availableKobo ?: 0L) / 100L)}",
+                            walletBalanceLabel = "",
                             userName = userName,
                             selfHandle = selfHandle,
                             subscriptionTier = subscriptionTier,
@@ -9995,7 +9995,6 @@ fun KruzAppRoot(
                                     DrawerMenuRow(
                                         KruzIcons.Wallet,
                                         "Wallet",
-                                        meta = "₦${String.format("%,d", (monetizationStatus?.availableKobo ?: 0L) / 100L)}",
                                     ) {
                                         scope.launch { drawerState.close() }
                                         walletInitialSection = "cash"

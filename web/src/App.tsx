@@ -5868,7 +5868,6 @@ export function App() {
             <div className="desktop-side-card">
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span className="desktop-side-title">Wallet</span>
-                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--brand)' }}>{kzBalance.toFixed(2)} KZ</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button type="button" className="desktop-side-btn" style={{ flex: 1 }} onClick={() => setSheet('post-market')}>

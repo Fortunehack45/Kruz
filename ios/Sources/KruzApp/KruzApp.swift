@@ -1013,7 +1013,7 @@ public struct KruzRootView: View {
                             showDrawer = false
                             if let first = marketAssets.first { activeMarketAsset = first } else { showCreatorStudio = true }
                         }
-                        drawerRow(icon: "wallet.pass", title: "Wallet", trailing: String(format: "₦%.0f · %.0f KZ", Double(monetizationStatus.availableKobo) / 100.0, kzBalance)) {
+                        drawerRow(icon: "wallet.pass", title: "Wallet") {
                             showDrawer = false; walletInitialSection = "cash"; showWallet = true
                         }
                         drawerRow(icon: "phone", title: "Calls") {

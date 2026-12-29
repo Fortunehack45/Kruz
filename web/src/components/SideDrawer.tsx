@@ -47,7 +47,6 @@ export function SideDrawer({
   user,
   campus,
   bookmarkedCount,
-  availableNgnKobo = 0,
   rewardsActive = false,
   theme,
   dataSaver,
@@ -131,9 +130,6 @@ export function SideDrawer({
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenWallet(); }}>
             <span className="drawer-item-left"><Wallet size={22} weight="regular" /> Wallet</span>
-            <span className="drawer-item-meta" style={{ fontVariantNumeric: 'tabular-nums', color: 'var(--emerald)', fontWeight: 700 }}>
-              ₦{(availableNgnKobo / 100).toLocaleString('en-NG', { maximumFractionDigits: 0 })}
-            </span>
           </button>
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenBookmarks(); }}>
