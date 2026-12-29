@@ -975,7 +975,7 @@ export function PostMarketSheet({
               ) : (
                 asset.traderChat.map((m) => (
                   <div key={m.id} style={{ display: 'flex', gap: 10, padding: 12, borderRadius: 14, background: 'var(--bg-card)' }}>
-                    <Avatar initials={m.initials} color={m.color} src={m.avatarUrl} size={30} />
+                    <Avatar initials={m.initials} color={m.color} src={m.avatarUrl} shape={m.avatarShape} size={30} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
                         <strong>{m.author}</strong>

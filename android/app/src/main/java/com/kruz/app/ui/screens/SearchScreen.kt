@@ -903,7 +903,7 @@ fun SearchScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    KruzAvatar(grp.mono, grp.bgHex, null, avatarUrl = grp.avatarUrl, size = 38.dp)
+                                    KruzAvatar(grp.mono, grp.bgHex, null, avatarUrl = grp.avatarUrl, isSquare = true, size = 38.dp)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(grp.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text("${grp.members} members · ${grp.desc}", color = p.inkMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

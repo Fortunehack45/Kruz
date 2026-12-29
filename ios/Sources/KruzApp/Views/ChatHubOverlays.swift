@@ -157,11 +157,14 @@ struct MessageReadersSheet: View {
                    let arr = res["readers"] as? [[String: Any]] {
                     readers = arr.compactMap { r in
                         guard let uid = r["user_id"] as? String else { return nil }
+                        let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                        let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
                         return MessageReaderItem(
                             userId: uid,
                             handle: (r["handle"] as? String) ?? "user",
                             displayName: (r["display_name"] as? String) ?? "Member",
                             avatarUrl: r["avatar_url"] as? String,
+                            isSquareAvatar: tier.isOrg && shape == "square",
                             readAt: KruzSupabaseDataService.relativeTime(from: r["read_at"] as? String)
                         )
                     }

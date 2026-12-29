@@ -178,6 +178,7 @@ data class SpaceItem(
 @Immutable
 data class PulseReplyItem(
     val id: String,
+    val authorId: String = "",
     val authorName: String,
     val handle: String,
     val initials: String,
@@ -272,6 +273,11 @@ data class PulsePostItem(
     val threadChildren: List<PulsePostItem> = emptyList(),
     val isDeleted: Boolean = false,
     val deletedReason: String? = null,
+    val topic: String? = null,
+    val avgDwellMs: Int = 0,
+    val watchCompletions: Int = 0,
+    val rewatches: Int = 0,
+    val skips: Int = 0,
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -280,6 +286,7 @@ data class PulsePostItem(
 @Immutable
 data class SquadCommentItem(
     val id: String,
+    val authorId: String = "",
     val author: String,
     val campus: String,
     val timeAgo: String,
@@ -339,6 +346,9 @@ data class SquadThreadItem(
     val crosspostOriginAuthor: String? = null,
     val isDeleted: Boolean = false,
     val deletedReason: String? = null,
+    val views: Int = 0,
+    val avgDwellMs: Int = 0,
+    val skips: Int = 0,
 ) {
     val effectiveMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else imageRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
@@ -357,6 +367,7 @@ data class VibePeerItem(
     @DrawableRes val posterRes: Int? = null,
     @DrawableRes val avatarRes: Int? = null,
     val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
     val posterUrl: String? = null,
     val interest: String,
     val icebreaker: String,
@@ -368,6 +379,7 @@ data class VibePeerItem(
 @Immutable
 data class ReelCommentItem(
     val id: String,
+    val authorId: String = "",
     val user: String,
     val initials: String,
     val accentHex: Long,
@@ -490,7 +502,14 @@ data class ReelCardItem(
     val friendRepostInitials: String? = null,
     val friendRepostColor: Long = 0xFF3730A3,
     @DrawableRes val friendRepostAvatarRes: Int? = null,
+    val friendRepostAvatarUrl: String? = null,
+    val friendRepostIsSquare: Boolean = false,
     val friendRepostNote: String? = null,
+    val views: Int = 0,
+    val avgDwellMs: Int = 0,
+    val watchCompletions: Int = 0,
+    val rewatches: Int = 0,
+    val skips: Int = 0,
 )
 
 enum class SubscriptionTier(val label: String, val isOrg: Boolean = false, val isGov: Boolean = false) {
@@ -633,6 +652,7 @@ data class DiscordServerItem(
     val initials: String,
     val colorHex: Long,
     @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
     val onlineCount: Int,
     val memberCount: Int,
     val verifiedOrg: Boolean = false,
@@ -645,6 +665,8 @@ data class MarketTraderMessageItem(
     val handle: String,
     val initials: String,
     @DrawableRes val avatarRes: Int? = null,
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
     val colorHex: Long,
     val text: String,
     val time: String,

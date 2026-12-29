@@ -16,9 +16,11 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
+import type { AvatarShape } from '../types';
 import { KruzRtcSession, type KruzRtcState } from '../services/kruzRtcEngine';
 import {
   filterInvitableFriends,
+  resolveAvatarShape,
   resolveCallVisualKind,
   type CallVisualKindWeb,
 } from '../services/kruzApi';
@@ -31,6 +33,8 @@ export interface MutualFriendWeb {
   display_name: string;
   handle: string;
   avatar_url?: string | null;
+  avatar_shape?: string | null;
+  account_tier?: string | null;
   campus?: string;
 }
 
@@ -41,6 +45,8 @@ export interface CallParticipantWeb {
   display_name: string;
   handle: string;
   avatar_url?: string | null;
+  avatar_shape?: string | null;
+  account_tier?: string | null;
 }
 
 export interface CallRecordWeb {
@@ -87,14 +93,16 @@ function CallVisualAvatar({
   if (kind === 'multi' && participants.length >= 2) {
     const first = others[0] || participants[0];
     const second = others[1] || participants[1];
+    const firstShape = resolveAvatarShape(first.account_tier, first.avatar_shape);
+    const secondShape = resolveAvatarShape(second.account_tier, second.avatar_shape);
     const subSize = Math.round(size * 0.72);
     return (
       <div style={{ position: 'relative', width: size + 10, height: size, flexShrink: 0 }}>
         <div style={{ position: 'absolute', left: 0, top: Math.round((size - subSize) / 2) }}>
-          <Avatar initials={first.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={first.avatar_url || undefined} size={subSize} />
+          <Avatar initials={first.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={first.avatar_url || undefined} shape={firstShape} size={subSize} />
         </div>
-        <div style={{ position: 'absolute', right: 0, top: Math.round((size - subSize) / 2), borderRadius: '50%', border: '2px solid var(--bg-subtle)' }}>
-          <Avatar initials={second.display_name.slice(0, 2).toUpperCase()} color="#3F4450" src={second.avatar_url || undefined} size={subSize} />
+        <div style={{ position: 'absolute', right: 0, top: Math.round((size - subSize) / 2), borderRadius: secondShape === 'square' ? '24%' : '50%', border: '2px solid var(--bg-subtle)' }}>
+          <Avatar initials={second.display_name.slice(0, 2).toUpperCase()} color="#3F4450" src={second.avatar_url || undefined} shape={secondShape} size={subSize} />
         </div>
       </div>
     );
@@ -106,6 +114,7 @@ function CallVisualAvatar({
       initials={label.slice(0, 2).toUpperCase() || 'KC'}
       color="#2E323B"
       src={peer?.avatar_url || undefined}
+      shape={resolveAvatarShape(peer?.account_tier, peer?.avatar_shape)}
       size={size}
     />
   );
@@ -432,6 +441,9 @@ export function CallsHubPage({
 export function ActiveCallOverlay({
   call,
   currentUserId = null,
+  currentUserName,
+  currentUserAvatarUrl,
+  currentUserAvatarShape = 'circle',
   friends,
   onInviteFriend,
   onEnd,
@@ -439,6 +451,9 @@ export function ActiveCallOverlay({
 }: {
   call: CallRecordWeb;
   currentUserId?: string | null;
+  currentUserName?: string;
+  currentUserAvatarUrl?: string;
+  currentUserAvatarShape?: AvatarShape;
   friends: MutualFriendWeb[];
   onInviteFriend: (friendId: string) => void;
   onEnd: () => void;
@@ -539,7 +554,13 @@ export function ActiveCallOverlay({
             <video ref={localVideoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', background: '#000', transform: 'scaleX(-1)' }} />
           ) : (
             <div style={{ textAlign: 'center', color: '#fff', padding: 16 }}>
-              <Avatar initials="ME" color="#2E323B" size={64} />
+              <Avatar
+                initials={(currentUserName || 'ME').slice(0, 2).toUpperCase()}
+                color="#2E323B"
+                src={currentUserAvatarUrl}
+                shape={currentUserAvatarShape}
+                size={64}
+              />
               <div style={{ marginTop: 10, fontWeight: 700, fontSize: 14 }}>You</div>
               <div style={{ fontSize: 11.5, color: rtcState.error ? '#F59E0B' : muted ? '#9CA3AF' : '#22C55E', marginTop: 2 }}>
                 {rtcState.error ? rtcState.error : muted ? 'Muted' : 'Mic live'}
@@ -584,7 +605,7 @@ export function ActiveCallOverlay({
                 />
               ) : (
                 <>
-                  <Avatar initials={pt.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={pt.avatar_url || undefined} size={64} />
+                  <Avatar initials={pt.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={pt.avatar_url || undefined} shape={resolveAvatarShape(pt.account_tier, pt.avatar_shape)} size={64} />
                   <div style={{ fontWeight: 700, color: '#fff', fontSize: 14.5 }}>{pt.display_name}</div>
                   <div style={{ fontSize: 12, color: isSpeaking ? '#FF5A36' : remoteStream ? '#22C55E' : '#9CA3AF' }}>
                     {isSpeaking ? 'Speaking...' : remoteStream ? 'Audio live' : pt.status === 'joined' ? 'Connecting audio...' : pt.status === 'ringing' ? 'Ringing...' : pt.status}
@@ -623,9 +644,12 @@ export function ActiveCallOverlay({
               <div style={{ fontSize: 13, color: '#9CA3AF' }}>All mutual friends are already in this call, or share the call code above.</div>
             ) : (
               invitableFriends.map((fr) => (
-                <div key={fr.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', borderRadius: 12, background: '#1F1F26' }}>
-                  <span style={{ color: '#fff', fontSize: 13.5, fontWeight: 600 }}>{fr.display_name} (@{fr.handle})</span>
-                  <button type="button" onClick={() => { onInviteFriend(fr.id); setShowInvite(false); }} style={{ padding: '5px 12px', borderRadius: 99, background: '#FF5A36', color: '#fff', fontSize: 12, fontWeight: 700 }}>
+                <div key={fr.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', borderRadius: 12, background: '#1F1F26', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                    <Avatar initials={fr.display_name.slice(0, 2).toUpperCase()} color="#2E323B" src={fr.avatar_url || undefined} shape={resolveAvatarShape(fr.account_tier, fr.avatar_shape)} size={32} />
+                    <span style={{ color: '#fff', fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fr.display_name} (@{fr.handle})</span>
+                  </div>
+                  <button type="button" onClick={() => { onInviteFriend(fr.id); setShowInvite(false); }} style={{ padding: '5px 12px', borderRadius: 99, background: '#FF5A36', color: '#fff', fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
                     Invite
                   </button>
                 </div>

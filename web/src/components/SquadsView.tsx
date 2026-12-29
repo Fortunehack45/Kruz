@@ -1,4 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { rankSquadsV16Batch } from '../engine/rustCore';
+import {
+  computeTopicAffinityInputs,
+  inferPostTopics,
+  kruzFeedTelemetry,
+  parseRelativeAgeHours,
+  type RankingSignals,
+} from '../services/feedTelemetry';
 import {
   ArrowLeft,
   ArrowUp,
@@ -64,12 +72,15 @@ interface SquadsViewProps {
   posts: SquadPost[];
   communities?: CommunityItem[];
   isLoading?: boolean;
+  currentUserId?: string;
   currentUserHandle?: string;
   showSearch: boolean;
   openPostId: string | null;
   initialFocusCommentId?: string | null;
   focusCommentNonce?: number;
   initialOpenCommunityPage?: string | null;
+  rankingSignals?: RankingSignals;
+  rankingEpoch?: number;
   onClearInitialCommunityPage?: () => void;
   onOpenPost: (postId: string | null) => void;
   onOpenProfile?: (handle: string) => void;
@@ -78,6 +89,7 @@ interface SquadsViewProps {
   onVote: (postId: string, direction: 1 | -1) => void;
   onToggleJoin: (postId: string) => void;
   onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string) => void;
+  onDeleteComment?: (postId: string, commentId: string, body: string) => void;
   onToggleCommentLike?: (postId: string, commentId: string) => void;
   onToggleCommentRepost?: (postId: string, commentId: string) => void;
   onToggleCommentBookmark?: (postId: string, commentId: string) => void;
@@ -104,9 +116,12 @@ function countTree(c: SquadComment): number {
 function CommentNode({
   comment,
   depth = 0,
+  currentUserId,
+  currentUserHandle,
   votes,
   onVoteComment,
   onReply,
+  onDeleteComment,
   onLikeComment,
   onRepostComment,
   onBookmarkComment,
@@ -121,10 +136,13 @@ function CommentNode({
 }: {
   comment: SquadComment;
   depth?: number;
+  currentUserId?: string;
+  currentUserHandle?: string;
   highlightedCommentId?: string | null;
   votes: Record<string, 1 | -1 | 0>;
   onVoteComment: (id: string, dir: 1 | -1) => void;
   onReply: (comment: SquadComment) => void;
+  onDeleteComment?: (comment: SquadComment) => void;
   onLikeComment?: (id: string) => void;
   onRepostComment?: (id: string) => void;
   onBookmarkComment?: (id: string) => void;
@@ -143,6 +161,10 @@ function CommentNode({
   const drawRail = hasChildren && depth < 4;
   const avatarSrc = comment.anonymousMask ? undefined : (comment.authorAvatarUrl || squadAvatarFor(comment.author, comment.anonymousMask));
   const isAnon = Boolean(comment.anonymousMask);
+  const isSelfComment = Boolean(
+    (currentUserId && comment.authorId && comment.authorId === currentUserId) ||
+      (!isAnon && currentUserHandle && comment.author.replace(/^@/, '').toLowerCase() === currentUserHandle.replace(/^@/, '').toLowerCase()),
+  );
   const cShape = !isAnon && (comment.authorAvatarShape === 'square' || comment.authorIsOrg) ? 'square' : 'circle';
   const railColor = comment.isOp ? 'rgba(255, 90, 54, 0.42)' : depth === 0 ? 'var(--border-strong)' : 'var(--border-hairline)';
 
@@ -308,6 +330,15 @@ function CommentNode({
               >
                 <ChatCircle size={14.5} />
               </button>
+              {isSelfComment && onDeleteComment && (
+                <button
+                  type="button"
+                  style={{ color: '#EF4444', fontWeight: 600, fontSize: 12 }}
+                  onClick={() => onDeleteComment(comment)}
+                >
+                  Delete
+                </button>
+              )}
               <button
                 type="button"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 3, color: 'var(--ink-muted)', fontWeight: 500, fontSize: 11.5 }}
@@ -322,9 +353,12 @@ function CommentNode({
                 key={child.id}
                 comment={child}
                 depth={depth + 1}
+                currentUserId={currentUserId}
+                currentUserHandle={currentUserHandle}
                 votes={votes}
                 onVoteComment={onVoteComment}
                 onReply={onReply}
+                onDeleteComment={onDeleteComment}
                 onLikeComment={onLikeComment}
                 onRepostComment={onRepostComment}
                 onBookmarkComment={onBookmarkComment}
@@ -389,24 +423,38 @@ function CommentNode({
             >
               <ChatCircle size={14.5} />
             </button>
+            {isSelfComment && onDeleteComment && (
+              <button
+                type="button"
+                style={{ color: '#EF4444', fontWeight: 600, fontSize: 12 }}
+                onClick={() => onDeleteComment(comment)}
+              >
+                Delete
+              </button>
+            )}
           </div>
           {comment.children?.map((child) => (
             <CommentNode
               key={child.id}
               comment={child}
               depth={depth + 1}
+              currentUserId={currentUserId}
+              currentUserHandle={currentUserHandle}
               votes={votes}
               onVoteComment={onVoteComment}
               onReply={onReply}
+              onDeleteComment={onDeleteComment}
               onLikeComment={onLikeComment}
               onRepostComment={onRepostComment}
               onBookmarkComment={onBookmarkComment}
               onQuoteComment={onQuoteComment}
+              onShareComment={onShareComment}
               onOpenProfile={onOpenProfile}
               onSearchHashtag={onSearchHashtag}
               onOpenCommunity={onOpenCommunity}
               onOpenUrl={onOpenUrl}
               onToast={onToast}
+              highlightedCommentId={highlightedCommentId}
             />
           ))}
         </div>
@@ -419,12 +467,15 @@ export function SquadsView({
   posts,
   communities = [],
   isLoading = false,
+  currentUserId,
   currentUserHandle = '',
   showSearch,
   openPostId,
   initialFocusCommentId = null,
   focusCommentNonce = 0,
   initialOpenCommunityPage = null,
+  rankingSignals,
+  rankingEpoch = 0,
   onClearInitialCommunityPage,
   onOpenPost,
   onOpenProfile,
@@ -433,6 +484,7 @@ export function SquadsView({
   onVote,
   onToggleJoin,
   onAddComment,
+  onDeleteComment,
   onToggleCommentLike,
   onToggleCommentRepost,
   onToggleCommentBookmark,
@@ -585,8 +637,9 @@ export function SquadsView({
     { label: 'Report post', icon: <Flag size={17} weight="fill" />, destructive: true, onClick: () => onToast('Report submitted') },
   ];
 
-  const visible = posts
-    .filter((p) => {
+  const squadIdsKey = useMemo(() => posts.map((p) => p.id).join(','), [posts]);
+  const orderedSquadIds = useMemo(() => {
+    const base = posts.filter((p) => {
       if (hiddenIds.includes(p.id) || mutedCommunities.includes(p.community)) return false;
       const boardOk = selectedBoard === 'Popular' || p.community === selectedBoard;
       const qOk =
@@ -594,23 +647,69 @@ export function SquadsView({
         p.title.toLowerCase().includes(query.toLowerCase()) ||
         p.community.toLowerCase().includes(query.toLowerCase());
       return boardOk && qOk;
-    })
-    .slice()
-    .sort((a, b) => {
-      const aNow = a.timeAgo === 'now' ? 1 : 0;
-      const bNow = b.timeAgo === 'now' ? 1 : 0;
-      if (sortBy === 'top') return b.score - a.score;
-      if (sortBy === 'new') {
-        if (aNow !== bNow) return bNow - aNow;
-        return a.id < b.id ? 1 : -1;
-      }
-      if (sortBy === 'rising') {
-        return (bNow * 10000 + ((b.replyCount ?? b.comments.length) + (b.reposts ?? 0)) * 2 + b.score / 4) -
-          (aNow * 10000 + ((a.replyCount ?? a.comments.length) + (a.reposts ?? 0)) * 2 + a.score / 4);
-      }
-      return (bNow * 10000 + b.score + (b.replyCount ?? b.comments.length) * 10) -
-        (aNow * 10000 + a.score + (a.replyCount ?? a.comments.length) * 10);
     });
+    if (sortBy === 'top') return base.slice().sort((a, b) => b.score - a.score).map((p) => p.id);
+    if (sortBy === 'new') {
+      return base
+        .slice()
+        .sort((a, b) => {
+          const aNow = a.timeAgo === 'now' ? 1 : 0;
+          const bNow = b.timeAgo === 'now' ? 1 : 0;
+          if (aNow !== bNow) return bNow - aNow;
+          return a.id < b.id ? 1 : -1;
+        })
+        .map((p) => p.id);
+    }
+    if (sortBy === 'rising') {
+      return base
+        .slice()
+        .sort((a, b) => {
+          const aNow = a.timeAgo === 'now' ? 1 : 0;
+          const bNow = b.timeAgo === 'now' ? 1 : 0;
+          return (bNow * 10000 + ((b.replyCount ?? b.comments.length) + (b.reposts ?? 0)) * 2 + b.score / 4) -
+            (aNow * 10000 + ((a.replyCount ?? a.comments.length) + (a.reposts ?? 0)) * 2 + a.score / 4);
+        })
+        .map((p) => p.id);
+    }
+    const scores = rankSquadsV16Batch(
+      base.map((p) => {
+        const up = Math.max(0, p.score);
+        const down = Math.max(0, -p.score);
+        const topics = inferPostTopics(p.flair, p.community, `${p.title} ${p.body}`);
+        const { interestOverlap, topicWeight } = rankingSignals
+          ? computeTopicAffinityInputs(rankingSignals, topics)
+          : { interestOverlap: 0, topicWeight: 0 };
+        const joinedBoost = rankingSignals?.joinedSquads.has(p.community.toLowerCase()) || p.joined ? 0.65 : 0;
+        return {
+          upvotes: up,
+          downvotes: down,
+          comments: p.replyCount ?? p.comments.length,
+          dwellSecs: (p.avgDwellMs ?? 0) / 1000,
+          interestMatch: interestOverlap * 0.5 + topicWeight * 0.5 + joinedBoost,
+          ageHours: parseRelativeAgeHours(p.timeAgo),
+        };
+      }),
+    );
+    return base
+      .map((p, i) => ({ id: p.id, score: scores[i] ?? 0, idx: i }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((x) => x.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [squadIdsKey, hiddenIds, mutedCommunities, selectedBoard, query, sortBy, rankingEpoch]);
+
+  const visible = useMemo(() => {
+    const byId = new Map(posts.map((p) => [p.id, p]));
+    return orderedSquadIds.map((id) => byId.get(id)).filter((x): x is SquadPost => Boolean(x));
+  }, [orderedSquadIds, posts]);
+
+  useEffect(() => {
+    if (!openPostId) return undefined;
+    const p = posts.find((x) => x.id === openPostId);
+    kruzFeedTelemetry.onDetailOpen(openPostId, p?.author, p ? inferPostTopics(p.flair, p.community, `${p.title} ${p.body}`) : []);
+    return () => {
+      kruzFeedTelemetry.onDetailClose(openPostId);
+    };
+  }, [openPostId, posts]);
 
   const activePost = posts.find((p) => p.id === openPostId) || null;
 
@@ -958,9 +1057,15 @@ export function SquadsView({
                   <CommentNode
                     comment={c}
                     depth={0}
+                    currentUserId={currentUserId}
+                    currentUserHandle={currentUserHandle}
                     votes={commentVotes}
                     onVoteComment={handleVoteComment}
                     onReply={(target) => setReplyTarget(target)}
+                    onDeleteComment={onDeleteComment ? (target) => {
+                      onDeleteComment(activePost.id, target.id, target.body);
+                      if (replyTarget?.id === target.id) setReplyTarget(null);
+                    } : undefined}
                     onLikeComment={(cid) => onToggleCommentLike?.(activePost.id, cid)}
                     onRepostComment={(cid) => onToggleCommentRepost?.(activePost.id, cid)}
                     onBookmarkComment={(cid) => onToggleCommentBookmark?.(activePost.id, cid)}

@@ -61,15 +61,10 @@ struct KruzAffiliateBadge: View {
             RoundedRectangle(cornerRadius: corner)
                 .fill(palette.bgCard)
             if let raw = avatarUrl, !raw.isEmpty, let url = URL(string: raw) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    default:
-                        Text(initials)
-                            .font(.system(size: max(6.5, size * 0.45), weight: .heavy))
-                            .foregroundColor(palette.brand)
-                    }
+                KruzCachedAsyncImage(url: url, maxPixelSize: 64, contentMode: .fill) {
+                    Text(initials)
+                        .font(.system(size: max(6.5, size * 0.45), weight: .heavy))
+                        .foregroundColor(palette.brand)
                 }
             } else {
                 Text(initials)
@@ -415,7 +410,7 @@ struct KruzOnboardingAuthView: View {
     @State private var joinedSquads: Set<String> = []
     @State private var followedCreators: Set<String> = []
     @State private var suggestedSquads: [(slug: String, name: String, members: Int)] = []
-    @State private var suggestedCreators: [(handle: String, name: String, avatarUrl: String?, campus: String)] = []
+    @State private var suggestedCreators: [(handle: String, name: String, avatarUrl: String?, campus: String, isSquare: Bool)] = []
     @State private var suggestionsLoadingStep6 = false
 
     @State private var authError: String? = nil
@@ -977,7 +972,7 @@ struct KruzOnboardingAuthView: View {
                                 ForEach(suggestedCreators, id: \.handle) { cr in
                                     let followed = followedCreators.contains(cr.handle)
                                     HStack(spacing: 10) {
-                                        KruzAvatar(initials: String(cr.name.prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: cr.avatarUrl, size: 36)
+                                        KruzAvatar(initials: String(cr.name.prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: cr.avatarUrl, size: 36, isSquare: cr.isSquare)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(cr.name).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
                                             Text("@\(cr.handle) · \(cr.campus)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
@@ -1139,12 +1134,14 @@ struct KruzOnboardingAuthView: View {
                 let members = (s["members_count"] as? Int) ?? 0
                 return (slug, name, members)
             }
-            let parsedCreators: [(String, String, String?, String)] = creatorsArr.compactMap { c in
+            let parsedCreators: [(String, String, String?, String, Bool)] = creatorsArr.compactMap { c in
                 guard let h = c["handle"] as? String, !h.isEmpty else { return nil }
                 let n = (c["display_name"] as? String) ?? h
                 let av = c["avatar_url"] as? String
                 let camp = (c["campus"] as? String) ?? "ALL"
-                return (h, n, av, camp)
+                let tier = SubscriptionTier.parse(c["account_tier"] as? String)
+                let shape = ((c["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                return (h, n, av, camp, tier.isOrg && shape == "square")
             }
             await MainActor.run {
                 suggestedSquads = parsedSquads

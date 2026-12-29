@@ -2144,8 +2144,9 @@ fun ProfileScreen(
                                                 initials = asset.authorInitials,
                                                 colorHex = asset.authorColorHex,
                                                 drawableRes = asset.authorAvatarRes,
+                                                avatarUrl = asset.authorAvatarUrl,
                                                 size = 32.dp,
-                                                isSquare = asset.authorTier.isOrg,
+                                                isSquare = asset.authorIsSquare || asset.authorTier.isOrg,
                                             )
                                             Column {
                                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {

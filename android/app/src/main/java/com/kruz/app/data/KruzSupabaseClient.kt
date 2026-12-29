@@ -1220,6 +1220,17 @@ object KruzSupabaseClient {
         }.getOrDefault(false)
     }
 
+    fun isCommentDeleteConfirmed(res: Result<JSONObject>): Boolean {
+        val obj = res.getOrNull() ?: return false
+        val raw = obj.opt("deleted") ?: return false
+        return when (raw) {
+            is Number -> raw.toInt() > 0
+            is Boolean -> raw
+            is String -> raw.trim().toIntOrNull()?.let { it > 0 } ?: raw.equals("true", ignoreCase = true)
+            else -> false
+        }
+    }
+
     suspend fun deleteOwnCommentAny(
         commentId: String? = null,
         postId: String? = null,
@@ -1237,6 +1248,7 @@ object KruzSupabaseClient {
         body: String,
         parentId: String? = null,
         anonymousMask: Boolean = false,
+        mediaUrl: String? = null,
         userIdOverride: String? = null,
         bearerOverride: String? = null,
     ): JSONObject? = withContext(Dispatchers.IO) {
@@ -1250,6 +1262,9 @@ object KruzSupabaseClient {
             .put("anonymous_mask", anonymousMask)
         if (!parentId.isNullOrBlank() && uuidRe.matches(parentId)) {
             payload.put("parent_comment_id", parentId)
+        }
+        if (!mediaUrl.isNullOrBlank()) {
+            payload.put("media_url", mediaUrl)
         }
         insertRow("post_comments", payload, bearerOverride = bearerOverride)
     }
@@ -1306,6 +1321,89 @@ object KruzSupabaseClient {
     suspend fun recordStoryView(storyId: String): Result<JSONObject> =
         rpc("record_story_view", JSONObject().put("p_story_id", storyId))
             .mapCatching { JSONObject(it) }
+
+    suspend fun batchRecordPostViews(events: JSONArray): Map<String, Int> =
+        rpc("batch_record_post_views", JSONObject().put("p_events", events))
+            .mapCatching { raw ->
+                val obj = JSONObject(raw)
+                val counts = obj.optJSONObject("counts") ?: return@mapCatching emptyMap()
+                val out = mutableMapOf<String, Int>()
+                val keys = counts.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = counts.optInt(k, -1)
+                    if (v >= 0) out[k] = v
+                }
+                out
+            }
+            .getOrDefault(emptyMap())
+
+    suspend fun fetchMyRankingSignals(): com.kruz.app.core.KruzRankingSignals? =
+        rpc("get_my_ranking_signals", JSONObject())
+            .mapCatching { raw ->
+                val obj = JSONObject(raw)
+                if (!obj.optBoolean("ok", false)) return@mapCatching null
+                val ints = buildList {
+                    val arr = obj.optJSONArray("interests")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+                val following = buildSet {
+                    val arr = obj.optJSONArray("following_handles")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().lowercase().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+                val squads = buildSet {
+                    val arr = obj.optJSONArray("joined_squads")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().lowercase().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+                val topics = mutableMapOf<String, Double>()
+                obj.optJSONObject("topic_weights")?.let { tw ->
+                    val keys = tw.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = tw.optDouble(k, Double.NaN)
+                        if (v.isFinite()) topics[k.lowercase()] = v
+                    }
+                }
+                val authors = mutableMapOf<String, com.kruz.app.core.AuthorAffinitySignal>()
+                obj.optJSONObject("author_signals")?.let { au ->
+                    val keys = au.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val r = au.optJSONObject(k) ?: continue
+                        authors[k.lowercase()] = com.kruz.app.core.AuthorAffinitySignal(
+                            score = r.optDouble("score", 0.0),
+                            dwellMs = r.optLong("dwell_ms", 0L),
+                            views = r.optInt("views", 0),
+                            skips = r.optInt("skips", 0),
+                            engagements = r.optInt("engagements", 0),
+                        )
+                    }
+                }
+                com.kruz.app.core.KruzRankingSignals(
+                    interests = ints,
+                    campus = obj.optString("campus", ""),
+                    homeHub = obj.optString("home_hub", ""),
+                    followingHandles = following,
+                    joinedSquads = squads,
+                    topicWeights = topics,
+                    authorSignals = authors,
+                )
+            }
+            .getOrNull()
+
+    suspend fun seedOnboardingInterestSignals(interests: List<String>): Boolean {
+        val clean = interests.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return true
+        return rpc("seed_onboarding_interest_signals", JSONObject().put("p_interests", JSONArray(clean)))
+            .mapCatching { JSONObject(it).optBoolean("ok", false) }
+            .getOrDefault(false)
+    }
 
     suspend fun toggleStoryLike(storyId: String): Result<JSONObject> =
         rpc("toggle_story_like", JSONObject().put("p_story_id", storyId))

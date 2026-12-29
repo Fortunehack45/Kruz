@@ -244,6 +244,43 @@ private fun decodeScaledVideoFrame(mmr: android.media.MediaMetadataRetriever, ca
     return scaled
 }
 
+private fun downloadUrlToFile(url: String, target: java.io.File, maxRedirects: Int = 3): Boolean {
+    var currentUrl = url
+    repeat(maxRedirects + 1) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")?.trim().orEmpty()
+                if (loc.isBlank()) return false
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                return@repeat
+            }
+            if (code !in 200..299) return false
+            val cType = conn.contentType.orEmpty().lowercase()
+            if (
+                cType.startsWith("video/") ||
+                cType.startsWith("text/") ||
+                cType.startsWith("application/json")
+            ) {
+                return false
+            }
+            return conn.inputStream.use { streamToFileBounded(it, target) }
+        } catch (_: Throwable) {
+            return false
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+    return false
+}
+
 @Composable
 fun KruzMediaImage(
     @DrawableRes resId: Int?,
@@ -252,6 +289,7 @@ fun KruzMediaImage(
     contentScale: ContentScale = ContentScale.Crop,
     colorFilter: androidx.compose.ui.graphics.ColorFilter? = null,
     maxDecodeDim: Int = 1080,
+    showPlaceholderBackground: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
@@ -274,7 +312,7 @@ fun KruzMediaImage(
             remoteBmp = it
             return@LaunchedEffect
         }
-        val loaded = KruzRemoteImageCache.getOrLoad(cacheKey) {
+        suspend fun loadOnce(): ImageBitmap? = KruzRemoteImageCache.getOrLoad(cacheKey) {
             runCatching {
                 when {
                     url.startsWith("http://") || url.startsWith("https://") -> {
@@ -289,6 +327,7 @@ fun KruzMediaImage(
                             runCatching { diskFile.setLastModified(System.currentTimeMillis()) }
                             val cached = decodeSampledFile(diskFile, effectiveMaxDim)?.asImageBitmap()
                             if (cached != null) return@runCatching cached
+                            runCatching { diskFile.delete() }
                         }
                         if (isVideoUrl) {
                             val localVid = KruzVideoDiskCache.getCachedFile(ctx, url)
@@ -312,29 +351,15 @@ fun KruzMediaImage(
                             } finally {
                                 runCatching { mmr.release() }
                             }
+                        } else if (diskFile != null) {
+                            val ok = downloadUrlToFile(url, diskFile)
+                            if (!ok) return@runCatching null
+                            pruneImgDiskCacheIfNeeded(kruzImgCacheDir(ctx))
+                            val decoded = decodeSampledFile(diskFile, effectiveMaxDim)?.asImageBitmap()
+                            if (decoded == null) runCatching { diskFile.delete() }
+                            decoded
                         } else {
-                            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                                connectTimeout = 8_000
-                                readTimeout = 10_000
-                                instanceFollowRedirects = true
-                                setRequestProperty("User-Agent", "KruzApp/1.0 (https://app.kruzsocial.xyz)")
-                            }
-                            try {
-                                val cType = conn.contentType.orEmpty()
-                                if (cType.startsWith("video/", ignoreCase = true)) {
-                                    return@runCatching null
-                                }
-                                if (diskFile != null) {
-                                    val ok = conn.inputStream.use { streamToFileBounded(it, diskFile) }
-                                    if (!ok) return@runCatching null
-                                    pruneImgDiskCacheIfNeeded(kruzImgCacheDir(ctx))
-                                    decodeSampledFile(diskFile, effectiveMaxDim)?.asImageBitmap()
-                                } else {
-                                    null
-                                }
-                            } finally {
-                                runCatching { conn.disconnect() }
-                            }
+                            null
                         }
                     }
                     url.startsWith("content://") -> {
@@ -370,6 +395,11 @@ fun KruzMediaImage(
                 }
             }.getOrNull()
         }
+        var loaded = loadOnce()
+        if (loaded == null && (url.startsWith("http://") || url.startsWith("https://"))) {
+            delay(900)
+            loaded = loadOnce()
+        }
         if (loaded != null) {
             remoteBmp = loaded
         }
@@ -390,7 +420,7 @@ fun KruzMediaImage(
             colorFilter = colorFilter,
             modifier = modifier,
         )
-        else -> Box(modifier = modifier.background(p.bgCard))
+        showPlaceholderBackground -> Box(modifier = modifier.background(p.bgCard))
     }
 }
 
@@ -449,6 +479,21 @@ fun KruzAvatar(
             .background(Color(colorHex)),
         contentAlignment = Alignment.Center,
     ) {
+        if (drawableRes != null) {
+            Image(
+                painter = painterResource(drawableRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                text = initials.take(2).uppercase(),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.34f).coerceAtLeast(9f).sp,
+            )
+        }
         if (resolvedBmp != null) {
             Image(
                 bitmap = resolvedBmp,
@@ -463,21 +508,8 @@ fun KruzAvatar(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 maxDecodeDim = if (size.value >= 72f) 320 else 192,
+                showPlaceholderBackground = false,
                 modifier = Modifier.fillMaxSize(),
-            )
-        } else if (drawableRes != null) {
-            Image(
-                painter = painterResource(drawableRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Text(
-                text = initials.take(2).uppercase(),
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.34f).coerceAtLeast(9f).sp,
             )
         }
     }

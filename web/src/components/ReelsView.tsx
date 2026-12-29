@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { computeAffinityV16, rankReelsV16Batch } from '../engine/rustCore';
+import {
+  computeTopicAffinityInputs,
+  inferPostTopics,
+  kruzFeedTelemetry,
+  parseRelativeAgeHours,
+  type RankingSignals,
+} from '../services/feedTelemetry';
 import {
   ArrowUp,
   At,
@@ -7,6 +15,7 @@ import {
   Check,
   Coins,
   Export,
+  Eye,
   Heart,
   MusicNotes,
   PencilSimpleLine,
@@ -35,11 +44,14 @@ interface ReelsViewProps {
   initialCommentId?: string | null;
   focusCommentNonce?: number;
   repostedReelNotes?: Record<string, string>;
+  currentUserId?: string;
+  rankingSignals?: RankingSignals;
+  rankingEpoch?: number;
   onToggleLike: (id: string) => void;
   onToggleBookmark: (id: string) => void;
   onToggleFollow: (id: string) => void;
   onAddComment: (id: string, text: string, parentCommentId?: string) => void;
-  onDeleteComment?: (reelId: string, commentId: string) => void;
+  onDeleteComment?: (reelId: string, commentId: string, body?: string) => void;
   onToggleCommentLike?: (reelId: string, commentId: string) => void;
   onToggleCommentRepost?: (reelId: string, commentId: string) => void;
   onToggleCommentBookmark?: (reelId: string, commentId: string) => void;
@@ -67,6 +79,9 @@ export function ReelsView({
   initialCommentId = null,
   focusCommentNonce = 0,
   repostedReelNotes = {},
+  currentUserId,
+  rankingSignals,
+  rankingEpoch = 0,
   onToggleLike,
   onToggleBookmark,
   onToggleFollow,
@@ -111,8 +126,94 @@ export function ReelsView({
     onDismiss: () => { setCommentReelId(null); setReplyTo(null); },
   });
 
-  const visible =
-    feedTab === 'for-you' ? reels : reels.filter((r) => (feedTab === 'live' ? r.isLivePk : true));
+  const reelIdsKey = useMemo(() => reels.map((r) => r.id).join(','), [reels]);
+  const orderedReelIds = useMemo(() => {
+    const base = feedTab === 'for-you' ? reels : reels.filter((r) => (feedTab === 'live' ? r.isLivePk : Boolean(r.followingCreator || rankingSignals?.followingHandles.has(r.creator.handle.toLowerCase()))));
+    if (feedTab !== 'for-you') return base.map((r) => r.id);
+    const scores = rankReelsV16Batch(
+      base.map((r) => {
+        const ageHours = parseRelativeAgeHours(r.timeAgo);
+        const authorKey = r.creator.handle.replace(/^@/, '').toLowerCase();
+        const topics = inferPostTopics(undefined, undefined, `${r.caption} ${r.soundTitle}`);
+        const { interestOverlap, topicWeight } = rankingSignals
+          ? computeTopicAffinityInputs(rankingSignals, topics)
+          : { interestOverlap: 0, topicWeight: 0 };
+        const aSig = rankingSignals?.authorSignals[authorKey];
+        const affinity = computeAffinityV16(
+          Boolean(r.followingCreator || rankingSignals?.followingHandles.has(authorKey)),
+          rankingSignals?.campus ? r.creator.campus === rankingSignals.campus : false,
+          interestOverlap,
+          (aSig?.dwellMs ?? 0) / 1000,
+          aSig?.skips ?? 0,
+          aSig?.engagements ?? 0,
+          topicWeight,
+        );
+        const avgWatchSecs = r.avgDwellMs && r.avgDwellMs > 0 ? r.avgDwellMs / 1000 : Math.min(r.durationSec || 15, 6);
+        const watchRatio = Math.min(3, avgWatchSecs / Math.max(3, r.durationSec || 15));
+        return {
+          watchRatio,
+          rewatches: r.rewatches ?? 0,
+          avgWatchSecs,
+          likes: r.likes,
+          comments: (r.commentCount ?? 0) || r.comments.length,
+          shares: r.shares,
+          saves: r.bookmarked ? 1 : 0,
+          skips: r.skips ?? 0,
+          affinity,
+          ageHours,
+        };
+      }),
+    );
+    return base
+      .map((r, i) => ({ id: r.id, score: scores[i] ?? 0, idx: i }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .map((x) => x.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reelIdsKey, feedTab, rankingEpoch]);
+
+  const visible = useMemo(() => {
+    const byId = new Map(reels.map((r) => [r.id, r]));
+    const list = orderedReelIds.map((id) => byId.get(id)).filter((x): x is ReelItem => Boolean(x));
+    return list.length > 0 ? list : reels;
+  }, [orderedReelIds, reels]);
+
+  const visibleByIdRef = useRef<Map<string, ReelItem>>(new Map());
+  useEffect(() => {
+    visibleByIdRef.current = new Map(visible.map((r) => [r.id, r]));
+  }, [visible]);
+
+  // Single IntersectionObserver for TikTok-style Reel view, completion & fast-skip telemetry
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return undefined;
+    const nodes = document.querySelectorAll('[data-reel-id]');
+    if (!nodes.length) return undefined;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const rid = (entry.target as HTMLElement).dataset.reelId;
+          if (!rid) continue;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+            const r = visibleByIdRef.current.get(rid);
+            if (r) {
+              setFocusedReelId(rid);
+              kruzFeedTelemetry.onReelEnter(rid, r.durationSec || 15, r.creator.handle, inferPostTopics(undefined, undefined, `${r.caption} ${r.soundTitle}`));
+            }
+          } else {
+            kruzFeedTelemetry.onReelExit(rid);
+          }
+        }
+      },
+      { threshold: [0.6] },
+    );
+    nodes.forEach((n) => obs.observe(n));
+    return () => {
+      nodes.forEach((n) => {
+        const rid = (n as HTMLElement).dataset.reelId;
+        if (rid) kruzFeedTelemetry.onReelExit(rid);
+      });
+      obs.disconnect();
+    };
+  }, [orderedReelIds]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -248,7 +349,10 @@ export function ReelsView({
           const cLikes = c.likes;
           const replies = c.replies ?? [];
           const isExpanded = Boolean(expandedReplies[c.id]);
-          const isSelfComment = currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase();
+          const isSelfComment = Boolean(
+            (currentUserId && c.authorId && c.authorId === currentUserId) ||
+              (currentUser.handle && c.user.toLowerCase() === currentUser.handle.toLowerCase()),
+          );
           const showVerified = isSelfComment ? Boolean(currentUser.verified) : Boolean(c.verified);
           const cBadgeIsOrg = isSelfComment ? currentUser.avatarShape === 'square' : Boolean(c.isOrg);
           const cBadgeIsGov = isSelfComment ? Boolean(currentUser.isGov) : Boolean(c.isGov);
@@ -269,7 +373,7 @@ export function ReelsView({
                     : undefined
                 }
               >
-                <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={cBadgeIsOrg ? 'square' : 'circle'} size={34} />
+                <Avatar initials={c.initials} color={c.color} src={c.avatarUrl} shape={c.avatarShape || (cBadgeIsOrg ? 'square' : 'circle')} size={34} />
                 <div style={{ minWidth: 0 }}>
                   <div className="tt-comment-user" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                     <span>{c.user}</span>
@@ -330,7 +434,10 @@ export function ReelsView({
                       <button
                         className="tt-comment-reply-btn"
                         style={{ color: '#EF4444' }}
-                        onClick={() => onDeleteComment(targetReel.id, c.id)}
+                        onClick={() => {
+                          if (replyTo?.id === c.id) setReplyTo(null);
+                          onDeleteComment(targetReel.id, c.id, c.text);
+                        }}
                       >
                         Delete
                       </button>
@@ -393,7 +500,7 @@ export function ReelsView({
                             : { gridTemplateColumns: '26px 1fr 38px' }
                         }
                       >
-                        <Avatar initials={r.initials} color={r.color} src={r.avatarUrl} size={26} />
+                        <Avatar initials={r.initials} color={r.color} src={r.avatarUrl} shape={r.avatarShape || (r.isOrg ? 'square' : 'circle')} size={26} />
                         <div style={{ minWidth: 0 }}>
                           <div className="tt-comment-user">
                             <span>{r.user}</span>
@@ -441,6 +548,18 @@ export function ReelsView({
                                 aria-label="Share reply"
                               >
                                 <Export size={12.5} />
+                              </button>
+                            )}
+                            {Boolean(
+                              (currentUserId && r.authorId && r.authorId === currentUserId) ||
+                                (currentUser.handle && r.user.toLowerCase() === currentUser.handle.toLowerCase()),
+                            ) && onDeleteComment && (
+                              <button
+                                className="tt-comment-reply-btn"
+                                style={{ color: '#EF4444' }}
+                                onClick={() => onDeleteComment(targetReel.id, r.id, r.text)}
+                              >
+                                Delete
                               </button>
                             )}
                           </div>
@@ -593,6 +712,15 @@ export function ReelsView({
                   autoPlay={!paused}
                   loop
                   playsInline
+                  onTimeUpdate={(e) => {
+                    const v = e.currentTarget;
+                    if (!v || paused) return;
+                    kruzFeedTelemetry.onReelProgress(
+                      reel.id,
+                      v.currentTime * 1000,
+                      Number.isFinite(v.duration) && v.duration > 0 ? v.duration * 1000 : (reel.durationSec || 15) * 1000,
+                    );
+                  }}
                   ref={(el) => {
                     if (!el) return;
                     if (paused && !el.paused) el.pause();
@@ -718,6 +846,12 @@ export function ReelsView({
                   <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#FF4F04' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
+                {(reel.views ?? 0) > 0 && (
+                  <div className="tk-rail-btn" style={{ pointerEvents: 'none', opacity: 0.88 }} aria-label={`${reel.views} views`}>
+                    <Eye size={20} weight="fill" color="#FFFFFF" />
+                    {fmt(reel.views ?? 0)}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => onToast(`Sound: ${reel.soundTitle}`)}
@@ -768,7 +902,7 @@ export function ReelsView({
                     }}
                   >
                     <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
-                      <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} size={20} />
+                      <Avatar initials={currentUser.initials} color={currentUser.accentColor} src={currentUser.avatarUrl} shape={currentUser.avatarShape} size={20} />
                       <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', background: '#FF4F04', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Repeat size={6.5} weight="bold" />
                       </span>
@@ -809,7 +943,7 @@ export function ReelsView({
                     }}
                   >
                     <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
-                      <Avatar initials={reel.friendRepost.initials} color={reel.friendRepost.color} src={reel.friendRepost.avatarUrl} size={20} />
+                      <Avatar initials={reel.friendRepost.initials} color={reel.friendRepost.color} src={reel.friendRepost.avatarUrl} shape={reel.friendRepost.avatarShape} size={20} />
                       <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', background: '#FF4F04', color: '#FFFFFF', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                         <Repeat size={6.5} weight="bold" />
                       </span>

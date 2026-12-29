@@ -707,7 +707,7 @@ fun WalletScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                KruzAvatar(pos.authorInitials, pos.authorColorHex, pos.authorAvatarRes, size = 30.dp)
+                                KruzAvatar(pos.authorInitials, pos.authorColorHex, pos.authorAvatarRes, avatarUrl = pos.authorAvatarUrl, isSquare = pos.authorIsSquare || pos.authorTier.isOrg, size = 30.dp)
                                 Column {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(pos.ticker.removePrefix("$"), color = p.brand, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(p.brand.copy(alpha = 0.14f)).padding(horizontal = 6.dp, vertical = 1.dp))

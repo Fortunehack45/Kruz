@@ -7,6 +7,8 @@ struct VibeMatchView: View {
     let campus: String
     let currentUserId: String
     let displayName: String
+    var userAvatarUrl: String? = nil
+    var isSelfSquare: Bool = false
     @Binding var externalSession: VibeSessionModel?
     @Binding var externalWhispers: [VibeMessageItem]
     var onAddFriend: (VibePeerItem) -> Void = { _ in }
@@ -162,6 +164,7 @@ struct VibeMatchView: View {
         let handle = (d["handle"] as? String) ?? "kruz_user"
         let name = (d["display_name"] as? String) ?? handle
         let tier = SubscriptionTier.parse(d["account_tier"] as? String)
+        let shape = ((d["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
         return VibePeerItem(
             id: id,
             name: name,
@@ -171,6 +174,7 @@ struct VibeMatchView: View {
             level: (d["academic_level"] as? String) ?? "",
             initials: KruzSupabaseDataService.initials(from: name),
             avatarUrl: d["avatar_url"] as? String,
+            isSquareAvatar: tier.isOrg && shape == "square",
             accentHex: 0x2E323B,
             interest: activeTopic,
             icebreakers: ["What's the move on \(d["campus"] as? String ?? campus) today?"],
@@ -251,9 +255,17 @@ struct VibeMatchView: View {
         ZStack {
             if mode == "voice" {
                 VStack(spacing: 16) {
-                    KruzAvatar(initials: String((displayName.isEmpty ? "K" : displayName).prefix(2)).uppercased(), colorHex: 0x2E323B, size: 96)
+                    KruzAvatar(initials: String((displayName.isEmpty ? "K" : displayName).prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 96, isSquare: isSelfSquare)
                         .padding(4)
-                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1.5))
+                        .overlay(
+                            Group {
+                                if isSelfSquare {
+                                    RoundedRectangle(cornerRadius: 27).stroke(Color.white.opacity(0.14), lineWidth: 1.5)
+                                } else {
+                                    Circle().stroke(Color.white.opacity(0.14), lineWidth: 1.5)
+                                }
+                            }
+                        )
                     HStack(spacing: 4) {
                         ForEach([7, 13, 18, 11, 8], id: \.self) { h in
                             Capsule().fill(palette.brand).frame(width: 3, height: CGFloat(h))
@@ -408,9 +420,13 @@ struct VibeMatchView: View {
     private var matchingStage: some View {
         VStack(spacing: 16) {
             ZStack {
-                Circle().stroke(Color.white.opacity(0.10), lineWidth: 2).frame(width: 96, height: 96)
+                if isSelfSquare {
+                    RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.10), lineWidth: 2).frame(width: 96, height: 96)
+                } else {
+                    Circle().stroke(Color.white.opacity(0.10), lineWidth: 2).frame(width: 96, height: 96)
+                }
                 ProgressView().tint(palette.brand).scaleEffect(1.15)
-                KruzAvatar(initials: String((displayName.isEmpty ? "K" : displayName).prefix(2)).uppercased(), colorHex: 0x2E323B, size: 76)
+                KruzAvatar(initials: String((displayName.isEmpty ? "K" : displayName).prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 76, isSquare: isSelfSquare)
             }
             Text("Finding someone...").font(.system(size: 17, weight: .heavy)).foregroundColor(.white)
             Text("\(filterRegion) · \(activeTopic)").font(.system(size: 13)).foregroundColor(.white.opacity(0.65))
@@ -448,8 +464,16 @@ struct VibeMatchView: View {
 
             if !showVideo {
                 VStack(spacing: 16) {
-                    KruzAvatar(initials: peer.initials, colorHex: peer.accentHex, avatarUrl: peer.avatarUrl, size: 100)
-                        .overlay(Circle().stroke(palette.brand, lineWidth: 2))
+                    KruzAvatar(initials: peer.initials, colorHex: peer.accentHex, avatarUrl: peer.avatarUrl, size: 100, isSquare: peer.isSquareAvatar)
+                        .overlay(
+                            Group {
+                                if peer.isSquareAvatar {
+                                    RoundedRectangle(cornerRadius: 24).stroke(palette.brand, lineWidth: 2)
+                                } else {
+                                    Circle().stroke(palette.brand, lineWidth: 2)
+                                }
+                            }
+                        )
                     Text(peer.name).font(.system(size: 20, weight: .heavy)).foregroundColor(.white)
                     Text("\(peer.campus) · \(timerString) · \(rtcStatusText)")
                         .font(.system(size: 13.5))
@@ -468,7 +492,7 @@ struct VibeMatchView: View {
             VStack {
                 HStack {
                     HStack(spacing: 9) {
-                        KruzAvatar(initials: peer.initials, colorHex: peer.accentHex, avatarUrl: peer.avatarUrl, size: 34)
+                        KruzAvatar(initials: peer.initials, colorHex: peer.accentHex, avatarUrl: peer.avatarUrl, size: 34, isSquare: peer.isSquareAvatar)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 4) {
                                 Text(peer.name).font(.system(size: 14, weight: .heavy)).foregroundColor(.white)

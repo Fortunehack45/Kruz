@@ -111,6 +111,11 @@ struct ReelsView: View {
     var initialOpenComments: Bool = false
     var initialCommentId: String? = nil
     var focusCommentNonce: Int = 0
+    var userAvatarUrl: String? = nil
+    var userHandle: String = ""
+    var isSelfSquare: Bool = false
+    var rankingSignals: KruzRankingSignals = KruzRankingSignals()
+    var rankingEpoch: Int = 0
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (ReelCardItem) -> Void = { _ in }
     var onTipCreator: (ReelCardItem) -> Void = { _ in }
@@ -129,6 +134,8 @@ struct ReelsView: View {
     @State private var noteDraft = ""
     @State private var commentDraft = ""
     @State private var replyToCommentId: String? = nil
+    @State private var replyToHandle: String? = nil
+    @State private var tempToRealCommentIds: [String: String] = [:]
     @State private var feedTab = 1
     @State private var followedReels: Set<String> = []
     @State private var followStage: [String: String] = [:]
@@ -140,9 +147,42 @@ struct ReelsView: View {
 
     private var filteredReels: [ReelCardItem] {
         switch feedTab {
-        case 0: return reels.filter { followedReels.contains($0.id) || $0.badge == "Following" }
+        case 0: return reels.filter { followedReels.contains($0.id) || rankingSignals.followingHandles.contains($0.creatorHandle.lowercased()) || $0.badge == "Following" }
         case 2: return reels.filter { $0.isLivePk }
-        default: return reels
+        default:
+            return reels.sorted { a, b in
+                func score(_ r: ReelCardItem) -> Double {
+                    let aKey = r.creatorHandle.lowercased()
+                    let topics = inferPostTopics(topic: nil, community: nil, body: "\(r.caption) \(r.soundTitle)")
+                    let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
+                    let aSig = rankingSignals.authorSignals[aKey]
+                    let aff = KruzRustEngine.computeAffinityV16(
+                        isFollowing: followedReels.contains(r.id) || rankingSignals.followingHandles.contains(aKey),
+                        campusMatch: !rankingSignals.campus.isEmpty && r.campus.caseInsensitiveCompare(rankingSignals.campus) == .orderedSame,
+                        interestOverlap: overlap,
+                        authorDwellSecs: Double(aSig?.dwellMs ?? 0) / 1000.0,
+                        authorSkips: Double(aSig?.skips ?? 0),
+                        authorEngagements: Double(aSig?.engagements ?? 0),
+                        topicWeight: tw
+                    )
+                    let avgWatchSecs = r.avgDwellMs > 0 ? Double(r.avgDwellMs) / 1000.0 : 6.0
+                    return KruzRustEngine.rankReelV16(
+                        ReelRankInputV16(
+                            watchRatio: min(3.0, avgWatchSecs / 15.0),
+                            rewatches: Double(r.rewatches),
+                            avgWatchSecs: avgWatchSecs,
+                            likes: Double(r.likes),
+                            comments: Double(max(r.commentCount, r.comments.count)),
+                            shares: Double(r.shares),
+                            saves: r.bookmarked ? 1.0 : 0.0,
+                            skips: Double(r.skips),
+                            affinity: aff,
+                            ageHours: parseRelativeAgeHours(r.timeAgo)
+                        )
+                    )
+                }
+                return score(a) > score(b)
+            }
         }
     }
 
@@ -206,6 +246,30 @@ struct ReelsView: View {
             // Comments Bottom Sheet / iPad Side Sheet
             if let rIdx = commentReelIndex, reels.indices.contains(rIdx) {
                 commentsOverlay(rIdx: rIdx)
+            }
+        }
+        .onChange(of: activeIndex) { newIdx in
+            let list = filteredReels.isEmpty ? reels : filteredReels
+            if list.indices.contains(newIdx) {
+                let r = list[newIdx]
+                KruzFeedTelemetry.shared.onReelEnter(
+                    reelId: r.id,
+                    durationMs: 15_000,
+                    authorHandle: r.creatorHandle,
+                    topics: inferPostTopics(topic: nil, community: nil, body: "\(r.caption) \(r.soundTitle)")
+                )
+            }
+        }
+        .onChange(of: videoProgress) { prog in
+            let list = filteredReels.isEmpty ? reels : filteredReels
+            if list.indices.contains(activeIndex) {
+                KruzFeedTelemetry.shared.onReelProgress(reelId: list[activeIndex].id, currentMs: prog * 15_000, durationMs: 15_000)
+            }
+        }
+        .onDisappear {
+            let list = filteredReels.isEmpty ? reels : filteredReels
+            if list.indices.contains(activeIndex) {
+                KruzFeedTelemetry.shared.onReelExit(reelId: list[activeIndex].id)
             }
         }
         .onChange(of: focusCommentNonce) { _ in
@@ -448,7 +512,15 @@ struct ReelsView: View {
                             size: 44,
                             isSquare: reel.creatorIsSquare
                         )
-                        .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                        .overlay(
+                            Group {
+                                if reel.creatorIsSquare {
+                                    RoundedRectangle(cornerRadius: 11).stroke(Color.white, lineWidth: 1.5)
+                                } else {
+                                    Circle().stroke(Color.white, lineWidth: 1.5)
+                                }
+                            }
+                        )
                         let st = followStage[reel.id] ?? "plus"
                         if st != "gone" {
                             let isConfirming = st == "confirming"
@@ -508,6 +580,17 @@ struct ReelsView: View {
                     }
                 }
                 .buttonStyle(.plain)
+
+                if reel.views > 0 {
+                    VStack(spacing: 2) {
+                        Image(systemName: "eye.fill")
+                            .font(.system(size: 17))
+                            .foregroundColor(.white.opacity(0.9))
+                        Text(fmt(reel.views))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(.trailing, 14)
@@ -540,7 +623,7 @@ struct ReelsView: View {
                             .foregroundColor(palette.inkPrimary)
                         HStack {
                             Spacer()
-                            Button { commentReelIndex = nil; replyToCommentId = nil } label: {
+                            Button { commentReelIndex = nil; replyToCommentId = nil; replyToHandle = nil } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 15, weight: .bold))
                                     .foregroundColor(palette.inkPrimary)
@@ -556,11 +639,11 @@ struct ReelsView: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 14) {
                                 ForEach(reels[rIdx].comments) { c in
-                                    commentRow(c, rIdx: rIdx, isReply: false)
+                                    commentRow(c, parentTopId: nil, rIdx: rIdx, isReply: false)
                                         .id(c.id)
                                     if expandedReplies.contains(c.id) {
                                         ForEach(c.replies) { r in
-                                            commentRow(r, rIdx: rIdx, isReply: true)
+                                            commentRow(r, parentTopId: c.id, rIdx: rIdx, isReply: true)
                                                 .padding(.leading, 44)
                                                 .id(r.id)
                                         }
@@ -588,6 +671,23 @@ struct ReelsView: View {
                     }
 
                     VStack(spacing: 8) {
+                        if let handle = replyToHandle, replyToCommentId != nil {
+                            HStack {
+                                Text("Replying to @\(handle)")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(palette.inkSecondary)
+                                Spacer()
+                                Button {
+                                    replyToCommentId = nil
+                                    replyToHandle = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(palette.inkMuted)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
                         HStack {
                             ForEach(quickEmojis, id: \.self) { em in
                                 Button { commentDraft.append(em) } label: {
@@ -597,34 +697,65 @@ struct ReelsView: View {
                             }
                         }
                         HStack(spacing: 8) {
-                            KruzAvatar(initials: "K", colorHex: 0x2E323B, size: 30)
+                            KruzAvatar(
+                                initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
+                                colorHex: 0x2E323B,
+                                avatarUrl: userAvatarUrl,
+                                size: 30,
+                                isSquare: isSelfSquare
+                            )
                             HStack {
                                 TextField(replyToCommentId == nil ? "Add comment..." : "Reply to comment...", text: $commentDraft)
                                     .font(.system(size: 13.5))
                                 Button {
                                     let trimmed = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                                     guard !trimmed.isEmpty else { return }
+                                    let tempId = UUID().uuidString
                                     let newC = ReelCommentItem(
-                                        id: UUID().uuidString,
-                                        user: "you",
-                                        initials: "K",
+                                        id: tempId,
+                                        authorId: KruzBackendClient.shared.currentUserId ?? "",
+                                        user: userHandle.isEmpty ? "you" : userHandle,
+                                        initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
+                                        avatarUrl: userAvatarUrl,
+                                        isSquareAvatar: isSelfSquare,
                                         accentHex: 0x2E323B,
                                         text: trimmed,
                                         timeAgo: "now",
                                         likes: 0
                                     )
-                                    if let pid = replyToCommentId, let ci = reels[rIdx].comments.firstIndex(where: { $0.id == pid }) {
+                                    var normalizedParent: String? = replyToCommentId
+                                    if let pid = replyToCommentId,
+                                       let ci = reels[rIdx].comments.firstIndex(where: { $0.id == pid || $0.replies.contains(where: { $0.id == pid }) }) {
+                                        normalizedParent = reels[rIdx].comments[ci].id
                                         reels[rIdx].comments[ci].replies.append(newC)
-                                        expandedReplies.insert(pid)
+                                        expandedReplies.insert(reels[rIdx].comments[ci].id)
                                     } else {
                                         reels[rIdx].comments.append(newC)
                                     }
                                     reels[rIdx].commentCount += 1
-                                    let parent = replyToCommentId
+                                    let resolvedParent = normalizedParent.map { tempToRealCommentIds[$0] ?? $0 }
                                     let postId = reels[rIdx].id
                                     commentDraft = ""
                                     replyToCommentId = nil
-                                    Task { _ = await KruzBackendClient.shared.insertComment(postId: postId, body: trimmed, parentId: parent) }
+                                    replyToHandle = nil
+                                    Task {
+                                        if let row = await KruzBackendClient.shared.insertComment(postId: postId, body: trimmed, parentId: resolvedParent),
+                                           let realId = row["id"] as? String, !realId.isEmpty {
+                                            await MainActor.run {
+                                                tempToRealCommentIds[tempId] = realId
+                                                for ci in reels[rIdx].comments.indices {
+                                                    if reels[rIdx].comments[ci].id == tempId {
+                                                        reels[rIdx].comments[ci].id = realId
+                                                    }
+                                                    for ri in reels[rIdx].comments[ci].replies.indices {
+                                                        if reels[rIdx].comments[ci].replies[ri].id == tempId {
+                                                            reels[rIdx].comments[ci].replies[ri].id = realId
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 } label: {
                                     let isEmpty = commentDraft.trimmingCharacters(in: .whitespaces).isEmpty
                                     Image(systemName: "arrow.up")
@@ -656,10 +787,11 @@ struct ReelsView: View {
         }
     }
 
-    private func commentRow(_ c: ReelCommentItem, rIdx: Int, isReply: Bool) -> some View {
+    private func commentRow(_ c: ReelCommentItem, parentTopId: String?, rIdx: Int, isReply: Bool) -> some View {
         let isLiked = likedComments.contains(c.id) || c.liked
+        let isSelfComment = !c.authorId.isEmpty && c.authorId == KruzBackendClient.shared.currentUserId
         return HStack(alignment: .top, spacing: 10) {
-            KruzAvatar(initials: c.initials, colorHex: c.accentHex, imageName: c.avatarImage, avatarUrl: c.avatarUrl, size: isReply ? 26 : 34)
+            KruzAvatar(initials: c.initials, colorHex: c.accentHex, imageName: c.avatarImage, avatarUrl: c.avatarUrl, size: isReply ? 26 : 34, isSquare: c.isSquareAvatar)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
@@ -677,9 +809,50 @@ struct ReelsView: View {
                 Text(c.text).font(.system(size: 14)).foregroundColor(palette.inkPrimary)
                 HStack(spacing: 12) {
                     Text(c.timeAgo).foregroundColor(palette.inkMuted)
-                    Button("Reply") { replyToCommentId = c.id }
+                    Button("Reply") {
+                        replyToCommentId = parentTopId ?? c.id
+                        replyToHandle = c.user
+                    }
                         .fontWeight(.semibold)
                         .foregroundColor(palette.inkSecondary)
+                    if isSelfComment {
+                        Button("Delete") {
+                            let prevComments = reels[rIdx].comments
+                            let prevCount = reels[rIdx].commentCount
+                            let targetId = c.id
+                            let targetText = c.text
+                            let postId = reels[rIdx].id
+                            var removed = 0
+                            reels[rIdx].comments = reels[rIdx].comments.compactMap { top in
+                                if top.id == targetId {
+                                    removed += 1 + top.replies.count
+                                    return nil
+                                }
+                                var copy = top
+                                let before = copy.replies.count
+                                copy.replies.removeAll { $0.id == targetId }
+                                removed += before - copy.replies.count
+                                return copy
+                            }
+                            reels[rIdx].commentCount = max(0, prevCount - removed)
+                            if replyToCommentId == targetId {
+                                replyToCommentId = nil
+                                replyToHandle = nil
+                            }
+                            let resolvedId = tempToRealCommentIds[targetId] ?? targetId
+                            Task {
+                                let ok = await KruzBackendClient.shared.deleteOwnCommentAny(commentId: resolvedId, postId: postId, body: targetText)
+                                await MainActor.run {
+                                    if !ok {
+                                        reels[rIdx].comments = prevComments
+                                        reels[rIdx].commentCount = prevCount
+                                    }
+                                }
+                            }
+                        }
+                        .fontWeight(.semibold)
+                        .foregroundColor(palette.crimson)
+                    }
                     if c.likedByCreator {
                         Text("Liked by creator").fontWeight(.semibold).foregroundColor(palette.coral)
                     }

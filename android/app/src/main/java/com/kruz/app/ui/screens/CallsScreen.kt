@@ -58,6 +58,7 @@ data class MutualFriendItem(
     val handle: String,
     val avatarUrl: String?,
     val campus: String,
+    val isSquareAvatar: Boolean = false,
 )
 
 data class KruzCallParticipant(
@@ -67,6 +68,7 @@ data class KruzCallParticipant(
     val avatarUrl: String?,
     val role: String,
     val status: String,
+    val isSquareAvatar: Boolean = false,
 )
 
 data class KruzCallRecord(
@@ -108,6 +110,8 @@ fun parseMutualFriends(arr: org.json.JSONArray): List<MutualFriendItem> = buildL
                 handle = KruzSupabaseClient.optClean(o, "handle") ?: "friend",
                 avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
                 campus = KruzSupabaseClient.optClean(o, "campus") ?: "ALL",
+                isSquareAvatar = KruzSupabaseClient.optClean(o, "account_tier").orEmpty().lowercase().startsWith("org_") &&
+                    (KruzSupabaseClient.optClean(o, "avatar_shape") ?: "square").lowercase() == "square",
             ),
         )
     }
@@ -131,6 +135,8 @@ fun parseCallRecords(arr: org.json.JSONArray): List<KruzCallRecord> = buildList 
                             avatarUrl = KruzSupabaseClient.optClean(po, "avatar_url"),
                             role = KruzSupabaseClient.optClean(po, "role") ?: "participant",
                             status = KruzSupabaseClient.optClean(po, "status") ?: "invited",
+                            isSquareAvatar = KruzSupabaseClient.optClean(po, "account_tier").orEmpty().lowercase().startsWith("org_") &&
+                                (KruzSupabaseClient.optClean(po, "avatar_shape") ?: "square").lowercase() == "square",
                         ),
                     )
                 }
@@ -470,7 +476,7 @@ fun KruzCallsHubScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         detail.participants.take(6).forEach { pt ->
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                KruzAvatar(pt.displayName.take(2).uppercase(), 0xFF2E323B, null, avatarUrl = pt.avatarUrl, size = 30.dp)
+                                                KruzAvatar(pt.displayName.take(2).uppercase(), 0xFF2E323B, null, avatarUrl = pt.avatarUrl, isSquare = pt.isSquareAvatar, size = 30.dp)
                                                 Text("${pt.displayName} (@${pt.handle})", color = p.inkPrimary, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
                                                 Text(pt.status, color = p.inkMuted, fontSize = 11.5.sp)
                                             }
@@ -669,7 +675,7 @@ fun KruzCallsHubScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        KruzAvatar(fr.displayName.take(2).uppercase(), 0xFF2E323B, null, avatarUrl = fr.avatarUrl, size = 34.dp)
+                                        KruzAvatar(fr.displayName.take(2).uppercase(), 0xFF2E323B, null, avatarUrl = fr.avatarUrl, isSquare = fr.isSquareAvatar, size = 34.dp)
                                         Column {
                                             Text(fr.displayName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                             Text("@${fr.handle}", color = p.inkMuted, fontSize = 12.sp)
@@ -924,19 +930,21 @@ fun KruzActiveCallOverlay(
                         colorHex = 0xFF2E323B,
                         drawableRes = null,
                         avatarUrl = first.avatarUrl,
+                        isSquare = first.isSquareAvatar,
                         size = 32.dp,
                         modifier = Modifier.align(Alignment.CenterStart),
                     )
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .border(2.dp, Color(0xFF151518), CircleShape),
+                            .border(2.dp, Color(0xFF151518), if (second.isSquareAvatar) RoundedCornerShape(32.dp * 0.24f) else CircleShape),
                     ) {
                         KruzAvatar(
                             initials = second.displayName.take(2).uppercase(),
                             colorHex = 0xFF3F4450,
                             drawableRes = null,
                             avatarUrl = second.avatarUrl,
+                            isSquare = second.isSquareAvatar,
                             size = 32.dp,
                         )
                     }
@@ -949,6 +957,7 @@ fun KruzActiveCallOverlay(
                     colorHex = 0xFF2E323B,
                     drawableRes = null,
                     avatarUrl = peer?.avatarUrl,
+                    isSquare = peer?.isSquareAvatar == true,
                     size = 40.dp,
                 )
             }
@@ -1058,6 +1067,7 @@ fun KruzActiveCallOverlay(
                                         colorHex = 0xFF2E323B,
                                         drawableRes = null,
                                         avatarUrl = pt.avatarUrl,
+                                        isSquare = pt.isSquareAvatar,
                                         size = 58.dp,
                                     )
                                     Spacer(Modifier.height(8.dp))
@@ -1361,19 +1371,21 @@ fun KruzIncomingCallOverlay(
                                 colorHex = 0xFF2E323B,
                                 drawableRes = null,
                                 avatarUrl = first?.avatarUrl,
+                                isSquare = first?.isSquareAvatar == true,
                                 size = 78.dp,
                                 modifier = Modifier.align(Alignment.CenterStart),
                             )
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .border(3.dp, Color(0xFF151518), CircleShape),
+                                    .border(3.dp, Color(0xFF151518), if (second?.isSquareAvatar == true) RoundedCornerShape(78.dp * 0.24f) else CircleShape),
                             ) {
                                 KruzAvatar(
                                     initials = (second?.displayName ?: "B").take(2).uppercase(),
                                     colorHex = 0xFF3F4450,
                                     drawableRes = null,
                                     avatarUrl = second?.avatarUrl,
+                                    isSquare = second?.isSquareAvatar == true,
                                     size = 78.dp,
                                 )
                             }
@@ -1385,6 +1397,7 @@ fun KruzIncomingCallOverlay(
                             colorHex = 0xFF2E323B,
                             drawableRes = null,
                             avatarUrl = host?.avatarUrl,
+                            isSquare = host?.isSquareAvatar == true,
                             size = 92.dp,
                         )
                     }

@@ -269,13 +269,19 @@ struct KruzPulsePostCard: View {
                         }
                         .buttonStyle(.plain)
                         Spacer()
-                        Button { onOpenPostMarket(post) } label: {
-                            HStack(spacing: 3) {
-                                Text("KZ")
-                                    .font(.system(size: 10.5, weight: .heavy))
-                                    .foregroundColor(palette.brand)
+                        Button { onOpenPost(post.id) } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chart.bar")
                                 Text(fmt(post.views))
                             }
+                            .foregroundColor(palette.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button { onOpenPostMarket(post) } label: {
+                            Text("KZ")
+                                .font(.system(size: 10.5, weight: .heavy))
+                                .foregroundColor(palette.brand)
                         }
                         .buttonStyle(.plain)
                         Spacer()

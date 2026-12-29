@@ -1,4 +1,5 @@
-import { CaretRight, CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
+import { memo } from 'react';
+import { CaretRight, ChartBar, CheckCircle, Coins, Crown, EyeSlash, Flag, Globe, PushPin, Repeat, SpeakerSimpleHigh, X } from '@phosphor-icons/react';
 import { EmbeddedSpaceCard } from './CreateSpaceModal';
 import type { AudioSpace, PostMediaItem, PostReply, PulsePost, RepostedCommentItem, UserProfile } from '../types';
 import { Avatar } from './Avatar';
@@ -113,6 +114,8 @@ export function EmbeddedQuoteCard({
         <img
           src={quoted.imageUrl}
           alt=""
+          loading="lazy"
+          decoding="async"
           style={{ width: '100%', maxHeight: 170, objectFit: 'cover', borderRadius: 10 }}
         />
       ) : null}
@@ -176,7 +179,7 @@ export interface PulsePostCardProps {
   onToast?: (msg: string) => void;
 }
 
-export function PulsePostCard({
+export const PulsePostCard = memo(function PulsePostCard({
   post,
   currentUserHandle = '',
   isPinned = false,
@@ -272,6 +275,7 @@ export function PulsePostCard({
   return (
     <article
       className="k-card"
+      data-post-id={post.id}
       style={{ cursor: onOpenPost ? 'pointer' : undefined }}
       onClick={() => onOpenPost?.(post.id)}
     >
@@ -531,6 +535,15 @@ export function PulsePostCard({
                 <RepostGlyph active={Boolean(post.reposted)} size={18} />
                 <span>{fmtCount(combinedRepostCount)}</span>
               </button>
+              <button
+                type="button"
+                className="x-action"
+                onClick={() => onOpenPost?.(post.id)}
+                aria-label={`${post.views} views`}
+              >
+                <ChartBar size={17} />
+                <span>{fmtCount(post.views)}</span>
+              </button>
             </div>
             <div className="k-footer-right">
               {post.subscriberOnly && !isOwn && onUnlockSubscriberPost && (
@@ -734,6 +747,15 @@ export function PulsePostCard({
                         <RepostGlyph active={Boolean(part.reposted)} size={18} />
                         <span>{fmtCount(partRepostTotal)}</span>
                       </button>
+                      <button
+                        type="button"
+                        className="x-action"
+                        onClick={() => onOpenPost?.(part.id)}
+                        aria-label={`${part.views} views`}
+                      >
+                        <ChartBar size={17} />
+                        <span>{fmtCount(part.views)}</span>
+                      </button>
                     </div>
                     <div className="k-footer-right">
                       {onOpenPostMarket && (
@@ -785,7 +807,7 @@ export function PulsePostCard({
       )}
     </article>
   );
-}
+});
 
 /** Matte Kruz card for a reposted comment/reply across Home feed and Profile Reposts tab. */
 export function RepostedCommentCard({

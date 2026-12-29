@@ -112,9 +112,9 @@ object KruzNotificationHelper {
     internal fun currentAvatarCacheKb(): Int = avatarCache.size()
     private val avatarHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(2500, TimeUnit.MILLISECONDS)
-            .readTimeout(2500, TimeUnit.MILLISECONDS)
-            .callTimeout(2500, TimeUnit.MILLISECONDS)
+            .connectTimeout(3500, TimeUnit.MILLISECONDS)
+            .readTimeout(4500, TimeUnit.MILLISECONDS)
+            .callTimeout(5500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -242,28 +242,36 @@ object KruzNotificationHelper {
         if (!clean.startsWith("http://") && !clean.startsWith("https://")) return null
         avatarCache.get(clean)?.let { if (!it.isRecycled) return it }
         return withContext(Dispatchers.IO) {
-            runCatching {
-                val req = Request.Builder().url(clean).get().build()
-                avatarHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) return@runCatching null
-                    val bytes = resp.body?.bytes() ?: return@runCatching null
-                    if (bytes.isEmpty()) return@runCatching null
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    var sample = 1
-                    while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
-                        sample *= 2
+            repeat(2) { attempt ->
+                val bmp = runCatching {
+                    val req = Request.Builder().url(clean).get().build()
+                    avatarHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@runCatching null
+                        val cType = resp.header("Content-Type").orEmpty().lowercase()
+                        if (cType.startsWith("text/") || cType.startsWith("application/json")) return@runCatching null
+                        val bytes = resp.body?.bytes() ?: return@runCatching null
+                        if (bytes.isEmpty()) return@runCatching null
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                        var sample = 1
+                        while (bounds.outWidth / sample > 256 || bounds.outHeight / sample > 256) {
+                            sample *= 2
+                        }
+                        val decoded = BitmapFactory.decodeByteArray(
+                            bytes,
+                            0,
+                            bytes.size,
+                            BitmapFactory.Options().apply { inSampleSize = sample },
+                        )
+                        if (decoded != null) avatarCache.put(clean, decoded)
+                        decoded
                     }
-                    val decoded = BitmapFactory.decodeByteArray(
-                        bytes,
-                        0,
-                        bytes.size,
-                        BitmapFactory.Options().apply { inSampleSize = sample },
-                    )
-                    if (decoded != null) avatarCache.put(clean, decoded)
-                    decoded
-                }
-            }.getOrNull()
+                }.getOrNull()
+                if (bmp != null) return@withContext bmp
+                if (attempt == 0) kotlinx.coroutines.delay(450)
+            }
+            null
         }
     }
 

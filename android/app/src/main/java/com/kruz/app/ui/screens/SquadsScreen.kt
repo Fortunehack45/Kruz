@@ -93,6 +93,7 @@ fun SquadsScreen(
     threads: List<SquadThreadItem>,
     communities: List<CommunityItem> = emptyList(),
     isLoading: Boolean = false,
+    currentUserId: String? = null,
     currentUserHandle: String = "",
     showSearch: Boolean,
     openPostId: String?,
@@ -101,6 +102,8 @@ fun SquadsScreen(
     initialSelectedCommunity: String? = null,
     initialOpenCommunityPage: String? = null,
     initialEditorMode: String? = null, // null | "create" | "edit"
+    rankingSignals: com.kruz.app.core.KruzRankingSignals = com.kruz.app.core.KruzRankingSignals(),
+    rankingEpoch: Int = 0,
     onClearInitialCommunityPage: () -> Unit = {},
     onOpenPost: (String?) -> Unit,
     onOpenProfile: (String) -> Unit = {},
@@ -109,6 +112,7 @@ fun SquadsScreen(
     onVote: (String, Int) -> Unit,
     onToggleJoin: (String) -> Unit,
     onAddComment: (String, String, Boolean, String?) -> Unit,
+    onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
     onToggleCommentLike: (String, String) -> Unit = { _, _ -> },
     onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
     onToggleCommentBookmark: (String, String) -> Unit = { _, _ -> },
@@ -624,11 +628,18 @@ fun SquadsScreen(
                             CommentBranch(
                                 comment = comment,
                                 depth = 0,
+                                currentUserId = currentUserId,
+                                currentUserHandle = currentUserHandle,
                                 collapsedIds = collapsedIds,
                                 commentVotes = commentVotes,
                                 onToggleCollapse = { id -> collapsedIds = if (collapsedIds.contains(id)) collapsedIds - id else collapsedIds + id },
                                 onVote = { id, dir -> commentVotes = commentVotes + (id to if (commentVotes[id] == dir) 0 else dir) },
                                 onReply = { target -> replyTarget = target.id to target.author },
+                                onDelete = { target ->
+                                    onDeleteComment(activePost.id, target.id, target.body)
+                                    if (replyTarget?.first == target.id) replyTarget = null
+                                    onToast("Comment deleted")
+                                },
                                 onLike = { id -> onToggleCommentLike(activePost.id, id) },
                                 onRepost = { id ->
                                     fun findC(list: List<SquadCommentItem>): SquadCommentItem? {
@@ -1352,13 +1363,20 @@ fun SquadsScreen(
                     else -> list.sortedByDescending { sq ->
                         if (sq.timeAgo == "now") 1_000_000.0
                         else {
-                            val ageH = when {
-                                sq.timeAgo.endsWith("m") -> (sq.timeAgo.dropLast(1).toDoubleOrNull() ?: 20.0) / 60.0
-                                sq.timeAgo.endsWith("h") -> sq.timeAgo.dropLast(1).toDoubleOrNull() ?: 3.0
-                                sq.timeAgo.endsWith("d") -> (sq.timeAgo.dropLast(1).toDoubleOrNull() ?: 1.0) * 24.0
-                                else -> 3.0
-                            }
-                            KruzRustEngine.rankSquadHotV14(sq.score.toDouble(), 0.0, sq.commentCount.toDouble(), ageH)
+                            val ageH = com.kruz.app.core.parseRelativeAgeHours(sq.timeAgo)
+                            val topics = com.kruz.app.core.inferPostTopics(sq.flair, sq.community, "${sq.title} ${sq.body}")
+                            val (overlap, tw) = com.kruz.app.core.computeTopicAffinityInputs(rankingSignals, topics)
+                            val joinedBoost = if (sq.joined || rankingSignals.joinedSquads.contains(sq.community.lowercase())) 0.65 else 0.0
+                            KruzRustEngine.rankSquadHotV16(
+                                com.kruz.app.core.SquadRankInputV16(
+                                    upvotes = sq.score.coerceAtLeast(0).toDouble(),
+                                    downvotes = (-sq.score).coerceAtLeast(0).toDouble(),
+                                    comments = sq.commentCount.toDouble(),
+                                    dwellSecs = sq.avgDwellMs / 1000.0,
+                                    interestMatch = overlap * 0.5 + tw * 0.5 + joinedBoost,
+                                    ageHours = ageH,
+                                ),
+                            )
                         }
                     }
                 }
@@ -1761,11 +1779,14 @@ fun SquadsScreen(
 private fun CommentBranch(
     comment: SquadCommentItem,
     depth: Int,
+    currentUserId: String? = null,
+    currentUserHandle: String = "",
     collapsedIds: Set<String>,
     commentVotes: Map<String, Int>,
     onToggleCollapse: (String) -> Unit,
     onVote: (String, Int) -> Unit,
     onReply: (SquadCommentItem) -> Unit,
+    onDelete: (SquadCommentItem) -> Unit = {},
     onLike: (String) -> Unit = {},
     onRepost: (String) -> Unit = {},
     onBookmark: (String) -> Unit = {},
@@ -1778,6 +1799,8 @@ private fun CommentBranch(
 ) {
     val p = LocalKruzPalette.current
     val isCollapsed = collapsedIds.contains(comment.id)
+    val isSelfComment = (!currentUserId.isNullOrBlank() && comment.authorId == currentUserId) ||
+        (!comment.anonymousMask && currentUserHandle.isNotBlank() && comment.author.equals(currentUserHandle, ignoreCase = true))
     val vote = commentVotes[comment.id] ?: comment.userVote
     val score = comment.score + vote - comment.userVote
     val hasChildren = comment.children.isNotEmpty()
@@ -1963,8 +1986,10 @@ private fun CommentBranch(
                         bookmarked = comment.bookmarked,
                         quotes = comment.quotes,
                         showHide = true,
+                        isSelf = isSelfComment,
                         onVote = { dir -> onVote(comment.id, dir) },
                         onReply = { onReply(comment) },
+                        onDelete = { onDelete(comment) },
                         onLike = { onLike(comment.id) },
                         onRepost = { onRepost(comment.id) },
                         onBookmark = { onBookmark(comment.id) },
@@ -1973,7 +1998,7 @@ private fun CommentBranch(
                         onHide = { onToggleCollapse(comment.id) },
                     )
                     comment.children.forEach { child ->
-                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick, highlightedCommentId)
+                        CommentBranch(child, depth + 1, currentUserId, currentUserHandle, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onDelete, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick, highlightedCommentId)
                     }
                 }
             }
@@ -2003,8 +2028,10 @@ private fun CommentBranch(
                     bookmarked = comment.bookmarked,
                     quotes = comment.quotes,
                     showHide = false,
+                    isSelf = isSelfComment,
                     onVote = { dir -> onVote(comment.id, dir) },
                     onReply = { onReply(comment) },
+                    onDelete = { onDelete(comment) },
                     onLike = { onLike(comment.id) },
                     onRepost = { onRepost(comment.id) },
                     onBookmark = { onBookmark(comment.id) },
@@ -2014,7 +2041,7 @@ private fun CommentBranch(
                 )
                 if (hasChildren) {
                     comment.children.forEach { child ->
-                        CommentBranch(child, depth + 1, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick, highlightedCommentId)
+                        CommentBranch(child, depth + 1, currentUserId, currentUserHandle, collapsedIds, commentVotes, onToggleCollapse, onVote, onReply, onDelete, onLike, onRepost, onBookmark, onQuote, onShare, onMentionClick, onHashtagClick, onCommunityClick, highlightedCommentId)
                     }
                 }
             }
@@ -2032,8 +2059,10 @@ private fun CommentActionStrip(
     bookmarked: Boolean = false,
     quotes: Int = 0,
     showHide: Boolean,
+    isSelf: Boolean = false,
     onVote: (Int) -> Unit,
     onReply: () -> Unit,
+    onDelete: () -> Unit = {},
     onLike: () -> Unit = {},
     onRepost: () -> Unit = {},
     onBookmark: () -> Unit = {},
@@ -2110,6 +2139,15 @@ private fun CommentActionStrip(
             modifier = Modifier.clickable(onClick = onReply),
         ) {
             Icon(KruzIcons.ChatCircle, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(14.dp))
+        }
+        if (isSelf) {
+            Text(
+                "Delete",
+                color = p.crimson,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onDelete),
+            )
         }
         if (showHide) {
             Row(

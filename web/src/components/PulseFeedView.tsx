@@ -1,5 +1,12 @@
-import { useEffect, useState } from 'react';
-import { applyAuthorDiversity, rankForYouBatch } from '../engine/rustCore';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { applyAuthorDiversityFast, computeAffinityV16, rankForYouV16Batch } from '../engine/rustCore';
+import {
+  computeTopicAffinityInputs,
+  inferPostTopics,
+  kruzFeedTelemetry,
+  parseRelativeAgeHours,
+  type RankingSignals,
+} from '../services/feedTelemetry';
 import { fetchMyFollowingHandles, toggleFollow } from '../services/kruzApi';
 import {
   ArrowLeft,
@@ -53,6 +60,8 @@ interface PulseFeedViewProps {
   focusCommentNonce?: number;
   expandSpacesNonce?: number;
   repostedComments?: import('../types').RepostedCommentItem[];
+  rankingSignals?: RankingSignals;
+  rankingEpoch?: number;
   onOpenRepostedComment?: (item: import('../types').RepostedCommentItem) => void;
   onOpenPost: (postId: string | null) => void;
   onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
@@ -76,6 +85,7 @@ interface PulseFeedViewProps {
   onShareReply?: (post: PulsePost, reply: PostReply) => void;
   onVotePoll: (postId: string, optionId: string) => void;
   onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string) => void;
+  onDeleteReply?: (postId: string, replyId: string, body: string) => void;
   onAppendToThread?: (rootPostId: string, lastPostId: string, nextPosition: number, body: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
   onOpenRepostMenu?: (post: PulsePost) => void;
@@ -131,6 +141,8 @@ export function PulseFeedView({
   focusCommentNonce = 0,
   expandSpacesNonce = 0,
   repostedComments = [],
+  rankingSignals,
+  rankingEpoch = 0,
   onOpenRepostedComment,
   onOpenPost,
   onOpenQuotedPost,
@@ -154,6 +166,7 @@ export function PulseFeedView({
   onShareReply,
   onVotePoll,
   onAddReply,
+  onDeleteReply,
   onAppendToThread,
   onOpenPostMarket,
   onOpenRepostMenu,
@@ -296,25 +309,49 @@ export function PulseFeedView({
     ];
   };
 
-  const buildReplyMenuItems = (replyId: string, handle: string) => [
-    {
-      label: 'Hide reply',
-      icon: <EyeSlash size={17} />,
-      onClick: () => {
-        setHiddenReplyIds((prev) => [...prev, replyId]);
-        onToast('Reply hidden');
+  const buildReplyMenuItems = (reply: PostReply, postId: string, parentReplyId?: string | null) => {
+    const isSelf = Boolean(
+      (currentUser.id && reply.authorId && reply.authorId === currentUser.id) ||
+        (currentUser.handle && normHandle(reply.author.handle) === normHandle(currentUser.handle)),
+    );
+    return [
+      ...(isSelf && onDeleteReply
+        ? [
+            {
+              label: 'Delete reply',
+              icon: <X size={17} weight="bold" />,
+              destructive: true,
+              onClick: () => {
+                onDeleteReply(postId, reply.id, reply.body);
+                if (focusedReplyId === reply.id) setFocusedReplyId(parentReplyId || null);
+                if (replyTarget?.id === reply.id) setReplyTarget(null);
+              },
+            },
+          ]
+        : []),
+      {
+        label: 'Hide reply',
+        icon: <EyeSlash size={17} />,
+        onClick: () => {
+          setHiddenReplyIds((prev) => [...prev, reply.id]);
+          onToast('Reply hidden');
+        },
       },
-    },
-    {
-      label: `Mute @${handle}`,
-      icon: <User size={17} />,
-      onClick: () => {
-        setMutedHandles((prev) => (prev.includes(handle) ? prev : [...prev, handle]));
-        onToast(`Muted @${handle}`);
-      },
-    },
-    { label: 'Report reply', icon: <Flag size={17} weight="fill" />, destructive: true, onClick: () => onToast('Report submitted') },
-  ];
+      ...(!isSelf
+        ? [
+            {
+              label: `Mute @${reply.author.handle}`,
+              icon: <User size={17} />,
+              onClick: () => {
+                setMutedHandles((prev) => (prev.includes(reply.author.handle) ? prev : [...prev, reply.author.handle]));
+                onToast(`Muted @${reply.author.handle}`);
+              },
+            },
+            { label: 'Report reply', icon: <Flag size={17} weight="fill" />, destructive: true, onClick: () => onToast('Report submitted') },
+          ]
+        : []),
+    ];
+  };
 
   const renderQuotedCard = (qp: NonNullable<PulsePost['quotedPost']>) => (
     <EmbeddedQuoteCard
@@ -350,27 +387,56 @@ export function PulseFeedView({
     return undefined;
   }, [openPostId, initialFocusedReplyId, focusCommentNonce]);
 
-  const baseFilteredPosts = posts.filter((p) => {
-    if (p.author.accountStatus === 'suspended' || p.author.isBanned) return false;
-    if (hiddenPostIds.includes(p.id) || mutedHandles.includes(p.author.handle)) return false;
-    if (subTab === 'for-you') return true;
-    if (subTab === 'campus') return p.category === 'campus' || p.author.campus === campus;
-    return p.category === 'following' || p.author.verified;
-  });
+  const postByIdRef = useRef<Map<string, PulsePost>>(new Map());
+  useEffect(() => {
+    const m = new Map<string, PulsePost>();
+    for (const p of posts) m.set(p.id, p);
+    postByIdRef.current = m;
+  }, [posts]);
 
-  const filteredPosts = (() => {
-    if (subTab !== 'for-you') return baseFilteredPosts;
-    const fresh = baseFilteredPosts.filter((p) => p.timeAgo === 'now');
-    const rest = baseFilteredPosts.filter((p) => p.timeAgo !== 'now');
-    const scores = rankForYouBatch(
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const postIdsKey = useMemo(() => posts.map((p) => p.id).join(','), [posts]);
+
+  // Keep card order stable while scrolling so optimistic view/like updates never reorder mid-read.
+  const orderedIds = useMemo(() => {
+    const base = posts.filter((p) => {
+      if (p.author.accountStatus === 'suspended' || p.author.isBanned) return false;
+      if (hiddenPostIds.includes(p.id) || mutedHandles.includes(p.author.handle)) return false;
+      if (subTab === 'for-you') return true;
+      if (subTab === 'campus') return p.category === 'campus' || p.author.campus === campus;
+      const authorKey = p.author.handle.replace(/^@/, '').toLowerCase();
+      return p.category === 'following' || Boolean(followingAuthor[authorKey]) || Boolean(rankingSignals?.followingHandles.has(authorKey));
+    });
+    if (subTab !== 'for-you') return base.map((p) => p.id);
+
+    const fresh = base.filter((p) => p.timeAgo === 'now');
+    const rest = base.filter((p) => p.timeAgo !== 'now');
+    const scores = rankForYouV16Batch(
       rest.map((post) => {
-        const ageHours = post.timeAgo.endsWith('m')
-          ? (parseFloat(post.timeAgo) || 15) / 60
-          : post.timeAgo.endsWith('h')
-            ? parseFloat(post.timeAgo) || 2
-            : post.timeAgo.endsWith('d')
-              ? (parseFloat(post.timeAgo) || 1) * 24
-              : 2;
+        const ageHours = parseRelativeAgeHours(post.timeAgo);
+        const authorKey = post.author.handle.replace(/^@/, '').toLowerCase();
+        const topics = inferPostTopics(post.topic, undefined, post.body);
+        const { interestOverlap, topicWeight } = rankingSignals
+          ? computeTopicAffinityInputs(rankingSignals, topics)
+          : { interestOverlap: 0, topicWeight: 0 };
+        const aSig = rankingSignals?.authorSignals[authorKey];
+        const isFollowing = Boolean(followingAuthor[authorKey] || rankingSignals?.followingHandles.has(authorKey));
+        const campusMatch = post.author.campus === campus;
+        const affinity = computeAffinityV16(
+          isFollowing,
+          campusMatch,
+          interestOverlap,
+          (aSig?.dwellMs ?? 0) / 1000,
+          aSig?.skips ?? 0,
+          aSig?.engagements ?? 0,
+          topicWeight,
+        );
+        const dwellSecs = post.avgDwellMs && post.avgDwellMs > 0
+          ? post.avgDwellMs / 1000
+          : aSig && aSig.views > 0
+            ? (aSig.dwellMs / aSig.views) / 1000
+            : 3.0;
+        const negSignals = (aSig?.skips ?? 0) * 0.2;
         return {
           likes: post.likes,
           replies: post.replies.length,
@@ -379,13 +445,69 @@ export function PulseFeedView({
           quotes: post.quotes ?? 0,
           bookmarks: post.bookmarks ?? 0,
           views: post.views,
+          dwellSecs,
           ageHours,
-          affinity: post.author.campus === campus ? 1.25 : 1.0,
+          affinity,
+          negSignals,
+          skips: post.skips ?? 0,
+          isFreshExplore: ageHours < 6 && post.views < 50,
         };
       }),
     );
-    return [...fresh, ...applyAuthorDiversity(rest, scores, (p) => p.author.handle)];
-  })();
+    return [...fresh, ...applyAuthorDiversityFast(rest, scores, (p) => p.author.handle)].map((p) => p.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postIdsKey, hiddenPostIds, mutedHandles, subTab, campus, rankingEpoch]);
+
+  const filteredPosts = useMemo(() => {
+    const byId = new Map(posts.map((p) => [p.id, p]));
+    const out: PulsePost[] = [];
+    for (const id of orderedIds) {
+      const p = byId.get(id);
+      if (p) out.push(p);
+    }
+    return out;
+  }, [orderedIds, posts]);
+
+  // Track thread detail open/close dwell for qualified views & positive affinity.
+  useEffect(() => {
+    if (!openPostId) return undefined;
+    const p = postByIdRef.current.get(openPostId);
+    kruzFeedTelemetry.onDetailOpen(openPostId, p?.author.handle, p ? inferPostTopics(p.topic, undefined, p.body) : []);
+    return () => {
+      kruzFeedTelemetry.onDetailClose(openPostId);
+    };
+  }, [openPostId]);
+
+  // Single shared IntersectionObserver for all Pulse cards (zero per-card observer cost).
+  useEffect(() => {
+    if (openPostId || typeof IntersectionObserver === 'undefined') return undefined;
+    const root = feedContainerRef.current;
+    if (!root) return undefined;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const postId = (entry.target as HTMLElement).dataset.postId;
+          if (!postId) continue;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+            const p = postByIdRef.current.get(postId);
+            kruzFeedTelemetry.onCardEnter(postId, p?.author.handle, p ? inferPostTopics(p.topic, undefined, p.body) : []);
+          } else {
+            kruzFeedTelemetry.onCardExit(postId);
+          }
+        }
+      },
+      { threshold: [0.5] },
+    );
+    const nodes = root.querySelectorAll('[data-post-id]');
+    nodes.forEach((n) => obs.observe(n));
+    return () => {
+      nodes.forEach((n) => {
+        const id = (n as HTMLElement).dataset.postId;
+        if (id) kruzFeedTelemetry.onCardExit(id);
+      });
+      obs.disconnect();
+    };
+  }, [orderedIds, openPostId]);
 
   const activePost = openPostId
     ? posts.find((p) => p.id === openPostId || p.threadChildren?.some((c) => c.id === openPostId)) || null
@@ -537,7 +659,11 @@ export function PulseFeedView({
                 <span className="t-topic">@{reply.author.handle}</span>
                 <span className="t-time">· {reply.timeAgo}</span>
               </span>
-              <KruzMoreMenu items={buildReplyMenuItems(reply.id, reply.author.handle)} iconSize={18} ariaLabel="Reply options" />
+              <KruzMoreMenu
+                items={buildReplyMenuItems(reply, activePost.id, focalReply?.id ?? null)}
+                iconSize={18}
+                ariaLabel="Reply options"
+              />
             </div>
             <p className="t-body" style={{ fontSize: 14.5, lineHeight: 1.44, marginBottom: reply.imageUrl ? 8 : 6 }}>
               <RichText text={reply.body} onHashtagClick={(t) => onToast(`#${t}`)} />
@@ -634,7 +760,7 @@ export function PulseFeedView({
             )}
           </div>
           <KruzMoreMenu
-            items={focalReply ? buildReplyMenuItems(focalReply.id, focalAuthor.handle) : buildPostMenuItems(activePost)}
+            items={focalReply ? buildReplyMenuItems(focalReply, activePost.id, ancestorReplies[ancestorReplies.length - 1]?.id ?? null) : buildPostMenuItems(activePost)}
             iconSize={21}
             ariaLabel="Thread options"
           />
@@ -1335,7 +1461,7 @@ export function PulseFeedView({
   }
 
   return (
-    <div style={{ paddingBottom: 14 }}>
+    <div ref={feedContainerRef} style={{ paddingBottom: 14 }}>
       {/* Single Breathable Filter Pill Row — Live Spaces collapsed by default */}
       <div className="k-filter-row">
         <button className={`k-filter-pill ${subTab === 'for-you' ? 'active' : ''}`} onClick={() => setSubTab('for-you')}>

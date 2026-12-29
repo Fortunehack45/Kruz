@@ -25,6 +25,7 @@ import {
 import { PencilSimpleLine, Repeat } from '@phosphor-icons/react';
 import { BRAND } from './config/brand';
 import { initRustCore } from './engine/rustCore';
+import { createEmptyRankingSignals, kruzFeedTelemetry, type RankingSignals } from './services/feedTelemetry';
 import {
   CAMPUS_DIRECTORY,
   DEFAULT_AI_SWITCHES,
@@ -67,6 +68,9 @@ import {
   markConversationUnread,
   markNotificationsReadWeb,
   recordStoryView,
+  batchRecordPostViews,
+  fetchMyRankingSignals,
+  seedOnboardingInterestSignals,
   removePulseOrThreadChild,
   togglePinAchievement,
   togglePostEngagementDetailed,
@@ -141,6 +145,14 @@ import {
   type VibePeer,
   type WalletTransaction,
 } from './types';
+import {
+  appendReelReplyTree,
+  countReelCommentsAll,
+  countSquadCommentsAll,
+  removePulseReplyTree,
+  removeReelCommentTree,
+  removeSquadCommentTree,
+} from './utils/commentTree';
 import { BookmarksPage } from './components/BookmarksPage';
 import { BottomTabBar } from './components/BottomTabBar';
 import { CampusPickerSheet } from './components/CampusPickerSheet';
@@ -255,6 +267,7 @@ export function App() {
   const [openSquadCommentId, setOpenSquadCommentId] = useState<string | null>(null);
   const [openReelCommentId, setOpenReelCommentId] = useState<string | null>(null);
   const [commentFocusNonce, setCommentFocusNonce] = useState(0);
+  const tempToRealCommentIdRef = useRef<Map<string, string>>(new Map());
   const [feedRepostedComments, setFeedRepostedComments] = useState<import('./types').RepostedCommentItem[]>([]);
   const [expandSpacesNonce, setExpandSpacesNonce] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(initialView === 'drawer');
@@ -350,10 +363,80 @@ export function App() {
   const [repostedReelNotes, setRepostedReelNotes] = useState<Record<string, string>>({});
   const [repostNoteReelId, setRepostNoteReelId] = useState<string | null>(null);
   const [pinnedPostId, setPinnedPostId] = useState<string | null>(null);
+  const [rankingSignals, setRankingSignals] = useState<RankingSignals>(() => createEmptyRankingSignals(''));
+  const [rankingEpoch, setRankingEpoch] = useState<number>(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
     void initRustCore();
+    kruzFeedTelemetry.configure({
+      flush: batchRecordPostViews,
+      onView: (postId, confirmedCount) => {
+        const patch = (cur: number) => (typeof confirmedCount === 'number' ? Math.max(cur, confirmedCount) : cur + 1);
+        setPosts((prev) => {
+          let changed = false;
+          const next = prev.map((p) => {
+            if (p.id === postId) {
+              const nv = patch(p.views);
+              if (nv !== p.views) { changed = true; return { ...p, views: nv }; }
+            }
+            return p;
+          });
+          return changed ? next : prev;
+        });
+        setSquadPosts((prev) => {
+          let changed = false;
+          const next = prev.map((p) => {
+            if (p.id === postId) {
+              const nv = patch(p.views ?? 0);
+              if (nv !== (p.views ?? 0)) { changed = true; return { ...p, views: nv }; }
+            }
+            return p;
+          });
+          return changed ? next : prev;
+        });
+        setReels((prev) => {
+          let changed = false;
+          const next = prev.map((r) => {
+            if (r.id === postId) {
+              const nv = patch(r.views ?? 0);
+              if (nv !== (r.views ?? 0)) { changed = true; return { ...r, views: nv }; }
+            }
+            return r;
+          });
+          return changed ? next : prev;
+        });
+      },
+      onLearn: (authorHandle, topics, dwellMs, skipped, engaged) => {
+        const delta = engaged || dwellMs >= 6000
+          ? Math.min(0.65, 0.14 + dwellMs / 25000 + (engaged ? 0.2 : 0))
+          : skipped && dwellMs < 1500
+            ? -0.16
+            : 0;
+        if (delta === 0 && dwellMs < 1500) return;
+        setRankingSignals((prev) => {
+          const nextTopics = { ...prev.topicWeights };
+          for (const t of topics) {
+            const k = t.trim().toLowerCase();
+            if (!k) continue;
+            nextTopics[k] = Math.max(-1.5, Math.min(4.0, (nextTopics[k] ?? 1.0) + delta));
+          }
+          const nextAuthors = { ...prev.authorSignals };
+          const ah = (authorHandle || '').replace(/^@/, '').toLowerCase();
+          if (ah) {
+            const cur = nextAuthors[ah] ?? { score: 0, dwellMs: 0, views: 0, skips: 0, engagements: 0 };
+            nextAuthors[ah] = {
+              score: Math.max(-1.5, Math.min(4.0, cur.score + delta)),
+              dwellMs: cur.dwellMs + dwellMs,
+              views: cur.views + 1,
+              skips: cur.skips + (skipped ? 1 : 0),
+              engagements: cur.engagements + (engaged ? 1 : 0),
+            };
+          }
+          return { ...prev, topicWeights: nextTopics, authorSignals: nextAuthors };
+        });
+      },
+    });
     const vv = window.visualViewport;
     const syncViewport = () => {
       const h = vv ? vv.height : window.innerHeight;
@@ -535,10 +618,15 @@ export function App() {
 
   const hydrateLiveData = async (uid?: string | null) => {
     try {
-      const [data, commList] = await Promise.all([
+      const [data, commList, rSig] = await Promise.all([
         fetchAllLiveData(uid || undefined),
         fetchCommunities(uid || undefined),
+        uid ? fetchMyRankingSignals().catch(() => null) : Promise.resolve(null),
       ]);
+      if (rSig) {
+        setRankingSignals(rSig);
+        setRankingEpoch((n) => n + 1);
+      }
       if (data.profile) {
         setUser(data.profile);
         const rawPin = (data.profile as any).pinnedPostId;
@@ -1664,6 +1752,7 @@ export function App() {
                   handle: user.handle,
                   initials: user.initials,
                   avatarUrl: user.avatarUrl,
+                  avatarShape: user.avatarShape,
                   color: user.accentColor,
                   text,
                   time: 'now',
@@ -2224,7 +2313,21 @@ export function App() {
               void supabase.auth.getSession().then(({ data }) => {
                 const uid = data.session?.user?.id ?? null;
                 setAuthUserId(uid);
-                if (uid) void hydrateLiveData(uid);
+                if (uid) {
+                  void hydrateLiveData(uid).then(() => {
+                    if (isNewSignup) {
+                      void supabase
+                        .from('profiles')
+                        .select('interests')
+                        .eq('id', uid)
+                        .maybeSingle()
+                        .then(({ data: p }) => {
+                          const ints = Array.isArray((p as any)?.interests) ? (p as any).interests.map(String) : [];
+                          if (ints.length) void seedOnboardingInterestSignals(ints).then(() => fetchMyRankingSignals().then((s) => { if (s) { setRankingSignals(s); setRankingEpoch((n) => n + 1); } }));
+                        });
+                    }
+                  });
+                }
               });
               if (isNewSignup) {
                 setShowSplash(true);
@@ -2665,7 +2768,12 @@ export function App() {
           ) : (
             <>
               {activeTab === 'pulse' && (
-                <KruzPullToRefresh onRefresh={() => showToast('Pulse refreshed')}>
+                <KruzPullToRefresh onRefresh={() => {
+                  void kruzFeedTelemetry.flush();
+                  setRankingEpoch((n) => n + 1);
+                  if (authUserId) void hydrateLiveData(authUserId);
+                  showToast('Pulse refreshed');
+                }}>
                 <PulseFeedView
                   posts={posts}
                   isLoading={isHydratingFeed}
@@ -2679,6 +2787,8 @@ export function App() {
                   focusCommentNonce={commentFocusNonce}
                   expandSpacesNonce={expandSpacesNonce}
                   repostedComments={feedRepostedComments}
+                  rankingSignals={rankingSignals}
+                  rankingEpoch={rankingEpoch}
                   onOpenRepostedComment={(rc) => {
                     void openContentTarget(rc.parentPostId, rc.id, rc.parentPostKind, rc.parentCommunitySlug);
                   }}
@@ -2876,16 +2986,10 @@ export function App() {
                     );
                   }}
                   onAddReply={(postId, body, parentReplyId, imageUrl) => {
-                    if (authUserId && isUuid(postId)) {
-                      void supabase.from('post_comments').insert({
-                        post_id: postId,
-                        author_id: authUserId,
-                        parent_comment_id: parentReplyId && isUuid(parentReplyId) ? parentReplyId : null,
-                        body,
-                      });
-                    }
+                    const tempId = `r-${Date.now()}`;
                     const newEntry: PostReply = {
-                      id: `r-${Date.now()}`,
+                      id: tempId,
+                      authorId: authUserId || undefined,
                       author: {
                         name: user.name,
                         handle: user.handle,
@@ -2912,7 +3016,41 @@ export function App() {
                           : [...p.replies, newEntry],
                       })),
                     );
+                    if (authUserId && isUuid(postId)) {
+                      const mappedParent = parentReplyId ? (tempToRealCommentIdRef.current.get(parentReplyId) || parentReplyId) : null;
+                      const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
+                      void insertComment(postId, authUserId, body, resolvedParent, false, imageUrl || null).then((res) => {
+                        if (res?.id) {
+                          tempToRealCommentIdRef.current.set(tempId, res.id);
+                          setPosts((prev) =>
+                            updatePulseOrThreadChild(prev, postId, (p) => ({
+                              ...p,
+                              replies: updateReplyTree(p.replies, tempId, (r) => ({ ...r, id: res.id })),
+                            })),
+                          );
+                        }
+                      });
+                    }
                     showToast('Reply posted');
+                  }}
+                  onDeleteReply={async (postId, replyId, body) => {
+                    const prevPosts = posts;
+                    setPosts((prev) =>
+                      updatePulseOrThreadChild(prev, postId, (p) => {
+                        const { next } = removePulseReplyTree(p.replies, replyId);
+                        return { ...p, replies: next };
+                      }),
+                    );
+                    if (authUserId) {
+                      const resolvedId = tempToRealCommentIdRef.current.get(replyId) || replyId;
+                      const ok = await deleteOwnCommentAny(resolvedId, postId, body);
+                      if (!ok) {
+                        setPosts(prevPosts);
+                        showToast('Could not delete reply');
+                        return;
+                      }
+                    }
+                    showToast('Reply deleted');
                   }}
                   onAppendToThread={(rootPostId, lastPostId, nextPosition, body) => {
                     const clean = body.trim();
@@ -2969,12 +3107,15 @@ export function App() {
                   posts={squadPosts}
                   communities={communities}
                   isLoading={isHydratingFeed}
+                  currentUserId={authUserId ?? undefined}
                   currentUserHandle={user.handle}
                   showSearch={squadSearchOpen}
                   openPostId={openSquadPostId}
                   initialFocusCommentId={openSquadCommentId}
                   focusCommentNonce={commentFocusNonce}
                   initialOpenCommunityPage={openCommunityPageSlug}
+                  rankingSignals={rankingSignals}
+                  rankingEpoch={rankingEpoch}
                   onClearInitialCommunityPage={() => setOpenCommunityPageSlug(null)}
                   onOpenPost={setOpenSquadPostId}
                   onOpenProfile={openProfileByHandle}
@@ -3073,6 +3214,7 @@ export function App() {
                     const isOrg = Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square');
                     const newComment: SquadComment = {
                       id: tempId,
+                      authorId: authUserId || undefined,
                       author: mask ? 'Anonymous' : user.handle,
                       authorAvatarUrl: mask ? undefined : user.avatarUrl,
                       authorAvatarShape: mask ? undefined : user.avatarShape,
@@ -3108,6 +3250,7 @@ export function App() {
                         p.id === id
                           ? {
                               ...p,
+                              replyCount: Math.max(p.replyCount ?? 0, countSquadCommentsAll(p.comments)) + 1,
                               comments: parentCommentId
                                 ? insertNested(p.comments)
                                 : [...p.comments, newComment],
@@ -3116,8 +3259,11 @@ export function App() {
                       ),
                     );
                     if (authUserId && isUuid(id)) {
-                      void insertComment(id, authUserId, body, parentCommentId && isUuid(parentCommentId) ? parentCommentId : null, mask).then((res) => {
+                      const mappedParent = parentCommentId ? (tempToRealCommentIdRef.current.get(parentCommentId) || parentCommentId) : null;
+                      const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
+                      void insertComment(id, authUserId, body, resolvedParent, mask).then((res) => {
                         if (res?.id) {
+                          tempToRealCommentIdRef.current.set(tempId, res.id);
                           setSquadPosts((prev) =>
                             prev.map((p) => (p.id === id ? { ...p, comments: replaceId(p.comments, res.id) } : p)),
                           );
@@ -3125,6 +3271,30 @@ export function App() {
                       });
                     }
                     showToast(mask ? 'Posted anonymously' : 'Comment posted');
+                  }}
+                  onDeleteComment={async (postId, commentId, body) => {
+                    const prevSquad = squadPosts;
+                    setSquadPosts((prev) =>
+                      prev.map((p) => {
+                        if (p.id !== postId) return p;
+                        const { next, removed } = removeSquadCommentTree(p.comments, commentId);
+                        return {
+                          ...p,
+                          comments: next,
+                          replyCount: Math.max(countSquadCommentsAll(next), (p.replyCount ?? 0) - removed),
+                        };
+                      }),
+                    );
+                    if (authUserId) {
+                      const resolvedId = tempToRealCommentIdRef.current.get(commentId) || commentId;
+                      const ok = await deleteOwnCommentAny(resolvedId, postId, body);
+                      if (!ok) {
+                        setSquadPosts(prevSquad);
+                        showToast('Could not delete comment');
+                        return;
+                      }
+                    }
+                    showToast('Comment deleted');
                   }}
                   onToggleCommentLike={(postId, commentId) => {
                     setSquadPosts((prev) =>
@@ -3232,6 +3402,8 @@ export function App() {
                   dataSaver={dataSaver}
                   currentUserId={authUserId}
                   currentUserName={user.name}
+                  currentUserAvatarUrl={user.avatarUrl}
+                  currentUserAvatarShape={user.avatarShape}
                   onAddFriend={(peer: VibePeer) => {
                     if (authUserId && peer.handle) {
                       void toggleFollow(peer.handle);
@@ -3247,7 +3419,7 @@ export function App() {
                           initials: peer.initials,
                           avatarUrl: peer.avatarUrl,
                           accentColor: peer.accentColor,
-                          avatarShape: 'circle',
+                          avatarShape: peer.avatarShape || 'circle',
                           verified: peer.verifiedEdu,
                           peerUserId: peer.id,
                           peerHandle: peer.handle,
@@ -3270,6 +3442,7 @@ export function App() {
                 <ReelsView
                   reels={reels}
                   currentUser={user}
+                  currentUserId={authUserId ?? undefined}
                   dataSaver={dataSaver}
                   initialReelId={openReelId}
                   initialOpenComments={openReelComments}
@@ -3277,6 +3450,8 @@ export function App() {
                   focusCommentNonce={commentFocusNonce}
                   initialCommentReelId={initialThread === 'reel-comments' ? 'rl-1' : null}
                   repostedReelNotes={repostedReelNotes}
+                  rankingSignals={rankingSignals}
+                  rankingEpoch={rankingEpoch}
                   onToggleLike={(id) => {
                     const target = reels.find((r) => r.id === id);
                     const nextActive = !target?.liked;
@@ -3413,13 +3588,19 @@ export function App() {
                   }}
                   onAddComment={(id, text, parentCommentId) => {
                     const tempId = `rc-${Date.now()}`;
+                    const targetReel = reels.find((r) => r.id === id);
+                    const normalizedParentId = parentCommentId
+                      ? (targetReel?.comments.find((c) => c.id === parentCommentId || (c.replies || []).some((rp) => rp.id === parentCommentId))?.id || parentCommentId)
+                      : undefined;
                     setReels((prev) =>
                       prev.map((r) => {
                         if (r.id !== id) return r;
                         const entry = {
                           id: tempId,
+                          authorId: authUserId || undefined,
                           user: user.handle,
                           avatarUrl: user.avatarUrl,
+                          avatarShape: user.avatarShape,
                           initials: user.initials,
                           color: user.accentColor,
                           verified: Boolean(user.verified),
@@ -3434,18 +3615,19 @@ export function App() {
                         };
                         return {
                           ...r,
-                          commentCount: (r.commentCount ?? r.comments.length) + 1,
-                          comments: parentCommentId
-                            ? r.comments.map((c) =>
-                                c.id === parentCommentId ? { ...c, replies: [...(c.replies ?? []), entry] } : c,
-                              )
+                          commentCount: Math.max(r.commentCount ?? 0, countReelCommentsAll(r.comments)) + 1,
+                          comments: normalizedParentId
+                            ? appendReelReplyTree(r.comments, normalizedParentId, entry)
                             : [...r.comments, entry],
                         };
                       }),
                     );
                     if (authUserId && isUuid(id)) {
-                      void insertComment(id, authUserId, text, parentCommentId && isUuid(parentCommentId) ? parentCommentId : null, false).then((res) => {
+                      const mappedParent = normalizedParentId ? (tempToRealCommentIdRef.current.get(normalizedParentId) || normalizedParentId) : null;
+                      const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
+                      void insertComment(id, authUserId, text, resolvedParent, false).then((res) => {
                         if (res?.id) {
+                          tempToRealCommentIdRef.current.set(tempId, res.id);
                           setReels((prev) =>
                             prev.map((r) =>
                               r.id !== id
@@ -3466,35 +3648,22 @@ export function App() {
                       });
                     }
                   }}
-                  onDeleteComment={async (reelId, commentId) => {
+                  onDeleteComment={async (reelId, commentId, body) => {
                     const snapshot = reels;
                     setReels((prev) =>
                       prev.map((r) => {
                         if (r.id !== reelId) return r;
-                        let removed = 0;
-                        const nextComments = r.comments
-                          .filter((c) => {
-                            if (c.id === commentId) {
-                              removed += 1 + (c.replies?.length ?? 0);
-                              return false;
-                            }
-                            return true;
-                          })
-                          .map((c) => {
-                            if (!c.replies?.length) return c;
-                            const kept = c.replies.filter((rp) => rp.id !== commentId);
-                            if (kept.length !== c.replies.length) removed += c.replies.length - kept.length;
-                            return { ...c, replies: kept };
-                          });
+                        const { next, removed } = removeReelCommentTree(r.comments, commentId);
                         return {
                           ...r,
-                          commentCount: Math.max(0, (r.commentCount ?? r.comments.length) - removed),
-                          comments: nextComments,
+                          commentCount: Math.max(countReelCommentsAll(next), (r.commentCount ?? 0) - removed),
+                          comments: next,
                         };
                       }),
                     );
-                    if (authUserId && isUuid(commentId)) {
-                      const ok = await deleteOwnCommentAny(commentId);
+                    if (authUserId) {
+                      const resolvedId = tempToRealCommentIdRef.current.get(commentId) || commentId;
+                      const ok = await deleteOwnCommentAny(resolvedId, reelId, body);
                       if (!ok) {
                         setReels(snapshot);
                         showToast('Could not delete comment');
@@ -4639,6 +4808,7 @@ export function App() {
               userInitials={user.initials}
               userColor={user.accentColor}
               userAvatarUrl={user.avatarUrl}
+              userAvatarShape={user.avatarShape}
               onSaveNote={(text) => {
                 setRepostedReelNotes((prev) => ({ ...prev, [nr.id]: text }));
                 setRepostNoteReelId(null);
@@ -5575,6 +5745,9 @@ export function App() {
           <ActiveCallOverlay
             call={activeCall}
             currentUserId={authUserId}
+            currentUserName={user.name}
+            currentUserAvatarUrl={user.avatarUrl}
+            currentUserAvatarShape={user.avatarShape}
             friends={mutualFriends}
             onInviteFriend={async (fid) => {
               const { error } = await supabase.rpc('invite_to_call', { p_call_id: activeCall.id, p_invitee_id: fid });
@@ -5950,7 +6123,13 @@ export function App() {
           className="kchat-live-banner"
           onClick={() => handleSelectNotificationTarget(liveNotifBanner)}
         >
-          <Avatar initials={liveNotifBanner.actorInitials} color={liveNotifBanner.actorColor} src={liveNotifBanner.actorAvatarUrl} size={34} />
+          <Avatar
+            initials={liveNotifBanner.actorInitials}
+            color={liveNotifBanner.actorColor}
+            src={liveNotifBanner.actorAvatarUrl}
+            shape={liveNotifBanner.actorIsSquare ? 'square' : 'circle'}
+            size={34}
+          />
           <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
             <strong style={{ fontSize: 13, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{liveNotifBanner.title}</strong>
             {liveNotifBanner.body && (

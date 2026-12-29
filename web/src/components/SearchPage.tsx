@@ -547,7 +547,7 @@ export function SearchPage({
                 <strong style={{ fontSize: 14.5, padding: '0 2px' }}>Groups</strong>
                 {matchedGroups.map((g) => (
                   <div key={g.id} onClick={() => onJoinPublicGroup?.(g.id, g.title)} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, padding: 12, borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
-                    <Avatar initials={g.mono} color={g.bg} src={g.img} size={38} />
+                    <Avatar initials={g.mono} color={g.bg} src={g.img} shape="square" size={38} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 14, fontWeight: 700 }}>{g.title}</div>
                       <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{g.members} {g.membersCount === 1 ? 'member' : 'members'} · {g.desc}</div>
@@ -591,11 +591,11 @@ export function SearchPage({
                 {(tab === 'top' ? matchedPosts.slice(0, 3) : matchedPosts).map((p) => (
                   <button key={p.id} type="button" onClick={() => onOpenPost(p.id)} style={{ textAlign: 'left', borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                      <Avatar initials={p.author.initials} color={p.author.accentColor} src={p.author.avatarUrl} size={34} />
+                      <Avatar initials={p.author.initials} color={p.author.accentColor} src={p.author.avatarUrl} shape={p.author.avatarShape} size={34} />
                       <div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <strong style={{ fontSize: 13.5 }}>{p.author.name}</strong>
-                          {p.author.verified && <VerifiedSeal size={12.5} />}
+                          {p.author.verified && <VerifiedSeal size={12.5} variant={p.author.isGov ? 'gov' : p.author.subscriptionTier?.startsWith('org_') ? 'org' : 'premium'} />}
                           {p.author.affiliatedOrg && <AffiliateBadge orgName={p.author.affiliatedOrg} avatarUrl={p.author.affiliatedOrgAvatarUrl} size={13} />}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>@{p.author.handle} · {p.author.campus} · {p.timeAgo}</div>

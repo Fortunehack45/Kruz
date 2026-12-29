@@ -87,7 +87,7 @@ export function SquadPostCard({
   onToast,
 }: SquadPostCardProps) {
   const voteClass = post.userVote === 1 ? 'up' : post.userVote === -1 ? 'down' : '';
-  const count = (post.replyCount ?? 0) + post.comments.reduce((s, c) => s + countSquadCommentsTree(c), 0);
+  const count = Math.max(post.replyCount ?? 0, post.comments.reduce((s, c) => s + countSquadCommentsTree(c), 0));
   const pAnon = Boolean(post.anonymousMask) || (post.flair || '').trim().toLowerCase() === 'anonymous';
   const cleanFlair =
     post.flair && post.flair.trim() && post.flair.trim().toLowerCase() !== 'null'

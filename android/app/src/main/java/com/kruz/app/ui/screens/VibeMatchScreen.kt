@@ -57,6 +57,7 @@ import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzSwitch
 import com.kruz.app.ui.components.KruzTabletopSplitLayout
 import com.kruz.app.ui.components.LocalKruzLayoutInfo
+import com.kruz.app.ui.components.LocalUserIsSquareAvatar
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.theme.LocalKruzPalette
@@ -88,6 +89,7 @@ fun parseVibePeerJson(obj: JSONObject?): VibePeerItem? {
         ?: KruzSupabaseClient.optClean(obj, "name")
         ?: handle.ifBlank { "Kruz Member" }
     val tier = (KruzSupabaseClient.optClean(obj, "account_tier") ?: "free").lowercase()
+    val shape = (KruzSupabaseClient.optClean(obj, "avatar_shape") ?: "square").lowercase()
     val avatarUrl = KruzSupabaseClient.optClean(obj, "avatar_url")
     val initials = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "KV" }
     return VibePeerItem(
@@ -100,6 +102,7 @@ fun parseVibePeerJson(obj: JSONObject?): VibePeerItem? {
         initials = initials,
         accentHex = 0xFF2E323B,
         avatarUrl = avatarUrl,
+        isSquareAvatar = tier.startsWith("org_") && shape == "square",
         posterUrl = avatarUrl,
         interest = KruzSupabaseClient.optClean(obj, "topic") ?: "Any",
         icebreaker = "What's keeping you up tonight?",
@@ -479,11 +482,12 @@ fun VibeMatchScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
+                            val selfRingShape = if (LocalUserIsSquareAvatar.current) RoundedCornerShape(24.dp) else CircleShape
                             Box(
                                 modifier = Modifier
                                     .size(104.dp)
-                                    .clip(CircleShape)
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                    .clip(selfRingShape)
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.14f), selfRingShape)
                                     .padding(4.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -860,11 +864,12 @@ fun VibeMatchScreen(
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val selfRingShape = if (LocalUserIsSquareAvatar.current) RoundedCornerShape(24.dp) else CircleShape
                                     Box(
                                         modifier = Modifier
                                             .size(96.dp)
-                                            .clip(CircleShape)
-                                            .border(2.dp, Color(0xFF22C55E), CircleShape)
+                                            .clip(selfRingShape)
+                                            .border(2.dp, Color(0xFF22C55E), selfRingShape)
                                             .padding(4.dp),
                                     ) {
                                         KruzAvatar("K", 0xFF2E323B, null, isSelfAvatar = true, size = 88.dp)
@@ -872,14 +877,15 @@ fun VibeMatchScreen(
                                     Text("You", color = Color(0xFFD1D5DB), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val peerRingShape = if (peer.isSquareAvatar) RoundedCornerShape(24.dp) else CircleShape
                                     Box(
                                         modifier = Modifier
                                             .size(96.dp)
-                                            .clip(CircleShape)
-                                            .border(2.dp, VIBE_BRAND, CircleShape)
+                                            .clip(peerRingShape)
+                                            .border(2.dp, VIBE_BRAND, peerRingShape)
                                             .padding(4.dp),
                                     ) {
-                                        KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, size = 88.dp)
+                                        KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 88.dp)
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(peer.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -948,7 +954,7 @@ fun VibeMatchScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, size = 36.dp)
+                            KruzAvatar(peer.initials, peer.accentHex, peer.avatarRes, avatarUrl = peer.avatarUrl, isSquare = peer.isSquareAvatar, size = 36.dp)
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(peer.name, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.ExtraBold)

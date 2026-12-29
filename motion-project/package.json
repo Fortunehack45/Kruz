@@ -1,0 +1,27 @@
+{
+  "name": "kruz-motion-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion 60fps H.264 + Three.js GLSL chromatic glass + Flubber SVG morph + After Effects ExtendScript motion studio for Kruz.",
+  "scripts": {
+    "studio": "npx remotion studio src/index.ts",
+    "render:1": "npx remotion render src/index.ts Style1BrandReel ../design-system/motion/kruz-style-1-brand-reel.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
+    "render:2": "npx remotion render src/index.ts Style2ElasticMorph ../design-system/motion/kruz-style-2-elastic-morph.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
+    "render:3": "npx remotion render src/index.ts Style3BezierMacro ../design-system/motion/kruz-style-3-bezier-macro.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
+    "render:4": "npx remotion render src/index.ts Style4MatchCut ../design-system/motion/kruz-style-4-match-cut.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.280",
+    "@remotion/google-fonts": "^4.0.280",
+    "@remotion/motion-blur": "^4.0.280",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.175.0",
+    "flubber": "^0.4.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.280",
+    "three": "^0.175.0",
+    "typescript": "^5.8.0"
+  }
+}

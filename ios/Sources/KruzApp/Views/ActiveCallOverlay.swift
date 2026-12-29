@@ -120,8 +120,16 @@ struct ActiveCallOverlay: View {
                                 ForEach(call.participants) { part in
                                     let isSpeaking = speakingIds.contains(part.id)
                                     VStack(spacing: 8) {
-                                        KruzAvatar(initials: String(part.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: part.avatarUrl, size: 74)
-                                            .overlay(Circle().stroke(isSpeaking ? Color(hex: 0xFF5A36) : Color.white.opacity(0.16), lineWidth: isSpeaking ? 3 : 1.5))
+                                        KruzAvatar(initials: String(part.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: part.avatarUrl, size: 74, isSquare: part.isSquareAvatar)
+                                            .overlay(
+                                                Group {
+                                                    if part.isSquareAvatar {
+                                                        RoundedRectangle(cornerRadius: 18).stroke(isSpeaking ? Color(hex: 0xFF5A36) : Color.white.opacity(0.16), lineWidth: isSpeaking ? 3 : 1.5)
+                                                    } else {
+                                                        Circle().stroke(isSpeaking ? Color(hex: 0xFF5A36) : Color.white.opacity(0.16), lineWidth: isSpeaking ? 3 : 1.5)
+                                                    }
+                                                }
+                                            )
                                         Text(part.displayName)
                                             .font(.system(size: 13, weight: .bold))
                                             .foregroundColor(.white)
@@ -214,7 +222,7 @@ struct ActiveCallOverlay: View {
                                 onToast("Invited \(fr.displayName)")
                             } label: {
                                 HStack(spacing: 10) {
-                                    KruzAvatar(initials: String(fr.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: fr.avatarUrl, size: 36)
+                                    KruzAvatar(initials: String(fr.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: fr.avatarUrl, size: 36, isSquare: fr.isSquareAvatar)
                                     VStack(alignment: .leading) {
                                         Text(fr.displayName).font(.system(size: 14.5, weight: .bold))
                                         Text("@\(fr.handle)").font(.system(size: 12)).foregroundColor(.secondary)
@@ -242,15 +250,23 @@ struct ActiveCallOverlay: View {
             let p1 = call.participants[0]
             let p2 = call.participants[1]
             ZStack(alignment: .leading) {
-                KruzAvatar(initials: String(p1.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: p1.avatarUrl, size: 32)
-                KruzAvatar(initials: String(p2.displayName.prefix(2)), colorHex: 0x3F4450, avatarUrl: p2.avatarUrl, size: 32)
-                    .overlay(Circle().stroke(Color(hex: 0x151518), lineWidth: 2))
+                KruzAvatar(initials: String(p1.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: p1.avatarUrl, size: 32, isSquare: p1.isSquareAvatar)
+                KruzAvatar(initials: String(p2.displayName.prefix(2)), colorHex: 0x3F4450, avatarUrl: p2.avatarUrl, size: 32, isSquare: p2.isSquareAvatar)
+                    .overlay(
+                        Group {
+                            if p2.isSquareAvatar {
+                                RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x151518), lineWidth: 2)
+                            } else {
+                                Circle().stroke(Color(hex: 0x151518), lineWidth: 2)
+                            }
+                        }
+                    )
                     .offset(x: 20)
             }
             .frame(width: 54, height: 36, alignment: .leading)
         } else {
             let peer = call.participants.first(where: { $0.id != currentUserId }) ?? call.participants.first
-            KruzAvatar(initials: String((peer?.displayName ?? headerTitle).prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: peer?.avatarUrl, size: 40)
+            KruzAvatar(initials: String((peer?.displayName ?? headerTitle).prefix(2)).uppercased(), colorHex: 0x2E323B, avatarUrl: peer?.avatarUrl, size: 40, isSquare: peer?.isSquareAvatar ?? false)
         }
     }
 

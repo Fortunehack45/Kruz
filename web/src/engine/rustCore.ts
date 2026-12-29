@@ -1,7 +1,8 @@
 /**
- * Kruz Rust Core v1.3 — zero-BigInt WebAssembly bridge (`web/public/wasm/kruz_core.wasm`).
- * Newton-Raphson bonding curve solver (~8x faster than v1.2 bisection) + static scratch buffer
- * for single-call quote bundles and batch feed ranking.
+ * Kruz Rust Core v1.6 — zero-BigInt WebAssembly bridge (`web/public/wasm/kruz_core.wasm`).
+ * Newton-Raphson bonding curve solver + 4096-slot static scratch buffer for single-call
+ * batch ranking across Pulse, Reels, Stories, and Squads with dwell/skip/onboarding affinity
+ * and zero-allocation author-diversity re-ranking.
  */
 
 interface KruzWasmExports {
@@ -9,61 +10,51 @@ interface KruzWasmExports {
   kruz_engine_version: () => number;
   kruz_scratch_f64_ptr: () => number;
   kruz_kz_spot_price_f64: (supply: number, heatScore: number, ageHours: number) => number;
-  kruz_kz_buy_shares_f64: (
-    supply: number,
-    spendKz: number,
-    heatScore: number,
-    ageHours: number,
-    feeFrac: number,
-  ) => number;
-  kruz_kz_sell_proceeds_f64: (
-    supply: number,
-    sellShares: number,
-    heatScore: number,
-    ageHours: number,
-    feeFrac: number,
-  ) => number;
-  kruz_kz_quote_bundle: (
-    supply: number,
-    buyBudgetKz: number,
-    sellShares: number,
-    holdShares: number,
-    avgEntryKz: number,
-  ) => number;
+  kruz_kz_buy_shares_f64: (supply: number, spendKz: number, heatScore: number, ageHours: number, feeFrac: number) => number;
+  kruz_kz_sell_proceeds_f64: (supply: number, sellShares: number, heatScore: number, ageHours: number, feeFrac: number) => number;
+  kruz_kz_quote_bundle: (supply: number, buyBudgetKz: number, sellShares: number, holdShares: number, avgEntryKz: number) => number;
   kruz_rank_pulse_batch: (count: number) => number;
   kruz_rank_for_you_v14: (
-    likes: number,
-    replies: number,
-    authorReplies: number,
-    reposts: number,
-    quotes: number,
-    bookmarks: number,
-    views: number,
-    dwellSecs: number,
-    kzVolume: number,
-    ageHours: number,
-    affinity: number,
-    negSignals: number,
+    likes: number, replies: number, authorReplies: number, reposts: number,
+    quotes: number, bookmarks: number, views: number, dwellSecs: number,
+    kzVolume: number, ageHours: number, affinity: number, negSignals: number,
   ) => number;
   kruz_rank_for_you_batch: (count: number) => number;
   kruz_rank_reel_v14: (
-    watchRatio: number,
-    rewatches: number,
-    likes: number,
-    comments: number,
-    shares: number,
-    saves: number,
-    skips: number,
-    ageHours: number,
+    watchRatio: number, rewatches: number, likes: number, comments: number,
+    shares: number, saves: number, skips: number, ageHours: number,
   ) => number;
+  kruz_rank_reels_batch: (count: number) => number;
   kruz_rank_story_closeness_v14: (
-    dmRecencyHours: number,
-    mutualInteractions: number,
-    closeFriendsFlag: number,
-    unseenFlag: number,
-    ageHours: number,
+    dmRecencyHours: number, mutualInteractions: number, closeFriendsFlag: number,
+    unseenFlag: number, ageHours: number,
   ) => number;
+  kruz_rank_stories_batch: (count: number) => number;
   kruz_rank_squad_hot_v14: (upvotes: number, downvotes: number, comments: number, ageHours: number) => number;
+  kruz_rank_squads_batch: (count: number) => number;
+  kruz_compute_affinity_v16: (
+    isFollowing: number, campusMatch: number, interestOverlap: number,
+    authorDwellSecs: number, authorSkips: number, authorEngagements: number, topicWeight: number,
+  ) => number;
+  kruz_rank_for_you_v16: (
+    likes: number, replies: number, authorReplies: number, reposts: number,
+    quotes: number, bookmarks: number, views: number, dwellSecs: number,
+    kzVolume: number, ageHours: number, affinity: number, negSignals: number,
+    skips: number, isFreshExplore: number,
+  ) => number;
+  kruz_rank_for_you_v16_batch: (count: number) => number;
+  kruz_rank_reel_v16: (
+    watchRatio: number, rewatches: number, avgWatchSecs: number, likes: number,
+    comments: number, shares: number, saves: number, skips: number,
+    affinity: number, ageHours: number,
+  ) => number;
+  kruz_rank_reels_v16_batch: (count: number) => number;
+  kruz_rank_squad_hot_v16: (
+    upvotes: number, downvotes: number, comments: number, dwellSecs: number,
+    interestMatch: number, ageHours: number,
+  ) => number;
+  kruz_rank_squads_v16_batch: (count: number) => number;
+  kruz_apply_author_diversity_indices: (count: number, decay: number, floor: number) => number;
   kruz_kz_fee_cents: (amountCents: bigint, feeBps: bigint) => bigint;
   kruz_wilson_score_x1000: (upvotes: number, downvotes: number) => number;
   kruz_engagement_rate_bps: (likes: number, replies: number, reposts: number, views: number) => number;
@@ -89,32 +80,88 @@ export interface PulseRankInput {
   campusMatch: boolean;
 }
 
+export interface ForYouRankInput {
+  likes: number;
+  replies: number;
+  authorReplies?: number;
+  reposts: number;
+  quotes?: number;
+  bookmarks?: number;
+  views: number;
+  dwellSecs?: number;
+  kzVolume?: number;
+  ageHours: number;
+  affinity?: number;
+  negSignals?: number;
+}
+
+export interface ForYouRankInputV16 extends ForYouRankInput {
+  skips?: number;
+  isFreshExplore?: boolean;
+}
+
+export interface ReelRankInputV16 {
+  watchRatio: number;
+  rewatches: number;
+  avgWatchSecs: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  skips: number;
+  affinity: number;
+  ageHours: number;
+}
+
+export interface SquadRankInputV16 {
+  upvotes: number;
+  downvotes: number;
+  comments: number;
+  dwellSecs: number;
+  interestMatch: number;
+  ageHours: number;
+}
+
 const KZ_BASE = 1.0;
 const KZ_K = 0.045;
 const KZ_K_DIV_21 = KZ_K / 2.1;
 const KZ_FLOOR = 0.1;
 const NEG_LN2_DIV_24 = -Math.LN2 / 24;
+const SCRATCH_SLOTS = 4096;
+
+function clamp(x: number, lo: number, hi: number): number {
+  if (!Number.isFinite(x)) return lo;
+  return x < lo ? lo : x > hi ? hi : x;
+}
+function nonNeg(x: number): number {
+  return Number.isFinite(x) && x > 0 ? x : 0;
+}
+function hashAuthorString(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
 
 function curvePrice(s: number): number {
-  const x = s > 0 ? s : 0;
-  return KZ_BASE + KZ_K * Math.pow(x, 1.1);
+  return KZ_BASE + KZ_K * Math.pow(nonNeg(s), 1.1);
 }
 function curveIntegral(s: number): number {
-  const x = s > 0 ? s : 0;
+  const x = nonNeg(s);
   if (x === 0) return 0;
   const x11 = Math.pow(x, 1.1);
   return KZ_BASE * x + KZ_K_DIV_21 * (x * x11);
 }
 function heatMult(heatScore: number, ageHours: number): number {
-  const h = ageHours > 0 ? ageHours : 0;
-  const hs = heatScore > 0 ? heatScore : 0;
-  const decay = Math.exp(h * NEG_LN2_DIV_24);
-  return Math.max(0.25, Math.min(4.0, 1 + Math.log(1 + hs) * 0.2 * decay));
+  const decay = Math.exp(nonNeg(ageHours) * NEG_LN2_DIV_24);
+  return clamp(1 + Math.log(1 + nonNeg(heatScore)) * 0.2 * decay, 0.25, 4.0);
 }
 function buySharesNewton(supply: number, netSpend: number, hm: number): number {
-  if (netSpend <= 0) return 0;
-  const s0 = supply > 0 ? supply : 0;
-  const h = hm > 0.25 ? hm : 0.25;
+  if (!Number.isFinite(netSpend) || netSpend <= 0) return 0;
+  const s0 = nonNeg(supply);
+  const h = Math.max(0.25, nonNeg(hm));
   const targetDelta = netSpend / h;
   const target = curveIntegral(s0) + targetDelta;
   let x = Math.max(s0, s0 + targetDelta / curvePrice(s0));
@@ -123,16 +170,16 @@ function buySharesNewton(supply: number, netSpend: number, hm: number): number {
     const x11 = x > 0 ? Math.pow(x, 1.1) : 0;
     const fx = KZ_BASE * x + KZ_K_DIV_21 * (x * x11);
     const err = fx - target;
-    if (Math.abs(err) <= tol) break;
+    if (!Number.isFinite(err) || Math.abs(err) <= tol) break;
     const dfx = KZ_BASE + KZ_K * x11;
     const next = Math.max(s0, x - err / dfx);
-    if (Math.abs(next - x) <= 1e-12 * Math.max(1, next)) {
-      x = next;
+    if (!Number.isFinite(next) || Math.abs(next - x) <= 1e-12 * Math.max(1, next)) {
+      if (Number.isFinite(next)) x = next;
       break;
     }
     x = next;
   }
-  return Math.min(Math.max(0, x - s0), netSpend / KZ_FLOOR);
+  return Math.min(nonNeg(x - s0), netSpend / KZ_FLOOR);
 }
 
 let wasmExports: KruzWasmExports | null = null;
@@ -145,7 +192,7 @@ function getScratch(): Float64Array | null {
   if (!wasmExports) return null;
   if (!scratchView || lastBuffer !== wasmExports.memory.buffer) {
     lastBuffer = wasmExports.memory.buffer;
-    scratchView = new Float64Array(lastBuffer, scratchPtr, 256);
+    scratchView = new Float64Array(lastBuffer, scratchPtr, SCRATCH_SLOTS);
   }
   return scratchView;
 }
@@ -157,6 +204,7 @@ export function isRustWasmReady(): boolean {
 export function initRustCore(): Promise<boolean> {
   if (wasmExports) return Promise.resolve(true);
   if (loadPromise) return loadPromise;
+  if (typeof fetch !== 'function' || typeof WebAssembly === 'undefined') return Promise.resolve(false);
 
   loadPromise = (async () => {
     try {
@@ -180,6 +228,11 @@ export function initRustCore(): Promise<boolean> {
   return loadPromise;
 }
 
+// Eagerly compile WASM on module import so first feed render hits native speed (<5ms).
+if (typeof window !== 'undefined') {
+  void initRustCore();
+}
+
 export function kzSpotPrice(sharesSupply: number, heatScore: number, ageHours: number): number {
   if (wasmExports && typeof wasmExports.kruz_kz_spot_price_f64 === 'function') {
     return Math.round(wasmExports.kruz_kz_spot_price_f64(sharesSupply, heatScore, ageHours) * 100) / 100;
@@ -187,111 +240,82 @@ export function kzSpotPrice(sharesSupply: number, heatScore: number, ageHours: n
   return Math.max(KZ_FLOOR, Math.round(curvePrice(sharesSupply) * heatMult(heatScore, ageHours) * 100) / 100);
 }
 
-export function kzBuyShares(
-  sharesSupply: number,
-  spendKz: number,
-  heatScore: number,
-  ageHours: number,
-  feeBps = 300,
-): number {
-  const feeFrac = Math.min(1, Math.max(0, feeBps / 10_000));
+export function kzBuyShares(sharesSupply: number, spendKz: number, heatScore: number, ageHours: number, feeBps = 300): number {
+  const feeFrac = clamp(feeBps / 10_000, 0, 1);
   if (wasmExports && typeof wasmExports.kruz_kz_buy_shares_f64 === 'function') {
     return Math.floor(wasmExports.kruz_kz_buy_shares_f64(sharesSupply, spendKz, heatScore, ageHours, feeFrac) * 100) / 100;
   }
-  const net = spendKz * (1 - feeFrac);
+  const net = nonNeg(spendKz) * (1 - feeFrac);
   if (net <= 0) return 0;
   return Math.floor(buySharesNewton(sharesSupply, net, heatMult(heatScore, ageHours)) * 100) / 100;
 }
 
-export function kzSellProceeds(
-  sharesSupply: number,
-  sellShares: number,
-  heatScore: number,
-  ageHours: number,
-  feeBps = 300,
-): number {
-  const feeFrac = Math.min(1, Math.max(0, feeBps / 10_000));
+export function kzSellProceeds(sharesSupply: number, sellShares: number, heatScore: number, ageHours: number, feeBps = 300): number {
+  const feeFrac = clamp(feeBps / 10_000, 0, 1);
   if (wasmExports && typeof wasmExports.kruz_kz_sell_proceeds_f64 === 'function') {
     return Math.round(wasmExports.kruz_kz_sell_proceeds_f64(sharesSupply, sellShares, heatScore, ageHours, feeFrac) * 100) / 100;
   }
-  const qty = Math.min(Math.max(0, sellShares), Math.max(0, sharesSupply));
+  const s0 = nonNeg(sharesSupply);
+  const qty = Math.min(nonNeg(sellShares), s0);
   if (qty <= 0) return 0;
   const hm = heatMult(heatScore, ageHours);
-  const gross = Math.max(qty * KZ_FLOOR, (curveIntegral(sharesSupply) - curveIntegral(sharesSupply - qty)) * hm);
+  const gross = Math.max(qty * KZ_FLOOR, (curveIntegral(s0) - curveIntegral(s0 - qty)) * hm);
   return Math.round(gross * (1 - feeFrac) * 100) / 100;
 }
 
-export function kzQuoteBundle(
-  supply: number,
-  buyBudgetKz: number,
-  sellShares: number,
-  holdShares: number,
-  avgEntryKz: number,
-): KzQuoteBundle {
+export function kzQuoteBundle(supply: number, buyBudgetKz: number, sellShares: number, holdShares: number, avgEntryKz: number): KzQuoteBundle {
   const view = getScratch();
   if (wasmExports && view && typeof wasmExports.kruz_kz_quote_bundle === 'function') {
     wasmExports.kruz_kz_quote_bundle(supply, buyBudgetKz, sellShares, holdShares, avgEntryKz);
     return {
-      spot: view[0],
-      buyShares: view[1],
-      newSpotAfterBuy: view[2],
-      sellProceeds: view[3],
-      positionValue: view[4],
-      unrealizedPnl: view[5],
-      roiPct: view[6],
-      marketCap: view[7],
+      spot: view[0], buyShares: view[1], newSpotAfterBuy: view[2], sellProceeds: view[3],
+      positionValue: view[4], unrealizedPnl: view[5], roiPct: view[6], marketCap: view[7],
     };
   }
-  const s0 = Math.max(0, supply);
+  const s0 = nonNeg(supply);
   const hm = heatMult(20, 4);
   const spot = Math.max(KZ_FLOOR, curvePrice(s0) * hm);
-  const buyShares = buySharesNewton(s0, Math.max(0, buyBudgetKz) * 0.97, hm);
+  const buyShares = buySharesNewton(s0, nonNeg(buyBudgetKz) * 0.97, hm);
   const newSpotAfterBuy = Math.max(KZ_FLOOR, curvePrice(s0 + buyShares) * hm);
-  const qty = Math.min(Math.max(0, sellShares), s0);
-  const sellProceeds =
-    qty > 0 ? Math.max(qty * KZ_FLOOR, (curveIntegral(s0) - curveIntegral(s0 - qty)) * hm) * 0.97 : 0;
-  const positionValue = Math.max(0, holdShares) * spot;
-  const basis = Math.max(0, holdShares) * Math.max(0, avgEntryKz);
+  const qty = Math.min(nonNeg(sellShares), s0);
+  const sellProceeds = qty > 0 ? Math.max(qty * KZ_FLOOR, (curveIntegral(s0) - curveIntegral(s0 - qty)) * hm) * 0.97 : 0;
+  const hs = nonNeg(holdShares);
+  const positionValue = hs * spot;
+  const basis = hs * nonNeg(avgEntryKz);
   const unrealizedPnl = positionValue - basis;
   const roiPct = basis > 1e-6 ? (unrealizedPnl / basis) * 100 : 0;
-  return {
-    spot,
-    buyShares,
-    newSpotAfterBuy,
-    sellProceeds,
-    positionValue,
-    unrealizedPnl,
-    roiPct,
-    marketCap: s0 * spot,
-  };
+  return { spot, buyShares, newSpotAfterBuy, sellProceeds, positionValue, unrealizedPnl, roiPct, marketCap: s0 * spot };
 }
 
 export function rankPulseBatch(items: PulseRankInput[]): number[] {
-  const n = Math.min(items.length, 42);
+  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 6));
   const view = getScratch();
   if (wasmExports && view && typeof wasmExports.kruz_rank_pulse_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
       const base = i * 6;
-      view[base] = it.likes;
-      view[base + 1] = it.replies;
-      view[base + 2] = it.reposts;
-      view[base + 3] = it.ageHours;
-      view[base + 4] = it.verified ? 1 : 0;
-      view[base + 5] = it.campusMatch ? 1 : 0;
+      view[base] = it.likes; view[base + 1] = it.replies; view[base + 2] = it.reposts;
+      view[base + 3] = it.ageHours; view[base + 4] = it.verified ? 1 : 0; view[base + 5] = it.campusMatch ? 1 : 0;
     }
     wasmExports.kruz_rank_pulse_batch(n);
-    const out = new Array<number>(n);
+    const out = new Array<number>(items.length);
     for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) {
+      const it = items[i];
+      const eng = it.likes * 1.5 + it.reposts * 3 + it.replies * 2.4;
+      const views = Math.max(100, it.likes * 18 + it.replies * 30 + it.reposts * 24);
+      const base = (eng + Math.log(views) * 2) / Math.pow(nonNeg(it.ageHours) + 2, 1.35);
+      const mult = it.verified && it.campusMatch ? 1.55 : it.verified || it.campusMatch ? 1.25 : 1;
+      out[i] = base * mult * (0.65 + 0.35 * Math.exp(nonNeg(it.ageHours) * NEG_LN2_DIV_24));
+    }
     return out;
   }
   return items.map((it) => {
     const eng = it.likes * 1.5 + it.reposts * 3 + it.replies * 2.4;
     const views = Math.max(100, it.likes * 18 + it.replies * 30 + it.reposts * 24);
-    const base = (eng + Math.log(views) * 2) / Math.pow(Math.max(0, it.ageHours) + 2, 1.35);
+    const base = (eng + Math.log(views) * 2) / Math.pow(nonNeg(it.ageHours) + 2, 1.35);
     const mult = it.verified && it.campusMatch ? 1.55 : it.verified || it.campusMatch ? 1.25 : 1;
-    const decay = Math.exp(Math.max(0, it.ageHours) * NEG_LN2_DIV_24);
-    return base * mult * (0.65 + 0.35 * decay);
+    return base * mult * (0.65 + 0.35 * Math.exp(nonNeg(it.ageHours) * NEG_LN2_DIV_24));
   });
 }
 
@@ -299,13 +323,11 @@ export function kzFee(amountKz: number, feeBps = 300): number {
   if (wasmExports) {
     return Number(wasmExports.kruz_kz_fee_cents(BigInt(Math.max(0, Math.round(amountKz * 100))), BigInt(feeBps))) / 100;
   }
-  return Math.round(Math.max(0, amountKz) * (feeBps / 10_000) * 100) / 100;
+  return Math.round(nonNeg(amountKz) * (feeBps / 10_000) * 100) / 100;
 }
 
 export function rustEngagementRatePct(likes: number, replies: number, reposts: number, views: number): number {
-  if (wasmExports) {
-    return wasmExports.kruz_engagement_rate_bps(likes, replies, reposts, views) / 100;
-  }
+  if (wasmExports) return wasmExports.kruz_engagement_rate_bps(likes, replies, reposts, views) / 100;
   return Math.min(100, ((likes + replies * 2 + reposts * 2) / Math.max(1, views)) * 100);
 }
 
@@ -317,8 +339,7 @@ export function rustWilsonScoreX1000(upvotes: number, downvotes: number): number
   const z2 = z * z;
   const phat = upvotes / n;
   const num = phat + z2 / (2 * n) - z * Math.sqrt((phat * (1 - phat) + z2 / (4 * n)) / n);
-  const den = 1 + z2 / n;
-  return Math.round(Math.max(0, Math.min(1, num / den)) * 1000);
+  return Math.round(clamp(num / (1 + z2 / n), 0, 1) * 1000);
 }
 
 export function formatKz(n: number): string {
@@ -333,24 +354,13 @@ export function benchmarkRustCore(iterations = 1000): { engine: 'WASM' | 'JS'; e
   return {
     engine: wasmExports ? 'WASM' : 'JS',
     elapsedUs: Math.max(1, Math.round((performance.now() - t0) * 1000)),
-    version: wasmExports ? wasmExports.kruz_engine_version() : 140,
+    version: wasmExports ? wasmExports.kruz_engine_version() : 160,
   };
 }
 
-export interface ForYouRankInput {
-  likes: number;
-  replies: number;
-  authorReplies?: number;
-  reposts: number;
-  quotes?: number;
-  bookmarks?: number;
-  views: number;
-  dwellSecs?: number;
-  kzVolume?: number;
-  ageHours: number;
-  affinity?: number;
-  negSignals?: number;
-}
+// ---------------------------------------------------------------------------
+// v1.4 Backwards-Compatible Ranking Functions
+// ---------------------------------------------------------------------------
 
 export function rankForYouV14(x: ForYouRankInput): number {
   const ar = x.authorReplies ?? 0;
@@ -363,50 +373,226 @@ export function rankForYouV14(x: ForYouRankInput): number {
   if (wasmExports && typeof wasmExports.kruz_rank_for_you_v14 === 'function') {
     return wasmExports.kruz_rank_for_you_v14(x.likes, x.replies, ar, x.reposts, q, bm, x.views, dw, kz, x.ageHours, aff, neg);
   }
-  const pos =
-    Math.max(0, x.likes) +
-    Math.max(0, x.replies) * 6.5 +
-    Math.max(0, ar) * 15 +
-    Math.max(0, x.reposts) * 4.5 +
-    Math.max(0, q) * 6 +
-    Math.max(0, bm) * 5 +
-    Math.min(8, Math.max(0, dw) / 10) * 2.2 +
-    Math.log(1 + Math.max(0, kz)) * 3.8;
-  const prior = Math.log(1 + Math.max(0, x.views)) * 0.9;
-  const negAtten = Math.max(0.05, Math.exp(-Math.max(0, neg) * 0.45));
-  const affMult = Math.min(1.95, Math.max(0.65, 0.65 + Math.min(2, Math.max(0, aff)) * 0.65));
-  return ((pos + prior) * affMult * negAtten) / Math.pow(Math.max(0, x.ageHours) + 1.8, 1.32);
+  const pos = nonNeg(x.likes) + nonNeg(x.replies) * 6.5 + nonNeg(ar) * 15 + nonNeg(x.reposts) * 4.5 +
+    nonNeg(q) * 6 + nonNeg(bm) * 5 + Math.min(8, nonNeg(dw) / 10) * 2.2 + Math.log(1 + nonNeg(kz)) * 3.8;
+  const prior = Math.log(1 + nonNeg(x.views)) * 0.9;
+  const negAtten = Math.max(0.05, Math.exp(-nonNeg(neg) * 0.45));
+  const affMult = clamp(0.65 + clamp(aff, 0, 2) * 0.65, 0.65, 1.95);
+  return ((pos + prior) * affMult * negAtten) / Math.pow(nonNeg(x.ageHours) + 1.8, 1.32);
 }
 
 export function rankForYouBatch(items: ForYouRankInput[]): number[] {
-  const n = Math.min(items.length, 21);
+  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 12));
   const view = getScratch();
   if (wasmExports && view && typeof wasmExports.kruz_rank_for_you_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
       const it = items[i];
       const b = i * 12;
-      view[b] = it.likes;
-      view[b + 1] = it.replies;
-      view[b + 2] = it.authorReplies ?? 0;
-      view[b + 3] = it.reposts;
-      view[b + 4] = it.quotes ?? 0;
-      view[b + 5] = it.bookmarks ?? 0;
-      view[b + 6] = it.views;
-      view[b + 7] = it.dwellSecs ?? 6;
-      view[b + 8] = it.kzVolume ?? 0;
-      view[b + 9] = it.ageHours;
-      view[b + 10] = it.affinity ?? 1;
-      view[b + 11] = it.negSignals ?? 0;
+      view[b] = it.likes; view[b + 1] = it.replies; view[b + 2] = it.authorReplies ?? 0;
+      view[b + 3] = it.reposts; view[b + 4] = it.quotes ?? 0; view[b + 5] = it.bookmarks ?? 0;
+      view[b + 6] = it.views; view[b + 7] = it.dwellSecs ?? 6; view[b + 8] = it.kzVolume ?? 0;
+      view[b + 9] = it.ageHours; view[b + 10] = it.affinity ?? 1; view[b + 11] = it.negSignals ?? 0;
     }
     wasmExports.kruz_rank_for_you_batch(n);
-    const out = new Array<number>(n);
+    const out = new Array<number>(items.length);
     for (let i = 0; i < n; i++) out[i] = view[i];
-    if (items.length > n) {
-      for (let i = n; i < items.length; i++) out.push(rankForYouV14(items[i]));
-    }
+    for (let i = n; i < items.length; i++) out[i] = rankForYouV14(items[i]);
     return out;
   }
   return items.map(rankForYouV14);
+}
+
+// ---------------------------------------------------------------------------
+// v1.6 Closed-Loop Affinity, Dwell/Skip & Zero-Alloc Diversity Rankers
+// ---------------------------------------------------------------------------
+
+export function computeAffinityV16(
+  isFollowing: boolean | number,
+  campusMatch: boolean | number,
+  interestOverlap: number,
+  authorDwellSecs: number,
+  authorSkips: number,
+  authorEngagements: number,
+  topicWeight: number,
+): number {
+  const f = typeof isFollowing === 'boolean' ? (isFollowing ? 1 : 0) : clamp(isFollowing, 0, 1);
+  const c = typeof campusMatch === 'boolean' ? (campusMatch ? 1 : 0) : clamp(campusMatch, 0, 1);
+  if (wasmExports && typeof wasmExports.kruz_compute_affinity_v16 === 'function') {
+    return wasmExports.kruz_compute_affinity_v16(f, c, interestOverlap, authorDwellSecs, authorSkips, authorEngagements, topicWeight);
+  }
+  const raw = 0.70 + 0.45 * f + 0.25 * c + 0.36 * clamp(interestOverlap, 0, 2.5) +
+    Math.log(1 + nonNeg(authorDwellSecs) / 6) * 0.28 +
+    Math.log(1 + nonNeg(authorEngagements)) * 0.22 +
+    clamp(topicWeight, -1.5, 2.5) * 0.28 -
+    Math.min(0.65, nonNeg(authorSkips) * 0.14);
+  return clamp(raw, 0.15, 2.20);
+}
+
+export function rankForYouV16(x: ForYouRankInputV16): number {
+  const ar = x.authorReplies ?? 0;
+  const q = x.quotes ?? 0;
+  const bm = x.bookmarks ?? 0;
+  const dw = x.dwellSecs ?? 3.0;
+  const kz = x.kzVolume ?? 0;
+  const aff = x.affinity ?? 1.0;
+  const neg = x.negSignals ?? 0;
+  const sk = x.skips ?? 0;
+  const exp = x.isFreshExplore ? 1 : 0;
+  if (wasmExports && typeof wasmExports.kruz_rank_for_you_v16 === 'function') {
+    return wasmExports.kruz_rank_for_you_v16(x.likes, x.replies, ar, x.reposts, q, bm, x.views, dw, kz, x.ageHours, aff, neg, sk, exp);
+  }
+  const l = nonNeg(x.likes);
+  const rl = nonNeg(x.replies);
+  const rp = nonNeg(x.reposts);
+  const v = nonNeg(x.views);
+  const d = nonNeg(dw);
+  const s = nonNeg(sk);
+  const age = nonNeg(x.ageHours);
+  const pos = l + rl * 6.5 + nonNeg(ar) * 15 + rp * 4.5 + nonNeg(q) * 6 + nonNeg(bm) * 5 + Math.log(1 + nonNeg(kz)) * 3.8;
+  const dwellBoost = d >= 2 ? Math.min(10, (d - 1.5) / 8) * 3.2 : (d < 1.5 && s > 0 ? -Math.min(6, s * 2.2) : 0);
+  const engRateBonus = Math.min(0.45, (l + rl * 2 + rp * 2 + nonNeg(bm) * 2) / Math.max(25, v)) * 18;
+  const exploreLift = exp > 0.5 && v < 50 && age < 6 ? 4.5 * (1 - v / 50) : 0;
+  const prior = Math.log(1 + v) * 0.85;
+  const affMult = clamp(0.40 + clamp(aff, 0.15, 2.20) * 0.78, 0.35, 2.15);
+  const negAtten = Math.max(0.04, Math.exp(-(nonNeg(neg) * 0.45 + s * 0.22)));
+  return (Math.max(0.01, pos + dwellBoost + engRateBonus + exploreLift + prior) * affMult * negAtten) / Math.pow(age + 1.6, 1.30);
+}
+
+export function rankForYouV16Batch(items: ForYouRankInputV16[]): number[] {
+  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 14));
+  const view = getScratch();
+  if (wasmExports && view && typeof wasmExports.kruz_rank_for_you_v16_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 14;
+      view[b] = it.likes; view[b + 1] = it.replies; view[b + 2] = it.authorReplies ?? 0;
+      view[b + 3] = it.reposts; view[b + 4] = it.quotes ?? 0; view[b + 5] = it.bookmarks ?? 0;
+      view[b + 6] = it.views; view[b + 7] = it.dwellSecs ?? 3.0; view[b + 8] = it.kzVolume ?? 0;
+      view[b + 9] = it.ageHours; view[b + 10] = it.affinity ?? 1.0; view[b + 11] = it.negSignals ?? 0;
+      view[b + 12] = it.skips ?? 0; view[b + 13] = it.isFreshExplore ? 1 : 0;
+    }
+    wasmExports.kruz_rank_for_you_v16_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) out[i] = rankForYouV16(items[i]);
+    return out;
+  }
+  return items.map(rankForYouV16);
+}
+
+export function rankReelV14(watchRatio: number, rewatches: number, likes: number, comments: number, shares: number, saves: number, skips: number, ageHours: number): number {
+  if (wasmExports && typeof wasmExports.kruz_rank_reel_v14 === 'function') {
+    return wasmExports.kruz_rank_reel_v14(watchRatio, rewatches, likes, comments, shares, saves, skips, ageHours);
+  }
+  const completion = clamp(watchRatio, 0, 3) * 42 + nonNeg(rewatches) * 18;
+  const social = nonNeg(likes) * 1.1 + nonNeg(comments) * 4.5 + nonNeg(shares) * 7.5 + nonNeg(saves) * 5.8;
+  return Math.max(0.05, completion + social - nonNeg(skips) * 9) / Math.pow(nonNeg(ageHours) + 2, 1.18);
+}
+
+export function rankReelV16(x: ReelRankInputV16): number {
+  if (wasmExports && typeof wasmExports.kruz_rank_reel_v16 === 'function') {
+    return wasmExports.kruz_rank_reel_v16(x.watchRatio, x.rewatches, x.avgWatchSecs, x.likes, x.comments, x.shares, x.saves, x.skips, x.affinity, x.ageHours);
+  }
+  const completion = clamp(x.watchRatio, 0, 3) * 44 + nonNeg(x.rewatches) * 20 + Math.log(1 + nonNeg(x.avgWatchSecs)) * 6.5;
+  const social = nonNeg(x.likes) * 1.1 + nonNeg(x.comments) * 4.5 + nonNeg(x.shares) * 8 + nonNeg(x.saves) * 6;
+  const affMult = clamp(0.45 + clamp(x.affinity, 0.15, 2.2) * 0.72, 0.45, 2.05);
+  return (Math.max(0.05, completion + social - nonNeg(x.skips) * 10.5) * affMult) / Math.pow(nonNeg(x.ageHours) + 1.8, 1.16);
+}
+
+export function rankReelsV16Batch(items: ReelRankInputV16[]): number[] {
+  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 10));
+  const view = getScratch();
+  if (wasmExports && view && typeof wasmExports.kruz_rank_reels_v16_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 10;
+      view[b] = it.watchRatio; view[b + 1] = it.rewatches; view[b + 2] = it.avgWatchSecs;
+      view[b + 3] = it.likes; view[b + 4] = it.comments; view[b + 5] = it.shares;
+      view[b + 6] = it.saves; view[b + 7] = it.skips; view[b + 8] = it.affinity; view[b + 9] = it.ageHours;
+    }
+    wasmExports.kruz_rank_reels_v16_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) out[i] = rankReelV16(items[i]);
+    return out;
+  }
+  return items.map(rankReelV16);
+}
+
+export function rankStoryClosenessV14(dmRecencyHours: number, mutualInteractions: number, closeFriends: boolean, unseen: boolean, ageHours: number): number {
+  if (wasmExports && typeof wasmExports.kruz_rank_story_closeness_v14 === 'function') {
+    return wasmExports.kruz_rank_story_closeness_v14(dmRecencyHours, mutualInteractions, closeFriends ? 1 : 0, unseen ? 1 : 0, ageHours);
+  }
+  return (unseen ? 100 : 0) + (closeFriends ? 18 : 0) + 32 * Math.exp(-nonNeg(dmRecencyHours) / 36) +
+    Math.log(1 + nonNeg(mutualInteractions)) * 9 + 14 * Math.exp(-nonNeg(ageHours) / 12);
+}
+
+export function rankStoriesBatch(items: Array<{ dmRecencyHours: number; mutualInteractions: number; closeFriends: boolean; unseen: boolean; ageHours: number }>): number[] {
+  const n = Math.min(items.length, 200);
+  const view = getScratch();
+  if (wasmExports && view && typeof wasmExports.kruz_rank_stories_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 5;
+      view[b] = it.dmRecencyHours; view[b + 1] = it.mutualInteractions;
+      view[b + 2] = it.closeFriends ? 1 : 0; view[b + 3] = it.unseen ? 1 : 0; view[b + 4] = it.ageHours;
+    }
+    wasmExports.kruz_rank_stories_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) {
+      const it = items[i];
+      out[i] = rankStoryClosenessV14(it.dmRecencyHours, it.mutualInteractions, it.closeFriends, it.unseen, it.ageHours);
+    }
+    return out;
+  }
+  return items.map((it) => rankStoryClosenessV14(it.dmRecencyHours, it.mutualInteractions, it.closeFriends, it.unseen, it.ageHours));
+}
+
+export function rankSquadHotV14(upvotes: number, downvotes: number, comments: number, ageHours: number): number {
+  if (wasmExports && typeof wasmExports.kruz_rank_squad_hot_v14 === 'function') {
+    return wasmExports.kruz_rank_squad_hot_v14(upvotes, downvotes, comments, ageHours);
+  }
+  const net = upvotes - downvotes;
+  const order = Math.log10(Math.max(1, Math.abs(net)));
+  const sign = net > 0 ? 1 : net < 0 ? -1 : 0;
+  const n = nonNeg(upvotes) + nonNeg(downvotes);
+  let wilson = 0;
+  if (n > 0) {
+    const z = 1.96;
+    const z2 = z * z;
+    const p = nonNeg(upvotes) / n;
+    wilson = clamp((p + z2 / (2 * n) - z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / (1 + z2 / n), 0, 1);
+  }
+  return sign * order * 3 + wilson * 4.5 + Math.log(1 + nonNeg(comments)) * 0.85 - (nonNeg(ageHours) / 12.5) * 2.2;
+}
+
+export function rankSquadHotV16(x: SquadRankInputV16): number {
+  if (wasmExports && typeof wasmExports.kruz_rank_squad_hot_v16 === 'function') {
+    return wasmExports.kruz_rank_squad_hot_v16(x.upvotes, x.downvotes, x.comments, x.dwellSecs, x.interestMatch, x.ageHours);
+  }
+  return rankSquadHotV14(x.upvotes, x.downvotes, x.comments, x.ageHours) +
+    Math.min(4, nonNeg(x.dwellSecs) / 12) * 0.75 +
+    clamp(x.interestMatch, -1, 2) * 1.45;
+}
+
+export function rankSquadsV16Batch(items: SquadRankInputV16[]): number[] {
+  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 6));
+  const view = getScratch();
+  if (wasmExports && view && typeof wasmExports.kruz_rank_squads_v16_batch === 'function' && n > 0) {
+    for (let i = 0; i < n; i++) {
+      const it = items[i];
+      const b = i * 6;
+      view[b] = it.upvotes; view[b + 1] = it.downvotes; view[b + 2] = it.comments;
+      view[b + 3] = it.dwellSecs; view[b + 4] = it.interestMatch; view[b + 5] = it.ageHours;
+    }
+    wasmExports.kruz_rank_squads_v16_batch(n);
+    const out = new Array<number>(items.length);
+    for (let i = 0; i < n; i++) out[i] = view[i];
+    for (let i = n; i < items.length; i++) out[i] = rankSquadHotV16(items[i]);
+    return out;
+  }
+  return items.map(rankSquadHotV16);
 }
 
 export function applyAuthorDiversity<T>(
@@ -427,57 +613,26 @@ export function applyAuthorDiversity<T>(
   return adjusted.sort((a, b) => b.score - a.score || a.idx - b.idx).map((x) => items[x.idx]);
 }
 
-export function rankReelV14(
-  watchRatio: number,
-  rewatches: number,
-  likes: number,
-  comments: number,
-  shares: number,
-  saves: number,
-  skips: number,
-  ageHours: number,
-): number {
-  if (wasmExports && typeof wasmExports.kruz_rank_reel_v14 === 'function') {
-    return wasmExports.kruz_rank_reel_v14(watchRatio, rewatches, likes, comments, shares, saves, skips, ageHours);
+/** Zero-allocation WASM-accelerated author diversity re-ranker for feeds up to 512 items. */
+export function applyAuthorDiversityFast<T>(
+  items: T[],
+  scores: number[],
+  authorKey: (item: T) => string,
+  decayFactor = 0.62,
+  floor = 0.25,
+): T[] {
+  const n = items.length;
+  const view = getScratch();
+  if (wasmExports && view && typeof wasmExports.kruz_apply_author_diversity_indices === 'function' && n > 0 && n <= 512) {
+    for (let i = 0; i < n; i++) {
+      const b = i * 2;
+      view[b] = Number.isFinite(scores[i]) ? scores[i] : 0;
+      view[b + 1] = hashAuthorString(authorKey(items[i]) || '');
+    }
+    wasmExports.kruz_apply_author_diversity_indices(n, decayFactor, floor);
+    const out = new Array<T>(n);
+    for (let i = 0; i < n; i++) out[i] = items[view[i] | 0];
+    return out;
   }
-  const completion = Math.min(3, Math.max(0, watchRatio)) * 42 + Math.max(0, rewatches) * 18;
-  const social = Math.max(0, likes) * 1.1 + Math.max(0, comments) * 4.5 + Math.max(0, shares) * 7.5 + Math.max(0, saves) * 5.8;
-  return Math.max(0.05, completion + social - Math.max(0, skips) * 9) / Math.pow(Math.max(0, ageHours) + 2, 1.18);
-}
-
-export function rankStoryClosenessV14(
-  dmRecencyHours: number,
-  mutualInteractions: number,
-  closeFriends: boolean,
-  unseen: boolean,
-  ageHours: number,
-): number {
-  if (wasmExports && typeof wasmExports.kruz_rank_story_closeness_v14 === 'function') {
-    return wasmExports.kruz_rank_story_closeness_v14(dmRecencyHours, mutualInteractions, closeFriends ? 1 : 0, unseen ? 1 : 0, ageHours);
-  }
-  return (
-    (unseen ? 100 : 0) +
-    (closeFriends ? 18 : 0) +
-    32 * Math.exp(-Math.max(0, dmRecencyHours) / 36) +
-    Math.log(1 + Math.max(0, mutualInteractions)) * 9 +
-    14 * Math.exp(-Math.max(0, ageHours) / 12)
-  );
-}
-
-export function rankSquadHotV14(upvotes: number, downvotes: number, comments: number, ageHours: number): number {
-  if (wasmExports && typeof wasmExports.kruz_rank_squad_hot_v14 === 'function') {
-    return wasmExports.kruz_rank_squad_hot_v14(upvotes, downvotes, comments, ageHours);
-  }
-  const net = upvotes - downvotes;
-  const order = Math.log10(Math.max(1, Math.abs(net)));
-  const sign = net > 0 ? 1 : net < 0 ? -1 : 0;
-  const n = Math.max(0, upvotes) + Math.max(0, downvotes);
-  let wilson = 0;
-  if (n > 0) {
-    const z = 1.96;
-    const z2 = z * z;
-    const p = Math.max(0, upvotes) / n;
-    wilson = Math.max(0, Math.min(1, (p + z2 / (2 * n) - z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / (1 + z2 / n)));
-  }
-  return sign * order * 3 + wilson * 4.5 + Math.log(1 + Math.max(0, comments)) * 0.85 - (Math.max(0, ageHours) / 12.5) * 2.2;
+  return applyAuthorDiversity(items, scores, authorKey, decayFactor, floor);
 }

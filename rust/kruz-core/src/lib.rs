@@ -1,11 +1,15 @@
-//! Kruz Core Engine v1.5 — pure Rust, zero external dependencies.
+//! Kruz Core Engine v1.6 — pure Rust, zero external dependencies.
 //!
-//! Upgrades from v1.4:
-//! - `kruz_engine_version() == 150` (100% ABI backwards compatible with v1.2/v1.3/v1.4)
-//! - NaN/Infinity sanitization across every bonding curve and ranking entry point
-//! - Expanded 1024-slot static `f64` scratch buffer for single-call zero-allocation batch ranking
-//! - New batch scorers: `kruz_rank_reels_batch`, `kruz_rank_stories_batch`, `kruz_rank_squads_batch`
-//! - Comprehensive unit test suite covering numeric safety, Newton-Raphson parity, and throughput
+//! Upgrades from v1.5:
+//! - `kruz_engine_version() == 160` (100% ABI backwards compatible with v1.2–v1.5)
+//! - Expanded 4096-slot (32 KB) static `f64` scratch buffer for single-call batch ranking
+//! - Closed-loop affinity & dwell-aware rankers:
+//!   - `kruz_compute_affinity_v16` (follows, campus, onboarding interests, author dwell/skips/engagements, topic weights)
+//!   - `kruz_rank_for_you_v16` & `kruz_rank_for_you_v16_batch` (dwell boost vs fast-skip penalty, engagement rate, cold-start explore)
+//!   - `kruz_rank_reel_v16` & `kruz_rank_reels_v16_batch` (TikTok watch ratio, rewatches, avg watch secs, affinity)
+//!   - `kruz_rank_squad_hot_v16` & `kruz_rank_squads_v16_batch` (Reddit Hot + Wilson + dwell + interest match)
+//!   - `kruz_apply_author_diversity_indices` (zero-allocation author-diversity re-ranking in WASM/FFI)
+//! - Comprehensive unit test suite covering numeric safety, Newton-Raphson parity, v1.6 ranking separation, and diversity
 //!
 //! Targets:
 //! - WebAssembly (`wasm32-unknown-unknown`) -> `web/src/engine/rustCore.ts`
@@ -21,9 +25,9 @@ const KZ_CURVE_K_DIV_21: f64 = KZ_CURVE_K / 2.10;
 const KZ_PRICE_FLOOR: f64 = 0.10; // 0.10 KZ strict positive floor
 const NEG_LN2_DIV_24: f64 = -core::f64::consts::LN_2 / 24.0;
 const DEFAULT_FEE_FRAC: f64 = 0.03;
-const SCRATCH_LEN: usize = 1024;
+const SCRATCH_LEN: usize = 4096;
 
-/// Static 1024-slot f64 scratch buffer for zero-allocation WASM/FFI batch I/O.
+/// Static 4096-slot (32 KB) f64 scratch buffer for zero-allocation WASM/FFI batch I/O.
 static mut SCRATCH_F64: [f64; SCRATCH_LEN] = [0.0; SCRATCH_LEN];
 
 #[inline(always)]
@@ -36,13 +40,13 @@ fn sanitize_finite(x: f64) -> f64 {
     if x.is_finite() { x } else { 0.0 }
 }
 
-/// Engine ABI version (150 = v1.5.0 with NaN guards + 1024-slot batch ranking engines).
+/// Engine ABI version (160 = v1.6.0 with dwell/skip/affinity ranking + 4096-slot scratch buffer + diversity re-ranker).
 #[no_mangle]
 pub extern "C" fn kruz_engine_version() -> u32 {
-    150
+    160
 }
 
-/// Returns pointer to the 1024-element static `f64` scratch buffer.
+/// Returns pointer to the 4096-element static `f64` scratch buffer.
 #[no_mangle]
 pub extern "C" fn kruz_scratch_f64_ptr() -> *mut f64 {
     core::ptr::addr_of_mut!(SCRATCH_F64) as *mut f64
@@ -575,13 +579,318 @@ pub extern "C" fn kruz_rank_squads_batch(count: u32) -> u32 {
     n as u32
 }
 
+// ---------------------------------------------------------------------------
+// Kruz Rank Engine v1.6 — Closed-loop affinity, dwell/skip & zero-alloc diversity
+// ---------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn kruz_compute_affinity_v16(
+    is_following: f64,
+    campus_match: f64,
+    interest_overlap: f64,
+    author_dwell_secs: f64,
+    author_skips: f64,
+    author_engagements: f64,
+    topic_weight: f64,
+) -> f64 {
+    let follow = sanitize_finite(is_following).clamp(0.0, 1.0);
+    let campus = sanitize_finite(campus_match).clamp(0.0, 1.0);
+    let overlap = sanitize_finite(interest_overlap).clamp(0.0, 2.5);
+    let dwell = sanitize_nonneg(author_dwell_secs);
+    let skips = sanitize_nonneg(author_skips);
+    let engs = sanitize_nonneg(author_engagements);
+    let tw = sanitize_finite(topic_weight).clamp(-1.5, 2.5);
+
+    let raw = 0.70
+        + 0.45 * follow
+        + 0.25 * campus
+        + 0.36 * overlap
+        + (1.0 + dwell / 6.0).ln() * 0.28
+        + (1.0 + engs).ln() * 0.22
+        + tw * 0.28
+        - (skips * 0.14).min(0.65);
+    sanitize_finite(raw).clamp(0.15, 2.20)
+}
+
+#[no_mangle]
+pub extern "C" fn kruz_rank_for_you_v16(
+    likes: f64,
+    replies: f64,
+    author_replies: f64,
+    reposts: f64,
+    quotes: f64,
+    bookmarks: f64,
+    views: f64,
+    dwell_secs: f64,
+    kz_volume: f64,
+    age_hours: f64,
+    affinity: f64,
+    neg_signals: f64,
+    skips: f64,
+    is_fresh_explore: f64,
+) -> f64 {
+    let l = sanitize_nonneg(likes);
+    let rl = sanitize_nonneg(replies);
+    let ar = sanitize_nonneg(author_replies);
+    let rp = sanitize_nonneg(reposts);
+    let q = sanitize_nonneg(quotes);
+    let bm = sanitize_nonneg(bookmarks);
+    let v = sanitize_nonneg(views);
+    let dw = sanitize_nonneg(dwell_secs);
+    let kz = sanitize_nonneg(kz_volume);
+    let age = sanitize_nonneg(age_hours);
+    let aff = sanitize_finite(affinity).clamp(0.15, 2.20);
+    let neg = sanitize_nonneg(neg_signals);
+    let sk = sanitize_nonneg(skips);
+
+    let pos_engagement = l * 1.0
+        + rl * 6.5
+        + ar * 15.0
+        + rp * 4.5
+        + q * 6.0
+        + bm * 5.0
+        + (1.0 + kz).ln() * 3.8;
+
+    let dwell_boost = if dw >= 2.0 {
+        ((dw - 1.5) / 8.0).min(10.0) * 3.2
+    } else if dw < 1.5 && sk > 0.0 {
+        -(sk * 2.2).min(6.0)
+    } else {
+        0.0
+    };
+
+    let eng_rate = (l + rl * 2.0 + rp * 2.0 + bm * 2.0) / v.max(25.0);
+    let eng_rate_bonus = eng_rate.min(0.45) * 18.0;
+
+    let explore_lift = if sanitize_finite(is_fresh_explore) > 0.5 && v < 50.0 && age < 6.0 {
+        4.5 * (1.0 - v / 50.0)
+    } else {
+        0.0
+    };
+
+    let impression_prior = (1.0 + v).ln() * 0.85;
+    let affinity_mult = (0.40 + aff * 0.78).clamp(0.35, 2.15);
+    let neg_atten = (-(neg * 0.45 + sk * 0.22)).exp().max(0.04);
+    let gravity = (age + 1.6).powf(1.30);
+
+    let numerator = (pos_engagement + dwell_boost + eng_rate_bonus + explore_lift + impression_prior).max(0.01);
+    sanitize_nonneg((numerator * affinity_mult * neg_atten) / gravity)
+}
+
+/// Batch For You v1.6 scorer via `SCRATCH_F64`.
+/// Packs `n = min(count, 292)` items × 14 `f64` floats.
+#[no_mangle]
+pub extern "C" fn kruz_rank_for_you_v16_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 14);
+    let mut out = [0.0_f64; SCRATCH_LEN / 14];
+    unsafe {
+        for i in 0..n {
+            let b = i * 14;
+            out[i] = kruz_rank_for_you_v16(
+                SCRATCH_F64[b],
+                SCRATCH_F64[b + 1],
+                SCRATCH_F64[b + 2],
+                SCRATCH_F64[b + 3],
+                SCRATCH_F64[b + 4],
+                SCRATCH_F64[b + 5],
+                SCRATCH_F64[b + 6],
+                SCRATCH_F64[b + 7],
+                SCRATCH_F64[b + 8],
+                SCRATCH_F64[b + 9],
+                SCRATCH_F64[b + 10],
+                SCRATCH_F64[b + 11],
+                SCRATCH_F64[b + 12],
+                SCRATCH_F64[b + 13],
+            );
+        }
+        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
+    }
+    n as u32
+}
+
+#[no_mangle]
+pub extern "C" fn kruz_rank_reel_v16(
+    watch_ratio: f64,
+    rewatches: f64,
+    avg_watch_secs: f64,
+    likes: f64,
+    comments: f64,
+    shares: f64,
+    saves: f64,
+    skips: f64,
+    affinity: f64,
+    age_hours: f64,
+) -> f64 {
+    let completion = sanitize_nonneg(watch_ratio).clamp(0.0, 3.0) * 44.0
+        + sanitize_nonneg(rewatches) * 20.0
+        + (1.0 + sanitize_nonneg(avg_watch_secs)).ln() * 6.5;
+    let social = sanitize_nonneg(likes) * 1.1
+        + sanitize_nonneg(comments) * 4.5
+        + sanitize_nonneg(shares) * 8.0
+        + sanitize_nonneg(saves) * 6.0;
+    let skip_pen = sanitize_nonneg(skips) * 10.5;
+    let aff_mult = (0.45 + sanitize_finite(affinity).clamp(0.15, 2.20) * 0.72).clamp(0.45, 2.05);
+    let base = (completion + social - skip_pen).max(0.05);
+    sanitize_nonneg((base * aff_mult) / (sanitize_nonneg(age_hours) + 1.8).powf(1.16))
+}
+
+/// Batch TikTok-style Reel v1.6 scorer via `SCRATCH_F64`.
+/// Packs `n = min(count, 409)` items × 10 `f64` floats.
+#[no_mangle]
+pub extern "C" fn kruz_rank_reels_v16_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 10);
+    let mut out = [0.0_f64; SCRATCH_LEN / 10];
+    unsafe {
+        for i in 0..n {
+            let b = i * 10;
+            out[i] = kruz_rank_reel_v16(
+                SCRATCH_F64[b],
+                SCRATCH_F64[b + 1],
+                SCRATCH_F64[b + 2],
+                SCRATCH_F64[b + 3],
+                SCRATCH_F64[b + 4],
+                SCRATCH_F64[b + 5],
+                SCRATCH_F64[b + 6],
+                SCRATCH_F64[b + 7],
+                SCRATCH_F64[b + 8],
+                SCRATCH_F64[b + 9],
+            );
+        }
+        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
+    }
+    n as u32
+}
+
+#[no_mangle]
+pub extern "C" fn kruz_rank_squad_hot_v16(
+    upvotes: f64,
+    downvotes: f64,
+    comments: f64,
+    dwell_secs: f64,
+    interest_match: f64,
+    age_hours: f64,
+) -> f64 {
+    let base = kruz_rank_squad_hot_v14(upvotes, downvotes, comments, age_hours);
+    let dwell_bonus = (sanitize_nonneg(dwell_secs) / 12.0).min(4.0) * 0.75;
+    let interest_bonus = sanitize_finite(interest_match).clamp(-1.0, 2.0) * 1.45;
+    sanitize_finite(base + dwell_bonus + interest_bonus)
+}
+
+/// Batch Reddit-style Squad Hot v1.6 scorer via `SCRATCH_F64`.
+/// Packs `n = min(count, 682)` items × 6 `f64` floats.
+#[no_mangle]
+pub extern "C" fn kruz_rank_squads_v16_batch(count: u32) -> u32 {
+    let n = (count as usize).min(SCRATCH_LEN / 6);
+    let mut out = [0.0_f64; SCRATCH_LEN / 6];
+    unsafe {
+        for i in 0..n {
+            let b = i * 6;
+            out[i] = kruz_rank_squad_hot_v16(
+                SCRATCH_F64[b],
+                SCRATCH_F64[b + 1],
+                SCRATCH_F64[b + 2],
+                SCRATCH_F64[b + 3],
+                SCRATCH_F64[b + 4],
+                SCRATCH_F64[b + 5],
+            );
+        }
+        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
+    }
+    n as u32
+}
+
+/// Zero-allocation author-diversity re-ranker via `SCRATCH_F64`.
+/// Caller packs `n = min(count, 512)` pairs `[score_i, author_hash_i]` at `SCRATCH_F64[0..2*n]`.
+/// Writes sorted original indices (as `f64`) back into `SCRATCH_F64[0..n]`.
+#[no_mangle]
+pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, floor: f64) -> u32 {
+    const MAX_N: usize = 512;
+    let n = (count as usize).min(MAX_N);
+    if n == 0 {
+        return 0;
+    }
+    let d = sanitize_finite(decay).clamp(0.05, 1.0);
+    let fl = sanitize_finite(floor).clamp(0.05, 1.0);
+
+    let mut scores = [0.0_f64; MAX_N];
+    let mut hashes = [0.0_f64; MAX_N];
+    let mut order = [0_usize; MAX_N];
+    let mut adjusted = [0.0_f64; MAX_N];
+
+    unsafe {
+        for i in 0..n {
+            let b = i * 2;
+            scores[i] = sanitize_finite(SCRATCH_F64[b]);
+            hashes[i] = sanitize_finite(SCRATCH_F64[b + 1]);
+            order[i] = i;
+        }
+    }
+
+    // Insertion sort descending by raw score (tie-break by ascending original index)
+    for i in 1..n {
+        let key_idx = order[i];
+        let key_score = scores[key_idx];
+        let mut j = i;
+        while j > 0 {
+            let prev_idx = order[j - 1];
+            let prev_score = scores[prev_idx];
+            if prev_score < key_score || (prev_score == key_score && prev_idx > key_idx) {
+                order[j] = prev_idx;
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        order[j] = key_idx;
+    }
+
+    // Count prior occurrences of each author hash and decay duplicates
+    for pos in 0..n {
+        let idx = order[pos];
+        let h = hashes[idx];
+        let mut seen = 0_i32;
+        for prev in 0..pos {
+            if hashes[order[prev]] == h {
+                seen += 1;
+            }
+        }
+        let mult = d.powi(seen).max(fl);
+        adjusted[idx] = scores[idx] * mult;
+    }
+
+    // Re-sort descending by adjusted score (tie-break by ascending original index)
+    for i in 1..n {
+        let key_idx = order[i];
+        let key_score = adjusted[key_idx];
+        let mut j = i;
+        while j > 0 {
+            let prev_idx = order[j - 1];
+            let prev_score = adjusted[prev_idx];
+            if prev_score < key_score || (prev_score == key_score && prev_idx > key_idx) {
+                order[j] = prev_idx;
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        order[j] = key_idx;
+    }
+
+    unsafe {
+        for i in 0..n {
+            SCRATCH_F64[i] = order[i] as f64;
+        }
+    }
+    n as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn version_is_150() {
-        assert_eq!(kruz_engine_version(), 150);
+    fn version_is_160() {
+        assert_eq!(kruz_engine_version(), 160);
     }
 
     #[test]
@@ -594,6 +903,68 @@ mod tests {
         assert!(kruz_rank_reel_v14(f64::NAN, f64::INFINITY, -2.0, 0.0, 0.0, 0.0, f64::NAN, -1.0).is_finite());
         assert!(kruz_rank_story_closeness_v14(f64::NAN, -3.0, f64::INFINITY, f64::NAN, -2.0).is_finite());
         assert!(kruz_rank_squad_hot_v14(f64::NAN, f64::INFINITY, -1.0, f64::NAN).is_finite());
+        assert!(kruz_compute_affinity_v16(f64::NAN, f64::INFINITY, -1.0, f64::NAN, f64::INFINITY, -5.0, f64::NAN).is_finite());
+        assert!(kruz_rank_for_you_v16(f64::NAN, f64::INFINITY, 0.0, -1.0, 0.0, 0.0, 0.0, f64::NAN, 0.0, f64::NAN, f64::INFINITY, f64::NAN, f64::INFINITY, 1.0).is_finite());
+        assert!(kruz_rank_reel_v16(f64::NAN, -1.0, f64::INFINITY, 0.0, 0.0, 0.0, 0.0, f64::NAN, f64::INFINITY, -1.0).is_finite());
+        assert!(kruz_rank_squad_hot_v16(f64::NAN, f64::INFINITY, -1.0, f64::NAN, f64::INFINITY, -1.0).is_finite());
+    }
+
+    #[test]
+    fn v16_affinity_dwell_skip_and_diversity_behave_correctly() {
+        let base_aff = kruz_compute_affinity_v16(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let onboard_aff = kruz_compute_affinity_v16(1.0, 1.0, 1.5, 25.0, 0.0, 4.0, 1.2);
+        let skip_aff = kruz_compute_affinity_v16(0.0, 0.0, 0.0, 0.5, 5.0, 0.0, -0.8);
+        assert!(onboard_aff > base_aff);
+        assert!(skip_aff < base_aff);
+        assert!((0.15..=2.20).contains(&onboard_aff));
+        assert!((0.15..=2.20).contains(&skip_aff));
+
+        let long_dwell = kruz_rank_for_you_v16(10.0, 2.0, 0.0, 1.0, 0.0, 1.0, 120.0, 24.0, 0.0, 2.0, onboard_aff, 0.0, 0.0, 0.0);
+        let fast_skip = kruz_rank_for_you_v16(10.0, 2.0, 0.0, 1.0, 0.0, 1.0, 120.0, 0.8, 0.0, 2.0, skip_aff, 0.0, 4.0, 0.0);
+        assert!(long_dwell > fast_skip * 3.0);
+
+        let cold_fresh = kruz_rank_for_you_v16(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 3.0, 0.0, 0.5, 1.0, 0.0, 0.0, 1.0);
+        let cold_seen = kruz_rank_for_you_v16(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 200.0, 3.0, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0);
+        assert!(cold_fresh > cold_seen);
+
+        let reel_retained = kruz_rank_reel_v16(1.4, 2.0, 22.0, 20.0, 4.0, 6.0, 5.0, 0.0, 1.4, 2.0);
+        let reel_skipped = kruz_rank_reel_v16(0.2, 0.0, 1.5, 35.0, 0.0, 0.0, 0.0, 6.0, 0.8, 2.0);
+        assert!(reel_retained > reel_skipped);
+
+        let squad_match = kruz_rank_squad_hot_v16(40.0, 2.0, 10.0, 18.0, 1.5, 2.0);
+        let squad_miss = kruz_rank_squad_hot_v16(40.0, 2.0, 10.0, 1.0, -0.5, 2.0);
+        assert!(squad_match > squad_miss);
+
+        unsafe {
+            // [score, author_hash]: two posts by author 101 (100, 99) and one by author 202 (85)
+            SCRATCH_F64[0..6].copy_from_slice(&[100.0, 101.0, 99.0, 101.0, 85.0, 202.0]);
+            assert_eq!(kruz_apply_author_diversity_indices(3, 0.62, 0.25), 3);
+            assert_eq!(SCRATCH_F64[0] as usize, 0);
+            assert_eq!(SCRATCH_F64[1] as usize, 2);
+            assert_eq!(SCRATCH_F64[2] as usize, 1);
+
+            // Batch v16 smoke tests
+            SCRATCH_F64[..28].copy_from_slice(&[
+                20.0, 3.0, 1.0, 4.0, 1.0, 2.0, 150.0, 18.0, 0.0, 1.5, 1.5, 0.0, 0.0, 0.0,
+                5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 0.7, 0.0, 6.0, 0.6, 1.0, 5.0, 0.0,
+            ]);
+            assert_eq!(kruz_rank_for_you_v16_batch(2), 2);
+            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+
+            SCRATCH_F64[..20].copy_from_slice(&[
+                1.3, 1.0, 20.0, 15.0, 3.0, 4.0, 3.0, 0.0, 1.4, 1.5,
+                0.2, 0.0, 1.0, 5.0, 0.0, 0.0, 0.0, 4.0, 0.7, 8.0,
+            ]);
+            assert_eq!(kruz_rank_reels_v16_batch(2), 2);
+            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+
+            SCRATCH_F64[..12].copy_from_slice(&[
+                80.0, 4.0, 20.0, 20.0, 1.4, 1.0,
+                10.0, 8.0, 1.0, 1.0, -0.5, 12.0,
+            ]);
+            assert_eq!(kruz_rank_squads_v16_batch(2), 2);
+            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+        }
     }
 
     #[test]

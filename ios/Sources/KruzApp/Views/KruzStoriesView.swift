@@ -277,17 +277,19 @@ struct KruzStoryViewerOverlay: View {
                                         Task {
                                             let rows = await KruzBackendClient.shared.listStoryViewers(storyId: s.id)
                                             let parsed = rows.map { r in
-                                                StoryViewerItem(
-                                                    id: (r["viewer_id"] as? String) ?? UUID().uuidString,
+                                                let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                                                let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                                                return StoryViewerItem(
+                                                    id: (r["id"] as? String) ?? (r["viewer_id"] as? String) ?? UUID().uuidString,
                                                     handle: (r["handle"] as? String) ?? "user",
                                                     displayName: (r["display_name"] as? String) ?? "Kruz User",
                                                     avatarUrl: r["avatar_url"] as? String,
-                                                    isSquareAvatar: false,
-                                                    verified: false,
-                                                    isOrg: false,
-                                                    isGov: false,
-                                                    affiliatedOrg: nil,
-                                                    affiliatedOrgAvatarUrl: nil,
+                                                    isSquareAvatar: tier.isOrg && shape == "square",
+                                                    verified: tier.isVerified,
+                                                    isOrg: tier.isOrg,
+                                                    isGov: tier.isGov,
+                                                    affiliatedOrg: r["affiliated_org"] as? String,
+                                                    affiliatedOrgAvatarUrl: r["affiliated_org_avatar_url"] as? String,
                                                     liked: (r["liked"] as? Bool) ?? false,
                                                     viewedAt: KruzSupabaseDataService.relativeTime(from: r["viewed_at"] as? String)
                                                 )
@@ -393,7 +395,7 @@ struct KruzStoryViewerOverlay: View {
                             } else {
                                 ForEach(viewers) { v in
                                     HStack(spacing: 10) {
-                                        KruzAvatar(initials: String(v.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: v.avatarUrl, size: 36)
+                                        KruzAvatar(initials: String(v.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: v.avatarUrl, size: 36, isSquare: v.isSquareAvatar)
                                         VStack(alignment: .leading) {
                                             Text(v.displayName).font(.system(size: 14, weight: .bold))
                                             Text("@\(v.handle) · \(v.viewedAt)").font(.system(size: 12)).foregroundColor(.secondary)

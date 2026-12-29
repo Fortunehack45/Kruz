@@ -194,7 +194,15 @@ struct KruzSpaceRoomSheet: View {
                 ForEach(space.speakers) { sp in
                     VStack(spacing: 6) {
                         KruzAvatar(initials: sp.initials, colorHex: sp.colorHex, avatarUrl: sp.avatarUrl, size: 58, isSquare: sp.isSquare)
-                            .overlay(Circle().stroke(sp.speaking || !speakingIds.isEmpty ? palette.brand : Color.clear, lineWidth: 2.5))
+                            .overlay(
+                                Group {
+                                    if sp.isSquare {
+                                        RoundedRectangle(cornerRadius: 14).stroke(sp.speaking || !speakingIds.isEmpty ? palette.brand : Color.clear, lineWidth: 2.5)
+                                    } else {
+                                        Circle().stroke(sp.speaking || !speakingIds.isEmpty ? palette.brand : Color.clear, lineWidth: 2.5)
+                                    }
+                                }
+                            )
                         Text(sp.name).font(.system(size: 13, weight: .bold)).foregroundColor(palette.inkPrimary).lineLimit(1)
                         Text(sp.role).font(.system(size: 11)).foregroundColor(palette.inkMuted)
                     }

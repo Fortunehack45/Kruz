@@ -1285,7 +1285,7 @@ fun PostMarketSheet(
                                         .padding(12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    KruzAvatar(m.initials, m.colorHex, m.avatarRes, size = 30.dp)
+                                    KruzAvatar(m.initials, m.colorHex, m.avatarRes, avatarUrl = m.avatarUrl, isSquare = m.isSquareAvatar, size = 30.dp)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(m.author, color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)

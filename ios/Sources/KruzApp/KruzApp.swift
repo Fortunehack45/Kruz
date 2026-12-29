@@ -40,6 +40,8 @@ public struct KruzRootView: View {
     @State private var posts: [PulsePostItem] = []
     @State private var threads: [SquadThreadItem] = []
     @State private var reels: [ReelCardItem] = []
+    @State private var rankingSignals: KruzRankingSignals = KruzRankingSignals()
+    @State private var rankingEpoch: Int = 0
     @State private var stories: [StoryUserGroup] = []
     @State private var selfStory: StoryUserGroup? = nil
     @State private var spaces: [SpaceItem] = []
@@ -196,7 +198,18 @@ public struct KruzRootView: View {
                         activeTab = .pulse
                         if isNew { showSplash = true }
                         authStage = nil
-                        Task { await hydrateAndConnect() }
+                        Task {
+                            await hydrateAndConnect()
+                            if isNew, let sig = await KruzBackendClient.shared.fetchMyRankingSignals() {
+                                if !sig.interests.isEmpty {
+                                    _ = await KruzBackendClient.shared.seedOnboardingInterestSignals(sig.interests)
+                                }
+                                await MainActor.run {
+                                    rankingSignals = sig
+                                    rankingEpoch += 1
+                                }
+                            }
+                        }
                     }
                 )
             } else {
@@ -404,6 +417,7 @@ public struct KruzRootView: View {
                         quotedPost: quotedPostTarget,
                         userHandle: profile.handle,
                         userAvatarUrl: profile.avatarUrl,
+                        isSelfSquare: isSquareAvatar,
                         onPublished: {
                             quotedPostTarget = nil
                             Task { await refreshHydration() }
@@ -804,6 +818,8 @@ public struct KruzRootView: View {
                     initialFocusedReplyId: openPulseCommentId,
                     focusCommentNonce: commentFocusNonce,
                     repostedComments: feedRepostedComments,
+                    rankingSignals: rankingSignals,
+                    rankingEpoch: rankingEpoch,
                     onOpenRepostedComment: { rc in
                         openContentTarget(postId: rc.parentPostId, commentId: rc.id, postKind: rc.parentPostKind, communitySlug: rc.parentCommunitySlug)
                     },
@@ -872,6 +888,8 @@ public struct KruzRootView: View {
                     openPostId: $openSquadPostId,
                     initialFocusCommentId: openSquadCommentId,
                     focusCommentNonce: commentFocusNonce,
+                    rankingSignals: rankingSignals,
+                    rankingEpoch: rankingEpoch,
                     campus: campus,
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostMarket: { _ in showCreatorStudio = true },
@@ -887,6 +905,8 @@ public struct KruzRootView: View {
                     campus: campus,
                     currentUserId: KruzBackendClient.shared.currentUserId ?? "",
                     displayName: profile.displayName,
+                    userAvatarUrl: profile.avatarUrl,
+                    isSelfSquare: isSquareAvatar,
                     externalSession: $activeVibeSession,
                     externalWhispers: $activeVibeWhispers,
                     onAddFriend: { peer in
@@ -907,6 +927,11 @@ public struct KruzRootView: View {
                     initialOpenComments: openReelComments,
                     initialCommentId: openReelCommentId,
                     focusCommentNonce: commentFocusNonce,
+                    userAvatarUrl: profile.avatarUrl,
+                    userHandle: profile.handle,
+                    isSelfSquare: isSquareAvatar,
+                    rankingSignals: rankingSignals,
+                    rankingEpoch: rankingEpoch,
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostMarket: { r in
                         if let asset = marketAssets.first(where: { $0.id == "pm-\(r.id)" }) {
@@ -1251,7 +1276,65 @@ public struct KruzRootView: View {
     // MARK: - Hydration, Realtime, Calls & Deep Links
 
     private func hydrateAndConnect() async {
+        await MainActor.run {
+            KruzFeedTelemetry.shared.configure(
+                flush: { events in await KruzBackendClient.shared.batchRecordPostViews(events) },
+                onView: { postId, confirmed in
+                    func nextCount(_ cur: Int) -> Int {
+                        if let c = confirmed { return max(cur, c) }
+                        return cur + 1
+                    }
+                    if let idx = posts.firstIndex(where: { $0.id == postId }) {
+                        let nv = nextCount(posts[idx].views)
+                        if nv != posts[idx].views { posts[idx].views = nv }
+                    }
+                    if let idx = threads.firstIndex(where: { $0.id == postId }) {
+                        let nv = nextCount(threads[idx].views)
+                        if nv != threads[idx].views { threads[idx].views = nv }
+                    }
+                    if let idx = reels.firstIndex(where: { $0.id == postId }) {
+                        let nv = nextCount(reels[idx].views)
+                        if nv != reels[idx].views { reels[idx].views = nv }
+                    }
+                },
+                onLearn: { authorHandle, topics, dwellMs, skipped, engaged in
+                    let delta: Double
+                    if engaged || dwellMs >= 6000 {
+                        delta = min(0.65, 0.14 + Double(dwellMs) / 25_000.0 + (engaged ? 0.2 : 0.0))
+                    } else if skipped && dwellMs < 1500 {
+                        delta = -0.16
+                    } else {
+                        delta = 0.0
+                    }
+                    guard delta != 0 || dwellMs >= 1500 else { return }
+                    var nextTopics = rankingSignals.topicWeights
+                    for raw in topics {
+                        let k = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if !k.isEmpty { nextTopics[k] = min(4.0, max(-1.5, (nextTopics[k] ?? 1.0) + delta)) }
+                    }
+                    var nextAuthors = rankingSignals.authorSignals
+                    let ah = authorHandle.lowercased()
+                    if !ah.isEmpty {
+                        var cur = nextAuthors[ah] ?? AuthorAffinitySignal()
+                        cur.score = min(4.0, max(-1.5, cur.score + delta))
+                        cur.dwellMs += dwellMs
+                        cur.views += 1
+                        if skipped { cur.skips += 1 }
+                        if engaged { cur.engagements += 1 }
+                        nextAuthors[ah] = cur
+                    }
+                    rankingSignals.topicWeights = nextTopics
+                    rankingSignals.authorSignals = nextAuthors
+                }
+            )
+        }
         await refreshHydration()
+        if let sig = await KruzBackendClient.shared.fetchMyRankingSignals() {
+            await MainActor.run {
+                rankingSignals = sig
+                rankingEpoch += 1
+            }
+        }
         await MainActor.run {
             startRealtime()
             KruzPushManager.shared.requestAuthorizationAndRegister()

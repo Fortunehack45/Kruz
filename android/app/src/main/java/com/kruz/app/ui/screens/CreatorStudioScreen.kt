@@ -824,7 +824,7 @@ fun CreatorStudioScreen(
                                     verticalAlignment = Alignment.Top,
                                     horizontalArrangement = Arrangement.spacedBy(11.dp),
                                 ) {
-                                    KruzAvatar(asset.authorInitials, asset.authorColorHex, asset.authorAvatarRes, size = 38.dp, isSquare = asset.authorTier.isOrg)
+                                    KruzAvatar(asset.authorInitials, asset.authorColorHex, asset.authorAvatarRes, avatarUrl = asset.authorAvatarUrl, size = 38.dp, isSquare = asset.authorIsSquare || asset.authorTier.isOrg)
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             asset.postSnippet,

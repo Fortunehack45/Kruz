@@ -753,8 +753,25 @@ public final class KruzBackendClient {
         await callRPC("edit_own_comment", body: ["p_comment_id": commentId, "p_body": body]) != nil
     }
 
-    public func deleteOwnCommentAny(commentId: String) async -> Bool {
-        await callRPC("delete_own_comment_any", body: ["p_comment_id": commentId]) != nil
+    public func deleteOwnCommentAny(commentId: String? = nil, postId: String? = nil, body: String? = nil) async -> Bool {
+        let payload: [String: Any] = [
+            "p_comment_id": commentId ?? NSNull(),
+            "p_post_id": postId ?? NSNull(),
+            "p_body": body ?? NSNull(),
+        ]
+        guard let res = await callRPC("delete_own_comment_any", body: payload) else {
+            return false
+        }
+        if let deletedInt = res["deleted"] as? Int {
+            return deletedInt > 0
+        }
+        if let deletedBool = res["deleted"] as? Bool {
+            return deletedBool
+        }
+        if let deletedNum = res["deleted"] as? NSNumber {
+            return deletedNum.intValue > 0
+        }
+        return false
     }
 
     public func toggleCommentEngagement(commentId: String, kind: String) async -> [String: Any]? {
@@ -807,6 +824,62 @@ public final class KruzBackendClient {
     // Stories
     public func recordStoryView(storyId: String) async -> [String: Any]? {
         await callRPC("record_story_view", body: ["p_story_id": storyId])
+    }
+
+    public func batchRecordPostViews(_ events: [[String: Any]]) async -> [String: Int] {
+        guard !events.isEmpty,
+              let res = await callRPC("batch_record_post_views", body: ["p_events": events]),
+              let counts = res["counts"] as? [String: Any] else { return [:] }
+        var out: [String: Int] = [:]
+        for (k, v) in counts {
+            if let i = v as? Int { out[k] = i }
+            else if let d = v as? Double { out[k] = Int(d) }
+        }
+        return out
+    }
+
+    public func fetchMyRankingSignals() async -> KruzRankingSignals? {
+        guard let res = await callRPC("get_my_ranking_signals", body: [:]),
+              (res["ok"] as? Bool) == true else { return nil }
+        let interests = (res["interests"] as? [String]) ?? []
+        let campus = (res["campus"] as? String) ?? ""
+        let homeHub = (res["home_hub"] as? String) ?? ""
+        let following = Set(((res["following_handles"] as? [String]) ?? []).map { $0.lowercased() })
+        let squads = Set(((res["joined_squads"] as? [String]) ?? []).map { $0.lowercased() })
+        var topics: [String: Double] = [:]
+        if let tw = res["topic_weights"] as? [String: Any] {
+            for (k, v) in tw {
+                if let d = v as? Double { topics[k.lowercased()] = d }
+                else if let i = v as? Int { topics[k.lowercased()] = Double(i) }
+            }
+        }
+        var authors: [String: AuthorAffinitySignal] = [:]
+        if let au = res["author_signals"] as? [String: [String: Any]] {
+            for (k, r) in au {
+                let score = (r["score"] as? Double) ?? Double((r["score"] as? Int) ?? 0)
+                let dwell = Int64((r["dwell_ms"] as? Int) ?? Int((r["dwell_ms"] as? Double) ?? 0))
+                let views = (r["views"] as? Int) ?? Int((r["views"] as? Double) ?? 0)
+                let skips = (r["skips"] as? Int) ?? Int((r["skips"] as? Double) ?? 0)
+                let engs = (r["engagements"] as? Int) ?? Int((r["engagements"] as? Double) ?? 0)
+                authors[k.lowercased()] = AuthorAffinitySignal(score: score, dwellMs: dwell, views: views, skips: skips, engagements: engs)
+            }
+        }
+        return KruzRankingSignals(
+            interests: interests,
+            campus: campus,
+            homeHub: homeHub,
+            followingHandles: following,
+            joinedSquads: squads,
+            topicWeights: topics,
+            authorSignals: authors
+        )
+    }
+
+    public func seedOnboardingInterestSignals(_ interests: [String]) async -> Bool {
+        let clean = interests.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !clean.isEmpty else { return true }
+        let res = await callRPC("seed_onboarding_interest_signals", body: ["p_interests": clean])
+        return (res?["ok"] as? Bool) == true
     }
 
     public func toggleStoryLike(storyId: String) async -> [String: Any]? {

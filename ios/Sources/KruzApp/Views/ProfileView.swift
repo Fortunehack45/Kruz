@@ -1259,7 +1259,7 @@ struct ConnectionsView: View {
     var onToast: ((String) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
-    @State private var people: [(name: String, handle: String, avatarUrl: String?, verified: Bool)] = []
+    @State private var people: [(name: String, handle: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool)] = []
     @State private var loading = false
 
     init(palette: KruzPalette, campus: String, handle: String, karmaCount: Int, initialTab: String, followedHandles: Binding<Set<String>>, onToast: ((String) -> Void)? = nil) {
@@ -1332,11 +1332,11 @@ struct ConnectionsView: View {
                         ForEach(people, id: \.handle) { person in
                             let isFol = followedHandles.contains(person.handle.lowercased()) || KruzFastCache.shared.isFollowing(person.handle)
                             HStack(spacing: 12) {
-                                KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42)
+                                KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42, isSquare: person.isSquare)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 4) {
                                         Text(person.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                        if person.verified { KruzVerifiedBadge(size: 12, palette: palette) }
+                                        if person.verified { KruzVerifiedBadge(size: 12, isOrg: person.isOrg, isGov: person.isGov, palette: palette) }
                                     }
                                     Text("@\(person.handle)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
                                 }
@@ -1375,12 +1375,13 @@ struct ConnectionsView: View {
                 "p_kind": activeTab.lowercased() == "following" ? "following" : "followers",
                 "p_limit": 60,
             ])
-            let parsed = rows.compactMap { r -> (String, String, String?, Bool)? in
+            let parsed = rows.compactMap { r -> (String, String, String?, Bool, Bool, Bool, Bool)? in
                 guard let h = r["handle"] as? String else { return nil }
                 let n = (r["display_name"] as? String) ?? h
                 let tier = SubscriptionTier.parse(r["account_tier"] as? String)
                 if activeTab == "Verified" && !tier.isVerified { return nil }
-                return (n, h, r["avatar_url"] as? String, tier.isVerified)
+                let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                return (n, h, r["avatar_url"] as? String, tier.isVerified, tier.isOrg, tier.isGov, tier.isOrg && shape == "square")
             }
             await MainActor.run {
                 people = parsed

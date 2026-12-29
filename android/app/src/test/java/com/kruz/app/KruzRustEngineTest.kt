@@ -1,7 +1,11 @@
 package com.kruz.app
 
 import com.kruz.app.core.ForYouRankInput
+import com.kruz.app.core.ForYouRankInputV16
 import com.kruz.app.core.KruzRustEngine
+import com.kruz.app.core.ReelRankInputV16
+import com.kruz.app.core.SquadRankInputV16
+import com.kruz.app.core.inferPostTopics
 import com.kruz.app.ui.screens.daysInGregorianMonth
 import com.kruz.app.ui.screens.isGregorianLeapYear
 import org.junit.Assert.assertEquals
@@ -31,7 +35,7 @@ class KruzRustEngineTest {
 
     @Test
     fun exes_kz_bonding_curve_invariants_hold() {
-        assertEquals(140, KruzRustEngine.version())
+        assertEquals(160, KruzRustEngine.version())
 
         // 1. Strict price floor invariant (>= 0.10 KZ)
         val p0 = KruzRustEngine.kzSpotPrice(0.0, 0, 100.0)
@@ -100,6 +104,39 @@ class KruzRustEngineTest {
         val hotFresh = KruzRustEngine.rankSquadHotV14(upvotes = 140.0, downvotes = 8.0, comments = 26.0, ageHours = 2.0)
         val staleMixed = KruzRustEngine.rankSquadHotV14(upvotes = 90.0, downvotes = 40.0, comments = 5.0, ageHours = 36.0)
         assertTrue("Hot fresh Squad post should outrank stale mixed post", hotFresh > staleMixed)
+    }
+
+    @Test
+    fun v16_closed_loop_affinity_dwell_skip_and_topics_work() {
+        val affHi = KruzRustEngine.computeAffinityV16(
+            isFollowing = true, campusMatch = true, interestOverlap = 1.6,
+            authorDwellSecs = 22.0, authorSkips = 0.0, authorEngagements = 3.0, topicWeight = 1.0,
+        )
+        val affLo = KruzRustEngine.computeAffinityV16(
+            isFollowing = false, campusMatch = false, interestOverlap = 0.0,
+            authorDwellSecs = 0.5, authorSkips = 5.0, authorEngagements = 0.0, topicWeight = -0.8,
+        )
+        assertTrue("Onboarding + dwell affinity should beat skipped author", affHi > affLo)
+
+        val engaged = KruzRustEngine.rankForYouV16(
+            ForYouRankInputV16(likes = 12.0, replies = 2.0, reposts = 1.0, views = 120.0, dwellSecs = 20.0, ageHours = 2.0, affinity = affHi),
+        )
+        val skipped = KruzRustEngine.rankForYouV16(
+            ForYouRankInputV16(likes = 12.0, replies = 2.0, reposts = 1.0, views = 120.0, dwellSecs = 0.7, ageHours = 2.0, affinity = affLo, skips = 5.0),
+        )
+        assertTrue("Long dwell post should rank far above fast-skipped post", engaged > skipped * 3.0)
+
+        val reelGood = KruzRustEngine.rankReelV16(ReelRankInputV16(watchRatio = 1.3, rewatches = 2.0, avgWatchSecs = 20.0, likes = 10.0, comments = 2.0, shares = 3.0, saves = 4.0, skips = 0.0, affinity = 1.4, ageHours = 2.0))
+        val reelSkip = KruzRustEngine.rankReelV16(ReelRankInputV16(watchRatio = 0.2, rewatches = 0.0, avgWatchSecs = 1.5, likes = 30.0, comments = 0.0, shares = 0.0, saves = 0.0, skips = 6.0, affinity = 0.7, ageHours = 2.0))
+        assertTrue("Retained reel should outrank skipped reel", reelGood > reelSkip)
+
+        val squadMatch = KruzRustEngine.rankSquadHotV16(SquadRankInputV16(upvotes = 40.0, downvotes = 2.0, comments = 10.0, dwellSecs = 18.0, interestMatch = 1.5, ageHours = 2.0))
+        val squadMiss = KruzRustEngine.rankSquadHotV16(SquadRankInputV16(upvotes = 40.0, downvotes = 2.0, comments = 10.0, dwellSecs = 1.0, interestMatch = -0.5, ageHours = 2.0))
+        assertTrue("Interest-matched squad should outrank mismatched squad", squadMatch > squadMiss)
+
+        val topics = inferPostTopics(topic = null, community = "k/tech-ng", body = "Building a new Rust + AI app on campus")
+        assertTrue("Expected inferred tech & ai topic", topics.contains("tech & ai"))
+        assertTrue("Expected inferred campus life topic", topics.contains("campus life"))
     }
 
     @Test

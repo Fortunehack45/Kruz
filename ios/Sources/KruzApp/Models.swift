@@ -384,7 +384,7 @@ public struct SpaceItem: Identifiable, Hashable {
 // MARK: - Pulse Feed, Quotes & Replies
 
 public struct PulseReplyItem: Identifiable, Hashable {
-    public let id: String
+    public var id: String
     public let authorId: String
     public let authorName: String
     public let handle: String
@@ -483,6 +483,11 @@ public struct PulsePostItem: Identifiable, Hashable {
     public var threadRootId: String? = nil
     public var threadPosition: Int = 0
     public var threadChildren: [PulsePostItem] = []
+    public var topic: String? = nil
+    public var avgDwellMs: Int = 0
+    public var watchCompletions: Int = 0
+    public var rewatches: Int = 0
+    public var skips: Int = 0
 
     public var effectiveMedia: [PostMediaItem] {
         if !mediaItems.isEmpty { return mediaItems }
@@ -494,7 +499,7 @@ public struct PulsePostItem: Identifiable, Hashable {
 // MARK: - Squads & Communities
 
 public struct SquadCommentItem: Identifiable, Hashable {
-    public let id: String
+    public var id: String
     public var authorId: String = ""
     public let author: String
     public let campus: String
@@ -555,6 +560,9 @@ public struct SquadThreadItem: Identifiable, Hashable {
     public var crosspostSourceId: String? = nil
     public var crosspostOriginCommunity: String? = nil
     public var crosspostOriginAuthor: String? = nil
+    public var views: Int = 0
+    public var avgDwellMs: Int = 0
+    public var skips: Int = 0
 
     public var effectiveMedia: [PostMediaItem] {
         if !mediaItems.isEmpty { return mediaItems }
@@ -592,6 +600,7 @@ public struct VibePeerItem: Identifiable, Hashable {
     public let initials: String
     public var avatarImage: String? = nil
     public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
     public var posterImage: String? = nil
     public var posterUrl: String? = nil
     public let accentHex: UInt32
@@ -613,6 +622,7 @@ public struct VibePeerItem: Identifiable, Hashable {
         initials: String,
         avatarImage: String? = nil,
         avatarUrl: String? = nil,
+        isSquareAvatar: Bool = false,
         posterImage: String? = nil,
         posterUrl: String? = nil,
         accentHex: UInt32 = 0x2E323B,
@@ -633,6 +643,7 @@ public struct VibePeerItem: Identifiable, Hashable {
         self.initials = initials
         self.avatarImage = avatarImage
         self.avatarUrl = avatarUrl
+        self.isSquareAvatar = isSquareAvatar
         self.posterImage = posterImage
         self.posterUrl = posterUrl
         self.accentHex = accentHex
@@ -668,12 +679,13 @@ public struct VibeMessageItem: Identifiable, Hashable {
 // MARK: - Reels & Bookmarked Comments
 
 public struct ReelCommentItem: Identifiable, Hashable {
-    public let id: String
+    public var id: String
     public var authorId: String = ""
     public let user: String
     public let initials: String
     public var avatarImage: String? = nil
     public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
     public let accentHex: UInt32
     public let text: String
     public let timeAgo: String
@@ -787,6 +799,11 @@ public struct ReelCardItem: Identifiable, Hashable {
     public var comments: [ReelCommentItem] = []
     public var friendRepostAuthor: String? = nil
     public var friendRepostNote: String? = nil
+    public var views: Int = 0
+    public var avgDwellMs: Int = 0
+    public var watchCompletions: Int = 0
+    public var rewatches: Int = 0
+    public var skips: Int = 0
 }
 
 // MARK: - Chat & Rich Attachments
@@ -964,14 +981,16 @@ public struct KruzCallParticipantItem: Identifiable, Hashable {
     public let avatarUrl: String?
     public let role: String
     public let status: String
+    public var isSquareAvatar: Bool = false
 
-    public init(id: String, displayName: String, handle: String, avatarUrl: String? = nil, role: String = "participant", status: String = "invited") {
+    public init(id: String, displayName: String, handle: String, avatarUrl: String? = nil, role: String = "participant", status: String = "invited", isSquareAvatar: Bool = false) {
         self.id = id
         self.displayName = displayName
         self.handle = handle
         self.avatarUrl = avatarUrl
         self.role = role
         self.status = status
+        self.isSquareAvatar = isSquareAvatar
     }
 }
 
@@ -1037,13 +1056,15 @@ public struct MutualFriendEntry: Identifiable, Hashable {
     public let handle: String
     public let avatarUrl: String?
     public let campus: String
+    public var isSquareAvatar: Bool = false
 
-    public init(id: String, displayName: String, handle: String, avatarUrl: String? = nil, campus: String = "ALL") {
+    public init(id: String, displayName: String, handle: String, avatarUrl: String? = nil, campus: String = "ALL", isSquareAvatar: Bool = false) {
         self.id = id
         self.displayName = displayName
         self.handle = handle
         self.avatarUrl = avatarUrl
         self.campus = campus
+        self.isSquareAvatar = isSquareAvatar
     }
 }
 
@@ -1054,6 +1075,8 @@ public struct MarketTraderMessageItem: Identifiable, Hashable {
     public let author: String
     public let handle: String
     public let initials: String
+    public var avatarUrl: String? = nil
+    public var isSquareAvatar: Bool = false
     public let colorHex: UInt32
     public let text: String
     public let time: String

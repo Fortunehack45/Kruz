@@ -253,3 +253,106 @@ pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankSquadHotV
 ) -> f64 {
     crate::kruz_rank_squad_hot_v14(upvotes, downvotes, comments, age_hours)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeComputeAffinityV16(
+    _env: JniEnv,
+    _cls: JClass,
+    is_following: f64,
+    campus_match: f64,
+    interest_overlap: f64,
+    author_dwell_secs: f64,
+    author_skips: f64,
+    author_engagements: f64,
+    topic_weight: f64,
+) -> f64 {
+    crate::kruz_compute_affinity_v16(
+        is_following,
+        campus_match,
+        interest_overlap,
+        author_dwell_secs,
+        author_skips,
+        author_engagements,
+        topic_weight,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankForYouV16(
+    _env: JniEnv,
+    _cls: JClass,
+    likes: f64,
+    replies: f64,
+    author_replies: f64,
+    reposts: f64,
+    quotes: f64,
+    bookmarks: f64,
+    views: f64,
+    dwell_secs: f64,
+    kz_volume: f64,
+    age_hours: f64,
+    affinity: f64,
+    neg_signals: f64,
+    skips: f64,
+    is_fresh_explore: f64,
+) -> f64 {
+    crate::kruz_rank_for_you_v16(
+        likes,
+        replies,
+        author_replies,
+        reposts,
+        quotes,
+        bookmarks,
+        views,
+        dwell_secs,
+        kz_volume,
+        age_hours,
+        affinity,
+        neg_signals,
+        skips,
+        is_fresh_explore,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankReelV16(
+    _env: JniEnv,
+    _cls: JClass,
+    watch_ratio: f64,
+    rewatches: f64,
+    avg_watch_secs: f64,
+    likes: f64,
+    comments: f64,
+    shares: f64,
+    saves: f64,
+    skips: f64,
+    affinity: f64,
+    age_hours: f64,
+) -> f64 {
+    crate::kruz_rank_reel_v16(
+        watch_ratio,
+        rewatches,
+        avg_watch_secs,
+        likes,
+        comments,
+        shares,
+        saves,
+        skips,
+        affinity,
+        age_hours,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_kruz_app_core_KruzRustEngine_nativeRankSquadHotV16(
+    _env: JniEnv,
+    _cls: JClass,
+    upvotes: f64,
+    downvotes: f64,
+    comments: f64,
+    dwell_secs: f64,
+    interest_match: f64,
+    age_hours: f64,
+) -> f64 {
+    crate::kruz_rank_squad_hot_v16(upvotes, downvotes, comments, dwell_secs, interest_match, age_hours)
+}

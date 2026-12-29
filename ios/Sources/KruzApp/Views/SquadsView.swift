@@ -7,6 +7,8 @@ struct SquadsView: View {
     @Binding var openPostId: String?
     var initialFocusCommentId: String? = nil
     var focusCommentNonce: Int = 0
+    var rankingSignals: KruzRankingSignals = KruzRankingSignals()
+    var rankingEpoch: Int = 0
     let campus: String
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (SquadThreadItem) -> Void = { _ in }
@@ -23,6 +25,8 @@ struct SquadsView: View {
     @State private var commentVotes: [String: Int] = [:]
     @State private var commentDraft = ""
     @State private var replyToCommentId: String? = nil
+    @State private var replyToAuthor: String? = nil
+    @State private var tempToRealCommentIds: [String: String] = [:]
     @State private var highlightedCommentId: String? = nil
     @State private var useMask = false
     @State private var crosspostTarget: SquadThreadItem? = nil
@@ -185,12 +189,44 @@ struct SquadsView: View {
                 .padding(.vertical, 8)
                 .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
 
-                let filtered = threads.filter { item in
+                let baseFiltered = threads.filter { item in
                     let matchTab = selected == "Popular" || item.community.caseInsensitiveCompare(selected) == .orderedSame
                     let q = query.trimmingCharacters(in: .whitespaces).lowercased()
                     let matchQ = q.isEmpty || item.title.lowercased().contains(q) || item.community.lowercased().contains(q) || item.body.lowercased().contains(q)
                     return matchTab && matchQ
                 }
+                let filtered: [SquadThreadItem] = {
+                    switch feedSort {
+                    case "Top": return baseFiltered.sorted { $0.score > $1.score }
+                    case "New": return baseFiltered.sorted { ($0.timeAgo == "now" ? 1 : 0) > ($1.timeAgo == "now" ? 1 : 0) }
+                    case "Rising":
+                        return baseFiltered.sorted {
+                            (($0.timeAgo == "now" ? 10_000 : 0) + ($0.commentCount + $0.reposts) * 2 + $0.score / 4) >
+                            (($1.timeAgo == "now" ? 10_000 : 0) + ($1.commentCount + $1.reposts) * 2 + $1.score / 4)
+                        }
+                    default:
+                        return baseFiltered.sorted { a, b in
+                            func hot(_ sq: SquadThreadItem) -> Double {
+                                if sq.timeAgo == "now" { return 1_000_000 }
+                                let topics = inferPostTopics(topic: sq.flair, community: sq.community, body: "\(sq.title) \(sq.body)")
+                                let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
+                                let joinedBoost = (sq.joined || rankingSignals.joinedSquads.contains(sq.community.lowercased())) ? 0.65 : 0.0
+                                return KruzRustEngine.rankSquadHotV16(
+                                    SquadRankInputV16(
+                                        upvotes: Double(max(0, sq.score)),
+                                        downvotes: Double(max(0, -sq.score)),
+                                        comments: Double(sq.commentCount),
+                                        dwellSecs: Double(sq.avgDwellMs) / 1000.0,
+                                        interestMatch: overlap * 0.5 + tw * 0.5 + joinedBoost,
+                                        ageHours: parseRelativeAgeHours(sq.timeAgo)
+                                    )
+                                )
+                            }
+                            return hot(a) > hot(b)
+                        }
+                    }
+                }()
+                let indexById = Dictionary(uniqueKeysWithValues: threads.enumerated().map { ($1.id, $0) })
 
                 if filtered.isEmpty {
                     VStack(spacing: 8) {
@@ -205,7 +241,7 @@ struct SquadsView: View {
                 } else if layoutMode.isTabletOrWide {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 12)], spacing: 12) {
                         ForEach(filtered) { item in
-                            if let idx = threads.firstIndex(where: { $0.id == item.id }) {
+                            if let idx = indexById[item.id] {
                                 squadCard(item: $threads[idx])
                                     .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
                             }
@@ -214,7 +250,7 @@ struct SquadsView: View {
                     .padding(14)
                 } else {
                     ForEach(filtered) { item in
-                        if let idx = threads.firstIndex(where: { $0.id == item.id }) {
+                        if let idx = indexById[item.id] {
                             squadCard(item: $threads[idx])
                         }
                     }
@@ -503,7 +539,7 @@ struct SquadsView: View {
                                         .background(palette.bgCard)
                                         .clipShape(Circle())
                                 } else {
-                                    KruzAvatar(initials: String(p.author.prefix(2)).uppercased(), colorHex: 0x2C2C32, avatarUrl: p.authorAvatarUrl, size: 24)
+                                    KruzAvatar(initials: String(p.author.prefix(2)).uppercased(), colorHex: 0x2C2C32, avatarUrl: p.authorAvatarUrl, size: 24, isSquare: p.authorIsSquare)
                                 }
                                 Button { if !p.anonymousMask { onOpenProfile(p.author) } } label: {
                                     Text("u/\(p.author)").font(.system(size: 13, weight: .semibold)).foregroundColor(palette.inkPrimary)
@@ -588,7 +624,7 @@ struct SquadsView: View {
                     .padding(.vertical, 6)
 
                     ForEach(Array(p.comments.enumerated()), id: \.element.id) { idx, c in
-                        commentBranch(c, depth: 0)
+                        commentBranch(c, depth: 0, threadBinding: item)
                             .id(c.id)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
@@ -639,6 +675,21 @@ struct SquadsView: View {
                     }
                     .padding(.horizontal, 4)
                 }
+                if let author = replyToAuthor, replyToCommentId != nil {
+                    HStack {
+                        Text("Replying to u/\(author)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(palette.brand)
+                        Spacer()
+                        Button("Cancel") {
+                            replyToCommentId = nil
+                            replyToAuthor = nil
+                        }
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.inkMuted)
+                    }
+                    .padding(.horizontal, 4)
+                }
                 HStack(spacing: 8) {
                     Button { useMask.toggle() } label: {
                         Image(systemName: useMask ? "eye.slash.fill" : "eye.slash")
@@ -655,8 +706,9 @@ struct SquadsView: View {
                     Button {
                         let t = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !t.isEmpty else { return }
+                        let tempId = UUID().uuidString
                         let newC = SquadCommentItem(
-                            id: UUID().uuidString,
+                            id: tempId,
                             authorId: KruzBackendClient.shared.currentUserId ?? "",
                             author: useMask ? "Anonymous" : "you",
                             campus: campus,
@@ -666,13 +718,28 @@ struct SquadsView: View {
                             isOp: false,
                             anonymousMask: useMask
                         )
-                        item.wrappedValue.comments.append(newC)
+                        if let pid = replyToCommentId,
+                           insertSquadComment(into: &item.wrappedValue.comments, parentId: pid, newComment: newC) {
+                            // nested under target comment
+                        } else {
+                            item.wrappedValue.comments.append(newC)
+                        }
                         item.wrappedValue.commentCount += 1
-                        let parent = replyToCommentId
+                        let rawParent = replyToCommentId
+                        let resolvedParent = rawParent.map { tempToRealCommentIds[$0] ?? $0 }
                         let mask = useMask
                         commentDraft = ""
                         replyToCommentId = nil
-                        Task { _ = await KruzBackendClient.shared.insertComment(postId: p.id, body: t, parentId: parent, anonymousMask: mask) }
+                        replyToAuthor = nil
+                        Task {
+                            if let row = await KruzBackendClient.shared.insertComment(postId: p.id, body: t, parentId: resolvedParent, anonymousMask: mask),
+                               let realId = row["id"] as? String, !realId.isEmpty {
+                                await MainActor.run {
+                                    tempToRealCommentIds[tempId] = realId
+                                    mutateSquadComment(in: &item.wrappedValue.comments, id: tempId) { c in c.id = realId }
+                                }
+                            }
+                        }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
@@ -691,13 +758,14 @@ struct SquadsView: View {
         .background(palette.bgCanvas)
     }
 
-    private func commentBranch(_ comment: SquadCommentItem, depth: Int) -> AnyView {
+    private func commentBranch(_ comment: SquadCommentItem, depth: Int, threadBinding: Binding<SquadThreadItem>) -> AnyView {
         let isCollapsed = collapsedIds.contains(comment.id)
         let vote = commentVotes[comment.id] ?? comment.userVote
         let score = comment.score + vote - comment.userVote
         let hasChildren = !comment.children.isEmpty
         let drawRail = hasChildren && depth < 4
         let railColor = comment.isOp ? palette.brand.opacity(0.42) : (depth == 0 ? palette.borderStrong : palette.borderHairline)
+        let isSelfComment = !comment.authorId.isEmpty && comment.authorId == KruzBackendClient.shared.currentUserId
 
         if isCollapsed {
             return AnyView(
@@ -768,10 +836,42 @@ struct SquadsView: View {
                                         .foregroundColor(vote == -1 ? palette.downvote : palette.inkSecondary)
                                 }
                             }
-                            Button { replyToCommentId = comment.id } label: {
+                            Button {
+                                replyToCommentId = comment.id
+                                replyToAuthor = comment.author
+                            } label: {
                                 Label("Reply", systemImage: "bubble.left")
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .foregroundColor(palette.inkSecondary)
+                            }
+                            if isSelfComment {
+                                Button {
+                                    let prevComments = threadBinding.wrappedValue.comments
+                                    let prevCount = threadBinding.wrappedValue.commentCount
+                                    let targetId = comment.id
+                                    let targetBody = comment.body
+                                    let postId = threadBinding.wrappedValue.id
+                                    let removed = removeSquadComment(in: &threadBinding.wrappedValue.comments, id: targetId)
+                                    threadBinding.wrappedValue.commentCount = max(0, prevCount - removed)
+                                    if replyToCommentId == targetId {
+                                        replyToCommentId = nil
+                                        replyToAuthor = nil
+                                    }
+                                    let resolvedId = tempToRealCommentIds[targetId] ?? targetId
+                                    Task {
+                                        let ok = await KruzBackendClient.shared.deleteOwnCommentAny(commentId: resolvedId, postId: postId, body: targetBody)
+                                        await MainActor.run {
+                                            if !ok {
+                                                threadBinding.wrappedValue.comments = prevComments
+                                                threadBinding.wrappedValue.commentCount = prevCount
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Text("Delete")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(palette.crimson)
+                                }
                             }
                             Button { collapsedIds.insert(comment.id) } label: {
                                 Label("Hide", systemImage: "minus").font(.system(size: 11.5)).foregroundColor(palette.inkMuted)
@@ -779,7 +879,7 @@ struct SquadsView: View {
                             Spacer()
                         }
                         ForEach(comment.children) { child in
-                            commentBranch(child, depth: depth + 1)
+                            commentBranch(child, depth: depth + 1, threadBinding: threadBinding)
                         }
                     }
                 }
@@ -796,5 +896,48 @@ struct SquadsView: View {
             )
             .id(comment.id)
         )
+    }
+
+    private func insertSquadComment(into list: inout [SquadCommentItem], parentId: String, newComment: SquadCommentItem) -> Bool {
+        for i in list.indices {
+            if list[i].id == parentId {
+                list[i].children.append(newComment)
+                return true
+            }
+            if !list[i].children.isEmpty && insertSquadComment(into: &list[i].children, parentId: parentId, newComment: newComment) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func mutateSquadComment(in list: inout [SquadCommentItem], id: String, transform: (inout SquadCommentItem) -> Void) {
+        for i in list.indices {
+            if list[i].id == id {
+                transform(&list[i])
+                return
+            }
+            if !list[i].children.isEmpty {
+                mutateSquadComment(in: &list[i].children, id: id, transform: transform)
+            }
+        }
+    }
+
+    @discardableResult
+    private func removeSquadComment(in list: inout [SquadCommentItem], id: String) -> Int {
+        var removed = 0
+        var next: [SquadCommentItem] = []
+        for var item in list {
+            if item.id == id {
+                removed += countTree(item)
+            } else {
+                if !item.children.isEmpty {
+                    removed += removeSquadComment(in: &item.children, id: id)
+                }
+                next.append(item)
+            }
+        }
+        list = next
+        return removed
     }
 }

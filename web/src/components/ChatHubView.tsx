@@ -37,12 +37,13 @@ import {
   VideoCamera,
   X,
 } from '@phosphor-icons/react';
-import type { ChatAttachment, ChatMessage, ChatThread, DiscordServer, MessageReader, PostMediaItem, PulsePost, SquadPost, SubscriptionTier } from '../types';
+import type { AvatarShape, ChatAttachment, ChatMessage, ChatThread, DiscordServer, MessageReader, PostMediaItem, PulsePost, SquadPost, SubscriptionTier } from '../types';
 import { maxPinnedChatsForTier, maxPinnedMessagesForTier } from '../types';
 import { supabase } from '../services/supabase';
 import {
   listGroupMembers,
   listMessageRequests,
+  resolveAvatarShape,
   respondToMessageRequest,
   setGroupMemberRole,
   uploadKruzMedia,
@@ -433,7 +434,7 @@ export function ChatHubView({
   const [discoverQuery, setDiscoverQuery] = useState('');
   const [discoverGroups, setDiscoverGroups] = useState<ChatThread[]>([]);
   const [dmSearchQuery, setDmSearchQuery] = useState('');
-  const [dmUsers, setDmUsers] = useState<{ id: string; name: string; handle: string }[]>([]);
+  const [dmUsers, setDmUsers] = useState<{ id: string; name: string; handle: string; avatarUrl?: string; avatarShape: AvatarShape }[]>([]);
   const [dragState, setDragState] = useState<{ id: string; startX: number; startY: number; dx: number; locked: boolean } | null>(null);
   const [groupMembers, setGroupMembers] = useState<Awaited<ReturnType<typeof listGroupMembers>>>([]);
   const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
@@ -504,9 +505,15 @@ export function ChatHubView({
   useEffect(() => {
     if (!showNewSheet) return;
     const q = dmSearchQuery.trim().toLowerCase().replace(/^@/, '');
-    const queryBuilder = supabase.from('profiles').select('id,handle,display_name').limit(10);
+    const queryBuilder = supabase.from('profiles').select('id,handle,display_name,avatar_url,avatar_shape,account_tier').limit(10);
     (q ? queryBuilder.or(`handle.ilike.%${q}%,display_name.ilike.%${q}%`) : queryBuilder).then(({ data }) => {
-      setDmUsers((data || []).map((u: any) => ({ id: u.id, name: u.display_name || u.handle, handle: u.handle })));
+      setDmUsers((data || []).map((u: any) => ({
+        id: u.id,
+        name: u.display_name || u.handle,
+        handle: u.handle,
+        avatarUrl: u.avatar_url || undefined,
+        avatarShape: resolveAvatarShape(u.account_tier, u.avatar_shape),
+      })));
     });
   }, [showNewSheet, dmSearchQuery]);
   const longPressTimerRef = useRef<number | null>(null);
@@ -2360,7 +2367,7 @@ export function ChatHubView({
                 onClick={() => { setShowNewSheet(false); onStartDmWithUser?.(u.id, u.name, u.handle); }}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px', textAlign: 'left', color: 'var(--ink-primary)' }}
               >
-                <Avatar initials={u.name.slice(0, 2).toUpperCase()} color="#2E323B" shape="circle" size={34} />
+                <Avatar initials={u.name.slice(0, 2).toUpperCase()} color="#2E323B" src={u.avatarUrl} shape={u.avatarShape} size={34} />
                 <div>
                   <div style={{ fontSize: 14, fontWeight: 700 }}>{u.name}</div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{u.handle}</div>

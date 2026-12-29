@@ -120,26 +120,55 @@ public final class KruzMemoryManager {
     }
 
     #if canImport(UIKit)
+    public func cachedImage(url: URL, maxPixelSize: Int) -> UIImage? {
+        let safeMax = max(64, min(maxPixelSize, config.maxLightboxImagePx))
+        let key = "\(url.absoluteString)#\(safeMax)" as NSString
+        return imageCache.object(forKey: key)
+    }
+
     public func loadDownsampledImage(url: URL, maxPixelSize: Int) async -> UIImage? {
         let safeMax = max(64, min(maxPixelSize, config.maxLightboxImagePx))
         let key = "\(url.absoluteString)#\(safeMax)" as NSString
         if let hit = imageCache.object(forKey: key) {
             return hit
         }
-        let req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 12)
-        guard let (data, _) = try? await URLSession.shared.data(for: req), !data.isEmpty else {
-            return nil
+        for attempt in 0..<2 {
+            let policy: URLRequest.CachePolicy = attempt == 0 ? .returnCacheDataElseLoad : .reloadIgnoringLocalCacheData
+            let req = URLRequest(url: url, cachePolicy: policy, timeoutInterval: 12)
+            guard let (data, response) = try? await URLSession.shared.data(for: req) else {
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    continue
+                }
+                return nil
+            }
+            let statusOk = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? true
+            let mimeOk = (response.mimeType?.lowercased()).map { !$0.hasPrefix("text/") && !$0.hasPrefix("application/json") } ?? true
+            guard statusOk, mimeOk, !data.isEmpty else {
+                URLCache.shared.removeCachedResponse(for: req)
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    continue
+                }
+                return nil
+            }
+            let image: UIImage? = await Task.detached(priority: .utility) {
+                KruzMemoryManager.downsample(data: data, maxPixelSize: safeMax)
+            }.value
+            if let image {
+                let pxW = Int(image.size.width * image.scale)
+                let pxH = Int(image.size.height * image.scale)
+                let cost = max(1, pxW * pxH * 4)
+                imageCache.setObject(image, forKey: key, cost: cost)
+                return image
+            } else {
+                URLCache.shared.removeCachedResponse(for: req)
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                }
+            }
         }
-        let image: UIImage? = await Task.detached(priority: .utility) {
-            KruzMemoryManager.downsample(data: data, maxPixelSize: safeMax)
-        }.value
-        if let image {
-            let pxW = Int(image.size.width * image.scale)
-            let pxH = Int(image.size.height * image.scale)
-            let cost = max(1, pxW * pxH * 4)
-            imageCache.setObject(image, forKey: key, cost: cost)
-        }
-        return image
+        return nil
     }
 
     private static func downsample(data: Data, maxPixelSize: Int) -> UIImage? {
@@ -169,6 +198,7 @@ public struct KruzCachedAsyncImage<Placeholder: View>: View {
     @ViewBuilder public let placeholder: () -> Placeholder
 
     #if canImport(UIKit)
+    @State private var loadedKey: String = ""
     @State private var uiImage: UIImage? = nil
     #endif
 
@@ -186,8 +216,11 @@ public struct KruzCachedAsyncImage<Placeholder: View>: View {
 
     public var body: some View {
         #if canImport(UIKit)
+        let currentKey = "\(url.absoluteString)#\(maxPixelSize)"
+        let syncImage = KruzMemoryManager.shared.cachedImage(url: url, maxPixelSize: maxPixelSize)
+            ?? (loadedKey == currentKey ? uiImage : nil)
         Group {
-            if let img = uiImage {
+            if let img = syncImage {
                 if contentMode == .fit {
                     Image(uiImage: img).resizable().scaledToFit()
                 } else {
@@ -197,8 +230,17 @@ public struct KruzCachedAsyncImage<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: "\(url.absoluteString)#\(maxPixelSize)") {
-            uiImage = await KruzMemoryManager.shared.loadDownsampledImage(url: url, maxPixelSize: maxPixelSize)
+        .task(id: currentKey) {
+            if let hit = KruzMemoryManager.shared.cachedImage(url: url, maxPixelSize: maxPixelSize) {
+                loadedKey = currentKey
+                uiImage = hit
+                return
+            }
+            let img = await KruzMemoryManager.shared.loadDownsampledImage(url: url, maxPixelSize: maxPixelSize)
+            if !Task.isCancelled {
+                loadedKey = currentKey
+                uiImage = img
+            }
         }
         #else
         placeholder()

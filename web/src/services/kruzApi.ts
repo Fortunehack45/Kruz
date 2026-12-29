@@ -1,5 +1,10 @@
 import { supabase, uploadKruzMedia } from './supabase';
 import {
+  assemblePulseReplyTree,
+  assembleReelCommentTree,
+  assembleSquadCommentTree,
+} from '../utils/commentTree';
+import {
   getCachedProfile,
   resolveEffectiveAccountStatus,
   seedProfilesFromFeeds,
@@ -116,6 +121,13 @@ export function removePulseOrThreadChild(posts: PulsePost[], targetId: string): 
   return out;
 }
 
+export function resolveAvatarShape(tier?: string | null, shape?: string | null): 'circle' | 'square' {
+  const t = String(tier || 'free').trim().toLowerCase();
+  if (!t.startsWith('org_')) return 'circle';
+  const s = shape == null || String(shape).trim() === '' ? 'square' : String(shape).trim().toLowerCase();
+  return s === 'square' ? 'square' : 'circle';
+}
+
 export function mapProfileRow(row: Record<string, any>): UserProfile {
   const name = String(row.display_name || row.handle || 'Kruz User').slice(0, 50);
   const handle = String(row.handle || 'kruz_user');
@@ -144,7 +156,7 @@ export function mapProfileRow(row: Record<string, any>): UserProfile {
     initials,
     avatarUrl: (row.avatar_url && row.avatar_url !== 'null') ? row.avatar_url : undefined,
     bannerUrl: (row.banner_url && row.banner_url !== 'null') ? row.banner_url : undefined,
-    avatarShape: (tier || 'free').startsWith('org_') ? 'square' : 'circle',
+    avatarShape: resolveAvatarShape(tier, row.avatar_shape),
     verified: (tier || 'free') !== 'free' && effStatus !== 'suspended',
     kycVerified: (tier || 'free') !== 'free' && effStatus !== 'suspended',
     subscriptionTier: tier || 'free',
@@ -354,7 +366,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const commentRes = mergedPostIds.length
     ? await supabase
         .from('post_comments')
-        .select('id,post_id,author_id,parent_comment_id,body,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+        .select('id,post_id,author_id,parent_comment_id,body,media_url,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
         .in('post_id', mergedPostIds.slice(0, 100))
         .order('created_at', { ascending: true })
     : { data: [] as any[] };
@@ -490,36 +502,44 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       : [];
     const rawComments = commentsByPost.get(String(r.id)) || [];
     if (r.kind === 'pulse') {
-      const replyItems = rawComments.map((c: any) => {
-        const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, id: c.author_id, name: 'Kruz User', handle: 'kruz_user' };
-        const cid = String(c.id);
-        return {
-          id: cid,
-          author: {
-            name: ca.name,
-            handle: ca.handle,
-            campus: ca.campus,
-            initials: ca.initials,
-            avatarUrl: ca.avatarUrl,
-            accentColor: ca.accentColor,
-            avatarShape: ca.avatarShape,
-            verified: ca.verified,
-            isGov: ca.isGov,
-            affiliatedOrg: ca.affiliatedOrg,
-            affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
-          },
-          body: String(c.body || ''),
-          timeAgo: relativeTime(c.created_at),
-          likes: Number(c.likes_count || 0),
-          liked: likedComments.has(cid),
-          reposts: Number(c.reposts_count || 0),
-          reposted: repostedComments.has(cid),
-          quotes: Number(c.quotes_count || 0),
-          bookmarks: Number(c.bookmarks_count || 0),
-          bookmarked: bookmarkedComments.has(cid),
-          replies: [],
-        };
-      });
+      const replyItems = assemblePulseReplyTree(
+        rawComments.map((c: any) => {
+          const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, id: c.author_id, name: 'Kruz User', handle: 'kruz_user' };
+          const cid = String(c.id);
+          return {
+            parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+            item: {
+              id: cid,
+              authorId: String(c.author_id || ''),
+              author: {
+                name: ca.name,
+                handle: ca.handle,
+                campus: ca.campus,
+                initials: ca.initials,
+                avatarUrl: ca.avatarUrl,
+                accentColor: ca.accentColor,
+                avatarShape: ca.avatarShape,
+                verified: ca.verified,
+                isGov: ca.isGov,
+                affiliatedOrg: ca.affiliatedOrg,
+                affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
+              },
+              body: String(c.body || ''),
+              timeAgo: relativeTime(c.created_at),
+              imageUrl: c.media_url ? String(c.media_url) : undefined,
+              mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
+              likes: Number(c.likes_count || 0),
+              liked: likedComments.has(cid),
+              reposts: Number(c.reposts_count || 0),
+              reposted: repostedComments.has(cid),
+              quotes: Number(c.quotes_count || 0),
+              bookmarks: Number(c.bookmarks_count || 0),
+              bookmarked: bookmarkedComments.has(cid),
+              replies: [],
+            },
+          };
+        }),
+      );
       const quoted = r.quoted_comment_id && quotedCommentsById.has(String(r.quoted_comment_id))
         ? buildQuotedFromComment(quotedCommentsById.get(String(r.quoted_comment_id)))
         : r.quoted_post_id && rawPostsById.has(String(r.quoted_post_id))
@@ -557,6 +577,10 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         threadRootId: r.thread_root_id ? String(r.thread_root_id) : undefined,
         threadPosition: Number(r.thread_position || 0),
         threadChildren: [],
+        avgDwellMs: Number(r.avg_dwell_ms || 0),
+        watchCompletions: Number(r.watch_completions_count || 0),
+        rewatches: Number(r.rewatches_count || 0),
+        skips: Number(r.skips_count || 0),
       });
     } else if (r.kind === 'squad') {
       const pid = String(r.id);
@@ -564,34 +588,43 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const slugRaw = String(r.community_slug || 'k/general');
       const commIcon = commIconMap.get(slugRaw.toLowerCase()) || commIconMap.get(`k/${slugRaw.toLowerCase()}`);
       const aTier = String(r.author?.account_tier || 'free');
-      const sqComments = rawComments.map((c: any) => {
-        const isAnonC = Boolean(c.anonymous_mask);
-        const ca = c.author ? mapProfileRow(c.author) : null;
-        const cTier = String(c.author?.account_tier || 'free');
-        const cid = String(c.id);
-        return {
-          id: cid,
-          author: isAnonC ? 'Anonymous' : (ca?.handle || 'kruz_user'),
-          authorAvatarUrl: isAnonC ? undefined : ca?.avatarUrl,
-          authorAvatarShape: isAnonC ? undefined : ca?.avatarShape,
-          authorVerified: !isAnonC && cTier !== 'free' && cTier !== '',
-          authorIsOrg: !isAnonC && (cTier.startsWith('org_') || ca?.avatarShape === 'square'),
-          authorIsGov: !isAnonC && (cTier === 'gov' || cTier === 'gov_school'),
-          affiliatedOrg: isAnonC ? undefined : ca?.affiliatedOrg,
-          affiliatedOrgAvatarUrl: isAnonC ? undefined : ca?.affiliatedOrgAvatarUrl,
-          campus: r.campus || 'ALL',
-          timeAgo: relativeTime(c.created_at),
-          body: String(c.body || ''),
-          score: Number(c.likes_count || 0),
-          liked: likedComments.has(cid),
-          reposts: Number(c.reposts_count || 0),
-          reposted: repostedComments.has(cid),
-          quotes: Number(c.quotes_count || 0),
-          bookmarked: bookmarkedComments.has(cid),
-          anonymousMask: isAnonC,
-          children: [],
-        };
-      });
+      const postAuthorId = String(r.author_id || '');
+      const sqComments = assembleSquadCommentTree(
+        rawComments.map((c: any) => {
+          const isAnonC = Boolean(c.anonymous_mask);
+          const ca = c.author ? mapProfileRow(c.author) : null;
+          const cTier = String(c.author?.account_tier || 'free');
+          const cid = String(c.id);
+          const cAuthorId = String(c.author_id || '');
+          return {
+            parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+            item: {
+              id: cid,
+              authorId: cAuthorId,
+              author: isAnonC ? 'Anonymous' : (ca?.handle || 'kruz_user'),
+              authorAvatarUrl: isAnonC ? undefined : ca?.avatarUrl,
+              authorAvatarShape: isAnonC ? undefined : ca?.avatarShape,
+              authorVerified: !isAnonC && cTier !== 'free' && cTier !== '',
+              authorIsOrg: !isAnonC && (cTier.startsWith('org_') || ca?.avatarShape === 'square'),
+              authorIsGov: !isAnonC && (cTier === 'gov' || cTier === 'gov_school'),
+              affiliatedOrg: isAnonC ? undefined : ca?.affiliatedOrg,
+              affiliatedOrgAvatarUrl: isAnonC ? undefined : ca?.affiliatedOrgAvatarUrl,
+              campus: r.campus || 'ALL',
+              timeAgo: relativeTime(c.created_at),
+              body: String(c.body || ''),
+              score: Number(c.likes_count || 0),
+              liked: likedComments.has(cid),
+              reposts: Number(c.reposts_count || 0),
+              reposted: repostedComments.has(cid),
+              quotes: Number(c.quotes_count || 0),
+              bookmarked: bookmarkedComments.has(cid),
+              isOp: Boolean(postAuthorId && cAuthorId === postAuthorId),
+              anonymousMask: isAnonC,
+              children: [],
+            },
+          };
+        }),
+      );
       squadPosts.push({
         id: r.id,
         community: slugRaw,
@@ -613,7 +646,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         affiliatedOrg: isAnonPost ? undefined : author.affiliatedOrg,
         affiliatedOrgAvatarUrl: isAnonPost ? undefined : author.affiliatedOrgAvatarUrl,
         score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
-        replyCount: Math.max(Number(r.replies_count || 0), sqComments.length),
+        replyCount: Math.max(Number(r.replies_count || 0), rawComments.length),
         userVote: squadVoteMap.get(pid) || 0,
         joined: joinedCommSet.has(slugRaw.toLowerCase()),
         bookmarked: bookmarkedPosts.has(pid),
@@ -621,38 +654,51 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         reposted: repostedPosts.has(pid),
         anonymousMask: isAnonPost,
         comments: sqComments,
+        views: Number(r.views_count || 0),
+        avgDwellMs: Number(r.avg_dwell_ms || 0),
+        skips: Number(r.skips_count || 0),
       });
     } else if (r.kind === 'reel') {
       const pid = String(r.id);
       const videoItem = mediaList.find((m) => m.type === 'video') || mediaList[0];
       const thumbUrl = mediaList.find((m) => m.thumbnailUrl)?.thumbnailUrl;
-      const rlComments = rawComments.map((c: any) => {
-        const ca = c.author ? mapProfileRow(c.author) : null;
-        const cTier = String(c.author?.account_tier || 'free');
-        const cid = String(c.id);
-        return {
-          id: cid,
-          user: ca?.handle || 'kruz_user',
-          avatarUrl: ca?.avatarUrl,
-          initials: ca?.initials || 'K',
-          color: ca?.accentColor || '#2E323B',
-          text: String(c.body || ''),
-          timeAgo: relativeTime(c.created_at),
-          likes: Number(c.likes_count || 0),
-          liked: likedComments.has(cid),
-          reposts: Number(c.reposts_count || 0),
-          reposted: repostedComments.has(cid),
-          bookmarks: Number(c.bookmarks_count || 0),
-          bookmarked: bookmarkedComments.has(cid),
-          quotes: Number(c.quotes_count || 0),
-          verified: cTier !== 'free' && cTier !== '',
-          isOrg: cTier.startsWith('org_'),
-          isGov: cTier === 'gov' || cTier === 'gov_school',
-          affiliatedOrg: ca?.affiliatedOrg,
-          affiliatedOrgAvatarUrl: ca?.affiliatedOrgAvatarUrl,
-          replies: [],
-        };
-      });
+      const reelAuthorId = String(r.author_id || '');
+      const rlComments = assembleReelCommentTree(
+        rawComments.map((c: any) => {
+          const ca = c.author ? mapProfileRow(c.author) : null;
+          const cTier = String(c.author?.account_tier || 'free');
+          const cid = String(c.id);
+          const cAuthorId = String(c.author_id || '');
+          return {
+            parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+            item: {
+              id: cid,
+              authorId: cAuthorId,
+              user: ca?.handle || 'kruz_user',
+              avatarUrl: ca?.avatarUrl,
+              avatarShape: ca?.avatarShape,
+              initials: ca?.initials || 'K',
+              color: ca?.accentColor || '#2E323B',
+              text: String(c.body || ''),
+              timeAgo: relativeTime(c.created_at),
+              likes: Number(c.likes_count || 0),
+              liked: likedComments.has(cid),
+              reposts: Number(c.reposts_count || 0),
+              reposted: repostedComments.has(cid),
+              bookmarks: Number(c.bookmarks_count || 0),
+              bookmarked: bookmarkedComments.has(cid),
+              quotes: Number(c.quotes_count || 0),
+              verified: cTier !== 'free' && cTier !== '',
+              isOrg: cTier.startsWith('org_'),
+              isGov: cTier === 'gov' || cTier === 'gov_school',
+              isCreator: Boolean(reelAuthorId && cAuthorId === reelAuthorId),
+              affiliatedOrg: ca?.affiliatedOrg,
+              affiliatedOrgAvatarUrl: ca?.affiliatedOrgAvatarUrl,
+              replies: [],
+            },
+          };
+        }),
+      );
       reels.push({
         id: r.id,
         creator: author,
@@ -670,10 +716,15 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         liked: likedPosts.has(pid),
         bookmarked: bookmarkedPosts.has(pid),
         comments: rlComments,
-        commentCount: Math.max(Number(r.replies_count || 0), rlComments.length),
+        commentCount: Math.max(Number(r.replies_count || 0), rawComments.length),
         reposts: Number(r.reposts_count || 0),
         shares: 0,
         isLivePk: Boolean(r.is_live_pk),
+        views: Number(r.views_count || 0),
+        avgDwellMs: Number(r.avg_dwell_ms || 0),
+        watchCompletions: Number(r.watch_completions_count || 0),
+        rewatches: Number(r.rewatches_count || 0),
+        skips: Number(r.skips_count || 0),
       });
     }
   }
@@ -694,7 +745,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         initials: name.slice(0, 2).toUpperCase(),
         accentColor: '#2E323B',
         avatarUrl: s.avatar_url || undefined,
-        avatarShape: tier.startsWith('org_') && s.avatar_shape === 'square' ? 'square' : 'circle',
+        avatarShape: resolveAvatarShape(tier, s.avatar_shape),
         verified: Boolean(tier && tier !== 'free'),
         isGov: tier === 'gov' || tier === 'gov_school',
         affiliatedOrg: (s.affiliated_org && String(s.affiliated_org).trim().toLowerCase() !== 'null') ? s.affiliated_org : undefined,
@@ -770,7 +821,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       authorHandle: m.author_handle || 'user',
       authorInitials: String(m.author_name || 'K').slice(0, 2).toUpperCase(),
       authorAvatarUrl: m.author_avatar_url || undefined,
-      authorIsSquare: mTier.startsWith('org_') && String(m.author_avatar_shape || 'circle') === 'square',
+      authorIsSquare: resolveAvatarShape(mTier, m.author_avatar_shape) === 'square',
       authorColor: '#2E323B',
       authorTier: mTier as any,
       affiliatedOrg: (m.affiliated_org && String(m.affiliated_org).trim().toLowerCase() !== 'null') ? m.affiliated_org : undefined,
@@ -987,7 +1038,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           senderId: m.sender_id ? String(m.sender_id) : undefined,
           senderName: !isMine && senderProf ? String(senderProf.display_name || senderProf.handle || '') : undefined,
           senderAvatarUrl: !isMine && senderProf?.avatar_url ? String(senderProf.avatar_url) : undefined,
-          senderIsSquare: !isMine && senderTier.startsWith('org_') && senderProf?.avatar_shape === 'square',
+          senderIsSquare: !isMine && resolveAvatarShape(senderTier, senderProf?.avatar_shape) === 'square',
           senderVerified: !isMine && senderTier !== 'free' && senderTier !== '',
           senderIsOrg: !isMine && senderTier.startsWith('org_'),
           senderIsGov: !isMine && senderTier === 'gov_school',
@@ -1051,7 +1102,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           peerUserId: !isGroup && peerProfile?.id ? String(peerProfile.id) : undefined,
           peerHandle: !isGroup && peerProfile?.handle ? String(peerProfile.handle) : undefined,
           memberCount: isGroup ? Number(conv?.members_count || 1) : undefined,
-          avatarShape: isGroup || String(peerProfile?.account_tier || '').startsWith('org_') ? 'square' : 'circle',
+          avatarShape: isGroup ? 'square' : resolveAvatarShape(peerProfile?.account_tier, peerProfile?.avatar_shape),
           verified: !isGroup && Boolean(peerProfile?.account_tier && peerProfile.account_tier !== 'free'),
           affiliatedOrg: !isGroup ? (peerProfile?.affiliated_org || undefined) : undefined,
           affiliatedOrgAvatarUrl: !isGroup ? (peerProfile?.affiliated_org_avatar_url || undefined) : undefined,
@@ -1628,16 +1679,19 @@ export async function insertComment(
   body: string,
   parentId?: string | null,
   anonymousMask = false,
+  mediaUrl?: string | null,
 ): Promise<{ id: string } | null> {
+  const payload: Record<string, unknown> = {
+    post_id: postId,
+    author_id: authorId,
+    parent_comment_id: parentId || null,
+    body,
+    anonymous_mask: anonymousMask,
+  };
+  if (mediaUrl) payload.media_url = mediaUrl;
   const { data, error } = await supabase
     .from('post_comments')
-    .insert({
-      post_id: postId,
-      author_id: authorId,
-      parent_id: parentId || null,
-      body,
-      anonymous_mask: anonymousMask,
-    })
+    .insert(payload)
     .select('id')
     .single();
   if (error || !data) return null;
@@ -1651,11 +1705,29 @@ export async function editOwnComment(commentId: string, body: string): Promise<b
   return !fallback.error;
 }
 
-export async function deleteOwnCommentAny(commentId: string): Promise<boolean> {
-  const { error } = await supabase.rpc('delete_own_comment_any', { p_comment_id: commentId });
-  if (!error) return true;
-  const fallback = await supabase.from('post_comments').delete().eq('id', commentId);
-  return !fallback.error;
+export async function deleteOwnCommentAny(
+  commentId?: string | null,
+  postId?: string | null,
+  body?: string | null,
+): Promise<boolean> {
+  const uuidRe = /^[0-9a-fA-F-]{36}$/;
+  const cleanCommentId = commentId && commentId.trim() ? commentId.trim() : null;
+  const cleanPostId = postId && uuidRe.test(postId) ? postId : null;
+  const { data, error } = await supabase.rpc('delete_own_comment_any', {
+    p_comment_id: cleanCommentId,
+    p_post_id: cleanPostId,
+    p_body: body ?? null,
+  });
+  if (!error && data && typeof data === 'object') {
+    const rawDel = (data as Record<string, unknown>).deleted;
+    if (typeof rawDel === 'number') return rawDel > 0;
+    if (typeof rawDel === 'boolean') return rawDel;
+  }
+  if (cleanCommentId && uuidRe.test(cleanCommentId)) {
+    const fallback = await supabase.from('post_comments').delete({ count: 'exact' }).eq('id', cleanCommentId);
+    return !fallback.error && (fallback.count ?? 0) > 0;
+  }
+  return false;
 }
 
 export interface EngagementResult {
@@ -1915,7 +1987,7 @@ export async function listMessageReaders(
         handle: String(r.handle || ''),
         displayName: String(r.display_name || r.handle || ''),
         avatarUrl: r.avatar_url || undefined,
-        isSquare: tier.startsWith('org_') && r.avatar_shape === 'square',
+        isSquare: resolveAvatarShape(tier, r.avatar_shape) === 'square',
         verified: tier !== 'free' && tier !== '',
         isGov: tier === 'gov' || tier === 'gov_school',
         affiliatedOrg: r.affiliated_org || undefined,
@@ -1936,6 +2008,72 @@ export async function recordStoryView(storyId: string): Promise<{ ok: boolean; v
   const { data, error } = await supabase.rpc('record_story_view', { p_story_id: storyId });
   if (error || !data) return { ok: false };
   return { ok: Boolean((data as any).ok), viewsCount: Number((data as any).views_count ?? 0), likesCount: Number((data as any).likes_count ?? 0) };
+}
+
+export async function batchRecordPostViews(
+  events: Array<{
+    post_id: string;
+    dwell_ms: number;
+    watch_ratio?: number;
+    completed?: boolean;
+    rewatches?: number;
+    skipped?: boolean;
+    detail_opened?: boolean;
+  }>,
+): Promise<Record<string, number> | null> {
+  if (!events.length) return null;
+  const { data, error } = await supabase.rpc('batch_record_post_views', { p_events: events });
+  if (error || !data || !(data as any).ok) return null;
+  const counts = (data as any).counts;
+  if (!counts || typeof counts !== 'object') return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(counts)) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) out[k] = n;
+  }
+  return out;
+}
+
+export async function fetchMyRankingSignals(): Promise<import('./feedTelemetry').RankingSignals | null> {
+  const { data, error } = await supabase.rpc('get_my_ranking_signals');
+  if (error || !data || !(data as any).ok) return null;
+  const d = data as any;
+  const authorSignals: Record<string, import('./feedTelemetry').AuthorSignal> = {};
+  if (d.author_signals && typeof d.author_signals === 'object') {
+    for (const [handle, raw] of Object.entries(d.author_signals)) {
+      const r = raw as any;
+      authorSignals[handle.toLowerCase()] = {
+        score: Number(r?.score || 0),
+        dwellMs: Number(r?.dwell_ms || 0),
+        views: Number(r?.views || 0),
+        skips: Number(r?.skips || 0),
+        engagements: Number(r?.engagements || 0),
+      };
+    }
+  }
+  const topicWeights: Record<string, number> = {};
+  if (d.topic_weights && typeof d.topic_weights === 'object') {
+    for (const [topic, score] of Object.entries(d.topic_weights)) {
+      const n = Number(score);
+      if (Number.isFinite(n)) topicWeights[topic.toLowerCase()] = n;
+    }
+  }
+  return {
+    interests: Array.isArray(d.interests) ? d.interests.map((x: any) => String(x)) : [],
+    campus: String(d.campus || ''),
+    homeHub: String(d.home_hub || ''),
+    followingHandles: new Set(Array.isArray(d.following_handles) ? d.following_handles.map((x: any) => String(x).toLowerCase()) : []),
+    joinedSquads: new Set(Array.isArray(d.joined_squads) ? d.joined_squads.map((x: any) => String(x).toLowerCase()) : []),
+    topicWeights,
+    authorSignals,
+  };
+}
+
+export async function seedOnboardingInterestSignals(interests: string[]): Promise<boolean> {
+  const clean = interests.map((s) => s.trim()).filter(Boolean);
+  if (!clean.length) return true;
+  const { data, error } = await supabase.rpc('seed_onboarding_interest_signals', { p_interests: clean });
+  return !error && Boolean((data as any)?.ok);
 }
 
 export async function toggleStoryLike(storyId: string): Promise<{ ok: boolean; liked?: boolean; viewsCount?: number; likesCount?: number }> {
@@ -1959,7 +2097,7 @@ export async function listStoryViewers(storyId: string): Promise<import('../type
       handle: String(v.handle || ''),
       displayName: String(v.display_name || v.handle || ''),
       avatarUrl: v.avatar_url || undefined,
-      avatarShape: tier.startsWith('org_') && v.avatar_shape === 'square' ? 'square' : 'circle',
+      avatarShape: resolveAvatarShape(tier, v.avatar_shape),
       verified: tier !== 'free' && tier !== '',
       isOrg: tier.startsWith('org_'),
       isGov: tier === 'gov' || tier === 'gov_school',
@@ -2016,7 +2154,7 @@ function mapRepostedCommentRows(data: any[]): import('../types').RepostedComment
         authorName: isAnon ? 'Anonymous' : String(o.display_name || o.handle || 'Member'),
         handle: isAnon ? 'anonymous' : String(o.handle || ''),
         avatarUrl: isAnon ? undefined : o.avatar_url || undefined,
-        avatarShape: !isAnon && tier.startsWith('org_') && o.avatar_shape === 'square' ? 'square' : 'circle',
+        avatarShape: isAnon ? 'circle' : resolveAvatarShape(tier, o.avatar_shape),
         verified: !isAnon && tier !== 'free' && tier !== '',
         isOrg: !isAnon && tier.startsWith('org_'),
         isGov: !isAnon && (tier === 'gov' || tier === 'gov_school'),
@@ -2076,36 +2214,35 @@ export async function fetchSinglePostByIdWithComments(
   const kind: 'pulse' | 'squad' | 'reel' = r.kind === 'squad' ? 'squad' : r.kind === 'reel' ? 'reel' : 'pulse';
 
   if (kind === 'reel') {
-    const topMap = new Map<string, any>();
-    const repliesByParent = new Map<string, any[]>();
-    for (const c of cRows) {
-      const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
-      const node = {
-        id: String(c.id),
-        user: ca.handle,
-        initials: ca.initials,
-        accentColor: ca.accentColor,
-        avatarUrl: ca.avatarUrl,
-        verified: ca.verified,
-        isOrg: Boolean(ca.subscriptionTier?.startsWith('org_') || ca.avatarShape === 'square'),
-        isGov: ca.isGov,
-        affiliatedOrg: ca.affiliatedOrg,
-        affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
-        text: String(c.body || ''),
-        timeAgo: relativeTime(c.created_at),
-        likes: Number(c.likes_count || 0),
-        reposts: Number(c.reposts_count || 0),
-        replies: [] as any[],
-      };
-      if (!c.parent_comment_id) topMap.set(node.id, node);
-      else {
-        const pid = String(c.parent_comment_id);
-        const arr = repliesByParent.get(pid) || [];
-        arr.push(node);
-        repliesByParent.set(pid, arr);
-      }
-    }
-    const comments = Array.from(topMap.values()).map((t) => ({ ...t, replies: repliesByParent.get(t.id) || [] }));
+    const reelAuthorId = String(r.author_id || '');
+    const comments = assembleReelCommentTree(
+      cRows.map((c) => {
+        const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
+        const cAuthorId = String(c.author_id || '');
+        return {
+          parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+          item: {
+            id: String(c.id),
+            authorId: cAuthorId,
+            user: ca.handle,
+            initials: ca.initials,
+            color: ca.accentColor,
+            avatarUrl: ca.avatarUrl,
+            verified: ca.verified,
+            isOrg: Boolean(ca.subscriptionTier?.startsWith('org_') || ca.avatarShape === 'square'),
+            isGov: ca.isGov,
+            isCreator: Boolean(reelAuthorId && cAuthorId === reelAuthorId),
+            affiliatedOrg: ca.affiliatedOrg,
+            affiliatedOrgAvatarUrl: ca.affiliatedOrgAvatarUrl,
+            text: String(c.body || ''),
+            timeAgo: relativeTime(c.created_at),
+            likes: Number(c.likes_count || 0),
+            reposts: Number(c.reposts_count || 0),
+            replies: [],
+          },
+        };
+      }),
+    );
     const vid = mediaItems.find((m) => m.type === 'video')?.url || mediaItems[0]?.url;
     const poster = mediaItems[0]?.thumbnailUrl || mediaItems.find((m) => m.type === 'image')?.url;
     return {
@@ -2120,7 +2257,7 @@ export async function fetchSinglePostByIdWithComments(
         videoPosterUrl: poster || '',
         durationSec: Number(r.duration_sec || 0),
         likes: Number(r.likes_count || 0),
-        commentCount: Math.max(Number(r.replies_count || 0), comments.length),
+        commentCount: Math.max(Number(r.replies_count || 0), cRows.length),
         reposts: Number(r.reposts_count || 0),
         shares: 0,
         badgeText: r.is_live_pk ? 'LIVE PK' : 'REEL',
@@ -2132,39 +2269,37 @@ export async function fetchSinglePostByIdWithComments(
   }
 
   if (kind === 'squad') {
-    const byId = new Map<string, any>();
-    const children = new Map<string, string[]>();
-    const roots: string[] = [];
-    for (const c of cRows) {
-      const isAnon = Boolean(c.anonymous_mask);
-      const ca = !isAnon && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Anonymous', handle: 'Anonymous' };
-      const id = String(c.id);
-      byId.set(id, {
-        id,
-        author: isAnon ? 'Anonymous' : ca.handle,
-        authorAvatarUrl: isAnon ? undefined : ca.avatarUrl,
-        authorAvatarShape: isAnon ? 'circle' : ca.avatarShape,
-        authorVerified: !isAnon && Boolean(ca.verified),
-        authorIsGov: !isAnon && Boolean(ca.isGov),
-        affiliatedOrg: isAnon ? undefined : ca.affiliatedOrg,
-        affiliatedOrgAvatarUrl: isAnon ? undefined : ca.affiliatedOrgAvatarUrl,
-        campus: r.campus || 'ALL',
-        timeAgo: relativeTime(c.created_at),
-        body: String(c.body || ''),
-        score: Number(c.likes_count || 0),
-        reposts: Number(c.reposts_count || 0),
-        quotes: Number(c.quotes_count || 0),
-        anonymousMask: isAnon,
-        children: [],
-      });
-      if (!c.parent_comment_id) roots.push(id);
-      else {
-        const pid = String(c.parent_comment_id);
-        children.set(pid, [...(children.get(pid) || []), id]);
-      }
-    }
-    const build = (cid: string): any => ({ ...byId.get(cid), children: (children.get(cid) || []).map(build) });
-    const comments = roots.filter((id) => byId.has(id)).map(build);
+    const postAuthorId = String(r.author_id || '');
+    const comments = assembleSquadCommentTree(
+      cRows.map((c) => {
+        const isAnon = Boolean(c.anonymous_mask);
+        const ca = !isAnon && c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Anonymous', handle: 'Anonymous' };
+        const cAuthorId = String(c.author_id || '');
+        return {
+          parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+          item: {
+            id: String(c.id),
+            authorId: cAuthorId,
+            author: isAnon ? 'Anonymous' : ca.handle,
+            authorAvatarUrl: isAnon ? undefined : ca.avatarUrl,
+            authorAvatarShape: isAnon ? 'circle' : ca.avatarShape,
+            authorVerified: !isAnon && Boolean(ca.verified),
+            authorIsGov: !isAnon && Boolean(ca.isGov),
+            affiliatedOrg: isAnon ? undefined : ca.affiliatedOrg,
+            affiliatedOrgAvatarUrl: isAnon ? undefined : ca.affiliatedOrgAvatarUrl,
+            campus: r.campus || 'ALL',
+            timeAgo: relativeTime(c.created_at),
+            body: String(c.body || ''),
+            score: Number(c.likes_count || 0),
+            reposts: Number(c.reposts_count || 0),
+            quotes: Number(c.quotes_count || 0),
+            isOp: Boolean(postAuthorId && cAuthorId === postAuthorId),
+            anonymousMask: isAnon,
+            children: [],
+          },
+        };
+      }),
+    );
     return {
       kind: 'squad',
       communitySlug: r.community_slug || 'k/general',
@@ -2186,37 +2321,35 @@ export async function fetchSinglePostByIdWithComments(
         mediaItems,
         imageUrl: mediaItems[0]?.url,
         score: Number(r.upvotes_count || 0) - Number(r.downvotes_count || 0),
+        replyCount: Math.max(Number(r.replies_count || 0), cRows.length),
         reposts: Number(r.reposts_count || 0),
         comments,
       },
     };
   }
 
-  const byId = new Map<string, any>();
-  const children = new Map<string, string[]>();
-  const roots: string[] = [];
-  for (const c of cRows) {
-    const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
-    const id = String(c.id);
-    byId.set(id, {
-      id,
-      author: ca,
-      body: String(c.body || ''),
-      timeAgo: relativeTime(c.created_at),
-      likes: Number(c.likes_count || 0),
-      reposts: Number(c.reposts_count || 0),
-      bookmarks: Number(c.bookmarks_count || 0),
-      quotes: Number(c.quotes_count || 0),
-      mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
-      replies: [],
-    });
-    if (!c.parent_comment_id) roots.push(id);
-    else {
-      const pid = String(c.parent_comment_id);
-      children.set(pid, [...(children.get(pid) || []), id]);
-    }
-  }
-  const build = (cid: string): any => ({ ...byId.get(cid), replies: (children.get(cid) || []).map(build) });
+  const pReplies = assemblePulseReplyTree(
+    cRows.map((c) => {
+      const ca = c.author ? mapProfileRow(c.author) : { ...EMPTY_PROFILE, name: 'Kruz User', handle: 'kruz_user' };
+      return {
+        parentId: c.parent_comment_id ? String(c.parent_comment_id) : null,
+        item: {
+          id: String(c.id),
+          authorId: String(c.author_id || ''),
+          author: ca,
+          body: String(c.body || ''),
+          timeAgo: relativeTime(c.created_at),
+          likes: Number(c.likes_count || 0),
+          reposts: Number(c.reposts_count || 0),
+          bookmarks: Number(c.bookmarks_count || 0),
+          quotes: Number(c.quotes_count || 0),
+          imageUrl: c.media_url ? String(c.media_url) : undefined,
+          mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
+          replies: [],
+        },
+      };
+    }),
+  );
   return {
     kind: 'pulse',
     pulse: {
@@ -2233,7 +2366,7 @@ export async function fetchSinglePostByIdWithComments(
       bookmarks: Number(r.bookmarks_count || 0),
       mediaItems,
       imageUrl: mediaItems[0]?.url,
-      replies: roots.filter((id) => byId.has(id)).map(build),
+      replies: pReplies,
     } as PulsePost,
   };
 }
@@ -2252,7 +2385,7 @@ export async function listBookmarkedComments(limit = 50): Promise<import('../typ
       authorName: String(b.display_name || b.handle || ''),
       handle: String(b.handle || ''),
       avatarUrl: b.avatar_url || undefined,
-      avatarShape: tier.startsWith('org_') && b.avatar_shape === 'square' ? 'square' : 'circle',
+      avatarShape: resolveAvatarShape(tier, b.avatar_shape),
       verified: tier !== 'free' && tier !== '',
       isOrg: tier.startsWith('org_'),
       isGov: tier === 'gov' || tier === 'gov_school',
@@ -2276,7 +2409,7 @@ export function mapSpaceRow(sp: any, myReminderIds: Set<string> = new Set()): Au
     statusRaw === 'scheduled' ? 'scheduled' : statusRaw === 'ended' ? 'ended' : 'live';
   const hostTier = String(sp?.host?.account_tier || 'free').toLowerCase();
   const hostIsOrg = hostTier.startsWith('org_');
-  const hostIsSquare = hostIsOrg && String(sp?.host?.avatar_shape || '') === 'square';
+  const hostIsSquare = resolveAvatarShape(hostTier, sp?.host?.avatar_shape) === 'square';
   const hostVerified = hostTier !== 'free' && hostTier.length > 0;
   const hostIsGov = hostTier === 'gov' || hostTier === 'gov_school';
   return {
@@ -2529,7 +2662,7 @@ export async function getSpaceRoomState(spaceId: string): Promise<SpaceRoomState
             handle: String(p.handle || 'user'),
             avatarUrl: p.avatar_url || undefined,
             accountTier: tier,
-            avatarShape: tier.startsWith('org_') && String(p.avatar_shape || 'circle') === 'square' ? 'square' : 'circle',
+            avatarShape: resolveAvatarShape(tier, p.avatar_shape),
             affiliatedOrg: p.affiliated_org || undefined,
             affiliatedOrgAvatarUrl: p.affiliated_org_avatar_url || undefined,
             role: p.role === 'host' || p.role === 'cohost' || p.role === 'speaker' ? p.role : 'listener',
@@ -2549,7 +2682,7 @@ export async function getSpaceRoomState(spaceId: string): Promise<SpaceRoomState
             handle: String(m.handle || 'user'),
             avatarUrl: m.avatar_url || undefined,
             accountTier: tier,
-            avatarShape: tier.startsWith('org_') && String(m.avatar_shape || 'circle') === 'square' ? 'square' : 'circle',
+            avatarShape: resolveAvatarShape(tier, m.avatar_shape),
             body: String(m.body || ''),
             createdAt: String(m.created_at || ''),
           };
@@ -2701,6 +2834,7 @@ export function mapVibePeerPayload(raw: unknown): VibePeer | null {
     initials,
     videoPosterUrl: String(r.avatar_url || ''),
     avatarUrl: String(r.avatar_url || ''),
+    avatarShape: resolveAvatarShape(tier, r.avatar_shape),
     accentColor: '#FF4F04',
     verifiedEdu: Boolean(r.verified_edu || (tier !== 'free' && tier !== '')),
     kycVerified: tier !== 'free' && tier !== '',

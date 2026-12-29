@@ -114,6 +114,9 @@ fun PulseFeedScreen(
     focusCommentNonce: Int = 0,
     expandSpacesNonce: Int = 0,
     repostedComments: List<com.kruz.app.model.RepostedCommentItem> = emptyList(),
+    rankingSignals: com.kruz.app.core.KruzRankingSignals = com.kruz.app.core.KruzRankingSignals(),
+    rankingEpoch: Int = 0,
+    onRefreshFeed: () -> Unit = {},
     onOpenRepostedComment: (com.kruz.app.model.RepostedCommentItem) -> Unit = {},
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
@@ -149,6 +152,7 @@ fun PulseFeedScreen(
     onShareReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onVotePoll: (String, String) -> Unit,
     onAddReply: (String, String, String?, String?) -> Unit,
+    onDeleteReply: (String, String, String) -> Unit = { _, _, _ -> },
     onAppendToThread: (rootPostId: String, lastPostId: String, nextPosition: Int, body: String) -> Unit = { _, _, _, _ -> },
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
@@ -277,17 +281,41 @@ fun PulseFeedScreen(
         )
     }
 
-    fun replyMenuActions(replyId: String, handle: String): List<KruzMenuAction> = listOf(
-        KruzMenuAction("Hide reply", KruzIcons.EyeSlash) {
-            hiddenReplyIds = hiddenReplyIds + replyId
-            onToast("Reply hidden")
-        },
-        KruzMenuAction("Mute @$handle", KruzIcons.User) {
-            mutedHandles = mutedHandles + handle
-            onToast("Muted @$handle")
-        },
-        KruzMenuAction("Report reply", KruzIcons.FlagFill, destructive = true) { onToast("Report submitted") },
-    )
+    fun replyMenuActions(
+        reply: PulseReplyItem,
+        postId: String,
+        parentReplyId: String? = null,
+    ): List<KruzMenuAction> {
+        val isSelf = (!currentUserId.isNullOrBlank() && reply.authorId == currentUserId) ||
+            (currentUserHandle.isNotBlank() && normHandle(reply.handle) == normHandle(currentUserHandle))
+        return buildList {
+            if (isSelf) {
+                add(
+                    KruzMenuAction("Delete reply", KruzIcons.XBold, destructive = true) {
+                        onDeleteReply(postId, reply.id, reply.body)
+                        if (focusedReplyId == reply.id) focusedReplyId = parentReplyId
+                        if (replyTarget?.first == reply.id) replyTarget = null
+                        onToast("Reply deleted")
+                    },
+                )
+            }
+            add(
+                KruzMenuAction("Hide reply", KruzIcons.EyeSlash) {
+                    hiddenReplyIds = hiddenReplyIds + reply.id
+                    onToast("Reply hidden")
+                },
+            )
+            if (!isSelf) {
+                add(
+                    KruzMenuAction("Mute @${reply.handle}", KruzIcons.User) {
+                        mutedHandles = mutedHandles + reply.handle
+                        onToast("Muted @${reply.handle}")
+                    },
+                )
+                add(KruzMenuAction("Report reply", KruzIcons.FlagFill, destructive = true) { onToast("Report submitted") })
+            }
+        }
+    }
 
     LaunchedEffect(expandSpacesNonce) {
         if (expandSpacesNonce > 0) showSpaces = true
@@ -314,7 +342,7 @@ fun PulseFeedScreen(
         val focalInitials = focalReply?.initials ?: activePost.initials
         val focalAccent = focalReply?.accentHex ?: activePost.accentHex
         val focalAvatar = focalReply?.avatarRes ?: activePost.avatarRes
-        val focalAvatarUrl = if (focalReply == null) activePost.avatarUrl else null
+        val focalAvatarUrl = focalReply?.avatarUrl ?: activePost.avatarUrl
         val focalSquare = focalReply?.isSquareAvatar ?: activePost.isSquareAvatar
         val focalVerified = focalReply?.verified ?: activePost.verified
         val focalIsGov = if (focalReply == null) activePost.isGov else false
@@ -386,7 +414,11 @@ fun PulseFeedScreen(
                             }
                         }
                         KruzMoreMenu(
-                            items = if (focalReply != null) replyMenuActions(focalReply.id, focalHandle) else postMenuActions(activePost),
+                            items = if (focalReply != null) {
+                                replyMenuActions(focalReply, activePost.id, ancestorReplies.lastOrNull()?.id)
+                            } else {
+                                postMenuActions(activePost)
+                            },
                             iconSize = 21.dp,
                             tint = p.inkSecondary,
                         )
@@ -410,8 +442,13 @@ fun PulseFeedScreen(
                             initials = activePost.initials,
                             accentHex = activePost.accentHex,
                             avatarRes = activePost.avatarRes,
+                            avatarUrl = activePost.avatarUrl,
+                            isSelfAvatar = currentUserHandle.isNotBlank() && activePost.handle.equals(currentUserHandle, ignoreCase = true),
                             isSquare = activePost.isSquareAvatar,
                             verified = activePost.verified,
+                            isGov = activePost.isGov,
+                            affiliatedOrg = activePost.affiliatedOrg,
+                            affiliatedOrgAvatarUrl = activePost.affiliatedOrgAvatarUrl,
                             timeAgo = activePost.timeAgo,
                             body = activePost.body,
                             imageRes = activePost.imageRes,
@@ -433,8 +470,13 @@ fun PulseFeedScreen(
                             initials = anc.initials,
                             accentHex = anc.accentHex,
                             avatarRes = anc.avatarRes,
+                            avatarUrl = anc.avatarUrl,
+                            isSelfAvatar = currentUserHandle.isNotBlank() && anc.handle.equals(currentUserHandle, ignoreCase = true),
                             isSquare = anc.isSquareAvatar,
                             verified = anc.verified,
+                            isGov = anc.isGov,
+                            affiliatedOrg = anc.affiliatedOrg,
+                            affiliatedOrgAvatarUrl = anc.affiliatedOrgAvatarUrl,
                             timeAgo = anc.timeAgo,
                             body = anc.body,
                             imageRes = anc.imageRes,
@@ -979,7 +1021,7 @@ fun PulseFeedScreen(
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
                                 onOpenCommunity = onOpenCommunity,
-                                menuActions = replyMenuActions(reply.id, reply.handle),
+                                menuActions = replyMenuActions(reply, activePost.id, focalReply?.id),
                             )
                             reply.replies.forEachIndexed { idx, child ->
                                 val hasMore = child.replies.isNotEmpty()
@@ -997,7 +1039,7 @@ fun PulseFeedScreen(
                                     onOpenProfile = onOpenProfile,
                                     onSearchHashtag = onSearchHashtag,
                                     onOpenCommunity = onOpenCommunity,
-                                    menuActions = replyMenuActions(child.id, child.handle),
+                                    menuActions = replyMenuActions(child, activePost.id, reply.id),
                                 )
                                 if (hasMore) {
                                     Text(
@@ -1215,29 +1257,46 @@ fun PulseFeedScreen(
         return
     }
 
-    val filtered = remember(posts, hiddenPostIds, mutedHandles, subTab, campus) {
+    val postOrderKey = remember(posts) { posts.joinToString(",") { it.id } }
+    val orderedIds = remember(postOrderKey, hiddenPostIds, mutedHandles, subTab, campus, rankingEpoch) {
         val base = posts.filter {
             if (hiddenPostIds.contains(it.id) || mutedHandles.contains(it.handle)) return@filter false
             when (subTab) {
                 1 -> it.category == "campus" || it.campus == campus
-                2 -> it.category == "following" || it.verified
+                2 -> {
+                    val hKey = it.handle.removePrefix("@").lowercase()
+                    it.category == "following" || rankingSignals.followingHandles.contains(hKey)
+                }
                 else -> true
             }
         }
-        if (subTab != 0) base
+        if (subTab != 0) base.map { it.id }
         else {
             val fresh = base.filter { it.timeAgo == "now" }
             val rest = base.filterNot { it.timeAgo == "now" }
-            val scores = KruzRustEngine.rankForYouBatch(
+            val scores = KruzRustEngine.rankForYouV16Batch(
                 rest.map { post ->
                     val authorReplies = post.replies.count { it.handle == post.handle }.toDouble()
-                    val ageH = when {
-                        post.timeAgo.endsWith("m") -> (post.timeAgo.dropLast(1).toDoubleOrNull() ?: 15.0) / 60.0
-                        post.timeAgo.endsWith("h") -> post.timeAgo.dropLast(1).toDoubleOrNull() ?: 2.0
-                        post.timeAgo.endsWith("d") -> (post.timeAgo.dropLast(1).toDoubleOrNull() ?: 1.0) * 24.0
-                        else -> 2.0
+                    val ageH = com.kruz.app.core.parseRelativeAgeHours(post.timeAgo)
+                    val authorKey = post.handle.removePrefix("@").lowercase()
+                    val topics = com.kruz.app.core.inferPostTopics(post.topic, null, post.body)
+                    val (overlap, topicWeight) = com.kruz.app.core.computeTopicAffinityInputs(rankingSignals, topics)
+                    val aSig = rankingSignals.authorSignals[authorKey]
+                    val affinity = KruzRustEngine.computeAffinityV16(
+                        isFollowing = rankingSignals.followingHandles.contains(authorKey),
+                        campusMatch = post.campus == campus,
+                        interestOverlap = overlap,
+                        authorDwellSecs = (aSig?.dwellMs ?: 0L) / 1000.0,
+                        authorSkips = (aSig?.skips ?: 0).toDouble(),
+                        authorEngagements = (aSig?.engagements ?: 0).toDouble(),
+                        topicWeight = topicWeight,
+                    )
+                    val dwellSecs = when {
+                        post.avgDwellMs > 0 -> post.avgDwellMs / 1000.0
+                        aSig != null && aSig.views > 0 -> (aSig.dwellMs.toDouble() / aSig.views) / 1000.0
+                        else -> 3.0
                     }
-                    ForYouRankInput(
+                    com.kruz.app.core.ForYouRankInputV16(
                         likes = post.likes.toDouble(),
                         replies = post.replies.size.toDouble(),
                         authorReplies = authorReplies,
@@ -1245,21 +1304,79 @@ fun PulseFeedScreen(
                         quotes = post.quotes.toDouble(),
                         bookmarks = post.bookmarks.toDouble(),
                         views = post.views.toDouble(),
+                        dwellSecs = dwellSecs,
                         ageHours = ageH,
-                        affinity = if (post.campus == campus) 1.25 else 1.0,
+                        affinity = affinity,
+                        negSignals = (aSig?.skips ?: 0) * 0.2,
+                        skips = post.skips.toDouble(),
+                        isFreshExplore = ageH < 6.0 && post.views < 50,
                     )
                 },
             )
-            fresh + KruzRustEngine.applyAuthorDiversity(rest, scores) { it.handle }
+            (fresh + KruzRustEngine.applyAuthorDiversity(rest, scores) { it.handle }).map { it.id }
         }
+    }
+    val filtered = remember(orderedIds, posts) {
+        val byId = posts.associateBy { it.id }
+        orderedIds.mapNotNull { byId[it] }
     }
     val tabs = listOf("For You", campus, "Following")
 
+    // Thread detail open/close dwell telemetry
+    LaunchedEffect(openPostId) {
+        val id = openPostId
+        if (!id.isNullOrBlank()) {
+            val target = posts.find { it.id == id }
+            com.kruz.app.core.KruzFeedTelemetry.onDetailOpen(
+                id,
+                target?.handle.orEmpty(),
+                target?.let { com.kruz.app.core.inferPostTopics(it.topic, null, it.body) }.orEmpty(),
+            )
+        }
+    }
+    DisposableEffect(openPostId) {
+        val id = openPostId
+        onDispose {
+            if (!id.isNullOrBlank()) {
+                com.kruz.app.core.KruzFeedTelemetry.onDetailClose(id)
+            }
+        }
+    }
+
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
+    // Viewport >=50% visibility + dwell/skip tracker (zero-allocation snapshotFlow off main composition)
+    LaunchedEffect(listState, filtered, openPostId) {
+        if (openPostId != null) return@LaunchedEffect
+        val postById = filtered.associateBy { it.id }
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val vStart = layout.viewportStartOffset
+            val vEnd = layout.viewportEndOffset
+            buildMap<String, Pair<String, List<String>>> {
+                for (info in layout.visibleItemsInfo) {
+                    val key = info.key as? String ?: continue
+                    val post = postById[key] ?: continue
+                    val size = info.size.coerceAtLeast(1)
+                    val visStart = maxOf(info.offset, vStart)
+                    val visEnd = minOf(info.offset + size, vEnd)
+                    if ((visEnd - visStart).toFloat() / size.toFloat() >= 0.5f) {
+                        put(key, post.handle to com.kruz.app.core.inferPostTopics(post.topic, null, post.body))
+                    }
+                }
+            }
+        }.collect { visMap ->
+            com.kruz.app.core.KruzFeedTelemetry.updateVisiblePosts(visMap)
+        }
+    }
+    val refreshScope = rememberCoroutineScope()
     KruzPullToRefreshOverlay(
         topOffsetDp = topContentPadding + 148.dp,
         previewActive = previewPtr,
-        onRefresh = { onToast("Pulse refreshed") },
+        onRefresh = {
+            refreshScope.launch { com.kruz.app.core.KruzFeedTelemetry.flushNow() }
+            onRefreshFeed()
+            onToast("Pulse refreshed")
+        },
         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
     ) {
     KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
@@ -1453,12 +1570,26 @@ fun PulseFeedScreen(
             }
         }
 
-        items(filtered, key = { it.id }, contentType = { "post" }) { post ->
+        items(
+            filtered,
+            key = { it.id },
+            contentType = { post ->
+                when {
+                    post.threadChildren.isNotEmpty() -> "post_thread"
+                    post.space != null -> "post_space"
+                    post.effectiveMedia.isNotEmpty() -> "post_media"
+                    else -> "post_text"
+                }
+            },
+        ) { post ->
+            val menuActions = remember(post.id, currentUserHandle, pinnedPostId, post.bookmarked) {
+                postMenuActions(post)
+            }
             KruzPulsePostCard(
                 post = post,
                 currentUserHandle = currentUserHandle,
                 selfAvatarRes = userAvatarRes,
-                menuActions = postMenuActions(post),
+                menuActions = menuActions,
                 onOpenPost = { onOpenPost(it) },
                 onOpenQuotedPost = onOpenQuotedPost,
                 onOpenProfile = onOpenProfile,
@@ -1489,8 +1620,13 @@ private fun AncestorRow(
     initials: String,
     accentHex: Long,
     @DrawableRes avatarRes: Int?,
+    avatarUrl: String? = null,
+    isSelfAvatar: Boolean = false,
     isSquare: Boolean,
     verified: Boolean,
+    isGov: Boolean = false,
+    affiliatedOrg: String? = null,
+    affiliatedOrgAvatarUrl: String? = null,
     timeAgo: String,
     body: String,
     @DrawableRes imageRes: Int?,
@@ -1517,7 +1653,15 @@ private fun AncestorRow(
             modifier = Modifier.width(40.dp).fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            KruzAvatar(initials, accentHex, avatarRes, size = 38.dp, isSquare = isSquare)
+            KruzAvatar(
+                initials = initials,
+                colorHex = accentHex,
+                drawableRes = avatarRes,
+                avatarUrl = avatarUrl,
+                isSelfAvatar = isSelfAvatar,
+                size = 38.dp,
+                isSquare = isSquare,
+            )
             Box(
                 modifier = Modifier
                     .padding(top = 6.dp, bottom = 4.dp)
@@ -1532,7 +1676,10 @@ private fun AncestorRow(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(name, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
-                if (verified) VerifiedBadge(size = 13.dp)
+                if (verified || isGov) VerifiedBadge(size = 13.dp, isOrg = isSquare, isGov = isGov)
+                if (!affiliatedOrg.isNullOrBlank()) {
+                    KruzAffiliateBadge(orgName = affiliatedOrg, avatarUrl = affiliatedOrgAvatarUrl, size = 14.dp)
+                }
                 Text("@$handle · $timeAgo", color = p.inkMuted, fontSize = 12.5.sp)
             }
             KruzRichText(text = body, color = p.inkPrimary, fontSize = 15.sp, lineHeight = 21.sp)

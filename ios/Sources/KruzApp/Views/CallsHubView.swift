@@ -237,8 +237,17 @@ public struct CallsHubView: View {
             HStack(spacing: 12) {
                 if kind == .multi && call.participants.count >= 2 {
                     ZStack(alignment: .leading) {
-                        KruzAvatar(initials: String(call.participants[0].displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: call.participants[0].avatarUrl, size: 32)
-                        KruzAvatar(initials: String(call.participants[1].displayName.prefix(2)), colorHex: 0x3F4450, avatarUrl: call.participants[1].avatarUrl, size: 32)
+                        KruzAvatar(initials: String(call.participants[0].displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: call.participants[0].avatarUrl, size: 32, isSquare: call.participants[0].isSquareAvatar)
+                        KruzAvatar(initials: String(call.participants[1].displayName.prefix(2)), colorHex: 0x3F4450, avatarUrl: call.participants[1].avatarUrl, size: 32, isSquare: call.participants[1].isSquareAvatar)
+                            .overlay(
+                                Group {
+                                    if call.participants[1].isSquareAvatar {
+                                        RoundedRectangle(cornerRadius: 8).stroke(Color(white: 0.09), lineWidth: 1.5)
+                                    } else {
+                                        Circle().stroke(Color(white: 0.09), lineWidth: 1.5)
+                                    }
+                                }
+                            )
                             .offset(x: 16)
                     }
                     .frame(width: 48, height: 36, alignment: .leading)
@@ -248,7 +257,7 @@ public struct CallsHubView: View {
                         colorHex: 0x2E323B,
                         avatarUrl: call.groupAvatarUrl ?? call.participants.first?.avatarUrl,
                         size: 44,
-                        isSquare: kind == .group && !(call.groupAvatarUrl ?? "").isEmpty
+                        isSquare: kind == .group || (call.participants.first?.isSquareAvatar ?? false)
                     )
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -296,7 +305,7 @@ public struct CallsHubView: View {
                 .foregroundColor(.white)
             ForEach(call.participants) { p in
                 HStack(spacing: 10) {
-                    KruzAvatar(initials: String(p.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: p.avatarUrl, size: 36)
+                    KruzAvatar(initials: String(p.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: p.avatarUrl, size: 36, isSquare: p.isSquareAvatar)
                     VStack(alignment: .leading) {
                         Text(p.displayName).font(.system(size: 14, weight: .bold)).foregroundColor(.white)
                         Text("@\(p.handle) · \(p.status)").font(.system(size: 12)).foregroundColor(Color(white: 0.6))

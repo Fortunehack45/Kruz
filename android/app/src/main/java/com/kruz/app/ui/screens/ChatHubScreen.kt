@@ -93,6 +93,14 @@ import com.kruz.app.ui.theme.LocalKruzPalette
 
 private val VOICE_BAR_HEIGHTS = listOf(8, 14, 20, 12, 17, 22, 10, 16, 19, 9, 15, 11)
 
+private data class DmSearchUser(
+    val id: String,
+    val name: String,
+    val handle: String,
+    val avatarUrl: String?,
+    val isSquare: Boolean,
+)
+
 private val SENDER_ACCENTS_DARK = listOf(Color(0xFFFF7E66), Color(0xFF60A5FA), Color(0xFF34D399), Color(0xFFF472B6), Color(0xFFF5B82E))
 private val SENDER_ACCENTS_LIGHT = listOf(Color(0xFFD94426), Color(0xFF2563EB), Color(0xFF059669), Color(0xFFDB2777), Color(0xFFB45309))
 
@@ -470,7 +478,7 @@ fun ChatHubScreen(
     var discoverQuery by remember { mutableStateOf("") }
     var discoverGroups by remember { mutableStateOf<List<ChatThreadItem>>(emptyList()) }
     var dmSearchQuery by remember { mutableStateOf("") }
-    var dmResults by remember { mutableStateOf<List<Pair<Triple<String, String, String>, String?>>>(emptyList()) }
+    var dmResults by remember { mutableStateOf<List<DmSearchUser>>(emptyList()) }
     var voiceMuted by remember { mutableStateOf(false) }
 
     LaunchedEffect(showJoinServer, discoverQuery) {
@@ -523,7 +531,10 @@ fun ChatHubScreen(
                 val dName = KruzSupabaseClient.optClean(o, "display_name") ?: o.optString("handle")
                 val dHandle = KruzSupabaseClient.optClean(o, "handle").orEmpty()
                 val avUrl = KruzSupabaseClient.optClean(o, "avatar_url")
-                add(Triple(uid, dName, dHandle) to avUrl)
+                val tier = KruzSupabaseClient.optClean(o, "account_tier").orEmpty().lowercase()
+                val shape = (KruzSupabaseClient.optClean(o, "avatar_shape") ?: "square").lowercase()
+                val isSq = tier.startsWith("org_") && shape == "square"
+                add(DmSearchUser(uid, dName, dHandle, avUrl, isSq))
             }
         }
         dmResults = out
@@ -1883,11 +1894,16 @@ fun ChatHubScreen(
                                         }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                                        val isMine = m.sender == "me"
+                                        val msgAvatarUrl = if (isMine) selfAvatarUrl else (m.senderAvatarUrl ?: if (isDmRoom) openThread?.avatarUrl else null)
+                                        val msgIsSquare = if (isMine) selfIsSquare else (m.senderIsSquare || (isDmRoom && openThread?.isSquareAvatar == true))
                                         KruzAvatar(
                                             initials = authorName.split(" ").mapNotNull { it.firstOrNull() }.joinToString("").take(2),
                                             colorHex = 0xFF2E323B,
                                             drawableRes = if (isDmRoom) openThread?.avatarRes else avatarForName(authorName),
-                                            avatarUrl = if (isDmRoom) openThread?.avatarUrl else null,
+                                            avatarUrl = msgAvatarUrl,
+                                            isSelfAvatar = isMine,
+                                            isSquare = msgIsSquare,
                                             size = 32.dp,
                                         )
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -2571,6 +2587,8 @@ fun ChatHubScreen(
                             initials = srv.initials,
                             colorHex = srv.colorHex,
                             drawableRes = srv.avatarRes,
+                            avatarUrl = srv.avatarUrl,
+                            isSquare = true,
                             size = 24.dp,
                         )
                         Text(
@@ -2657,6 +2675,8 @@ fun ChatHubScreen(
                                                 initials = t.initials,
                                                 colorHex = t.accentHex,
                                                 drawableRes = t.avatarRes,
+                                                avatarUrl = t.avatarUrl,
+                                                isSquare = t.isSquareAvatar,
                                                 size = 50.dp,
                                             )
                                             Box(
@@ -3078,7 +3098,7 @@ fun ChatHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            KruzAvatar(activeServer.initials, activeServer.colorHex, activeServer.avatarRes, size = 46.dp, isSquare = true)
+                            KruzAvatar(activeServer.initials, activeServer.colorHex, activeServer.avatarRes, avatarUrl = activeServer.avatarUrl, size = 46.dp, isSquare = true)
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Text(activeServer.name, color = p.inkPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
@@ -3250,24 +3270,23 @@ fun ChatHubScreen(
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                     } else {
-                        dmResults.take(5).forEach { (triple, avUrl) ->
-                            val (uid, dName, dHandle) = triple
+                        dmResults.take(5).forEach { u ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable {
                                         showNewActionSheet = false
-                                        onStartDmWithUser(uid, dName, dHandle, avUrl)
+                                        onStartDmWithUser(u.id, u.name, u.handle, u.avatarUrl)
                                     }
                                     .padding(horizontal = 4.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                KruzAvatar(dName.take(2), 0xFF2E323B, null, avatarUrl = avUrl, size = 36.dp)
+                                KruzAvatar(u.name.take(2), 0xFF2E323B, null, avatarUrl = u.avatarUrl, isSquare = u.isSquare, size = 36.dp)
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(dName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    Text("@$dHandle", color = p.inkMuted, fontSize = 12.sp)
+                                    Text(u.name, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                    Text("@${u.handle}", color = p.inkMuted, fontSize = 12.sp)
                                 }
                             }
                         }

@@ -21,6 +21,7 @@ struct ComposeView: View {
     var quotedPost: PulsePostItem? = nil
     var userHandle: String = ""
     var userAvatarUrl: String? = nil
+    var isSelfSquare: Bool = false
     var onPublished: (() -> Void)? = nil
     var onOpenCreateSpace: (() -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
@@ -55,7 +56,7 @@ struct ComposeView: View {
     @State private var reelCaption = ""
     @State private var reelSound = "Original audio"
 
-    @State private var mentionSuggestions: [(handle: String, name: String, avatarUrl: String?)] = []
+    @State private var mentionSuggestions: [(handle: String, name: String, avatarUrl: String?, isSquare: Bool)] = []
     @State private var editingMediaIdx: Int? = nil
     @State private var publishing = false
 
@@ -69,6 +70,7 @@ struct ComposeView: View {
         quotedPost: PulsePostItem? = nil,
         userHandle: String = "",
         userAvatarUrl: String? = nil,
+        isSelfSquare: Bool = false,
         onPublished: (() -> Void)? = nil,
         onOpenCreateSpace: (() -> Void)? = nil,
         onToast: ((String) -> Void)? = nil
@@ -80,6 +82,7 @@ struct ComposeView: View {
         self.quotedPost = quotedPost
         self.userHandle = userHandle
         self.userAvatarUrl = userAvatarUrl
+        self.isSelfSquare = isSelfSquare
         self.onPublished = onPublished
         self.onOpenCreateSpace = onOpenCreateSpace
         self.onToast = onToast
@@ -199,7 +202,7 @@ struct ComposeView: View {
                                         insertMention(m.handle)
                                     } label: {
                                         HStack(spacing: 6) {
-                                            KruzAvatar(initials: String(m.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: m.avatarUrl, size: 22)
+                                            KruzAvatar(initials: String(m.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: m.avatarUrl, size: 22, isSquare: m.isSquare)
                                             Text("@\(m.handle)")
                                                 .font(.system(size: 12.5, weight: .bold))
                                                 .foregroundColor(palette.inkPrimary)
@@ -390,7 +393,8 @@ struct ComposeView: View {
                             initials: String((userHandle.isEmpty ? "K" : userHandle).prefix(2)).uppercased(),
                             colorHex: 0x2E323B,
                             avatarUrl: userAvatarUrl,
-                            size: idx == 0 ? 40 : 34
+                            size: idx == 0 ? 40 : 34,
+                            isSquare: isSelfSquare
                         )
                         if idx < threadItems.count - 1 {
                             RoundedRectangle(cornerRadius: 2)
@@ -545,7 +549,7 @@ struct ComposeView: View {
                 activeThreadIdx = threadItems.count - 1
             } label: {
                 HStack(spacing: 12) {
-                    KruzAvatar(initials: "K", colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 24)
+                    KruzAvatar(initials: "K", colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 24, isSquare: isSelfSquare)
                         .opacity(0.45)
                         .frame(width: 40)
                     Text("Add to thread")
@@ -681,13 +685,15 @@ struct ComposeView: View {
             let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
             let rows = await KruzBackendClient.shared.fetchTable(
                 "profiles",
-                query: "select=handle,display_name,avatar_url&handle=ilike.*\(enc)*&limit=6"
+                query: "select=handle,display_name,avatar_url,account_tier,avatar_shape&handle=ilike.*\(enc)*&limit=6"
             )
-            let parsed: [(String, String, String?)] = rows.compactMap { r in
+            let parsed: [(String, String, String?, Bool)] = rows.compactMap { r in
                 guard let h = r["handle"] as? String else { return nil }
                 let n = (r["display_name"] as? String) ?? h
                 let av = r["avatar_url"] as? String
-                return (h, n, av)
+                let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                return (h, n, av, tier.isOrg && shape == "square")
             }
             await MainActor.run { mentionSuggestions = parsed }
         }

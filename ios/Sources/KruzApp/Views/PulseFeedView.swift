@@ -14,6 +14,8 @@ struct PulseFeedView: View {
     var initialFocusedReplyId: String? = nil
     var focusCommentNonce: Int = 0
     var repostedComments: [RepostedCommentItem] = []
+    var rankingSignals: KruzRankingSignals = KruzRankingSignals()
+    var rankingEpoch: Int = 0
     var onOpenRepostedComment: (RepostedCommentItem) -> Void = { _ in }
     var onOpenQuotedPost: ((QuotedPostSnapshot) -> Void)? = nil
 
@@ -34,6 +36,8 @@ struct PulseFeedView: View {
     @State private var replyDraft = ""
     @State private var replySort = "Top"
     @State private var replyTargetId: String? = nil
+    @State private var replyTargetHandle: String? = nil
+    @State private var tempToRealReplyIds: [String: String] = [:]
     @State private var highlightedReplyId: String? = nil
     @State private var followingAuthors: Set<String> = []
     @State private var repostTarget: PulsePostItem? = nil
@@ -42,11 +46,86 @@ struct PulseFeedView: View {
     @State private var browserURL: URL? = nil
     @State private var showAppendThread = false
     @State private var appendThreadDraft = ""
+    @State private var orderedForYouIds: [String] = []
+    @State private var lastRankingSignature: String = ""
+
+    private var rankingSignature: String {
+        "\(subTab)|\(rankingEpoch)|\(campus)|\(posts.map { $0.id }.joined(separator: ","))"
+    }
+
+    private func recomputeOrderedForYouIds() {
+        let base = posts.filter { p in
+            switch subTab {
+            case 1: return p.campus.caseInsensitiveCompare(campus) == .orderedSame
+            case 2:
+                let h = p.handle.lowercased()
+                return followingAuthors.contains(p.handle) || rankingSignals.followingHandles.contains(h) || p.category == "following"
+            default: return true
+            }
+        }
+        guard subTab == 0 else {
+            orderedForYouIds = base.map { $0.id }
+            lastRankingSignature = rankingSignature
+            return
+        }
+        let fresh = base.filter { $0.timeAgo == "now" }
+        let rest = base.filter { $0.timeAgo != "now" }
+        let scores = rest.map { post -> Double in
+            let ageH = parseRelativeAgeHours(post.timeAgo)
+            let authorKey = post.handle.lowercased()
+            let topics = inferPostTopics(topic: post.topic, community: nil, body: post.body)
+            let (overlap, tw) = computeTopicAffinityInputs(signals: rankingSignals, topics: topics)
+            let aSig = rankingSignals.authorSignals[authorKey]
+            let isFollow = followingAuthors.contains(post.handle) || rankingSignals.followingHandles.contains(authorKey)
+            let affinity = KruzRustEngine.computeAffinityV16(
+                isFollowing: isFollow,
+                campusMatch: post.campus.caseInsensitiveCompare(campus) == .orderedSame,
+                interestOverlap: overlap,
+                authorDwellSecs: Double(aSig?.dwellMs ?? 0) / 1000.0,
+                authorSkips: Double(aSig?.skips ?? 0),
+                authorEngagements: Double(aSig?.engagements ?? 0),
+                topicWeight: tw
+            )
+            let dwellSecs: Double
+            if post.avgDwellMs > 0 {
+                dwellSecs = Double(post.avgDwellMs) / 1000.0
+            } else if let s = aSig, s.views > 0 {
+                dwellSecs = (Double(s.dwellMs) / Double(s.views)) / 1000.0
+            } else {
+                dwellSecs = 3.0
+            }
+            let authorReplies = Double(post.replies.filter { $0.handle == post.handle }.count)
+            return KruzRustEngine.rankForYouV16(
+                ForYouRankInputV16(
+                    likes: Double(post.likes),
+                    replies: Double(post.replies.count),
+                    authorReplies: authorReplies,
+                    reposts: Double(post.reposts),
+                    quotes: Double(post.quotes),
+                    bookmarks: Double(post.bookmarks),
+                    views: Double(post.views),
+                    dwellSecs: dwellSecs,
+                    ageHours: ageH,
+                    affinity: affinity,
+                    negSignals: Double(aSig?.skips ?? 0) * 0.2,
+                    skips: Double(post.skips),
+                    isFreshExplore: ageH < 6.0 && post.views < 50
+                )
+            )
+        }
+        let ranked = KruzRustEngine.applyAuthorDiversity(items: rest, scores: scores) { $0.handle }
+        orderedForYouIds = (fresh + ranked).map { $0.id }
+        lastRankingSignature = rankingSignature
+    }
 
     private var visiblePosts: [PulsePostItem] {
+        if lastRankingSignature == rankingSignature && !orderedForYouIds.isEmpty {
+            let byId = Dictionary(uniqueKeysWithValues: posts.map { ($0.id, $0) })
+            return orderedForYouIds.compactMap { byId[$0] }
+        }
         switch subTab {
         case 1: return posts.filter { $0.campus.caseInsensitiveCompare(campus) == .orderedSame }
-        case 2: return posts.filter { followingAuthors.contains($0.handle) || $0.category == "following" }
+        case 2: return posts.filter { followingAuthors.contains($0.handle) || rankingSignals.followingHandles.contains($0.handle.lowercased()) || $0.category == "following" }
         default: return posts
         }
     }
@@ -136,6 +215,18 @@ struct PulseFeedView: View {
             if let u = browserURL { KruzInAppBrowser(url: u) }
         }
         #endif
+        .onAppear { recomputeOrderedForYouIds() }
+        .onChange(of: rankingSignature) { _ in recomputeOrderedForYouIds() }
+        .onChange(of: openPostId) { newId in
+            if let pid = newId, !pid.isEmpty {
+                let target = posts.first(where: { $0.id == pid })
+                KruzFeedTelemetry.shared.onDetailOpen(
+                    postId: pid,
+                    authorHandle: target?.handle ?? "",
+                    topics: inferPostTopics(topic: target?.topic, community: nil, body: target?.body)
+                )
+            }
+        }
     }
 
     private var feedListView: some View {
@@ -254,8 +345,9 @@ struct PulseFeedView: View {
                             onOpenProfile: onOpenProfile
                         )
                     }
+                    let indexById = Dictionary(uniqueKeysWithValues: posts.enumerated().map { ($1.id, $0) })
                     ForEach(visiblePosts) { item in
-                        if let idx = posts.firstIndex(where: { $0.id == item.id }) {
+                        if let idx = indexById[item.id] {
                             KruzPulsePostCard(
                                 palette: palette,
                                 post: $posts[idx],
@@ -295,6 +387,16 @@ struct PulseFeedView: View {
                                 onUnlockSubscriber: onUnlockSubscriber,
                                 onOpenLink: { browserURL = $0 }
                             )
+                            .onAppear {
+                                KruzFeedTelemetry.shared.onCardEnter(
+                                    postId: item.id,
+                                    authorHandle: item.handle,
+                                    topics: inferPostTopics(topic: item.topic, community: nil, body: item.body)
+                                )
+                            }
+                            .onDisappear {
+                                KruzFeedTelemetry.shared.onCardExit(postId: item.id)
+                            }
                         }
                     }
                 }
@@ -328,7 +430,7 @@ struct PulseFeedView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Button { openPostId = nil; replyTargetId = nil } label: {
+                Button { openPostId = nil; replyTargetId = nil; replyTargetHandle = nil } label: {
                     Image(systemName: "arrow.left")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(palette.inkPrimary)
@@ -417,7 +519,7 @@ struct PulseFeedView: View {
 
                         HStack {
                             HStack(spacing: 22) {
-                                Button { replyTargetId = nil } label: { Image(systemName: "bubble.left") }
+                                Button { replyTargetId = nil; replyTargetHandle = nil } label: { Image(systemName: "bubble.left") }
                                 Button {
                                     post.wrappedValue.liked.toggle()
                                     post.wrappedValue.likes = max(0, post.wrappedValue.likes + (post.wrappedValue.liked ? 1 : -1))
@@ -670,18 +772,18 @@ struct PulseFeedView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 4) {
-                    Text(replyTargetId == nil ? "Replying to" : "Replying to comment").foregroundColor(palette.inkMuted)
-                    Text("@\(p.handle)").foregroundColor(palette.brand)
+                    Text("Replying to").foregroundColor(palette.inkMuted)
+                    Text("@\(replyTargetHandle ?? p.handle)").foregroundColor(palette.brand)
                     if replyTargetId != nil {
                         Spacer()
-                        Button("Cancel") { replyTargetId = nil }.foregroundColor(palette.inkMuted)
+                        Button("Cancel") { replyTargetId = nil; replyTargetHandle = nil }.foregroundColor(palette.inkMuted)
                     }
                 }
                 .font(.system(size: 12.5))
                 .padding(.leading, 44)
 
                 HStack(spacing: 9) {
-                    KruzAvatar(initials: "K", colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 34)
+                    KruzAvatar(initials: "K", colorHex: 0x2E323B, avatarUrl: userAvatarUrl, size: 34, isSquare: isSelfSquare)
                     TextField("Reply to @\(p.handle)", text: $replyDraft)
                         .font(.system(size: 14))
                         .padding(.horizontal, 14)
@@ -692,8 +794,9 @@ struct PulseFeedView: View {
                     Button {
                         let trimmed = replyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
+                        let tempId = UUID().uuidString
                         let newReply = PulseReplyItem(
-                            id: UUID().uuidString,
+                            id: tempId,
                             authorId: KruzBackendClient.shared.currentUserId ?? "",
                             authorName: "You",
                             handle: userHandle.isEmpty ? "you" : userHandle,
@@ -710,10 +813,20 @@ struct PulseFeedView: View {
                         } else {
                             post.wrappedValue.replies.append(newReply)
                         }
-                        let parent = replyTargetId
+                        let rawParent = replyTargetId
+                        let resolvedParent = rawParent.map { tempToRealReplyIds[$0] ?? $0 }
                         replyDraft = ""
                         replyTargetId = nil
-                        Task { _ = await KruzBackendClient.shared.insertComment(postId: p.id, body: trimmed, parentId: parent) }
+                        replyTargetHandle = nil
+                        Task {
+                            if let row = await KruzBackendClient.shared.insertComment(postId: p.id, body: trimmed, parentId: resolvedParent),
+                               let realId = row["id"] as? String, !realId.isEmpty {
+                                await MainActor.run {
+                                    tempToRealReplyIds[tempId] = realId
+                                    mutateReply(in: &post.wrappedValue.replies, id: tempId) { r in r.id = realId }
+                                }
+                            }
+                        }
                     } label: {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 15, weight: .bold))
@@ -768,7 +881,10 @@ struct PulseFeedView: View {
                 Text(reply.body).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
                 HStack {
                     HStack(spacing: 18) {
-                        Button { replyTargetId = reply.id } label: {
+                        Button {
+                            replyTargetId = reply.id
+                            replyTargetHandle = reply.handle
+                        } label: {
                             Label("\(reply.replies.count)", systemImage: "bubble.left")
                         }
                         Button {
@@ -790,6 +906,34 @@ struct PulseFeedView: View {
                         } label: {
                             Label("\(reply.reposts)", systemImage: "arrow.2.squarepath")
                                 .foregroundColor(reply.reposted ? palette.emerald : palette.inkSecondary)
+                        }
+                        if (!reply.authorId.isEmpty && reply.authorId == KruzBackendClient.shared.currentUserId) ||
+                            (!userHandle.isEmpty && reply.handle.caseInsensitiveCompare(userHandle) == .orderedSame) {
+                            Button {
+                                let snapshot = postBinding.wrappedValue.replies
+                                let targetId = reply.id
+                                let targetBody = reply.body
+                                let postId = postBinding.wrappedValue.id
+                                _ = removeReply(in: &postBinding.wrappedValue.replies, id: targetId)
+                                if replyTargetId == targetId {
+                                    replyTargetId = nil
+                                    replyTargetHandle = nil
+                                }
+                                let resolvedId = tempToRealReplyIds[targetId] ?? targetId
+                                Task {
+                                    let ok = await KruzBackendClient.shared.deleteOwnCommentAny(commentId: resolvedId, postId: postId, body: targetBody)
+                                    await MainActor.run {
+                                        if !ok {
+                                            postBinding.wrappedValue.replies = snapshot
+                                            onToast?("Could not delete reply")
+                                        } else {
+                                            onToast?("Reply deleted")
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Text("Delete").fontWeight(.semibold).foregroundColor(palette.crimson)
+                            }
                         }
                     }
                     Spacer()
@@ -856,5 +1000,27 @@ struct PulseFeedView: View {
                 mutateReply(in: &list[i].replies, id: id, transform: transform)
             }
         }
+    }
+
+    private func countAllReplies(_ list: [PulseReplyItem]) -> Int {
+        list.reduce(0) { $0 + 1 + countAllReplies($1.replies) }
+    }
+
+    @discardableResult
+    private func removeReply(in list: inout [PulseReplyItem], id: String) -> Int {
+        var removed = 0
+        var next: [PulseReplyItem] = []
+        for var item in list {
+            if item.id == id {
+                removed += 1 + countAllReplies(item.replies)
+            } else {
+                if !item.replies.isEmpty {
+                    removed += removeReply(in: &item.replies, id: id)
+                }
+                next.append(item)
+            }
+        }
+        list = next
+        return removed
     }
 }

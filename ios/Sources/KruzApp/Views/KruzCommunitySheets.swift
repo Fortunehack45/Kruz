@@ -6,6 +6,7 @@ struct CommunityMemberEntry: Identifiable {
     let handle: String
     let displayName: String
     let avatarUrl: String?
+    var isSquareAvatar: Bool = false
     var role: String // "admin" | "moderator" | "member"
 }
 
@@ -164,7 +165,7 @@ struct CommunityDetailView: View {
                         } else {
                             ForEach(members) { m in
                                 HStack(spacing: 10) {
-                                    KruzAvatar(initials: String(m.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: m.avatarUrl, size: 36)
+                                    KruzAvatar(initials: String(m.displayName.prefix(2)), colorHex: 0x2E323B, avatarUrl: m.avatarUrl, size: 36, isSquare: m.isSquareAvatar)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(m.displayName).font(.system(size: 14, weight: .bold)).foregroundColor(palette.inkPrimary)
                                         Text("@\(m.handle) · \(m.role.capitalized)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
@@ -214,11 +215,14 @@ struct CommunityDetailView: View {
             let rows = await KruzBackendClient.shared.listCommunityMembers(slug: community.slug)
             let parsed = rows.compactMap { r -> CommunityMemberEntry? in
                 guard let uid = r["user_id"] as? String else { return nil }
+                let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
                 return CommunityMemberEntry(
                     id: uid,
                     handle: (r["handle"] as? String) ?? "user",
                     displayName: (r["display_name"] as? String) ?? "Member",
                     avatarUrl: r["avatar_url"] as? String,
+                    isSquareAvatar: tier.isOrg && shape == "square",
                     role: ((r["role"] as? String) ?? "member").lowercased()
                 )
             }

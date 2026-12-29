@@ -90,6 +90,7 @@ fun ReelsScreen(
     initialOpenComments: Boolean = false,
     initialCommentId: String? = null,
     focusCommentNonce: Int = 0,
+    currentUserId: String? = null,
     currentUserHandle: String = "",
     @DrawableRes userAvatarRes: Int? = null,
     userAvatarUrl: String? = null,
@@ -97,6 +98,8 @@ fun ReelsScreen(
     selfIsOrg: Boolean = false,
     selfIsGov: Boolean = false,
     repostedReelNotes: Map<String, String> = emptyMap(),
+    rankingSignals: com.kruz.app.core.KruzRankingSignals = com.kruz.app.core.KruzRankingSignals(),
+    rankingEpoch: Int = 0,
     onAddComment: (String, String, String?) -> Unit = { _, _, _ -> },
     onEditComment: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
@@ -133,7 +136,6 @@ fun ReelsScreen(
     val commentDraft = commentDraftField.text
     var editingCommentId by remember { mutableStateOf<String?>(null) }
     var editedCommentBodies by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var deletedCommentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val commentScope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -147,12 +149,51 @@ fun ReelsScreen(
     var feedTab by remember { mutableIntStateOf(1) }
     val quickEmojis = listOf("😂", "❤️", "🔥", "😭", "💀", "👏", "😍")
 
-    val visibleReels = remember(reels, feedTab, followedReels) {
-        when (feedTab) {
-            0 -> reels.filter { followedReels.contains(it.id) }.ifEmpty { reels }
+    val reelOrderKey = remember(reels) { reels.joinToString(",") { it.id } }
+    val orderedReelIds = remember(reelOrderKey, feedTab, followedReels, rankingEpoch) {
+        val base = when (feedTab) {
+            0 -> reels.filter { followedReels.contains(it.id) || rankingSignals.followingHandles.contains(it.creatorHandle.lowercase()) }.ifEmpty { reels }
             2 -> reels.filter { it.isLivePk }.ifEmpty { reels }
             else -> reels
         }
+        if (feedTab != 1) base.map { it.id }
+        else {
+            base.sortedByDescending { r ->
+                val ageH = com.kruz.app.core.parseRelativeAgeHours(r.timeAgo)
+                val aKey = r.creatorHandle.removePrefix("@").lowercase()
+                val topics = com.kruz.app.core.inferPostTopics(null, null, "${r.caption} ${r.soundTitle}")
+                val (overlap, tw) = com.kruz.app.core.computeTopicAffinityInputs(rankingSignals, topics)
+                val aSig = rankingSignals.authorSignals[aKey]
+                val aff = com.kruz.app.core.KruzRustEngine.computeAffinityV16(
+                    isFollowing = followedReels.contains(r.id) || rankingSignals.followingHandles.contains(aKey),
+                    campusMatch = rankingSignals.campus.isNotBlank() && r.campus == rankingSignals.campus,
+                    interestOverlap = overlap,
+                    authorDwellSecs = (aSig?.dwellMs ?: 0L) / 1000.0,
+                    authorSkips = (aSig?.skips ?: 0).toDouble(),
+                    authorEngagements = (aSig?.engagements ?: 0).toDouble(),
+                    topicWeight = tw,
+                )
+                val avgWatchSecs = if (r.avgDwellMs > 0) r.avgDwellMs / 1000.0 else 6.0
+                com.kruz.app.core.KruzRustEngine.rankReelV16(
+                    com.kruz.app.core.ReelRankInputV16(
+                        watchRatio = (avgWatchSecs / 15.0).coerceIn(0.0, 3.0),
+                        rewatches = r.rewatches.toDouble(),
+                        avgWatchSecs = avgWatchSecs,
+                        likes = r.likes.toDouble(),
+                        comments = maxOf(r.commentCount, r.comments.size).toDouble(),
+                        shares = r.shares.toDouble(),
+                        saves = if (r.bookmarked) 1.0 else 0.0,
+                        skips = r.skips.toDouble(),
+                        affinity = aff,
+                        ageHours = ageH,
+                    ),
+                )
+            }.map { it.id }
+        }
+    }
+    val visibleReels = remember(orderedReelIds, reels) {
+        val byId = reels.associateBy { it.id }
+        orderedReelIds.mapNotNull { byId[it] }
     }
 
     BackHandler(enabled = commentReelIdx != null) {
@@ -187,8 +228,23 @@ fun ReelsScreen(
             LaunchedEffect(pagerState.currentPage, visibleReels.size) {
                 activeReelPositionMs = 0L
                 activeReelDurationMs = 0L
+                val cur = visibleReels.getOrNull(pagerState.currentPage)
+                if (cur != null) {
+                    com.kruz.app.core.KruzFeedTelemetry.onReelEnter(
+                        reelId = cur.id,
+                        durationMs = 15_000L,
+                        authorHandle = cur.creatorHandle,
+                        topics = com.kruz.app.core.inferPostTopics(null, null, "${cur.caption} ${cur.soundTitle}"),
+                    )
+                }
                 val nextUrl = visibleReels.getOrNull(pagerState.currentPage + 1)?.videoUrl
                 com.kruz.app.ui.components.KruzVideoDiskCache.prefetch(ctx, nextUrl)
+            }
+            DisposableEffect(currentReel?.id) {
+                val rid = currentReel?.id
+                onDispose {
+                    if (!rid.isNullOrBlank()) com.kruz.app.core.KruzFeedTelemetry.onReelExit(rid)
+                }
             }
 
             LaunchedEffect(currentReel?.id, currentReelPaused, commentReelIdx != null) {
@@ -256,7 +312,6 @@ fun ReelsScreen(
                                     expandedReplies = expandedReplies + parentCid
                                 }
                                 val scrollTopIdx = reelObj.comments
-                                    .filterNot { deletedCommentIds.contains(it.id) }
                                     .indexOfFirst { it.id == (parentCid ?: targetCid) }
                                 highlightedCommentId = targetCid
                                 if (scrollTopIdx >= 0) {
@@ -350,6 +405,7 @@ fun ReelsScreen(
                     if (pagerState.currentPage == page) {
                         activeReelPositionMs = pos
                         if (dur > 0L) activeReelDurationMs = dur
+                        com.kruz.app.core.KruzFeedTelemetry.onReelProgress(reel.id, pos, dur)
                         val nowClock = android.os.SystemClock.elapsedRealtime()
                         val durAppeared = lastSyncedDurMs <= 0L && dur > 0L
                         val wrapped = lastSyncedPosMs > 0L && pos + 1200L < lastSyncedPosMs
@@ -620,6 +676,12 @@ fun ReelsScreen(
                                             Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(22.dp))
                                             Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
+                                        if (reel.views > 0) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Icon(KruzIcons.Eye, contentDescription = "${reel.views} views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
+                                                Text(fmtReel(reel.views), color = Color.White.copy(alpha = 0.9f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
                                     }
                                     Box(
                                         modifier = Modifier
@@ -713,6 +775,8 @@ fun ReelsScreen(
                                     reel.friendRepostInitials ?: reel.friendRepostAuthor.take(2),
                                     reel.friendRepostColor,
                                     reel.friendRepostAvatarRes,
+                                    avatarUrl = reel.friendRepostAvatarUrl,
+                                    isSquare = reel.friendRepostIsSquare,
                                     size = 20.dp,
                                 )
                                 Box(
@@ -877,6 +941,12 @@ fun ReelsScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onOpenShareSheet(reel) }) {
                         Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(26.dp))
                         Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (reel.views > 0) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(KruzIcons.Eye, contentDescription = "${reel.views} views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
+                            Text(fmtReel(reel.views), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     KruzSpinningAudioDisc(
                         avatarUrl = reel.creatorAvatarUrl ?: if (isSelfReel) userAvatarUrl else null,
@@ -1061,9 +1131,10 @@ fun ReelsScreen(
                 Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
 
                     LazyColumn(state = commentListState, modifier = Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(reel.comments.filterNot { deletedCommentIds.contains(it.id) }, key = { it.id }) { rawC ->
+                        items(reel.comments, key = { it.id }) { rawC ->
                             val c = editedCommentBodies[rawC.id]?.let { rawC.copy(text = it) } ?: rawC
-                            val isMine = currentUserHandle.isNotBlank() && c.user.equals(currentUserHandle, ignoreCase = true)
+                            val isMine = (!currentUserId.isNullOrBlank() && c.authorId == currentUserId) ||
+                                (currentUserHandle.isNotBlank() && c.user.equals(currentUserHandle, ignoreCase = true))
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ReelCommentRow(
                                     c = c,
@@ -1074,7 +1145,7 @@ fun ReelsScreen(
                                     selfIsGov = selfIsGov,
                                     liked = c.liked || likedComments.contains(c.id),
                                     highlighted = highlightedCommentId == c.id,
-                                    hasReplies = c.replies.any { !deletedCommentIds.contains(it.id) },
+                                    hasReplies = c.replies.isNotEmpty(),
                                     expanded = expandedReplies.contains(c.id),
                                     onLike = { id ->
                                         likedComments = if (likedComments.contains(id)) likedComments - id else likedComments + id
@@ -1096,18 +1167,19 @@ fun ReelsScreen(
                                         commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(target.text)
                                     },
                                     onDelete = { target ->
-                                        deletedCommentIds = deletedCommentIds + target.id
+                                        if (replyTarget?.first == target.id) replyTarget = null
+                                        if (editingCommentId == target.id) editingCommentId = null
                                         onDeleteComment(reel.id, target.id, target.text)
-                                        onToast("Comment deleted")
                                     },
                                     onShare = { target -> onShareComment(reel, target) },
                                     onOpenProfile = onOpenProfile,
                                     onToggleReplies = { expandedReplies = if (expandedReplies.contains(c.id)) expandedReplies - c.id else expandedReplies + c.id },
                                 )
                                 if (expandedReplies.contains(c.id)) {
-                                    c.replies.filterNot { deletedCommentIds.contains(it.id) }.forEach { rawR ->
+                                    c.replies.forEach { rawR ->
                                         val r = editedCommentBodies[rawR.id]?.let { rawR.copy(text = it) } ?: rawR
-                                        val isReplyMine = currentUserHandle.isNotBlank() && r.user.equals(currentUserHandle, ignoreCase = true)
+                                        val isReplyMine = (!currentUserId.isNullOrBlank() && r.authorId == currentUserId) ||
+                                            (currentUserHandle.isNotBlank() && r.user.equals(currentUserHandle, ignoreCase = true))
                                         Box(modifier = Modifier.padding(start = 44.dp)) {
                                             ReelCommentRow(
                                                 c = r,
@@ -1140,9 +1212,9 @@ fun ReelsScreen(
                                                     commentDraftField = com.kruz.app.ui.components.textFieldValueAtEnd(target.text)
                                                 },
                                                 onDelete = { target ->
-                                                    deletedCommentIds = deletedCommentIds + target.id
+                                                    if (replyTarget?.first == target.id) replyTarget = null
+                                                    if (editingCommentId == target.id) editingCommentId = null
                                                     onDeleteComment(reel.id, target.id, target.text)
-                                                    onToast("Reply deleted")
                                                 },
                                                 onShare = { target -> onShareComment(reel, target) },
                                                 onOpenProfile = onOpenProfile,

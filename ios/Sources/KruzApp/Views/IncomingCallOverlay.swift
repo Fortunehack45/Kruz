@@ -24,15 +24,16 @@ struct IncomingCallOverlay: View {
             Color(hex: 0x0C0C0E).ignoresSafeArea()
             VStack(spacing: 24) {
                 Spacer()
+                let isSquareCall = call.visualKind == .group || ((call.participants.first(where: { $0.id != currentUserId }) ?? call.participants.first)?.isSquareAvatar ?? false)
                 KruzAvatar(
                     initials: String(titleText.prefix(2)).uppercased(),
                     colorHex: 0x2E323B,
                     avatarUrl: avatarUrl,
                     size: 108,
-                    isSquare: call.visualKind == .group && !(call.groupAvatarUrl ?? "").isEmpty
+                    isSquare: isSquareCall
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: call.visualKind == .group ? 26 : 54)
+                    RoundedRectangle(cornerRadius: isSquareCall ? 26 : 54)
                         .stroke(Color(hex: 0xFF5A36), lineWidth: 3)
                 )
 

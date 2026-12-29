@@ -65,6 +65,30 @@ double kruz_rank_squad_hot_v14(
 );
 uint32_t kruz_rank_squads_batch(uint32_t count);
 
+/* v1.6 closed-loop affinity, dwell/skip ranking & zero-alloc diversity (4096-slot scratch) */
+double kruz_compute_affinity_v16(
+    double is_following, double campus_match, double interest_overlap,
+    double author_dwell_secs, double author_skips, double author_engagements, double topic_weight
+);
+double kruz_rank_for_you_v16(
+    double likes, double replies, double author_replies, double reposts,
+    double quotes, double bookmarks, double views, double dwell_secs,
+    double kz_volume, double age_hours, double affinity, double neg_signals,
+    double skips, double is_fresh_explore
+);
+uint32_t kruz_rank_for_you_v16_batch(uint32_t count);
+double kruz_rank_reel_v16(
+    double watch_ratio, double rewatches, double avg_watch_secs, double likes,
+    double comments, double shares, double saves, double skips, double affinity, double age_hours
+);
+uint32_t kruz_rank_reels_v16_batch(uint32_t count);
+double kruz_rank_squad_hot_v16(
+    double upvotes, double downvotes, double comments, double dwell_secs,
+    double interest_match, double age_hours
+);
+uint32_t kruz_rank_squads_v16_batch(uint32_t count);
+uint32_t kruz_apply_author_diversity_indices(uint32_t count, double decay, double floor);
+
 #ifdef __cplusplus
 }
 #endif

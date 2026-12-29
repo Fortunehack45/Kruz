@@ -311,7 +311,7 @@ public enum KruzSupabaseDataService {
 
     public static func parseProfile(_ row: [String: Any]) -> KruzUserProfile {
         let tier = SubscriptionTier.parse(optStr(row, "account_tier"))
-        let shape = (optStr(row, "avatar_shape") ?? "circle").lowercased()
+        let shape = (optStr(row, "avatar_shape") ?? (tier.isOrg ? "square" : "circle")).lowercased()
         let effStatus = resolveEffectiveAccountStatus(row)
         let isSusp = effStatus == "suspended"
         let rf = (row["restricted_features"] as? [String]) ?? []
@@ -363,7 +363,7 @@ public enum KruzSupabaseDataService {
             let aHandle = optStr(actor, "handle") ?? ""
             let aName = optStr(actor, "display_name") ?? (aHandle.isEmpty ? "Kruz" : aHandle)
             let tier = SubscriptionTier.parse(optStr(actor, "account_tier"))
-            let shape = (optStr(actor, "avatar_shape") ?? "circle").lowercased()
+            let shape = (optStr(actor, "avatar_shape") ?? (tier.isOrg ? "square" : "circle")).lowercased()
             let extra = row["extra"] as? [String: Any]
             let category: String = {
                 switch kind {
@@ -426,7 +426,7 @@ public enum KruzSupabaseDataService {
         let handle = optStr(author, "handle") ?? "kruz_user"
         let name = optStr(author, "display_name") ?? handle
         let tier = SubscriptionTier.parse(optStr(author, "account_tier"))
-        let shape = (optStr(author, "avatar_shape") ?? "circle").lowercased()
+        let shape = (optStr(author, "avatar_shape") ?? (tier.isOrg ? "square" : "circle")).lowercased()
         let createdAt = optStr(row, "created_at") ?? ""
         let mediaItems = parseMediaArray(row)
 
@@ -483,7 +483,7 @@ public enum KruzSupabaseDataService {
                 initials: initials(from: qName),
                 accentHex: 0x2E323B,
                 avatarUrl: optStr(qAuth, "avatar_url"),
-                isSquareAvatar: qTier.isOrg && (optStr(qAuth, "avatar_shape") ?? "circle") == "square",
+                isSquareAvatar: qTier.isOrg && (optStr(qAuth, "avatar_shape") ?? "square").lowercased() == "square",
                 verified: qTier.isVerified,
                 isOrg: qTier.isOrg,
                 isGov: qTier.isGov,
@@ -510,7 +510,7 @@ public enum KruzSupabaseDataService {
                 initials: initials(from: qName),
                 accentHex: 0x2E323B,
                 avatarUrl: optStr(qAuth, "avatar_url"),
-                isSquareAvatar: qTier.isOrg && (optStr(qAuth, "avatar_shape") ?? "circle") == "square",
+                isSquareAvatar: qTier.isOrg && (optStr(qAuth, "avatar_shape") ?? "square").lowercased() == "square",
                 verified: qTier.isVerified,
                 isOrg: qTier.isOrg,
                 isGov: qTier.isGov,
@@ -565,7 +565,12 @@ public enum KruzSupabaseDataService {
             replies: buildPulseReplyTree(comments),
             parentPostId: optStr(row, "parent_post_id"),
             threadRootId: optStr(row, "thread_root_id"),
-            threadPosition: optInt(row, "thread_position")
+            threadPosition: optInt(row, "thread_position"),
+            topic: optStr(row, "topic"),
+            avgDwellMs: optInt(row, "avg_dwell_ms"),
+            watchCompletions: optInt(row, "watch_completions_count"),
+            rewatches: optInt(row, "rewatches_count"),
+            skips: optInt(row, "skips_count")
         )
     }
 
@@ -606,7 +611,7 @@ public enum KruzSupabaseDataService {
     }
 
     private static func buildPulseReplyTree(_ rows: [[String: Any]]) -> [PulseReplyItem] {
-        var flat: [(parentId: String?, item: PulseReplyItem)] = rows.compactMap { row in
+        let flat: [(parentId: String?, item: PulseReplyItem)] = rows.compactMap { row in
             guard let cid = optStr(row, "id") else { return nil }
             let author = row["author"] as? [String: Any]
             let handle = optStr(author, "handle") ?? "user"
@@ -619,7 +624,7 @@ public enum KruzSupabaseDataService {
                 handle: handle,
                 initials: initials(from: name),
                 avatarUrl: optStr(author, "avatar_url"),
-                isSquareAvatar: tier.isOrg && (optStr(author, "avatar_shape") ?? "circle") == "square",
+                isSquareAvatar: tier.isOrg && (optStr(author, "avatar_shape") ?? "square").lowercased() == "square",
                 accentHex: 0x2E323B,
                 verified: tier.isVerified,
                 isOrg: tier.isOrg,
@@ -635,16 +640,162 @@ public enum KruzSupabaseDataService {
             )
             return (optStr(row, "parent_comment_id"), item)
         }
-        var childrenByParent: [String: [PulseReplyItem]] = [:]
-        for entry in flat where entry.parentId != nil {
-            childrenByParent[entry.parentId ?? "", default: []].append(entry.item)
+        var byId: [String: PulseReplyItem] = [:]
+        var childrenByParent: [String: [String]] = [:]
+        var roots: [String] = []
+        for entry in flat {
+            byId[entry.item.id] = entry.item
         }
-        func attach(_ item: PulseReplyItem) -> PulseReplyItem {
-            var copy = item
-            copy.replies = (childrenByParent[item.id] ?? []).map(attach)
+        for entry in flat {
+            if let pid = entry.parentId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !pid.isEmpty, pid != entry.item.id, byId[pid] != nil {
+                childrenByParent[pid, default: []].append(entry.item.id)
+            } else {
+                roots.append(entry.item.id)
+            }
+        }
+        var visited = Set<String>()
+        func attach(_ id: String) -> PulseReplyItem? {
+            guard !visited.contains(id), var copy = byId[id] else { return nil }
+            visited.insert(id)
+            copy.replies = (childrenByParent[id] ?? []).compactMap(attach)
             return copy
         }
-        return flat.filter { $0.parentId == nil }.map { attach($0.item) }
+        var result = roots.compactMap(attach)
+        for entry in flat where !visited.contains(entry.item.id) {
+            if let node = attach(entry.item.id) { result.append(node) }
+        }
+        return result
+    }
+
+    private static func buildSquadCommentTree(
+        _ rows: [[String: Any]],
+        postCampus: String,
+        opId: String
+    ) -> [SquadCommentItem] {
+        let flat: [(parentId: String?, item: SquadCommentItem)] = rows.compactMap { c in
+            guard let cid = optStr(c, "id") else { return nil }
+            let ca = c["author"] as? [String: Any]
+            let cAnon = optBool(c, "anonymous_mask")
+            let cHandle = cAnon ? "Anonymous" : (optStr(ca, "handle") ?? "user")
+            let cTier = SubscriptionTier.parse(optStr(ca, "account_tier"))
+            let cAuthorId = optStr(c, "author_id") ?? ""
+            let item = SquadCommentItem(
+                id: cid,
+                authorId: cAuthorId,
+                author: cHandle,
+                campus: postCampus,
+                timeAgo: relativeTime(from: optStr(c, "created_at")),
+                body: optStr(c, "body") ?? "",
+                score: optInt(c, "likes_count"),
+                reposts: optInt(c, "reposts_count"),
+                quotes: optInt(c, "quotes_count"),
+                isOp: !opId.isEmpty && cAuthorId == opId,
+                anonymousMask: cAnon,
+                authorAvatarUrl: cAnon ? nil : optStr(ca, "avatar_url"),
+                authorIsSquare: !cAnon && cTier.isOrg && (optStr(ca, "avatar_shape") ?? "square").lowercased() == "square",
+                authorVerified: !cAnon && cTier.isVerified,
+                authorIsOrg: !cAnon && cTier.isOrg,
+                authorIsGov: !cAnon && cTier.isGov,
+                affiliatedOrg: cAnon ? nil : optStr(ca, "affiliated_org"),
+                affiliatedOrgAvatarUrl: cAnon ? nil : optStr(ca, "affiliated_org_avatar_url")
+            )
+            return (optStr(c, "parent_comment_id"), item)
+        }
+        var byId: [String: SquadCommentItem] = [:]
+        var childrenByParent: [String: [String]] = [:]
+        var roots: [String] = []
+        for entry in flat { byId[entry.item.id] = entry.item }
+        for entry in flat {
+            if let pid = entry.parentId?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !pid.isEmpty, pid != entry.item.id, byId[pid] != nil {
+                childrenByParent[pid, default: []].append(entry.item.id)
+            } else {
+                roots.append(entry.item.id)
+            }
+        }
+        var visited = Set<String>()
+        func attach(_ id: String) -> SquadCommentItem? {
+            guard !visited.contains(id), var copy = byId[id] else { return nil }
+            visited.insert(id)
+            copy.children = (childrenByParent[id] ?? []).compactMap(attach)
+            return copy
+        }
+        var result = roots.compactMap(attach)
+        for entry in flat where !visited.contains(entry.item.id) {
+            if let node = attach(entry.item.id) { result.append(node) }
+        }
+        return result
+    }
+
+    private static func buildReelCommentTree(
+        _ rows: [[String: Any]],
+        postAuthorId: String
+    ) -> [ReelCommentItem] {
+        let flat: [(parentId: String?, item: ReelCommentItem)] = rows.compactMap { c in
+            guard let cid = optStr(c, "id") else { return nil }
+            let ca = c["author"] as? [String: Any]
+            let ch = optStr(ca, "handle") ?? "user"
+            let cTier = SubscriptionTier.parse(optStr(ca, "account_tier"))
+            let cAuthorId = optStr(c, "author_id") ?? ""
+            let item = ReelCommentItem(
+                id: cid,
+                authorId: cAuthorId,
+                user: ch,
+                initials: initials(from: ch),
+                avatarUrl: optStr(ca, "avatar_url"),
+                isSquareAvatar: cTier.isOrg && (optStr(ca, "avatar_shape") ?? "square").lowercased() == "square",
+                accentHex: 0x2E323B,
+                text: optStr(c, "body") ?? "",
+                timeAgo: relativeTime(from: optStr(c, "created_at")),
+                likes: optInt(c, "likes_count"),
+                reposts: optInt(c, "reposts_count"),
+                quotes: optInt(c, "quotes_count"),
+                verified: cTier.isVerified,
+                isOrg: cTier.isOrg,
+                isGov: cTier.isGov,
+                affiliatedOrg: optStr(ca, "affiliated_org"),
+                affiliatedOrgAvatarUrl: optStr(ca, "affiliated_org_avatar_url"),
+                isCreator: !postAuthorId.isEmpty && cAuthorId == postAuthorId,
+                likedByCreator: optBool(c, "liked_by_creator")
+            )
+            return (optStr(c, "parent_comment_id"), item)
+        }
+        var byId: [String: ReelCommentItem] = [:]
+        var parentById: [String: String] = [:]
+        for entry in flat {
+            byId[entry.item.id] = entry.item
+            if let pid = entry.parentId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+                parentById[entry.item.id] = pid
+            }
+        }
+        func resolveRoot(_ id: String) -> String {
+            var cur = id
+            var seen = Set<String>()
+            while !seen.contains(cur) {
+                seen.insert(cur)
+                guard let pid = parentById[cur], pid != cur, byId[pid] != nil else { return cur }
+                cur = pid
+            }
+            return cur
+        }
+        var topIds: [String] = []
+        var repliesByRoot: [String: [ReelCommentItem]] = [:]
+        for entry in flat {
+            let rootId = resolveRoot(entry.item.id)
+            if rootId == entry.item.id {
+                topIds.append(entry.item.id)
+            } else {
+                var r = entry.item
+                r.replies = []
+                repliesByRoot[rootId, default: []].append(r)
+            }
+        }
+        return topIds.compactMap { id in
+            guard var top = byId[id] else { return nil }
+            top.replies = repliesByRoot[id] ?? []
+            return top
+        }
     }
 
     public static func parseSquadThread(
@@ -664,33 +815,7 @@ public enum KruzSupabaseDataService {
         let normComm = commSlug.hasPrefix("k/") ? commSlug : "k/\(commSlug)"
         let opId = optStr(row, "author_id") ?? ""
 
-        let commentItems: [SquadCommentItem] = comments.compactMap { c in
-            guard let cid = optStr(c, "id") else { return nil }
-            let ca = c["author"] as? [String: Any]
-            let cAnon = optBool(c, "anonymous_mask")
-            let cHandle = cAnon ? "Anonymous" : (optStr(ca, "handle") ?? "user")
-            let cTier = SubscriptionTier.parse(optStr(ca, "account_tier"))
-            return SquadCommentItem(
-                id: cid,
-                authorId: optStr(c, "author_id") ?? "",
-                author: cHandle,
-                campus: optStr(row, "campus") ?? "ALL",
-                timeAgo: relativeTime(from: optStr(c, "created_at")),
-                body: optStr(c, "body") ?? "",
-                score: optInt(c, "upvotes_count") - optInt(c, "downvotes_count"),
-                reposts: optInt(c, "reposts_count"),
-                quotes: optInt(c, "quotes_count"),
-                isOp: !opId.isEmpty && optStr(c, "author_id") == opId,
-                anonymousMask: cAnon,
-                authorAvatarUrl: cAnon ? nil : optStr(ca, "avatar_url"),
-                authorIsSquare: !cAnon && cTier.isOrg,
-                authorVerified: !cAnon && cTier.isVerified,
-                authorIsOrg: !cAnon && cTier.isOrg,
-                authorIsGov: !cAnon && cTier.isGov,
-                affiliatedOrg: cAnon ? nil : optStr(ca, "affiliated_org"),
-                affiliatedOrgAvatarUrl: cAnon ? nil : optStr(ca, "affiliated_org_avatar_url")
-            )
-        }
+        let commentItems = buildSquadCommentTree(comments, postCampus: optStr(row, "campus") ?? "ALL", opId: opId)
 
         return SquadThreadItem(
             id: id,
@@ -700,7 +825,7 @@ public enum KruzSupabaseDataService {
             communityBg: 0x1E293B,
             author: handle,
             authorAvatarUrl: anon ? nil : optStr(author, "avatar_url"),
-            authorIsSquare: !anon && tier.isOrg,
+            authorIsSquare: !anon && tier.isOrg && (optStr(author, "avatar_shape") ?? "square").lowercased() == "square",
             authorVerified: !anon && tier.isVerified,
             authorIsOrg: !anon && tier.isOrg,
             authorIsGov: !anon && tier.isGov,
@@ -719,11 +844,14 @@ public enum KruzSupabaseDataService {
             bookmarked: bookmarkedIds.contains(id),
             reposts: optInt(row, "reposts_count"),
             reposted: repostedIds.contains(id),
-            commentCount: max(commentItems.count, optInt(row, "comments_count")),
+            commentCount: max(comments.count, optInt(row, "replies_count")),
             comments: commentItems,
             crosspostSourceId: optStr(row, "crosspost_source_id"),
             crosspostOriginCommunity: optStr(row, "crosspost_origin_community"),
-            crosspostOriginAuthor: optStr(row, "crosspost_origin_author")
+            crosspostOriginAuthor: optStr(row, "crosspost_origin_author"),
+            views: optInt(row, "views_count"),
+            avgDwellMs: optInt(row, "avg_dwell_ms"),
+            skips: optInt(row, "skips_count")
         )
     }
 
@@ -742,32 +870,7 @@ public enum KruzSupabaseDataService {
         let firstVid = media.first(where: { $0.isVideo })?.url ?? optStr(row, "video_url") ?? optStr(row, "media_url")
         let thumb = media.first?.thumbnailUrl ?? optStr(row, "thumbnail_url") ?? media.first?.url
 
-        let reelComments: [ReelCommentItem] = comments.compactMap { c in
-            guard let cid = optStr(c, "id") else { return nil }
-            let ca = c["author"] as? [String: Any]
-            let ch = optStr(ca, "handle") ?? "user"
-            let cTier = SubscriptionTier.parse(optStr(ca, "account_tier"))
-            return ReelCommentItem(
-                id: cid,
-                authorId: optStr(c, "author_id") ?? "",
-                user: ch,
-                initials: initials(from: ch),
-                avatarUrl: optStr(ca, "avatar_url"),
-                accentHex: 0x2E323B,
-                text: optStr(c, "body") ?? "",
-                timeAgo: relativeTime(from: optStr(c, "created_at")),
-                likes: optInt(c, "likes_count"),
-                reposts: optInt(c, "reposts_count"),
-                quotes: optInt(c, "quotes_count"),
-                verified: cTier.isVerified,
-                isOrg: cTier.isOrg,
-                isGov: cTier.isGov,
-                affiliatedOrg: optStr(ca, "affiliated_org"),
-                affiliatedOrgAvatarUrl: optStr(ca, "affiliated_org_avatar_url"),
-                isCreator: optStr(c, "author_id") == optStr(row, "author_id"),
-                likedByCreator: optBool(c, "liked_by_creator")
-            )
-        }
+        let reelComments = buildReelCommentTree(comments, postAuthorId: optStr(row, "author_id") ?? "")
 
         return ReelCardItem(
             id: id,
@@ -784,7 +887,7 @@ public enum KruzSupabaseDataService {
             creatorVerified: tier.isVerified,
             creatorIsOrg: tier.isOrg,
             creatorIsGov: tier.isGov,
-            creatorIsSquare: tier.isOrg && (optStr(author, "avatar_shape") ?? "circle") == "square",
+            creatorIsSquare: tier.isOrg && (optStr(author, "avatar_shape") ?? "square").lowercased() == "square",
             affiliatedOrg: optStr(author, "affiliated_org"),
             affiliatedOrgAvatarUrl: optStr(author, "affiliated_org_avatar_url"),
             posterUrl: thumb,
@@ -798,9 +901,14 @@ public enum KruzSupabaseDataService {
             liked: likedIds.contains(id),
             bookmarked: bookmarkedIds.contains(id),
             shares: optInt(row, "reposts_count"),
-            commentCount: max(reelComments.count, optInt(row, "comments_count")),
+            commentCount: max(comments.count, optInt(row, "replies_count")),
             timeAgo: relativeTime(from: optStr(row, "created_at")),
-            comments: reelComments
+            comments: reelComments,
+            views: optInt(row, "views_count"),
+            avgDwellMs: optInt(row, "avg_dwell_ms"),
+            watchCompletions: optInt(row, "watch_completions_count"),
+            rewatches: optInt(row, "rewatches_count"),
+            skips: optInt(row, "skips_count")
         )
     }
 
@@ -878,7 +986,7 @@ public enum KruzSupabaseDataService {
             let name = optStr(meta, "author_name") ?? optStr(meta, "display_name") ?? "Kruz User"
             let handle = optStr(meta, "author_handle") ?? optStr(meta, "handle") ?? "kruz_user"
             let tier = SubscriptionTier.parse(optStr(meta, "author_tier") ?? optStr(meta, "account_tier"))
-            let shape = (optStr(meta, "avatar_shape") ?? optStr(meta, "author_avatar_shape") ?? "circle").lowercased()
+            let shape = (optStr(meta, "avatar_shape") ?? optStr(meta, "author_avatar_shape") ?? (tier.isOrg ? "square" : "circle")).lowercased()
             let seenAll = pair.slides.allSatisfy { viewedMap.keys.contains($0.id) }
             let group = StoryUserGroup(
                 id: uid,
@@ -936,6 +1044,7 @@ public enum KruzSupabaseDataService {
         let rawStatus = (optStr(sp, "status") ?? (optBool(sp, "is_live") ? "live" : (optStr(sp, "ended_at") != nil ? "ended" : "scheduled"))).lowercased()
         let sid = optStr(sp, "id") ?? UUID().uuidString
         let hInit = initials(from: hName)
+        let hostIsSquare = tier.isOrg && (optStr(host, "avatar_shape") ?? "square").lowercased() == "square"
         return SpaceItem(
             id: sid,
             title: optStr(sp, "title") ?? "Kruz Space",
@@ -948,7 +1057,7 @@ public enum KruzSupabaseDataService {
             hostName: hName,
             hostHandle: hHandle,
             hostAvatarUrl: hAvatar,
-            hostIsSquare: tier.isOrg && (optStr(host, "avatar_shape") ?? "circle") == "square",
+            hostIsSquare: hostIsSquare,
             hostVerified: tier.isVerified,
             hostIsGov: tier.isGov,
             hostAffiliatedOrg: optStr(host, "affiliated_org"),
@@ -971,7 +1080,7 @@ public enum KruzSupabaseDataService {
                     initials: hInit,
                     colorHex: 0x2E323B,
                     avatarUrl: hAvatar,
-                    isSquare: tier.isOrg,
+                    isSquare: hostIsSquare,
                     speaking: rawStatus == "live"
                 ),
             ]
@@ -1085,7 +1194,7 @@ public enum KruzSupabaseDataService {
                 isOrg: kind == "dm" && peerTier.isOrg,
                 isGov: kind == "dm" && peerTier.isGov,
                 online: kind == "dm" && optBool(peer, "is_online"),
-                isSquareAvatar: kind == "group" || (peerTier.isOrg && (optStr(peer, "avatar_shape") ?? "circle") == "square"),
+                isSquareAvatar: kind == "group" || (peerTier.isOrg && (optStr(peer, "avatar_shape") ?? "square").lowercased() == "square"),
                 encrypted: true,
                 unread: optInt(mem, "unread_count"),
                 memberCount: optInt(c, "members_count"),
@@ -1181,7 +1290,7 @@ public enum KruzSupabaseDataService {
             senderId: sid,
             senderName: sName,
             senderAvatarUrl: optStr(sp, "avatar_url"),
-            senderIsSquare: sTier.isOrg && (optStr(sp, "avatar_shape") ?? "circle") == "square",
+            senderIsSquare: sTier.isOrg && (optStr(sp, "avatar_shape") ?? "square").lowercased() == "square",
             senderVerified: sTier.isVerified,
             senderIsOrg: sTier.isOrg,
             senderIsGov: sTier.isGov,
@@ -1212,13 +1321,16 @@ public enum KruzSupabaseDataService {
             let pArr = (o["participants"] as? [[String: Any]]) ?? []
             let participants = pArr.compactMap { po -> KruzCallParticipantItem? in
                 guard let pid = optStr(po, "user_id") else { return nil }
+                let pTier = SubscriptionTier.parse(optStr(po, "account_tier"))
+                let pShape = (optStr(po, "avatar_shape") ?? (pTier.isOrg ? "square" : "circle")).lowercased()
                 return KruzCallParticipantItem(
                     id: pid,
                     displayName: optStr(po, "display_name") ?? optStr(po, "handle") ?? "User",
                     handle: optStr(po, "handle") ?? "user",
                     avatarUrl: optStr(po, "avatar_url"),
                     role: optStr(po, "role") ?? "participant",
-                    status: optStr(po, "status") ?? "invited"
+                    status: optStr(po, "status") ?? "invited",
+                    isSquareAvatar: pTier.isOrg && pShape == "square"
                 )
             }
             return KruzCallItem(
@@ -1242,12 +1354,15 @@ public enum KruzSupabaseDataService {
     public static func parseMutualFriends(_ rows: [[String: Any]]) -> [MutualFriendEntry] {
         rows.compactMap { o in
             guard let id = optStr(o, "id") else { return nil }
+            let tier = SubscriptionTier.parse(optStr(o, "account_tier"))
+            let shape = (optStr(o, "avatar_shape") ?? (tier.isOrg ? "square" : "circle")).lowercased()
             return MutualFriendEntry(
                 id: id,
                 displayName: optStr(o, "display_name") ?? optStr(o, "handle") ?? "Friend",
                 handle: optStr(o, "handle") ?? "friend",
                 avatarUrl: optStr(o, "avatar_url"),
-                campus: optStr(o, "campus") ?? "ALL"
+                campus: optStr(o, "campus") ?? "ALL",
+                isSquareAvatar: tier.isOrg && shape == "square"
             )
         }
     }
@@ -1385,7 +1500,7 @@ public enum KruzSupabaseDataService {
             authorName: optStr(c, "author_name") ?? optStr(c, "handle") ?? "User",
             handle: optStr(c, "handle") ?? "user",
             avatarUrl: optStr(c, "avatar_url"),
-            isSquareAvatar: tier.isOrg && (optStr(c, "avatar_shape") ?? "circle") == "square",
+            isSquareAvatar: tier.isOrg && (optStr(c, "avatar_shape") ?? "square").lowercased() == "square",
             verified: tier.isVerified,
             isOrg: tier.isOrg,
             isGov: tier.isGov,
@@ -1423,7 +1538,7 @@ public enum KruzSupabaseDataService {
             authorName: name.isEmpty ? "Member" : name,
             handle: handle,
             avatarUrl: isAnon ? nil : optStr(o, "avatar_url"),
-            isSquareAvatar: !isAnon && tier.isOrg && (optStr(o, "avatar_shape") ?? "circle").lowercased() == "square",
+            isSquareAvatar: !isAnon && tier.isOrg && (optStr(o, "avatar_shape") ?? "square").lowercased() == "square",
             verified: !isAnon && tier.isVerified,
             isOrg: !isAnon && tier.isOrg,
             isGov: !isAnon && tier.isGov,
@@ -1460,7 +1575,7 @@ public enum KruzSupabaseDataService {
                 authorHandle: handle,
                 authorInitials: initials(from: name),
                 authorAvatarUrl: optStr(author, "avatar_url"),
-                authorIsSquare: tier.isOrg,
+                authorIsSquare: tier.isOrg && (optStr(author, "avatar_shape") ?? "square").lowercased() == "square",
                 authorColorHex: 0x2E323B,
                 authorTier: tier,
                 affiliatedOrg: optStr(author, "affiliated_org"),

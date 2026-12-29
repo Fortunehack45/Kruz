@@ -175,6 +175,7 @@ export interface StoryGroup {
 
 export interface PostReply {
   id: string;
+  authorId?: string;
   author: Pick<
     UserProfile,
     'name' | 'handle' | 'campus' | 'initials' | 'avatarUrl' | 'accentColor' | 'avatarShape' | 'verified' | 'isGov' | 'affiliatedOrg' | 'affiliatedOrgAvatarUrl'
@@ -261,10 +262,15 @@ export interface PulsePost {
   threadRootId?: string;
   threadPosition?: number;
   threadChildren?: PulsePost[];
+  avgDwellMs?: number;
+  watchCompletions?: number;
+  rewatches?: number;
+  skips?: number;
 }
 
 export interface SquadComment {
   id: string;
+  authorId?: string;
   author: string;
   authorAvatarUrl?: string;
   authorAvatarShape?: AvatarShape;
@@ -324,6 +330,9 @@ export interface SquadPost {
   crosspostSourceId?: string;
   crosspostOriginCommunity?: string;
   crosspostOriginAuthor?: string;
+  views?: number;
+  avgDwellMs?: number;
+  skips?: number;
 }
 
 export interface VibePeer {
@@ -336,6 +345,7 @@ export interface VibePeer {
   initials: string;
   videoPosterUrl: string;
   avatarUrl: string;
+  avatarShape?: AvatarShape;
   accentColor: string;
   verifiedEdu: boolean;
   kycVerified: boolean;
@@ -349,8 +359,10 @@ export interface VibePeer {
 
 export interface ReelComment {
   id: string;
+  authorId?: string;
   user: string;
   avatarUrl?: string;
+  avatarShape?: AvatarShape;
   initials: string;
   color: string;
   text: string;
@@ -452,6 +464,7 @@ export interface ReelItem {
     initials: string;
     color: string;
     avatarUrl?: string;
+    avatarShape?: AvatarShape;
     note?: string;
   };
   isLivePk?: boolean;
@@ -466,6 +479,11 @@ export interface ReelItem {
   };
   pkHostScore?: number;
   viewers?: number;
+  views?: number;
+  avgDwellMs?: number;
+  watchCompletions?: number;
+  rewatches?: number;
+  skips?: number;
 }
 
 export interface ChatReaction {
@@ -687,6 +705,7 @@ export interface MarketTraderMessage {
   handle: string;
   initials: string;
   avatarUrl?: string;
+  avatarShape?: AvatarShape;
   color: string;
   text: string;
   time: string;

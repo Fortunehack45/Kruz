@@ -15,7 +15,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
-import type { CommunityItem } from '../types';
+import type { AvatarShape, CommunityItem } from '../types';
 import { copyShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { supabase } from '../services/supabase';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions } from './RichText';
@@ -471,6 +471,7 @@ interface ReelRepostNoteSheetProps {
   userInitials: string;
   userColor: string;
   userAvatarUrl?: string;
+  userAvatarShape?: AvatarShape;
   onSaveNote: (note: string) => void;
   onRemoveRepost: () => void;
   onDismiss: () => void;
@@ -484,6 +485,7 @@ export function ReelRepostNoteSheet({
   userInitials,
   userColor,
   userAvatarUrl,
+  userAvatarShape = 'circle',
   onSaveNote,
   onRemoveRepost,
   onDismiss,
@@ -510,7 +512,7 @@ export function ReelRepostNoteSheet({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <Avatar initials={userInitials} color={userColor} src={userAvatarUrl} size={34} />
+                <Avatar initials={userInitials} color={userColor} src={userAvatarUrl} shape={userAvatarShape} size={34} />
                 <span style={{ position: 'absolute', right: -1, bottom: -1, width: 15, height: 15, borderRadius: '50%', background: '#F5B82E', color: '#0C0C0E', border: '1.5px solid var(--bg-sheet, var(--bg-canvas))', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                   <Repeat size={9} weight="bold" />
                 </span>

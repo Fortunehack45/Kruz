@@ -16,7 +16,7 @@ import {
   VideoCameraSlash,
   Waveform,
 } from '@phosphor-icons/react';
-import type { VibePeer } from '../types';
+import type { AvatarShape, VibePeer } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { KruzRtcSession, type KruzRtcState } from '../services/kruzRtcEngine';
@@ -47,6 +47,8 @@ interface VibeMatchViewProps {
   dataSaver: boolean;
   currentUserId?: string | null;
   currentUserName?: string;
+  currentUserAvatarUrl?: string;
+  currentUserAvatarShape?: AvatarShape;
   onAddFriend: (peer: VibePeer) => void;
   onToast: (msg: string) => void;
 }
@@ -59,6 +61,8 @@ export function VibeMatchView({
   campus,
   currentUserId = null,
   currentUserName = 'Kruz User',
+  currentUserAvatarUrl,
+  currentUserAvatarShape = 'circle',
   onAddFriend,
   onToast,
 }: VibeMatchViewProps) {
@@ -330,7 +334,7 @@ export function VibeMatchView({
           const peerId = row.user_a === currentUserId ? String(row.user_b) : String(row.user_a);
           const { data: prof } = await supabase
             .from('profiles')
-            .select('id,display_name,handle,avatar_url,campus,department,academic_level,account_tier,affiliated_org,affiliated_org_avatar_url')
+            .select('id,display_name,handle,avatar_url,avatar_shape,campus,department,academic_level,account_tier,affiliated_org,affiliated_org_avatar_url')
             .eq('id', peerId)
             .maybeSingle();
           const peer = mapVibePeerPayload(prof || { id: peerId, handle: 'kruz_user', display_name: 'Kruz Match' });
@@ -520,8 +524,8 @@ export function VibeMatchView({
           </>
         ) : (
           <div style={{ position: 'absolute', inset: 0, background: '#0B0C0F', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', paddingBottom: 140, gap: 16 }}>
-            <div style={{ padding: 4, borderRadius: '50%', border: '1.5px solid rgba(255,255,255,0.14)' }}>
-              <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'K'} color="#2E323B" size={96} />
+            <div style={{ padding: 4, borderRadius: currentUserAvatarShape === 'square' ? '26%' : '50%', border: '1.5px solid rgba(255,255,255,0.14)' }}>
+              <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'K'} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={96} />
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, height: 18 }}>
               {[7, 13, 18, 11, 8].map((h, i) => (
@@ -683,8 +687,8 @@ export function VibeMatchView({
     return (
       <div className="vibe-desktop-stage" style={{ flex: 1, height: '100%', background: '#0B0C0F', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, padding: '0 28px', textAlign: 'center' }}>
         <div style={{ position: 'relative', width: 96, height: 96, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <span style={{ position: 'absolute', inset: 0, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.09)', borderTopColor: '#FF4F04', animation: 'spinDisc 0.9s linear infinite' }} />
-          <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'K'} color="#2E323B" size={80} />
+          <span style={{ position: 'absolute', inset: 0, borderRadius: currentUserAvatarShape === 'square' ? '26%' : '50%', border: '2px solid rgba(255,255,255,0.09)', borderTopColor: '#FF4F04', animation: 'spinDisc 0.9s linear infinite' }} />
+          <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'K'} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={80} />
         </div>
         <div>
           <div style={{ fontSize: 17, fontWeight: 800 }}>Finding someone live...</div>
@@ -706,8 +710,8 @@ export function VibeMatchView({
       {voiceOnly ? (
         <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 20 }}>
           <div style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
-            <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'ME'} color="#2E323B" size={88} />
-            <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} size={88} />
+            <Avatar initials={currentUserName.slice(0, 2).toUpperCase() || 'ME'} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={88} />
+            <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={88} />
           </div>
           <div style={{ fontSize: 13, color: '#9CA3AF' }}>{peer.campus}{peer.course ? ` · ${peer.course}` : ''} · {rtcState.statusText}</div>
           <div style={{ fontSize: 20, fontWeight: 800 }}>{fmt(callSeconds)}</div>
@@ -719,7 +723,7 @@ export function VibeMatchView({
               <video ref={remoteRtcVideoRef} autoPlay playsInline style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             ) : (
               <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} size={76} />
+                <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={76} />
                 <span style={{ fontSize: 12.5, color: '#9CA3AF' }}>{rtcState.statusText}</span>
               </div>
             )}
@@ -729,7 +733,7 @@ export function VibeMatchView({
               <video ref={localRtcVideoRef} autoPlay playsInline muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }} />
             ) : (
               <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Avatar initials="ME" color="#2E323B" size={64} />
+                <Avatar initials={(currentUserName || 'ME').slice(0, 2).toUpperCase()} color="#2E323B" src={currentUserAvatarUrl} shape={currentUserAvatarShape} size={64} />
               </div>
             )}
           </div>
@@ -740,7 +744,7 @@ export function VibeMatchView({
             <video ref={remoteRtcVideoRef} autoPlay playsInline style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
           ) : (
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 50% 40%, #1C202C 0%, #0B0C0F 74%)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-              <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} size={96} />
+              <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={96} />
               <span style={{ fontSize: 13, color: '#9CA3AF' }}>{rtcState.statusText}</span>
             </div>
           )}
@@ -761,7 +765,7 @@ export function VibeMatchView({
       {/* Top identity bar */}
       <div style={{ position: 'absolute', top: 0, left: 0, right: 0, padding: 'calc(12px + var(--safe-top)) 14px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 3 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} size={36} />
+          <Avatar initials={peer.initials} color={peer.accentColor} src={peer.avatarUrl} shape={peer.avatarShape} size={36} />
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <strong style={{ fontSize: 14.5 }}>{peer.name}</strong>

@@ -32,7 +32,7 @@ struct ChatHubView: View {
     @State private var readersMsgId: String? = nil
     @State private var showNewDmSheet = false
     @State private var dmSearch = ""
-    @State private var dmPeople: [(id: String, name: String, handle: String, avatarUrl: String?)] = []
+    @State private var dmPeople: [(id: String, name: String, handle: String, avatarUrl: String?, isSquare: Bool)] = []
     @State private var photoPickerItem: PhotosPickerItem? = nil
     @State private var recordingVoice = false
     @State private var voiceSeconds = 0
@@ -146,7 +146,7 @@ struct ChatHubView: View {
                             }
                         } label: {
                             HStack(spacing: 10) {
-                                KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 36)
+                                KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 36, isSquare: person.isSquare)
                                 VStack(alignment: .leading) {
                                     Text(person.name).font(.system(size: 14.5, weight: .bold))
                                     Text("@\(person.handle)").font(.system(size: 12)).foregroundColor(.secondary)
@@ -170,17 +170,19 @@ struct ChatHubView: View {
         Task {
             let qs: String
             if q.isEmpty {
-                qs = "select=id,handle,display_name,avatar_url&order=followers_count.desc&limit=20"
+                qs = "select=id,handle,display_name,avatar_url,account_tier,avatar_shape&order=followers_count.desc&limit=20"
             } else {
                 let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-                qs = "select=id,handle,display_name,avatar_url&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&limit=20"
+                qs = "select=id,handle,display_name,avatar_url,account_tier,avatar_shape&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&limit=20"
             }
             let rows = await KruzBackendClient.shared.fetchTable("profiles", query: qs)
-            let parsed: [(String, String, String, String?)] = rows.compactMap { r in
+            let parsed: [(String, String, String, String?, Bool)] = rows.compactMap { r in
                 guard let id = r["id"] as? String, id != KruzBackendClient.shared.currentUserId else { return nil }
                 let h = (r["handle"] as? String) ?? "user"
                 let n = (r["display_name"] as? String) ?? h
-                return (id, n, h, r["avatar_url"] as? String)
+                let tier = SubscriptionTier.parse(r["account_tier"] as? String)
+                let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                return (id, n, h, r["avatar_url"] as? String, tier.isOrg && shape == "square")
             }
             await MainActor.run { dmPeople = parsed }
         }
@@ -393,7 +395,7 @@ struct ChatHubView: View {
                                     Button { setRoom(t.id) } label: {
                                         VStack(spacing: 5) {
                                             ZStack(alignment: .bottomTrailing) {
-                                                KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, avatarUrl: t.avatarUrl, size: 50)
+                                                KruzAvatar(initials: t.initials, colorHex: t.accentHex, imageName: t.avatarImage, avatarUrl: t.avatarUrl, size: 50, isSquare: t.isSquareAvatar)
                                                 Circle()
                                                     .fill(palette.emerald)
                                                     .frame(width: 12, height: 12)

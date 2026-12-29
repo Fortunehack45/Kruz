@@ -466,11 +466,15 @@ class KruzIncomingCallService : Service() {
                     )
                 }
                 else -> {
+                    val isGroupCall = callMode == "group"
+                    val isSquareCaller = isGroupCall ||
+                        data["actor_is_square"].equals("true", ignoreCase = true) ||
+                        data["caller_is_square"].equals("true", ignoreCase = true)
                     KruzNotificationHelper.composeBadgedAvatarBitmap(
                         context = context,
                         avatarBitmap = primaryAvatar,
                         fallbackLabel = displayTitle,
-                        isSquare = false,
+                        isSquare = isSquareCaller,
                     )
                 }
             }

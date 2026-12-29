@@ -769,7 +769,7 @@ export function WalletPage({
                         style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', textAlign: 'left', color: 'var(--ink-primary)' }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <Avatar initials={p.authorInitials} color={p.authorColor} src={p.authorAvatarUrl} size={30} />
+                          <Avatar initials={p.authorInitials} color={p.authorColor} src={p.authorAvatarUrl} shape={p.authorIsSquare ? 'square' : 'circle'} size={30} />
                           <span>
                             <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 5, padding: '1px 6px' }}>

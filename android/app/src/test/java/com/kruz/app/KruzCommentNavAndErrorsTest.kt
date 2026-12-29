@@ -1,19 +1,34 @@
 package com.kruz.app
 
+import com.kruz.app.data.KruzSupabaseClient
+import com.kruz.app.model.PulseReplyItem
 import com.kruz.app.model.QuotedPostSnapshot
 import com.kruz.app.model.ReelCommentItem
 import com.kruz.app.model.SquadCommentItem
+import com.kruz.app.model.appendReelReplyTree
+import com.kruz.app.model.assemblePulseReplyTree
+import com.kruz.app.model.assembleReelCommentTree
+import com.kruz.app.model.assembleSquadCommentTree
 import com.kruz.app.model.findReelCommentParentId
 import com.kruz.app.model.findSquadCommentAncestorIds
 import com.kruz.app.model.findTopLevelSquadCommentIndex
+import com.kruz.app.model.removePulseReplyTree
+import com.kruz.app.model.removeReelCommentTree
+import com.kruz.app.model.removeSquadCommentTree
 import com.kruz.app.model.resolveQuotedPostTarget
 import com.kruz.app.util.KruzErrorFormatter
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class KruzCommentNavAndErrorsTest {
 
     @Test
@@ -108,5 +123,74 @@ class KruzCommentNavAndErrorsTest {
         assertEquals(1, findTopLevelSquadCommentIndex(list, "sc-3"))
         assertEquals(0, findTopLevelSquadCommentIndex(list, "sc-0"))
         assertEquals(-1, findTopLevelSquadCommentIndex(list, "missing"))
+    }
+
+    @Test
+    fun commentTreeAssemblersNestRepliesAndHandleOrphansAndCycles() {
+        fun pr(id: String, body: String) = PulseReplyItem(
+            id = id, authorId = "u1", authorName = "Ada", handle = "ada",
+            initials = "A", accentHex = 0xFF2E323B, verified = false,
+            timeAgo = "now", body = body, likes = 0,
+        )
+        val pTree = assemblePulseReplyTree(
+            listOf(
+                null to pr("p1", "root"),
+                "p1" to pr("p2", "child"),
+                "p2" to pr("p3", "grandchild"),
+                "missing" to pr("p4", "orphan root"),
+            ),
+        )
+        assertEquals(2, pTree.size)
+        assertEquals("p1", pTree[0].id)
+        assertEquals(1, pTree[0].replies.size)
+        assertEquals("p3", pTree[0].replies[0].replies[0].id)
+        assertEquals("p4", pTree[1].id)
+
+        val (afterPRemove, pRemoved) = removePulseReplyTree(pTree, "p2")
+        assertEquals(2, pRemoved)
+        assertTrue(afterPRemove[0].replies.isEmpty())
+
+        fun sc(id: String, body: String) = SquadCommentItem(
+            id = id, authorId = "u1", author = "ada", campus = "FUTA", timeAgo = "now", body = body, score = 1,
+        )
+        val sTree = assembleSquadCommentTree(
+            listOf(
+                null to sc("s1", "root"),
+                "s1" to sc("s2", "child"),
+                "s2" to sc("s3", "grandchild"),
+            ),
+        )
+        assertEquals(1, sTree.size)
+        assertEquals("s3", sTree[0].children[0].children[0].id)
+        val (afterSRemove, sRemoved) = removeSquadCommentTree(sTree, "s1")
+        assertEquals(3, sRemoved)
+        assertTrue(afterSRemove.isEmpty())
+
+        fun rc(id: String, text: String) = ReelCommentItem(
+            id = id, authorId = "u1", user = "ada", initials = "A", accentHex = 0xFF2E323B, text = text, timeAgo = "now", likes = 0,
+        )
+        val rTree = assembleReelCommentTree(
+            listOf(
+                null to rc("r1", "root"),
+                "r1" to rc("r2", "reply1"),
+                "r2" to rc("r3", "reply-to-reply"),
+            ),
+        )
+        assertEquals(1, rTree.size)
+        assertEquals(listOf("r2", "r3"), rTree[0].replies.map { it.id })
+        val rAppended = appendReelReplyTree(rTree, "r3", rc("r4", "deep reply"))
+        assertEquals(listOf("r2", "r3", "r4"), rAppended[0].replies.map { it.id })
+        val (afterRRemove, rRemoved) = removeReelCommentTree(rAppended, "r1")
+        assertEquals(4, rRemoved)
+        assertTrue(afterRRemove.isEmpty())
+    }
+
+    @Test
+    fun isCommentDeleteConfirmedHandlesIntegerAndBooleanPayloads() {
+        assertTrue(KruzSupabaseClient.isCommentDeleteConfirmed(Result.success(JSONObject().put("ok", true).put("deleted", 1))))
+        assertFalse(KruzSupabaseClient.isCommentDeleteConfirmed(Result.success(JSONObject().put("ok", true).put("deleted", 0))))
+        assertTrue(KruzSupabaseClient.isCommentDeleteConfirmed(Result.success(JSONObject().put("ok", true).put("deleted", true))))
+        assertFalse(KruzSupabaseClient.isCommentDeleteConfirmed(Result.success(JSONObject().put("ok", true).put("deleted", false))))
+        assertFalse(KruzSupabaseClient.isCommentDeleteConfirmed(Result.failure(RuntimeException("network"))))
     }
 }

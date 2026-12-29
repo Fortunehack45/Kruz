@@ -38,11 +38,52 @@ data class ForYouRankInput(
     val negSignals: Double = 0.0,
 )
 
+@Immutable
+data class ForYouRankInputV16(
+    val likes: Double,
+    val replies: Double,
+    val authorReplies: Double = 0.0,
+    val reposts: Double,
+    val quotes: Double = 0.0,
+    val bookmarks: Double = 0.0,
+    val views: Double,
+    val dwellSecs: Double = 3.0,
+    val kzVolume: Double = 0.0,
+    val ageHours: Double,
+    val affinity: Double = 1.0,
+    val negSignals: Double = 0.0,
+    val skips: Double = 0.0,
+    val isFreshExplore: Boolean = false,
+)
+
+@Immutable
+data class ReelRankInputV16(
+    val watchRatio: Double,
+    val rewatches: Double = 0.0,
+    val avgWatchSecs: Double = 0.0,
+    val likes: Double = 0.0,
+    val comments: Double = 0.0,
+    val shares: Double = 0.0,
+    val saves: Double = 0.0,
+    val skips: Double = 0.0,
+    val affinity: Double = 1.0,
+    val ageHours: Double = 1.0,
+)
+
+@Immutable
+data class SquadRankInputV16(
+    val upvotes: Double,
+    val downvotes: Double,
+    val comments: Double,
+    val dwellSecs: Double = 0.0,
+    val interestMatch: Double = 0.0,
+    val ageHours: Double = 1.0,
+)
+
 /**
- * Native Rust Core Engine v1.3 bridge (`rust/kruz-core`).
- * Upgrades to Newton-Raphson bonding-curve solving (~8x faster than v1.2 bisection),
- * single-`exp` heat decay, and single-call [KzQuoteBundle] calculations.
- * Uses native JNI (`libkruz_core.so`) when bundled, or exact v1.3 Kotlin parity fallback.
+ * Native Rust Core Engine v1.6 bridge (`rust/kruz-core`).
+ * Upgrades to NaN-safe Newton-Raphson bonding-curve solving, closed-loop affinity & dwell/skip
+ * ranking across Pulse, Reels, Stories, and Squads, and JNI dispatch when `libkruz_core.so` is loaded.
  */
 object KruzRustEngine {
     private const val KZ_BASE = 1.0
@@ -83,6 +124,37 @@ object KruzRustEngine {
     private external fun nativeKzSpotPriceF64(supply: Double, heatScore: Double, ageHours: Double): Double
     private external fun nativeKzBuySharesF64(supply: Double, spendKz: Double, heatScore: Double, ageHours: Double, feeFrac: Double): Double
     private external fun nativeKzSellProceedsF64(supply: Double, sellShares: Double, heatScore: Double, ageHours: Double, feeFrac: Double): Double
+    private external fun nativeRankForYouV14(
+        likes: Double, replies: Double, authorReplies: Double, reposts: Double, quotes: Double,
+        bookmarks: Double, views: Double, dwellSecs: Double, kzVolume: Double, ageHours: Double,
+        affinity: Double, negSignals: Double,
+    ): Double
+    private external fun nativeRankReelV14(
+        watchRatio: Double, rewatches: Double, likes: Double, comments: Double,
+        shares: Double, saves: Double, skips: Double, ageHours: Double,
+    ): Double
+    private external fun nativeRankStoryClosenessV14(
+        dmRecencyHours: Double, mutualInteractions: Double, closeFriendsFlag: Double,
+        unseenFlag: Double, ageHours: Double,
+    ): Double
+    private external fun nativeRankSquadHotV14(upvotes: Double, downvotes: Double, comments: Double, ageHours: Double): Double
+    private external fun nativeComputeAffinityV16(
+        isFollowing: Double, campusMatch: Double, interestOverlap: Double,
+        authorDwellSecs: Double, authorSkips: Double, authorEngagements: Double, topicWeight: Double,
+    ): Double
+    private external fun nativeRankForYouV16(
+        likes: Double, replies: Double, authorReplies: Double, reposts: Double, quotes: Double,
+        bookmarks: Double, views: Double, dwellSecs: Double, kzVolume: Double, ageHours: Double,
+        affinity: Double, negSignals: Double, skips: Double, isFreshExplore: Double,
+    ): Double
+    private external fun nativeRankReelV16(
+        watchRatio: Double, rewatches: Double, avgWatchSecs: Double, likes: Double,
+        comments: Double, shares: Double, saves: Double, skips: Double, affinity: Double, ageHours: Double,
+    ): Double
+    private external fun nativeRankSquadHotV16(
+        upvotes: Double, downvotes: Double, comments: Double, dwellSecs: Double,
+        interestMatch: Double, ageHours: Double,
+    ): Double
 
     private fun curvePrice(s: Double): Double {
         val x = if (s > 0.0) s else 0.0
@@ -127,7 +199,7 @@ object KruzRustEngine {
         return (x - s0).coerceAtLeast(0.0).coerceAtMost(netSpend / KZ_FLOOR)
     }
 
-    fun version(): Int = if (isNativeLoaded) nativeEngineVersion() else 140
+    fun version(): Int = if (isNativeLoaded) nativeEngineVersion() else 160
 
     fun kzSpotPrice(sharesSupply: Double, heatScore: Int, ageHours: Double): Double {
         if (isNativeLoaded) {
@@ -230,6 +302,12 @@ object KruzRustEngine {
 
     /** X Heavy Ranker inspired "For You" Pulse scorer (v1.4). */
     fun rankForYouV14(x: ForYouRankInput): Double {
+        if (isNativeLoaded) {
+            return nativeRankForYouV14(
+                x.likes, x.replies, x.authorReplies, x.reposts, x.quotes, x.bookmarks,
+                x.views, x.dwellSecs, x.kzVolume, x.ageHours, x.affinity, x.negSignals,
+            )
+        }
         val pos = x.likes.coerceAtLeast(0.0) * 1.0 +
             x.replies.coerceAtLeast(0.0) * 6.5 +
             x.authorReplies.coerceAtLeast(0.0) * 15.0 +
@@ -246,6 +324,110 @@ object KruzRustEngine {
     }
 
     fun rankForYouBatch(items: List<ForYouRankInput>): List<Double> = items.map(::rankForYouV14)
+
+    /** v1.6 closed-loop affinity scorer combining follows, campus, onboarding interests, dwell, skips & topic weights. */
+    fun computeAffinityV16(
+        isFollowing: Boolean,
+        campusMatch: Boolean,
+        interestOverlap: Double,
+        authorDwellSecs: Double,
+        authorSkips: Double,
+        authorEngagements: Double,
+        topicWeight: Double,
+    ): Double {
+        val f = if (isFollowing) 1.0 else 0.0
+        val c = if (campusMatch) 1.0 else 0.0
+        if (isNativeLoaded) {
+            return nativeComputeAffinityV16(f, c, interestOverlap, authorDwellSecs, authorSkips, authorEngagements, topicWeight)
+        }
+        val raw = 0.70 +
+            0.45 * f +
+            0.25 * c +
+            0.36 * (if (interestOverlap.isFinite()) interestOverlap else 0.0).coerceIn(0.0, 2.5) +
+            ln(1.0 + (if (authorDwellSecs.isFinite() && authorDwellSecs > 0.0) authorDwellSecs else 0.0) / 6.0) * 0.28 +
+            ln(1.0 + (if (authorEngagements.isFinite() && authorEngagements > 0.0) authorEngagements else 0.0)) * 0.22 +
+            (if (topicWeight.isFinite()) topicWeight else 0.0).coerceIn(-1.5, 2.5) * 0.28 -
+            ((if (authorSkips.isFinite() && authorSkips > 0.0) authorSkips else 0.0) * 0.14).coerceAtMost(0.65)
+        return (if (raw.isFinite()) raw else 0.70).coerceIn(0.15, 2.20)
+    }
+
+    /** v1.6 For You Pulse scorer (dwell boost vs fast-skip penalty, engagement rate, cold-start lift). */
+    fun rankForYouV16(x: ForYouRankInputV16): Double {
+        val expFlag = if (x.isFreshExplore) 1.0 else 0.0
+        if (isNativeLoaded) {
+            return nativeRankForYouV16(
+                x.likes, x.replies, x.authorReplies, x.reposts, x.quotes, x.bookmarks,
+                x.views, x.dwellSecs, x.kzVolume, x.ageHours, x.affinity, x.negSignals, x.skips, expFlag,
+            )
+        }
+        val l = if (x.likes.isFinite() && x.likes > 0.0) x.likes else 0.0
+        val rl = if (x.replies.isFinite() && x.replies > 0.0) x.replies else 0.0
+        val ar = if (x.authorReplies.isFinite() && x.authorReplies > 0.0) x.authorReplies else 0.0
+        val rp = if (x.reposts.isFinite() && x.reposts > 0.0) x.reposts else 0.0
+        val q = if (x.quotes.isFinite() && x.quotes > 0.0) x.quotes else 0.0
+        val bm = if (x.bookmarks.isFinite() && x.bookmarks > 0.0) x.bookmarks else 0.0
+        val v = if (x.views.isFinite() && x.views > 0.0) x.views else 0.0
+        val dw = if (x.dwellSecs.isFinite() && x.dwellSecs > 0.0) x.dwellSecs else 0.0
+        val kz = if (x.kzVolume.isFinite() && x.kzVolume > 0.0) x.kzVolume else 0.0
+        val age = if (x.ageHours.isFinite() && x.ageHours > 0.0) x.ageHours else 0.0
+        val aff = (if (x.affinity.isFinite()) x.affinity else 0.0).coerceIn(0.15, 2.20)
+        val neg = if (x.negSignals.isFinite() && x.negSignals > 0.0) x.negSignals else 0.0
+        val sk = if (x.skips.isFinite() && x.skips > 0.0) x.skips else 0.0
+
+        val pos = l + rl * 6.5 + ar * 15.0 + rp * 4.5 + q * 6.0 + bm * 5.0 + ln(1.0 + kz) * 3.8
+        val dwellBoost = when {
+            dw >= 2.0 -> ((dw - 1.5) / 8.0).coerceAtMost(10.0) * 3.2
+            dw < 1.5 && sk > 0.0 -> -(sk * 2.2).coerceAtMost(6.0)
+            else -> 0.0
+        }
+        val engRate = (l + rl * 2.0 + rp * 2.0 + bm * 2.0) / v.coerceAtLeast(25.0)
+        val engRateBonus = engRate.coerceAtMost(0.45) * 18.0
+        val exploreLift = if (x.isFreshExplore && v < 50.0 && age < 6.0) 4.5 * (1.0 - v / 50.0) else 0.0
+        val prior = ln(1.0 + v) * 0.85
+        val affMult = (0.40 + aff * 0.78).coerceIn(0.35, 2.15)
+        val negAtten = exp(-(neg * 0.45 + sk * 0.22)).coerceAtLeast(0.04)
+        val gravity = (age + 1.6).pow(1.30)
+        val num = (pos + dwellBoost + engRateBonus + exploreLift + prior).coerceAtLeast(0.01)
+        return ((num * affMult * negAtten) / gravity).coerceAtLeast(0.0)
+    }
+
+    fun rankForYouV16Batch(items: List<ForYouRankInputV16>): List<Double> = items.map(::rankForYouV16)
+
+    /** v1.6 TikTok-style Reel scorer (watch ratio, rewatches, avg watch secs, affinity - skips). */
+    fun rankReelV16(x: ReelRankInputV16): Double {
+        if (isNativeLoaded) {
+            return nativeRankReelV16(
+                x.watchRatio, x.rewatches, x.avgWatchSecs, x.likes,
+                x.comments, x.shares, x.saves, x.skips, x.affinity, x.ageHours,
+            )
+        }
+        val wr = (if (x.watchRatio.isFinite() && x.watchRatio > 0.0) x.watchRatio else 0.0).coerceIn(0.0, 3.0)
+        val rw = if (x.rewatches.isFinite() && x.rewatches > 0.0) x.rewatches else 0.0
+        val aw = if (x.avgWatchSecs.isFinite() && x.avgWatchSecs > 0.0) x.avgWatchSecs else 0.0
+        val l = if (x.likes.isFinite() && x.likes > 0.0) x.likes else 0.0
+        val c = if (x.comments.isFinite() && x.comments > 0.0) x.comments else 0.0
+        val sh = if (x.shares.isFinite() && x.shares > 0.0) x.shares else 0.0
+        val sv = if (x.saves.isFinite() && x.saves > 0.0) x.saves else 0.0
+        val sk = if (x.skips.isFinite() && x.skips > 0.0) x.skips else 0.0
+        val aff = (if (x.affinity.isFinite()) x.affinity else 0.0).coerceIn(0.15, 2.20)
+        val age = if (x.ageHours.isFinite() && x.ageHours > 0.0) x.ageHours else 0.0
+        val completion = wr * 44.0 + rw * 20.0 + ln(1.0 + aw) * 6.5
+        val social = l * 1.1 + c * 4.5 + sh * 8.0 + sv * 6.0
+        val affMult = (0.45 + aff * 0.72).coerceIn(0.45, 2.05)
+        val base = (completion + social - sk * 10.5).coerceAtLeast(0.05)
+        return ((base * affMult) / (age + 1.8).pow(1.16)).coerceAtLeast(0.0)
+    }
+
+    /** v1.6 Reddit-style Squad Hot scorer (+ dwell & interest match). */
+    fun rankSquadHotV16(x: SquadRankInputV16): Double {
+        if (isNativeLoaded) {
+            return nativeRankSquadHotV16(x.upvotes, x.downvotes, x.comments, x.dwellSecs, x.interestMatch, x.ageHours)
+        }
+        val base = rankSquadHotV14(x.upvotes, x.downvotes, x.comments, x.ageHours)
+        val dw = if (x.dwellSecs.isFinite() && x.dwellSecs > 0.0) x.dwellSecs else 0.0
+        val im = (if (x.interestMatch.isFinite()) x.interestMatch else 0.0).coerceIn(-1.0, 2.0)
+        return base + (dw / 12.0).coerceAtMost(4.0) * 0.75 + im * 1.45
+    }
 
     /** Author diversity decay so one author cannot monopolize consecutive feed slots. */
     fun <T> applyAuthorDiversity(

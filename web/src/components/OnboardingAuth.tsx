@@ -1068,7 +1068,7 @@ export function OnboardingAuth({
                 aria-label="Pick profile picture"
                 style={{ position: 'relative', flexShrink: 0, background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
               >
-                <Avatar initials={(fullName || 'K').slice(0, 2).toUpperCase()} color="#2E323B" src={avatarUrl || undefined} size={64} />
+                <Avatar initials={(fullName || 'K').slice(0, 2).toUpperCase()} color="#2E323B" src={avatarUrl || undefined} shape="circle" size={64} />
                 <span style={{ position: 'absolute', right: -2, bottom: -2, width: 24, height: 24, borderRadius: '50%', background: '#FF4F04', border: '2px solid var(--bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <Camera size={12} weight="bold" color="#FFFFFF" />
                 </span>

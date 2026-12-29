@@ -169,11 +169,11 @@ export function BookmarksPage({
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-                      <Avatar initials={post.author.initials} color={post.author.accentColor} src={post.author.avatarUrl} size={34} />
+                      <Avatar initials={post.author.initials} color={post.author.accentColor} src={post.author.avatarUrl} shape={post.author.avatarShape} size={34} />
                       <div style={{ minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <strong style={{ fontSize: 14 }}>{post.author.name}</strong>
-                          {post.author.verified && <VerifiedSeal size={12.5} />}
+                          {post.author.verified && <VerifiedSeal size={12.5} variant={post.author.isGov ? 'gov' : post.author.subscriptionTier?.startsWith('org_') ? 'org' : 'premium'} />}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>@{post.author.handle} · {post.timeAgo}</div>
                       </div>

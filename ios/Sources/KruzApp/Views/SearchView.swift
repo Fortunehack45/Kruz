@@ -16,7 +16,7 @@ struct SearchView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var query = ""
     @State private var activeTab = 0
-    @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool)] = []
+    @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool)] = []
     private let tabs = ["Top", "Posts", "Reels", "Squads", "People"]
 
     init(
@@ -113,11 +113,11 @@ struct SearchView: View {
                             ForEach(shownPeople, id: \.id) { person in
                                 Button { onOpenProfile(person.handle) } label: {
                                     HStack(spacing: 12) {
-                                        KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42)
+                                        KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42, isSquare: person.isSquare)
                                         VStack(alignment: .leading, spacing: 2) {
                                             HStack(spacing: 4) {
                                                 Text(person.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                                if person.verified { KruzVerifiedBadge(size: 12, palette: palette) }
+                                                if person.verified { KruzVerifiedBadge(size: 12, isOrg: person.isOrg, isGov: person.isGov, palette: palette) }
                                             }
                                             Text("@\(person.handle) · \(person.campus)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
                                         }
@@ -198,7 +198,7 @@ struct SearchView: View {
     private func searchPeople(_ raw: String) {
         let q = raw.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
         Task {
-            let cols = "id,handle,display_name,campus,avatar_url,account_tier"
+            let cols = "id,handle,display_name,campus,avatar_url,account_tier,avatar_shape"
             let queryStr: String
             if q.isEmpty {
                 queryStr = "select=\(cols)&order=followers_count.desc&limit=12"
@@ -207,14 +207,15 @@ struct SearchView: View {
                 queryStr = "select=\(cols)&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&order=followers_count.desc&limit=20"
             }
             let rows = await KruzBackendClient.shared.fetchTable("profiles", query: queryStr)
-            let parsed = rows.compactMap { r -> (String, String, String, String, String?, Bool)? in
+            let parsed = rows.compactMap { r -> (String, String, String, String, String?, Bool, Bool, Bool, Bool)? in
                 guard let id = r["id"] as? String else { return nil }
                 let h = (r["handle"] as? String) ?? "user"
                 let n = (r["display_name"] as? String) ?? h
                 let c = (r["campus"] as? String) ?? "ALL"
                 let av = r["avatar_url"] as? String
                 let tier = SubscriptionTier.parse(r["account_tier"] as? String)
-                return (id, n, h, c, av, tier.isVerified)
+                let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                return (id, n, h, c, av, tier.isVerified, tier.isOrg, tier.isGov, tier.isOrg && shape == "square")
             }
             await MainActor.run { peopleResults = parsed }
         }
