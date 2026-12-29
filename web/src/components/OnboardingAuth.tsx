@@ -28,7 +28,9 @@ import { CampusLogoBadge, campusMonoColor, campusMonogram } from './CampusPicker
 import { NIGERIAN_UNIVERSITIES } from '../data/nigerianUniversities';
 import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
 import {
+  buildWhoToFollowList,
   checkHandleAvailabilityWeb,
+  MAX_WHO_TO_FOLLOW,
   registerUserPhoneWeb,
   signInWithPhoneWeb,
   signUpWithPhoneWeb,
@@ -377,7 +379,7 @@ export function OnboardingAuth({
     setStarterLoading(true);
     setStarterError(null);
     supabase
-      .rpc('get_onboarding_suggestions', { p_limit_squads: 12, p_limit_creators: 12 })
+      .rpc('get_onboarding_suggestions', { p_limit_squads: 12, p_limit_creators: MAX_WHO_TO_FOLLOW })
       .then(({ data, error }) => {
         if (cancelled) return;
         if (error || !data) {
@@ -402,26 +404,30 @@ export function OnboardingAuth({
           }),
         );
         setStarterCreators(
-          crRows.map((c) => {
-            const name = String(c.display_name || c.handle || 'Kruz User');
-            const handle = String(c.handle || 'kruz_user');
-            const tier = String(c.account_tier || 'free');
-            return {
-              id: String(c.id),
-              name,
-              handle,
-              hub: (c.campus && c.campus !== 'ALL' ? String(c.campus) : String(c.home_hub || 'Nigeria')),
-              avatar: c.avatar_url || undefined,
-              initials: name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
-              color: campusMonoColor(handle),
-              verified: Boolean(c.verified || tier !== 'free'),
-              isOrg: tier.startsWith('org_'),
-              isGov: tier === 'gov_school',
-              affiliatedOrg: c.affiliated_org || undefined,
-              affiliatedOrgAvatarUrl: c.affiliated_org_avatar_url || undefined,
-              isFeatured: Boolean(c.is_featured),
-            };
-          }),
+          buildWhoToFollowList(
+            crRows.map((c) => {
+              const name = String(c.display_name || c.handle || 'Kruz User');
+              const handle = String(c.handle || 'kruz_user');
+              const tier = String(c.account_tier || 'free');
+              return {
+                id: String(c.id),
+                name,
+                handle,
+                hub: (c.campus && c.campus !== 'ALL' ? String(c.campus) : String(c.home_hub || 'Nigeria')),
+                avatar: c.avatar_url || undefined,
+                initials: name.split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
+                color: campusMonoColor(handle),
+                verified: Boolean(c.verified || tier !== 'free'),
+                isOrg: tier.startsWith('org_'),
+                isGov: tier === 'gov_school',
+                affiliatedOrg: c.affiliated_org || undefined,
+                affiliatedOrgAvatarUrl: c.affiliated_org_avatar_url || undefined,
+                isFeatured: Boolean(c.is_featured),
+              };
+            }),
+            undefined,
+            MAX_WHO_TO_FOLLOW,
+          ),
         );
         setStarterLoading(false);
       });

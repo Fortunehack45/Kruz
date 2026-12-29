@@ -34,7 +34,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
-import { listCommunityMembers, setCommunityMemberRole } from '../services/kruzApi';
+import { listCommunityMembers, nextSquadVote, setCommunityMemberRole } from '../services/kruzApi';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
@@ -721,7 +721,10 @@ export function SquadsView({
   };
 
   const handleVoteComment = (id: string, dir: 1 | -1) => {
-    setCommentVotes((prev) => ({ ...prev, [id]: prev[id] === dir ? 0 : dir }));
+    setCommentVotes((prev) => {
+      const cur = (prev[id] ?? 0) as -1 | 0 | 1;
+      return { ...prev, [id]: nextSquadVote(cur, dir) };
+    });
   };
 
   if (showCreateCommunity || editingCommunity) {

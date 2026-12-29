@@ -684,7 +684,7 @@ object KruzSupabaseClient {
 
     suspend fun fetchOnboardingSuggestions(
         limitSquads: Int = 12,
-        limitCreators: Int = 12,
+        limitCreators: Int = 10,
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject()
@@ -712,7 +712,7 @@ object KruzSupabaseClient {
         }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not load favorites. Tap Retry.")) }
     }
 
-    suspend fun fetchSuggestedCreators(limit: Int = 12): Result<JSONArray> = withContext(Dispatchers.IO) {
+    suspend fun fetchSuggestedCreators(limit: Int = 10): Result<JSONArray> = withContext(Dispatchers.IO) {
         runCatching {
             val body = JSONObject().put("p_limit", limit).toString()
             val res = try {

@@ -672,11 +672,29 @@ public final class KruzBackendClient {
         return nil
     }
 
-    public func fetchOnboardingSuggestions(limitSquads: Int = 12, limitCreators: Int = 12) async -> [String: Any]? {
+    public func fetchOnboardingSuggestions(limitSquads: Int = 12, limitCreators: Int = 10) async -> [String: Any]? {
         await callRPC("get_onboarding_suggestions", body: [
             "p_limit_squads": limitSquads,
             "p_limit_creators": limitCreators,
         ])
+    }
+
+    public func fetchSuggestedCreators(limit: Int = 10) async -> [[String: Any]] {
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/rpc/get_suggested_creators",
+            body: ["p_limit": limit]
+        ) else { return [] }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode) else { return [] }
+        if let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            return arr
+        }
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let arr = obj["creators"] as? [[String: Any]] {
+            return arr
+        }
+        return []
     }
 
     public func upsertProfile(

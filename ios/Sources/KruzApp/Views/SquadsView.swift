@@ -336,7 +336,7 @@ struct SquadsView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Button {
-                        let next = val.userVote == 1 ? 0 : 1
+                        let next = nextSquadVote(current: val.userVote, direction: 1)
                         item.wrappedValue.score += (next - val.userVote)
                         item.wrappedValue.userVote = next
                         Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
@@ -348,7 +348,7 @@ struct SquadsView: View {
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(val.userVote == 1 ? palette.upvote : (val.userVote == -1 ? palette.downvote : palette.inkSecondary))
                     Button {
-                        let next = val.userVote == -1 ? 0 : -1
+                        let next = nextSquadVote(current: val.userVote, direction: -1)
                         item.wrappedValue.score += (next - val.userVote)
                         item.wrappedValue.userVote = next
                         Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
@@ -758,6 +758,10 @@ struct SquadsView: View {
         .background(palette.bgCanvas)
     }
 
+    private func nextSquadVote(current: Int, direction: Int) -> Int {
+        current == 0 ? direction : 0
+    }
+
     private func commentBranch(_ comment: SquadCommentItem, depth: Int, threadBinding: Binding<SquadThreadItem>) -> AnyView {
         let isCollapsed = collapsedIds.contains(comment.id)
         let vote = commentVotes[comment.id] ?? comment.userVote
@@ -823,7 +827,7 @@ struct SquadsView: View {
                         HStack(spacing: 16) {
                             HStack(spacing: 5) {
                                 Button {
-                                    commentVotes[comment.id] = (vote == 1 ? 0 : 1)
+                                    commentVotes[comment.id] = nextSquadVote(current: vote, direction: 1)
                                     Task { _ = await KruzBackendClient.shared.toggleCommentEngagement(commentId: comment.id, kind: "like") }
                                 } label: {
                                     Image(systemName: vote == 1 ? "arrowshape.up.fill" : "arrowshape.up")
@@ -831,7 +835,7 @@ struct SquadsView: View {
                                 }
                                 Text("\(score)").font(.system(size: 12, weight: .bold))
                                     .foregroundColor(vote == 1 ? palette.upvote : (vote == -1 ? palette.downvote : palette.inkSecondary))
-                                Button { commentVotes[comment.id] = (vote == -1 ? 0 : -1) } label: {
+                                Button { commentVotes[comment.id] = nextSquadVote(current: vote, direction: -1) } label: {
                                     Image(systemName: vote == -1 ? "arrowshape.down.fill" : "arrowshape.down")
                                         .foregroundColor(vote == -1 ? palette.downvote : palette.inkSecondary)
                                 }

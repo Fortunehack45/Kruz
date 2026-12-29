@@ -17,6 +17,7 @@ struct SearchView: View {
     @State private var query = ""
     @State private var activeTab = 0
     @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool)] = []
+    @State private var followedHandles: Set<String> = []
     private let tabs = ["Top", "Posts", "Reels", "Squads", "People"]
 
     init(
@@ -109,25 +110,59 @@ struct SearchView: View {
                         }
 
                         if activeTab == 0 || activeTab == 4 {
-                            let shownPeople = peopleResults
+                            if q.isEmpty && !peopleResults.isEmpty {
+                                Text("Who to follow")
+                                    .font(.system(size: 15, weight: .heavy))
+                                    .foregroundColor(palette.inkPrimary)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 2)
+                            }
+                            let shownPeople = Array(peopleResults.prefix(q.isEmpty ? 10 : 20))
                             ForEach(shownPeople, id: \.id) { person in
-                                Button { onOpenProfile(person.handle) } label: {
-                                    HStack(spacing: 12) {
-                                        KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42, isSquare: person.isSquare)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 4) {
-                                                Text(person.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
-                                                if person.verified { KruzVerifiedBadge(size: 12, isOrg: person.isOrg, isGov: person.isGov, palette: palette) }
+                                let key = person.handle.lowercased()
+                                let isFol = followedHandles.contains(key)
+                                HStack(spacing: 12) {
+                                    Button { onOpenProfile(person.handle) } label: {
+                                        HStack(spacing: 12) {
+                                            KruzAvatar(initials: String(person.name.prefix(2)), colorHex: 0x2E323B, avatarUrl: person.avatarUrl, size: 42, isSquare: person.isSquare)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 4) {
+                                                    Text(person.name).font(.system(size: 14.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                                                    if person.verified { KruzVerifiedBadge(size: 12, isOrg: person.isOrg, isGov: person.isGov, palette: palette) }
+                                                }
+                                                Text("@\(person.handle) · \(person.campus)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
                                             }
-                                            Text("@\(person.handle) · \(person.campus)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted)
+                                            Spacer()
                                         }
-                                        Spacer()
                                     }
-                                    .padding(12)
-                                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
-                                    .padding(.horizontal, 14)
+                                    .buttonStyle(.plain)
+                                    Button {
+                                        if isFol { followedHandles.remove(key) } else { followedHandles.insert(key) }
+                                        Task {
+                                            if let res = await KruzBackendClient.shared.toggleFollow(handle: person.handle) {
+                                                let nowFol = (res["following"] as? Bool) ?? !isFol
+                                                await MainActor.run {
+                                                    if nowFol { followedHandles.insert(key) } else { followedHandles.remove(key) }
+                                                }
+                                            } else {
+                                                await MainActor.run {
+                                                    if isFol { followedHandles.insert(key) } else { followedHandles.remove(key) }
+                                                }
+                                            }
+                                        }
+                                    } label: {
+                                        Text(isFol ? "Following" : "Follow")
+                                            .font(.system(size: 12.5, weight: .bold))
+                                            .foregroundColor(isFol ? palette.inkSecondary : palette.btnSolidInk)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 6)
+                                            .background(Capsule().fill(isFol ? palette.bgCard : palette.btnSolidBg))
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(12)
+                                .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                                .padding(.horizontal, 14)
                             }
                         }
 
@@ -198,15 +233,16 @@ struct SearchView: View {
     private func searchPeople(_ raw: String) {
         let q = raw.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
         Task {
-            let cols = "id,handle,display_name,campus,avatar_url,account_tier,avatar_shape"
-            let queryStr: String
+            let rows: [[String: Any]]
             if q.isEmpty {
-                queryStr = "select=\(cols)&order=followers_count.desc&limit=12"
+                rows = await KruzBackendClient.shared.fetchSuggestedCreators(limit: 10)
             } else {
+                let cols = "id,handle,display_name,campus,avatar_url,account_tier,avatar_shape"
                 let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-                queryStr = "select=\(cols)&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&order=followers_count.desc&limit=20"
+                let queryStr = "select=\(cols)&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&order=followers_count.desc&limit=20"
+                rows = await KruzBackendClient.shared.fetchTable("profiles", query: queryStr)
             }
-            let rows = await KruzBackendClient.shared.fetchTable("profiles", query: queryStr)
+            var preFollowed: Set<String> = []
             let parsed = rows.compactMap { r -> (String, String, String, String, String?, Bool, Bool, Bool, Bool)? in
                 guard let id = r["id"] as? String else { return nil }
                 let h = (r["handle"] as? String) ?? "user"
@@ -215,9 +251,13 @@ struct SearchView: View {
                 let av = r["avatar_url"] as? String
                 let tier = SubscriptionTier.parse(r["account_tier"] as? String)
                 let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                if (r["is_following"] as? Bool) == true { preFollowed.insert(h.lowercased()) }
                 return (id, n, h, c, av, tier.isVerified, tier.isOrg, tier.isGov, tier.isOrg && shape == "square")
             }
-            await MainActor.run { peopleResults = parsed }
+            await MainActor.run {
+                peopleResults = parsed
+                if !preFollowed.isEmpty { followedHandles.formUnion(preFollowed) }
+            }
         }
     }
 }

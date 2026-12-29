@@ -9,7 +9,7 @@ import {
 } from '@phosphor-icons/react';
 import type { CommunityItem, PostMediaItem, PulsePost, ReelItem, SquadPost } from '../types';
 import { supabase } from '../services/supabase';
-import { fetchMyFollowingHandles, searchProfiles, toggleFollow } from '../services/kruzApi';
+import { buildWhoToFollowList, fetchMyFollowingHandles, MAX_WHO_TO_FOLLOW, searchProfiles, toggleFollow } from '../services/kruzApi';
 import { getFollowingHandles, subscribeFollowingHandles } from '../services/kruzCache';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
@@ -99,7 +99,7 @@ export function SearchPage({
   const [remoteCommunities, setRemoteCommunities] = useState<CommunityItem[]>([]);
   const [publicGroups, setPublicGroups] = useState<{ id: string; title: string; mono: string; bg: string; img?: string; membersCount: number; members: string; desc: string; inviteCode: string }[]>([]);
   const [livePeople, setLivePeople] = useState<{ name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
-  const [suggestedPeople, setSuggestedPeople] = useState<{ name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
+  const [suggestedPeople, setSuggestedPeople] = useState<{ id?: string; isFeatured?: boolean; name: string; handle: string; initials: string; color: string; img?: string; verified: boolean; isOrg?: boolean; isGov?: boolean; org?: string; orgAvatarUrl?: string }[]>([]);
   const [isSearchingPeople, setIsSearchingPeople] = useState(false);
 
   useEffect(() => {
@@ -111,7 +111,7 @@ export function SearchPage({
         const [{ data: commRows }, { data: grpRows }, { data: sugRows }, followRes] = await Promise.all([
           supabase.from('communities').select('slug,name,description,campus,accent_color,icon_url,banner_url,members_count,is_private').eq('is_private', false).order('members_count', { ascending: false }).limit(60),
           supabase.from('conversations').select('id,title,description,avatar_url,accent_color,invite_code,members_count').eq('kind', 'group').eq('is_public', true).order('members_count', { ascending: false }).limit(40),
-          supabase.rpc('get_suggested_creators', { p_limit: 8 }),
+          supabase.rpc('get_suggested_creators', { p_limit: MAX_WHO_TO_FOLLOW }),
           myId ? supabase.from('follows').select('followee:profiles!follows_followee_id_fkey(handle)').eq('follower_id', myId) : Promise.resolve({ data: null }),
         ]);
         if (!active) return;
@@ -127,23 +127,31 @@ export function SearchPage({
           for (const u of sugRows as any[]) {
             if (u.is_following && u.handle) nextFollowed[String(u.handle).toLowerCase()] = true;
           }
-          setSuggestedPeople(sugRows.map((u: any) => {
-            const name = String(u.display_name || u.handle || 'Kruz User');
-            const handle = String(u.handle || 'kruz_user');
-            const tier = String(u.account_tier || 'free');
-            return {
-              name,
-              handle,
-              initials: name.split(/\s+/).map((w: string) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
-              color: '#FF4F04',
-              img: u.avatar_url || undefined,
-              verified: Boolean(u.verified || tier !== 'free'),
-              isOrg: tier.startsWith('org_'),
-              isGov: tier === 'gov_school',
-              org: u.affiliated_org || undefined,
-              orgAvatarUrl: u.affiliated_org_avatar_url || undefined,
-            };
-          }));
+          setSuggestedPeople(
+            buildWhoToFollowList(
+              sugRows.map((u: any) => {
+                const name = String(u.display_name || u.handle || 'Kruz User');
+                const handle = String(u.handle || 'kruz_user');
+                const tier = String(u.account_tier || 'free');
+                return {
+                  id: u.id ? String(u.id) : undefined,
+                  isFeatured: Boolean(u.is_featured),
+                  name,
+                  handle,
+                  initials: name.split(/\s+/).map((w: string) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
+                  color: '#FF4F04',
+                  img: u.avatar_url || undefined,
+                  verified: Boolean(u.verified || tier !== 'free'),
+                  isOrg: tier.startsWith('org_'),
+                  isGov: tier === 'gov_school',
+                  org: u.affiliated_org || undefined,
+                  orgAvatarUrl: u.affiliated_org_avatar_url || undefined,
+                };
+              }),
+              undefined,
+              MAX_WHO_TO_FOLLOW,
+            ),
+          );
         }
         if (Object.keys(nextFollowed).length > 0) {
           setFollowed((prev) => ({ ...prev, ...nextFollowed }));
@@ -358,7 +366,7 @@ export function SearchPage({
             {suggestedPeople.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 15, padding: '0 16px' }}>Who to follow</strong>
-                {suggestedPeople.slice(0, 5).map((u) => {
+                {suggestedPeople.slice(0, MAX_WHO_TO_FOLLOW).map((u) => {
                   const isFol = Boolean(followed[u.handle.toLowerCase()] ?? followed[u.handle]);
                   return (
                   <div key={u.handle} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '4px 16px' }}>

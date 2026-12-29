@@ -408,7 +408,7 @@ public struct PulseReplyItem: Identifiable, Hashable {
     public var bookmarks: Int = 0
     public var bookmarked: Bool = false
     public var mediaItems: [PostMediaItem] = []
-    public var views: Int = 120
+    public var views: Int = 0
     public var replies: [PulseReplyItem] = []
 }
 

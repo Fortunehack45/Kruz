@@ -201,7 +201,7 @@ data class PulseReplyItem(
     val bookmarked: Boolean = false,
     @DrawableRes val imageRes: Int? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
-    val views: Int = 120,
+    val views: Int = 0,
     val replies: List<PulseReplyItem> = emptyList(),
 )
 

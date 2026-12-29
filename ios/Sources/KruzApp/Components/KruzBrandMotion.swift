@@ -1284,7 +1284,7 @@ default:
     private func loadOnboardingSuggestions() {
         suggestionsLoadingStep6 = true
         Task {
-            let obj = await KruzBackendClient.shared.fetchOnboardingSuggestions(limitSquads: 8, limitCreators: 8)
+            let obj = await KruzBackendClient.shared.fetchOnboardingSuggestions(limitSquads: 8, limitCreators: 10)
             let squadsArr = (obj?["squads"] as? [[String: Any]]) ?? []
             let creatorsArr = (obj?["creators"] as? [[String: Any]]) ?? []
             let parsedSquads: [(String, String, Int)] = squadsArr.compactMap { s in

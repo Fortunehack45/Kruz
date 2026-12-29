@@ -79,7 +79,48 @@ private data class SearchPublicGroup(
     val desc: String,
     val inviteCode: String,
 )
+/** Account ID registered with fortunedomination@gmail.com — always pinned #1 in Who to Follow. */
+const val PINNED_WHO_TO_FOLLOW_ID = "b388ea86-562a-4059-93e1-a396942860a1"
+const val MAX_WHO_TO_FOLLOW = 10
+
+/**
+ * Orders Who to Follow candidates:
+ *  - Deduplicates by lowercase handle.
+ *  - Pins `fortunedomination@gmail.com` (`PINNED_WHO_TO_FOLLOW_ID` / `isFeatured` / `@fortune`) at index 0.
+ *  - Returns all candidates when total <= `maxCount` (10).
+ *  - Shuffles the non-pinned pool when total > `maxCount` and caps at `maxCount`.
+ */
+fun <T> orderWhoToFollow(
+    items: List<T>,
+    maxCount: Int = MAX_WHO_TO_FOLLOW,
+    idOf: (T) -> String? = { null },
+    handleOf: (T) -> String,
+    isFeatured: (T) -> Boolean = { false },
+    rng: kotlin.random.Random = kotlin.random.Random,
+): List<T> {
+    val seen = mutableSetOf<String>()
+    val unique = mutableListOf<T>()
+    for (item in items) {
+        val h = handleOf(item).trim().removePrefix("@").lowercase()
+        if (h.isBlank() || !seen.add(h)) continue
+        unique.add(item)
+    }
+    val pinned = unique.firstOrNull { item ->
+        idOf(item) == PINNED_WHO_TO_FOLLOW_ID ||
+            isFeatured(item) ||
+            handleOf(item).trim().removePrefix("@").equals("fortune", ignoreCase = true)
+    }
+    val others = if (pinned != null) unique.filter { it !== pinned }.toMutableList() else unique.toMutableList()
+    if (unique.size > maxCount) {
+        others.shuffle(rng)
+    }
+    val restLimit = (maxCount - if (pinned != null) 1 else 0).coerceAtLeast(0)
+    return if (pinned != null) listOf(pinned) + others.take(restLimit) else others.take(maxCount)
+}
+
 private data class SearchPersonItem(
+    val id: String? = null,
+    val isFeatured: Boolean = false,
     val handle: String,
     val name: String,
     val avatarUrl: String?,
@@ -168,10 +209,10 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         isLoadingDiscovery = true
         runCatching {
-            val sugArr = KruzSupabaseClient.fetchSuggestedCreators(8).getOrNull()
+            val sugArr = KruzSupabaseClient.fetchSuggestedCreators(MAX_WHO_TO_FOLLOW).getOrNull()
             if (sugArr != null && sugArr.length() > 0) {
                 val preFollowed = mutableSetOf<String>()
-                suggestedPeople = buildList {
+                val rawList = buildList {
                     for (i in 0 until sugArr.length()) {
                         val u = sugArr.optJSONObject(i) ?: continue
                         val h = KruzSupabaseClient.optClean(u, "handle") ?: continue
@@ -185,6 +226,8 @@ fun SearchScreen(
                         }
                         add(
                             SearchPersonItem(
+                                id = KruzSupabaseClient.optClean(u, "id"),
+                                isFeatured = u.optBoolean("is_featured", false),
                                 handle = h,
                                 name = name,
                                 avatarUrl = KruzSupabaseClient.optClean(u, "avatar_url"),
@@ -197,6 +240,13 @@ fun SearchScreen(
                         )
                     }
                 }
+                suggestedPeople = orderWhoToFollow(
+                    items = rawList,
+                    maxCount = MAX_WHO_TO_FOLLOW,
+                    idOf = { it.id },
+                    handleOf = { it.handle },
+                    isFeatured = { it.isFeatured },
+                )
                 if (preFollowed.isNotEmpty()) followedHandles = followedHandles + preFollowed
             }
         }
@@ -632,7 +682,7 @@ fun SearchScreen(
                         item(key = "who-to-follow-hdr") {
                             SearchSectionTitle("Who to follow", null) {}
                         }
-                        items(suggestedPeople.take(5), key = { "sug-${it.handle}" }) { user ->
+                        items(suggestedPeople.take(MAX_WHO_TO_FOLLOW), key = { "sug-${it.handle}" }) { user ->
                             val key = user.handle.lowercase()
                             val isFollowing = globalFollowed.contains(key) || followedHandles.contains(key)
                             SearchPersonRow(

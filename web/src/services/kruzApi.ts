@@ -1771,6 +1771,63 @@ export async function togglePostEngagement(postId: string, kind: 'like' | 'repos
   return (await togglePostEngagementDetailed(postId, kind)).ok;
 }
 
+/** Account ID registered with fortunedomination@gmail.com — always pinned #1 in Who to Follow. */
+export const PINNED_WHO_TO_FOLLOW_ID = 'b388ea86-562a-4059-93e1-a396942860a1';
+export const MAX_WHO_TO_FOLLOW = 10;
+
+/**
+ * Single-step Squads vote transition.
+ * Every tap moves the vote by at most 1:
+ *  (0, +1) -> +1, (+1, +1) -> 0, (+1, -1) -> 0,
+ *  (0, -1) -> -1, (-1, -1) -> 0, (-1, +1) -> 0.
+ */
+export function nextSquadVote(currentVote: -1 | 0 | 1, direction: -1 | 1): -1 | 0 | 1 {
+  return currentVote === 0 ? direction : 0;
+}
+
+/**
+ * Builds the Who to Follow list:
+ *  - Deduplicates by handle and excludes `selfHandle`.
+ *  - Pins `fortunedomination@gmail.com` (`PINNED_WHO_TO_FOLLOW_ID` / `isFeatured` / `@fortune`) at index 0.
+ *  - Returns all eligible users when total <= `maxCount` (10).
+ *  - Shuffles the non-pinned pool when total > `maxCount` and caps at `maxCount`.
+ */
+export function buildWhoToFollowList<T extends { id?: string; handle: string; isFeatured?: boolean }>(
+  items: T[],
+  selfHandle?: string,
+  maxCount = MAX_WHO_TO_FOLLOW,
+  rng: () => number = Math.random,
+): T[] {
+  const selfKey = (selfHandle || '').replace(/^@/, '').toLowerCase();
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of items) {
+    const h = (item?.handle || '').replace(/^@/, '').toLowerCase();
+    if (!h || h === selfKey || seen.has(h)) continue;
+    seen.add(h);
+    unique.push(item);
+  }
+  const isPinned = (item: T) =>
+    item.id === PINNED_WHO_TO_FOLLOW_ID ||
+    Boolean(item.isFeatured) ||
+    (item.handle || '').replace(/^@/, '').toLowerCase() === 'fortune';
+
+  const pinned = unique.find(isPinned);
+  const others = unique.filter((x) => x !== pinned);
+
+  if (unique.length > maxCount) {
+    for (let i = others.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rng() * (i + 1));
+      const tmp = others[i];
+      others[i] = others[j];
+      others[j] = tmp;
+    }
+  }
+
+  const limit = Math.max(0, maxCount - (pinned ? 1 : 0));
+  return pinned ? [pinned, ...others.slice(0, limit)] : others.slice(0, maxCount);
+}
+
 export async function setSquadVote(
   postId: string,
   direction: -1 | 0 | 1,

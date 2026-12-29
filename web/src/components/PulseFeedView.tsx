@@ -528,7 +528,7 @@ export function PulseFeedView({
     const focalReposts = focalReply ? (focalReply.reposts ?? 0) : activePost.reposts;
     const focalReposted = focalReply ? Boolean(focalReply.reposted) : Boolean(activePost.reposted);
     const focalBookmarked = focalReply ? Boolean(focalReply.bookmarked) : Boolean(activePost.bookmarked);
-    const focalViews = focalReply ? (focalReply.views ?? 120) : activePost.views;
+    const focalViews = focalReply ? (focalReply.views ?? 0) : activePost.views;
     const focalRepliesRaw = focalReply ? (focalReply.replies ?? []) : activePost.replies;
 
     const sortedReplies = focalRepliesRaw.slice().sort((a, b) => {
@@ -999,9 +999,11 @@ export function PulseFeedView({
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2 }}>
               <span>{focalTime}</span>
-              <span>
-                <strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> views
-              </span>
+              {(!focalReply || focalViews > 0) && (
+                <span>
+                  <strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> {focalViews === 1 ? 'view' : 'views'}
+                </span>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 13, color: 'var(--ink-muted)' }}>

@@ -4390,7 +4390,7 @@ fun KruzAppRoot(
                     val voteSquad: (String, Int) -> Unit = { id, dir ->
                         val current = threads.find { it.id == id }
                         val prevVote = current?.userVote ?: 0
-                        val next = if (prevVote == dir) 0 else dir
+                        val next = com.kruz.app.ui.screens.nextSquadVote(prevVote, dir)
                         val seq = (voteSeqByPost[id] ?: 0) + 1
                         voteSeqByPost[id] = seq
                         threads = threads.map {

@@ -87,6 +87,13 @@ private fun countTree(c: SquadCommentItem): Int = 1 + c.children.sumOf { countTr
 @DrawableRes
 private fun squadAvatarFor(author: String, anonymousMask: Boolean): Int? = null
 
+/**
+ * Single-step Squads vote transition.
+ * Every tap moves the vote by at most 1 so downvoting an upvoted post goes 3 -> 2 -> 1 (never 3 -> 1).
+ */
+fun nextSquadVote(currentVote: Int, direction: Int): Int =
+    if (currentVote == 0) direction.coerceIn(-1, 1) else 0
+
 /** Full-bleed Reddit-style Squads feed & collapsible comment tree with KZ Post Market pill. */
 @Composable
 fun SquadsScreen(
@@ -633,7 +640,7 @@ fun SquadsScreen(
                                 collapsedIds = collapsedIds,
                                 commentVotes = commentVotes,
                                 onToggleCollapse = { id -> collapsedIds = if (collapsedIds.contains(id)) collapsedIds - id else collapsedIds + id },
-                                onVote = { id, dir -> commentVotes = commentVotes + (id to if (commentVotes[id] == dir) 0 else dir) },
+                                onVote = { id, dir -> commentVotes = commentVotes + (id to nextSquadVote(commentVotes[id] ?: 0, dir)) },
                                 onReply = { target -> replyTarget = target.id to target.author },
                                 onDelete = { target ->
                                     onDeleteComment(activePost.id, target.id, target.body)

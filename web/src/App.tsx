@@ -69,7 +69,10 @@ import {
   markNotificationsReadWeb,
   recordStoryView,
   batchRecordPostViews,
+  buildWhoToFollowList,
   fetchMyRankingSignals,
+  MAX_WHO_TO_FOLLOW,
+  nextSquadVote,
   seedOnboardingInterestSignals,
   removePulseOrThreadChild,
   togglePinAchievement,
@@ -289,6 +292,8 @@ export function App() {
   const [ownerModeration, setOwnerModeration] = useState<AccountModerationStatus | null>(null);
   const [showAppealModal, setShowAppealModal] = useState<boolean>(false);
   const [rightFollowedHandles, setRightFollowedHandles] = useState<Record<string, boolean>>({});
+  const [suggestedWhoToFollow, setSuggestedWhoToFollow] = useState<(UserProfile & { isFeatured?: boolean })[]>([]);
+  const squadVoteSeqRef = useRef<Record<string, number>>({});
   const [lightbox, setLightbox] = useState<MediaLightboxPayload | null>(null);
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
@@ -502,6 +507,8 @@ export function App() {
     setShowAppealModal(false);
     setShowDesktopMore(false);
     setRightFollowedHandles({});
+    setSuggestedWhoToFollow([]);
+    squadVoteSeqRef.current = {};
     setUserEmail('');
     setNotifPrefs(DEFAULT_NOTIFICATION_PREFS);
     setSettingsInitialSection(null);
@@ -2110,21 +2117,71 @@ export function App() {
     setShowSearch(true);
   };
 
-  const whoToFollow: UserProfile[] = (() => {
-    const seen = new Set<string>();
-    const selfH = (user.handle || '').toLowerCase();
-    const out: UserProfile[] = [];
-    const consider = (p?: UserProfile) => {
-      if (!p?.handle) return;
-      const h = p.handle.toLowerCase();
-      if (!h || h === selfH || seen.has(h)) return;
-      if (p.accountStatus === 'suspended' || p.isBanned) return;
-      seen.add(h);
-      out.push(p);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const { data: sugRows } = await supabase.rpc('get_suggested_creators', { p_limit: MAX_WHO_TO_FOLLOW });
+        if (!active || !Array.isArray(sugRows) || sugRows.length === 0) return;
+        const preFol: Record<string, boolean> = {};
+        const mapped = sugRows.map((u: any) => {
+          const name = String(u.display_name || u.handle || 'Kruz User');
+          const handle = String(u.handle || 'kruz_user');
+          const tier = String(u.account_tier || 'free');
+          if (u.is_following && handle) preFol[handle.toLowerCase()] = true;
+          const shape = (tier.startsWith('org_') || u.avatar_shape === 'square') ? 'square' : 'circle';
+          return {
+            id: String(u.id || handle),
+            name,
+            handle,
+            campus: String(u.campus || 'ALL'),
+            department: '',
+            level: '',
+            initials: name.split(/\s+/).map((w: string) => w[0] || '').join('').slice(0, 2).toUpperCase() || 'K',
+            avatarUrl: u.avatar_url || undefined,
+            accentColor: '#FF4F04',
+            avatarShape: shape as 'circle' | 'square',
+            verified: Boolean(u.verified || (tier !== 'free' && tier !== '')),
+            isGov: tier === 'gov_school',
+            kycVerified: false,
+            subscriptionTier: tier as UserProfile['subscriptionTier'],
+            affiliatedOrg: u.affiliated_org || undefined,
+            affiliatedOrgAvatarUrl: u.affiliated_org_avatar_url || undefined,
+            bio: String(u.bio || ''),
+            followers: Number(u.followers_count || 0),
+            following: 0,
+            isFeatured: Boolean(u.is_featured),
+          };
+        });
+        if (Object.keys(preFol).length > 0) {
+          setRightFollowedHandles((prev) => ({ ...preFol, ...prev }));
+        }
+        setSuggestedWhoToFollow(buildWhoToFollowList(mapped, user.handle, MAX_WHO_TO_FOLLOW));
+      } catch {
+        // non-fatal
+      }
+    })();
+    return () => {
+      active = false;
     };
-    posts.forEach((p) => consider(p.author));
-    reels.forEach((r) => consider(r.creator));
-    return out.slice(0, 3);
+  }, [authUserId, user.handle]);
+
+  const whoToFollow: UserProfile[] = (() => {
+    if (suggestedWhoToFollow.length > 0) {
+      return buildWhoToFollowList(suggestedWhoToFollow, user.handle, MAX_WHO_TO_FOLLOW);
+    }
+    const candidates: (UserProfile & { isFeatured?: boolean })[] = [];
+    posts.forEach((p) => {
+      if (p.author && p.author.accountStatus !== 'suspended' && !p.author.isBanned) {
+        candidates.push(p.author);
+      }
+    });
+    reels.forEach((r) => {
+      if (r.creator && r.creator.accountStatus !== 'suspended' && !r.creator.isBanned) {
+        candidates.push(r.creator);
+      }
+    });
+    return buildWhoToFollowList(candidates, user.handle, MAX_WHO_TO_FOLLOW);
   })();
 
   const activeLiveSpace = spaces.find((s) => s.status === 'live' || s.isLive) || spaces.find((s) => s.status === 'scheduled') || null;
@@ -2589,14 +2646,16 @@ export function App() {
               }}
               onVoteSquad={(id, dir) => {
                 const target = squadPosts.find((p) => p.id === id);
-                const cur = target?.userVote || 0;
-                const next = (cur === dir ? 0 : dir) as -1 | 0 | 1;
+                const cur = (target?.userVote || 0) as -1 | 0 | 1;
+                const next = nextSquadVote(cur, dir);
+                const seq = (squadVoteSeqRef.current[id] || 0) + 1;
+                squadVoteSeqRef.current[id] = seq;
                 setSquadPosts((prev) =>
                   prev.map((p) => (p.id === id ? { ...p, userVote: next, score: p.score + (next - (p.userVote || 0)) } : p)),
                 );
                 if (authUserId && isUuid(id)) {
                   void setSquadVote(id, next).then((res) => {
-                    if (res && res.ok) {
+                    if (res && res.ok && squadVoteSeqRef.current[id] === seq) {
                       setSquadPosts((prev) =>
                         prev.map((p) => (p.id === id ? { ...p, userVote: res.vote, score: res.score } : p)),
                       );
@@ -3199,14 +3258,16 @@ export function App() {
                   onToggleJoinCommunity={toggleJoinCommunityBySlug}
                   onVote={(id, dir) => {
                     const target = squadPosts.find((p) => p.id === id);
-                    const cur = target?.userVote || 0;
-                    const next = (cur === dir ? 0 : dir) as -1 | 0 | 1;
+                    const cur = (target?.userVote || 0) as -1 | 0 | 1;
+                    const next = nextSquadVote(cur, dir);
+                    const seq = (squadVoteSeqRef.current[id] || 0) + 1;
+                    squadVoteSeqRef.current[id] = seq;
                     setSquadPosts((prev) =>
                       prev.map((p) => (p.id === id ? { ...p, userVote: next, score: p.score + (next - (p.userVote || 0)) } : p)),
                     );
                     if (authUserId && isUuid(id)) {
                       void setSquadVote(id, next).then((res) => {
-                        if (res && res.ok) {
+                        if (res && res.ok && squadVoteSeqRef.current[id] === seq) {
                           setSquadPosts((prev) =>
                             prev.map((p) => (p.id === id ? { ...p, userVote: res.vote, score: res.score } : p)),
                           );

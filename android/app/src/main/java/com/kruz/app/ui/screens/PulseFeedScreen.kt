@@ -645,13 +645,15 @@ fun PulseFeedScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(focalTime, color = p.inkMuted, fontSize = 12.5.sp)
-                            Text(
-                                buildAnnotatedString {
-                                    withStyle(SpanStyle(color = p.inkSecondary, fontWeight = FontWeight.Bold)) { append(fmtCount(focalViews)) }
-                                    withStyle(SpanStyle(color = p.inkMuted)) { append(if (focalViews == 1) " view" else " views") }
-                                },
-                                fontSize = 12.5.sp,
-                            )
+                            if (focalReply == null || focalViews > 0) {
+                                Text(
+                                    buildAnnotatedString {
+                                        withStyle(SpanStyle(color = p.inkSecondary, fontWeight = FontWeight.Bold)) { append(fmtCount(focalViews)) }
+                                        withStyle(SpanStyle(color = p.inkMuted)) { append(if (focalViews == 1) " view" else " views") }
+                                    },
+                                    fontSize = 12.5.sp,
+                                )
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
