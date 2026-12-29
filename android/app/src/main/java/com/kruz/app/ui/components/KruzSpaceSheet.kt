@@ -145,12 +145,12 @@ fun KruzCreateSpaceSheet(
 
     KruzDraggableSheet(
         onDismiss = onDismiss,
-        defaultHeightFraction = 0.86f,
+        defaultHeightFraction = null,
+        allowExpand = false,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .kruzImeNavPadding(),
+                .fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier

@@ -15,6 +15,7 @@ public final class KruzBackendClient {
     private let sessionDefaultsKey = "kruz_auth_session_v2"
     private let pkceVerifierKey = "kruz_pkce_verifier_v1"
     private let savedAccountsKey = "kruz_saved_accounts_v2"
+    private let apnsTokenKey = "kruz_last_apns_token_v1"
     private let keychainService = "xyz.kruzsocial.auth"
 
     public var accessToken: String? = nil
@@ -91,6 +92,25 @@ public final class KruzBackendClient {
         if let data = try? JSONEncoder().encode(stored) {
             writeKeychain(data: data, account: sessionDefaultsKey)
             UserDefaults.standard.set(data, forKey: sessionDefaultsKey)
+        }
+        // Keep rotated access/refresh tokens synced inside savedAccountsKey
+        var saved = listSavedAccounts()
+        if let idx = saved.firstIndex(where: { $0.userId == userId }) {
+            let old = saved[idx]
+            saved[idx] = SavedIOSAccount(
+                userId: old.userId,
+                email: email ?? old.email,
+                displayName: old.displayName,
+                handle: old.handle,
+                avatarUrl: old.avatarUrl,
+                accessToken: access,
+                refreshToken: refresh ?? old.refreshToken,
+                accountTier: old.accountTier,
+                isSquareAvatar: old.isSquareAvatar
+            )
+            if let encoded = try? JSONEncoder().encode(saved) {
+                UserDefaults.standard.set(encoded, forKey: savedAccountsKey)
+            }
         }
     }
 
@@ -1317,10 +1337,15 @@ public final class KruzBackendClient {
     }
 
     public func registerPushToken(token: String, deviceLabel: String = "iPhone") async -> Bool {
+        UserDefaults.standard.set(token, forKey: apnsTokenKey)
         guard let uid = currentUserId, !uid.isEmpty, let access = accessToken, !access.isEmpty else { return false }
+        return await registerPushTokenForAccount(userId: uid, bearer: access, token: token, deviceLabel: deviceLabel)
+    }
+
+    private func registerPushTokenForAccount(userId: String, bearer: String, token: String, deviceLabel: String) async -> Bool {
         let iso = ISO8601DateFormatter().string(from: Date())
         let body: [String: Any] = [
-            "user_id": uid,
+            "user_id": userId,
             "token": token,
             "platform": "ios",
             "device_label": deviceLabel,
@@ -1330,11 +1355,45 @@ public final class KruzBackendClient {
             method: "POST",
             urlString: "\(supabaseURL)/rest/v1/device_push_tokens?on_conflict=user_id,token",
             body: body,
-            bearer: access,
+            bearer: bearer,
             extraHeaders: ["Prefer": "resolution=merge-duplicates,return=minimal"]
         ) else { return false }
-        guard let (_, http) = try? await performWithRefresh(req) else { return false }
+        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return false }
         return (200...299).contains(http.statusCode)
+    }
+
+    public func registerPushTokenForAllSavedAccounts(token: String, deviceLabel: String = "iPhone") async -> Int {
+        UserDefaults.standard.set(token, forKey: apnsTokenKey)
+        var okCount = 0
+        var seen = Set<String>()
+        if let uid = currentUserId, !uid.isEmpty, let tok = accessToken, !tok.isEmpty {
+            seen.insert(uid)
+            if await registerPushTokenForAccount(userId: uid, bearer: tok, token: token, deviceLabel: deviceLabel) {
+                okCount += 1
+            }
+        }
+        for acc in listSavedAccounts() where !seen.contains(acc.userId) && !acc.accessToken.isEmpty {
+            seen.insert(acc.userId)
+            if await registerPushTokenForAccount(userId: acc.userId, bearer: acc.accessToken, token: token, deviceLabel: deviceLabel) {
+                okCount += 1
+            }
+        }
+        return okCount
+    }
+
+    public func unregisterPushTokenForCurrentUser() async {
+        guard let uid = currentUserId, !uid.isEmpty,
+              let tok = accessToken, !tok.isEmpty,
+              let apns = UserDefaults.standard.string(forKey: apnsTokenKey), !apns.isEmpty,
+              let encApns = apns.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let req = buildRequest(
+                method: "DELETE",
+                urlString: "\(supabaseURL)/rest/v1/device_push_tokens?user_id=eq.\(uid)&token=eq.\(encApns)",
+                body: nil,
+                bearer: tok
+              ) else { return }
+        _ = try? await URLSession.shared.data(for: req)
     }
 
     public func inviteOrgAffiliate(handle: String) async -> Bool {

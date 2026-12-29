@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Handles high-priority Firebase Cloud Messaging data-only pushes even when Kruz is killed
- * or swiped away from Recents. Safe when `google-services.json` is not bundled yet.
+ * or swiped away from Recents. Supports multi-account vaults on a single device.
  */
 class KruzFirebaseMessagingService : FirebaseMessagingService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -25,15 +25,14 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
         serviceScope.launch {
             runCatching {
                 KruzSupabaseClient.restoreSession(applicationContext)
-                if (KruzSupabaseClient.isSignedIn) {
-                    KruzSupabaseClient.registerPushToken(token, "android")
-                }
+                KruzSupabaseClient.syncPushTokenForAllSavedAccounts(applicationContext, token)
             }
         }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        KruzSupabaseClient.restoreSession(applicationContext)
         val data = message.data
         val kind = data["kind"].orEmpty().lowercase()
         val actorHandle = KruzNotificationHelper.firstNonBlank(
@@ -42,7 +41,26 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
             data["follower_handle"],
         )
 
-        val mergedData = HashMap<String, String>(data.size + 4).apply {
+        val savedAccounts = KruzSupabaseClient.listSavedAccounts(applicationContext)
+        val activeUid = KruzSupabaseClient.currentUserId.orEmpty()
+        val recipientUid = KruzNotificationHelper.firstNonBlank(data["recipient_user_id"], data["user_id"])
+
+        // Drop stale pushes for accounts no longer signed into this device
+        if (recipientUid.isNotBlank() && recipientUid != activeUid && savedAccounts.none { it.userId == recipientUid }) {
+            return
+        }
+
+        val matchingSaved = if (recipientUid.isNotBlank()) savedAccounts.firstOrNull { it.userId == recipientUid } else null
+        val recipientHandle = KruzNotificationHelper.firstNonBlank(
+            data["recipient_handle"],
+            matchingSaved?.handle,
+        )
+        val totalAccounts = maxOf(
+            savedAccounts.size,
+            if (activeUid.isNotBlank() && savedAccounts.none { it.userId == activeUid }) savedAccounts.size + 1 else savedAccounts.size,
+        )
+
+        val mergedData = HashMap<String, String>(data.size + 8).apply {
             putAll(data)
             if (get("title").isNullOrBlank()) {
                 put("title", message.notification?.title?.takeIf { it.isNotBlank() } ?: "Kruz")
@@ -53,15 +71,27 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
             if (actorHandle.isNotBlank() && get("actor_handle").isNullOrBlank()) {
                 put("actor_handle", actorHandle)
             }
+            if (recipientUid.isNotBlank()) {
+                put("recipient_user_id", recipientUid)
+            }
+            if (recipientHandle.isNotBlank()) {
+                put("recipient_handle", recipientHandle)
+            }
+            put("saved_account_count", totalAccounts.toString())
         }
 
-        val cachedPrefs = runCatching {
-            val np = KruzSupabaseClient.loadCachedProfile(applicationContext)?.optJSONObject("notification_preferences")
-            NotificationPrefs.fromJson(np)
-        }.getOrDefault(NotificationPrefs())
+        // Only filter against active account's cached prefs when this push targets the active account.
+        // Background saved accounts are already filtered server-side inside private.enqueue_kruz_notification.
+        val targetsActiveAccount = recipientUid.isBlank() || recipientUid == activeUid
+        if (targetsActiveAccount) {
+            val cachedPrefs = runCatching {
+                val np = KruzSupabaseClient.loadCachedProfile(applicationContext)?.optJSONObject("notification_preferences")
+                NotificationPrefs.fromJson(np)
+            }.getOrDefault(NotificationPrefs())
 
-        if (!cachedPrefs.pushEnabled) return
-        if (kind.isNotBlank() && !cachedPrefs.allowsKind(kind)) return
+            if (!cachedPrefs.pushEnabled) return
+            if (kind.isNotBlank() && !cachedPrefs.allowsKind(kind)) return
+        }
 
         if (kind == "call") {
             val status = mergedData["status"].orEmpty().lowercase()
@@ -92,9 +122,9 @@ class KruzFirebaseMessagingService : FirebaseMessagingService() {
                     ?: return
                 if (app.name.isBlank()) return
                 FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                    if (!token.isNullOrBlank() && KruzSupabaseClient.isSignedIn) {
+                    if (!token.isNullOrBlank()) {
                         CoroutineScope(Dispatchers.IO).launch {
-                            runCatching { KruzSupabaseClient.registerPushToken(token, "android") }
+                            runCatching { KruzSupabaseClient.syncPushTokenForAllSavedAccounts(context.applicationContext, token) }
                         }
                     }
                 }

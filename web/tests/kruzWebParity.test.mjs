@@ -615,3 +615,12 @@ test('v70 3D achievement coin, Kruz logo backplate, zero-shift hero, and pointer
   assert.match(pageSrc, /height:\s*104/);
   assert.match(pageSrc, /height:\s*76/);
 });
+
+test('v71 wallet hide balance toggle persists preference and masks values', () => {
+  const walletSrc = fs.readFileSync(path.join(webRoot, 'src/components/WalletPage.tsx'), 'utf8');
+  assert.ok(walletSrc.includes('kruz_wallet_hide_balance'));
+  assert.ok(walletSrc.includes('EyeSlash'));
+  assert.ok(walletSrc.includes('maskBalance'));
+  assert.ok(walletSrc.includes('Hide balance'));
+  assert.ok(walletSrc.includes('Show balance'));
+});

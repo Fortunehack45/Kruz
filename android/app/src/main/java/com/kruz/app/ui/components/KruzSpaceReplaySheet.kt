@@ -83,9 +83,8 @@ fun KruzSpaceReplaySheet(
     val shownPos = if (scrubbing && durMs > 0L) (scrubFrac * durMs).toLong() else posMs
 
     KruzDraggableSheet(
-        defaultHeightFraction = 0.72f,
-        expandedHeightFraction = 0.88f,
-        allowExpand = true,
+        defaultHeightFraction = null,
+        allowExpand = false,
         sheetBg = p.sheetBg,
         onDismiss = { KruzSpaceReplayEngine.minimize() },
     ) {
@@ -93,7 +92,7 @@ fun KruzSpaceReplaySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

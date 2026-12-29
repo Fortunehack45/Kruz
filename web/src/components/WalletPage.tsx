@@ -7,6 +7,8 @@ import {
   CaretRight,
   CheckCircle,
   Clock,
+  Eye,
+  EyeSlash,
   Gift,
   Info,
   Lock,
@@ -110,6 +112,25 @@ export function WalletPage({
   const [kzFilter, setKzFilter] = useState<'all' | 'claims' | 'market' | 'royalties'>('all');
   const [cashFilter, setCashFilter] = useState<'all' | 'deposits' | 'transfers' | 'rewards' | 'tips' | 'withdrawals'>('all');
   const [showHowEarnings, setShowHowEarnings] = useState(false);
+  const [hideBalance, setHideBalance] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kruz_wallet_hide_balance') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleHideBalance = () => {
+    setHideBalance((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('kruz_wallet_hide_balance', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+  const maskBalance = (visible: string, dots = '••••••') => (hideBalance ? dots : visible);
   const [showDepositModal, setShowDepositModal] = useState(false);
   const [showSendModal, setShowSendModal] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
@@ -314,6 +335,26 @@ export function WalletPage({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13, fontWeight: 700 }}>
                   <Bank size={17} weight="fill" color="var(--emerald)" /> Available Balance
+                  <button
+                    type="button"
+                    onClick={toggleHideBalance}
+                    aria-label={hideBalance ? 'Show balance' : 'Hide balance'}
+                    title={hideBalance ? 'Show balance' : 'Hide balance'}
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: '50%',
+                      background: 'var(--bg-card)',
+                      color: 'var(--ink-secondary)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      border: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {hideBalance ? <Eye size={14} weight="bold" /> : <EyeSlash size={14} weight="bold" />}
+                  </button>
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, padding: '3px 9px', borderRadius: 999, background: 'var(--bg-card)', color: 'var(--ink-muted)' }}>
                   <ShieldCheck size={11} weight="fill" color="var(--emerald)" /> Paystack NGN
@@ -322,11 +363,11 @@ export function WalletPage({
 
               <div>
                 <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
-                  {formatNgn(availableKobo)}
+                  {maskBalance(formatNgn(availableKobo))}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 3, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                  <span>Pending: <strong style={{ color: 'var(--ink-primary)' }}>{formatNgn(pendingKobo)}</strong></span>
-                  <span>Lifetime: <strong style={{ color: 'var(--ink-primary)' }}>{formatNgn(lifetimeKobo)}</strong></span>
+                  <span>Pending: <strong style={{ color: 'var(--ink-primary)' }}>{maskBalance(formatNgn(pendingKobo), '••••')}</strong></span>
+                  <span>Lifetime: <strong style={{ color: 'var(--ink-primary)' }}>{maskBalance(formatNgn(lifetimeKobo), '••••')}</strong></span>
                 </div>
               </div>
 
@@ -412,7 +453,7 @@ export function WalletPage({
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 12, width: '100%' }}>
                 <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', color: 'var(--ink-primary)' }}>
-                  {formatNgn(balances?.estimated_cycle_kobo ?? 0)}
+                  {maskBalance(formatNgn(balances?.estimated_cycle_kobo ?? 0))}
                 </span>
                 <span style={{ fontSize: 11.5, color: 'var(--ink-secondary)', fontWeight: 600, background: 'var(--bg-card)', padding: '4px 10px', borderRadius: 999, whiteSpace: 'nowrap' }}>
                   Score {balances?.current_cycle_quality_score ?? 0} · {((balances?.tier_multiplier_bps ?? 10000) / 10000).toFixed(2)}×
@@ -503,13 +544,13 @@ export function WalletPage({
                     return (
                       <div key={req.id} style={{ padding: '12px 14px', borderRadius: 16, background: 'var(--bg-subtle)', display: 'flex', flexDirection: 'column', gap: 4 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                          <strong style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{formatNgn(req.amount_kobo)}</strong>
+                          <strong style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{maskBalance(formatNgn(req.amount_kobo))}</strong>
                           <span style={{ fontSize: 11, fontWeight: 700, color: stColor, background: stBg, borderRadius: 99, padding: '3px 9px' }}>
                             {stLabel}
                           </span>
                         </div>
                         <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                          Net {formatNgn(req.net_kobo)} · Fee {formatNgn((req.transfer_fee_kobo || 0) + (req.stamp_duty_kobo || 0))}
+                          Net {maskBalance(formatNgn(req.net_kobo), '••••')} · Fee {maskBalance(formatNgn((req.transfer_fee_kobo || 0) + (req.stamp_duty_kobo || 0)), '••••')}
                         </span>
                         {req.failure_reason ? (
                           <span style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--crimson)' }}>{req.failure_reason}</span>
@@ -589,7 +630,7 @@ export function WalletPage({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                       <div style={{ textAlign: 'right' }}>
                         <div className={credit && !isPending ? 'v11-pos' : ''} style={{ fontSize: 13.5, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: credit && !isPending ? 'var(--emerald)' : 'var(--ink-primary)' }}>
-                          {credit ? '+' : '-'}{formatNgn(Math.abs(entry.amount_kobo))}
+                          {credit ? '+' : '-'}{maskBalance(formatNgn(Math.abs(entry.amount_kobo)), '••••')}
                         </div>
                         <div style={{ fontSize: 10.5, color: isPending || entry.entry_type === 'withdrawal_hold' ? 'var(--brand)' : entry.entry_type === 'withdrawal_refund' ? 'var(--emerald)' : 'var(--ink-muted)', textTransform: 'capitalize' }}>
                           {entry.entry_type === 'withdrawal_hold' ? 'Held' : entry.entry_type === 'withdrawal_refund' ? 'Refunded' : entry.status}
@@ -613,6 +654,26 @@ export function WalletPage({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, fontWeight: 700 }}>
                   <KzCoinMark size={18} /> Kruz Points
+                  <button
+                    type="button"
+                    onClick={toggleHideBalance}
+                    aria-label={hideBalance ? 'Show balance' : 'Hide balance'}
+                    title={hideBalance ? 'Show balance' : 'Hide balance'}
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: '50%',
+                      background: 'var(--bg-card)',
+                      color: 'var(--ink-secondary)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      border: 'none',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {hideBalance ? <Eye size={14} weight="bold" /> : <EyeSlash size={14} weight="bold" />}
+                  </button>
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 700, padding: '3px 9px', borderRadius: 999, background: 'var(--bg-card)', color: 'var(--ink-muted)' }}>
                   <ShieldCheck size={11} weight="fill" /> Non-cash
@@ -622,10 +683,10 @@ export function WalletPage({
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: '-0.03em' }}>
-                    {formatKz(kzBalance)} <span style={{ fontSize: 14, color: 'var(--ink-muted)' }}>KZ</span>
+                    {maskBalance(formatKz(kzBalance), '••••')} <span style={{ fontSize: 14, color: 'var(--ink-muted)' }}>KZ</span>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
-                    Lifetime {Math.round(lifetimeEarnedKz)} KZ · {streakCount}-day streak
+                    Lifetime {maskBalance(String(Math.round(lifetimeEarnedKz)), '••••')} KZ · {streakCount}-day streak
                   </div>
                 </div>
 
@@ -683,7 +744,7 @@ export function WalletPage({
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)' }}>
                 <Bank size={18} color="var(--emerald)" />
-                Creator Cash Wallet ({formatNgnCompact(availableKobo)})
+                Creator Cash Wallet ({maskBalance(formatNgnCompact(availableKobo), '••••')})
               </span>
               <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand)' }}>Open →</span>
             </button>
@@ -719,7 +780,7 @@ export function WalletPage({
                             <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{p.ownedShares.toFixed(2)} sh held</span>
                           </span>
                         </span>
-                        <strong style={{ fontSize: 13.5 }}>{formatKz(liveVal)} KZ</strong>
+                        <strong style={{ fontSize: 13.5 }}>{maskBalance(formatKz(liveVal), '••••')} KZ</strong>
                       </button>
                     </div>
                   );
@@ -783,7 +844,7 @@ export function WalletPage({
                     </div>
                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
                       <div className={credit ? 'v11-pos' : ''} style={{ fontSize: 13.5, fontWeight: 700 }}>
-                        {credit ? '+' : '-'}{formatKz(Math.abs(tx.amountKz))} KZ
+                        {credit ? '+' : '-'}{maskBalance(formatKz(Math.abs(tx.amountKz)), '••••')} KZ
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{tx.timeAgo}</div>
                     </div>

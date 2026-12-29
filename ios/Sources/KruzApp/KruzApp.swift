@@ -654,6 +654,7 @@ public struct KruzRootView: View {
                             }
                         },
                         onLogout: {
+                            Task { await KruzBackendClient.shared.unregisterPushTokenForCurrentUser() }
                             realtimeService?.stop()
                             realtimeService = nil
                             ownerModeration = nil
@@ -1647,6 +1648,38 @@ public struct KruzRootView: View {
     }
 
     private func applyDeepLink(_ target: KruzDeepLinkTarget) {
+        if let targetUid = target.recipientUserId, !targetUid.isEmpty, targetUid != KruzBackendClient.shared.currentUserId {
+            let saved = KruzBackendClient.shared.listSavedAccounts()
+            guard let match = saved.first(where: { $0.userId == targetUid }) else {
+                let handleHint = target.recipientHandle.map { "@\($0)" } ?? "that account"
+                showToast("Sign in to \(handleHint) to view this notification")
+                return
+            }
+            if KruzBackendClient.shared.switchAccount(userId: targetUid) {
+                showProfile = false
+                showSettings = false
+                showDrawer = false
+                openPulsePostId = nil
+                openSquadPostId = nil
+                openReelId = nil
+                openChatThreadId = nil
+                Task {
+                    let valid = await KruzBackendClient.shared.validateSession()
+                    guard valid else {
+                        await MainActor.run { showToast("Please sign in to @\(match.handle) again") }
+                        return
+                    }
+                    await hydrateAndConnect()
+                    await MainActor.run {
+                        showToast("Switched to @\(match.handle)")
+                        var routed = target
+                        routed.recipientUserId = KruzBackendClient.shared.currentUserId
+                        applyDeepLink(routed)
+                    }
+                }
+            }
+            return
+        }
         if let callId = target.callId {
             if target.callAction == "end" {
                 KruzLiveActivityManager.shared.endCall(callId: callId)
@@ -1695,6 +1728,15 @@ public struct KruzRootView: View {
         if target.openCallsHub { showCallsHub = true; return }
         if target.openPremium { showPremium = true; return }
         if let handle = target.profileHandle { openProfileFor(handle: handle); return }
+        if let pid = target.postId, !pid.isEmpty {
+            openContentTarget(
+                postId: pid,
+                commentId: target.commentId,
+                postKind: target.postKind ?? (target.tab == .squads ? "squad" : (target.tab == .reels ? "reel" : "pulse")),
+                communitySlug: target.communitySlug
+            )
+            return
+        }
         if let tab = target.tab {
             showProfile = false
             activeTab = tab

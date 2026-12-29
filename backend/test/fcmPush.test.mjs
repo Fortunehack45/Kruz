@@ -420,4 +420,29 @@ describe('buildFcmMessage', () => {
     assert.equal(parsed[0].sender_avatar_url, undefined);
     assert.ok(parsed[0].body.length <= 80);
   });
+
+  it('protects recipient_user_id and recipient_handle from payload truncation under budget pressure', () => {
+    const recent = [
+      { id: 'm1', sender_id: 'u1', sender_name: 'Alice', body: 'A'.repeat(1300) },
+      { id: 'm2', sender_id: 'u2', sender_name: 'Bob', body: 'B'.repeat(1300) },
+      { id: 'm3', sender_id: 'u3', sender_name: 'Cara', body: 'C'.repeat(1300) },
+    ];
+    const msg = buildFcmMessage({
+      token: 'fcm-tok-multi-acct',
+      title: 'Oversized Alert',
+      body: '🔥'.repeat(950),
+      channel: 'kruz_messages',
+      data: {
+        notification_id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee',
+        recipient_user_id: '22222222-3333-4444-5555-666666666666',
+        recipient_handle: 'kruz',
+        kind: 'message',
+        conversation_id: 'conv-multi-1',
+        recent_messages: recent,
+      },
+    });
+    assertDataOnlyAndroid(msg, 'kruz_messages');
+    assert.equal(msg.data.recipient_user_id, '22222222-3333-4444-5555-666666666666');
+    assert.equal(msg.data.recipient_handle, 'kruz');
+  });
 });

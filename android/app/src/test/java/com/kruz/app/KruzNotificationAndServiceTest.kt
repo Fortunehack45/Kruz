@@ -606,4 +606,124 @@ class KruzNotificationAndServiceTest {
             service.onDestroy()
         }
     }
+
+    @Test
+    fun multiAccountNotification_scopesIdsAddsSubtextAndPropagatesRecipientExtras() {
+        val convId = "99999999-9999-4999-8999-999999999999"
+        val idAcctA = KruzNotificationHelper.notifIdFor(
+            "message",
+            mapOf("conversation_id" to convId, "recipient_user_id" to "uid-acct-a"),
+        )
+        val idAcctB = KruzNotificationHelper.notifIdFor(
+            "message",
+            mapOf("conversation_id" to convId, "recipient_user_id" to "uid-acct-b"),
+        )
+        assertTrue("Two accounts on the same conversation must get distinct notification IDs", idAcctA != idAcctB)
+
+        val notif = KruzNotificationHelper.buildRichNotification(
+            context = context,
+            data = mapOf(
+                "notification_id" to "n-multi-1",
+                "kind" to "message",
+                "conversation_id" to convId,
+                "target_conversation_id" to convId,
+                "recipient_user_id" to "uid-acct-b",
+                "recipient_handle" to "kruz",
+                "saved_account_count" to "2",
+                "sender_name" to "Ada",
+                "title" to "Ada",
+                "body" to "Hey from second account!",
+            ),
+        )
+        assertEquals("@kruz", notif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+
+        val contentIntent = shadowOf(notif.contentIntent).savedIntent
+        assertEquals("uid-acct-b", contentIntent.getStringExtra(KruzNotificationHelper.EXTRA_RECIPIENT_USER_ID))
+        assertEquals("kruz", contentIntent.getStringExtra(KruzNotificationHelper.EXTRA_RECIPIENT_HANDLE))
+
+        val replyIntent = shadowOf(notif.actions[0].actionIntent).savedIntent
+        assertEquals("uid-acct-b", replyIntent.getStringExtra(KruzNotificationHelper.EXTRA_RECIPIENT_USER_ID))
+
+        val callNotif = KruzIncomingCallService.buildIncomingCallNotification(
+            context = context,
+            data = mapOf(
+                "call_id" to "call-multi-1",
+                "call_type" to "voice",
+                "call_mode" to "direct",
+                "caller_name" to "Chidi",
+                "recipient_user_id" to "uid-acct-b",
+                "recipient_handle" to "kruz",
+                "saved_account_count" to "2",
+            ),
+        )
+        assertEquals("@kruz", callNotif.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
+        val answerIntent = shadowOf(callNotif.contentIntent).savedIntent
+        assertEquals("uid-acct-b", answerIntent.getStringExtra(KruzNotificationHelper.EXTRA_RECIPIENT_USER_ID))
+        assertEquals("uid-acct-b", answerIntent.data?.getQueryParameter("acct"))
+        assertEquals("kruz", answerIntent.data?.getQueryParameter("acct_handle"))
+    }
+
+    @Test
+    fun buildNotificationLaunchUri_preservesAcctCommentKindAndVerificationRoutes() {
+        val commentUri = buildNotificationLaunchUri(
+            postId = "post-42",
+            commentId = "cmt-77",
+            postKind = "reel",
+            commSlug = "k/tech",
+            recipientUserId = "uid-acct-b",
+            recipientHandle = "@kruz",
+        )
+        assertNotNull(commentUri)
+        assertEquals("kruz", commentUri!!.scheme)
+        assertEquals("post", commentUri.host)
+        assertEquals("post-42", commentUri.lastPathSegment)
+        assertEquals("reel", commentUri.getQueryParameter("post_kind"))
+        assertEquals("cmt-77", commentUri.getQueryParameter("comment_id"))
+        assertEquals("k/tech", commentUri.getQueryParameter("community_slug"))
+        assertEquals("uid-acct-b", commentUri.getQueryParameter("acct"))
+        assertEquals("kruz", commentUri.getQueryParameter("acct_handle"))
+
+        val verifyUri = buildNotificationLaunchUri(
+            kind = "subscribe",
+            txType = "org_verification",
+            recipientUserId = "uid-acct-b",
+        )
+        assertEquals("kruz://shortcut/premium?acct=uid-acct-b", verifyUri?.toString())
+
+        val achUri = buildNotificationLaunchUri(
+            kind = "achievement",
+            recipientUserId = "uid-acct-b",
+            recipientHandle = "kruz",
+        )
+        assertEquals("kruz://u/kruz/achievements?acct=uid-acct-b&acct_handle=kruz", achUri?.toString())
+
+        val existingDataUri = buildNotificationLaunchUri(
+            dataUri = Uri.parse("kruz://shortcut/chat/conv-55"),
+            recipientUserId = "uid-acct-b",
+            recipientHandle = "kruz",
+        )
+        assertEquals("uid-acct-b", existingDataUri?.getQueryParameter("acct"))
+        assertEquals("kruz", existingDataUri?.getQueryParameter("acct_handle"))
+    }
+
+    @Test
+    fun savedAccountVault_switchAccountAndPersistence() {
+        com.kruz.app.data.KruzSupabaseClient.currentUserId = "uid-1"
+        com.kruz.app.data.KruzSupabaseClient.accessToken = "tok-1"
+        com.kruz.app.data.KruzSupabaseClient.refreshToken = "ref-1"
+        com.kruz.app.data.KruzSupabaseClient.currentEmail = "one@kruz.app"
+        com.kruz.app.data.KruzSupabaseClient.upsertSavedAccount(context, displayName = "One", handle = "one")
+
+        com.kruz.app.data.KruzSupabaseClient.currentUserId = "uid-2"
+        com.kruz.app.data.KruzSupabaseClient.accessToken = "tok-2"
+        com.kruz.app.data.KruzSupabaseClient.refreshToken = "ref-2"
+        com.kruz.app.data.KruzSupabaseClient.currentEmail = "two@kruz.app"
+        com.kruz.app.data.KruzSupabaseClient.upsertSavedAccount(context, displayName = "Two", handle = "two")
+
+        assertEquals(2, com.kruz.app.data.KruzSupabaseClient.listSavedAccounts(context).size)
+        assertTrue(com.kruz.app.data.KruzSupabaseClient.switchAccount(context, "uid-1"))
+        assertEquals("uid-1", com.kruz.app.data.KruzSupabaseClient.currentUserId)
+        assertEquals("tok-1", com.kruz.app.data.KruzSupabaseClient.accessToken)
+        assertEquals("ref-1", com.kruz.app.data.KruzSupabaseClient.refreshToken)
+    }
 }

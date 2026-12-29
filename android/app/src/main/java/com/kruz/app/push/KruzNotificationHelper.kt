@@ -77,6 +77,9 @@ object KruzNotificationHelper {
     const val EXTRA_PARTICIPANT_AVATARS = "kruz_participant_avatars"
     const val EXTRA_TARGET_COMMENT_ID = "kruz_target_comment_id"
     const val EXTRA_POST_KIND = "kruz_post_kind"
+    const val EXTRA_TX_TYPE = "kruz_tx_type"
+    const val EXTRA_RECIPIENT_USER_ID = "kruz_recipient_user_id"
+    const val EXTRA_RECIPIENT_HANDLE = "kruz_recipient_handle"
     const val EXTRA_NOTIF_INT_ID = "kruz_notif_int_id"
 
     const val ACTION_CALL_ACCEPT = "com.kruz.app.action.CALL_ACCEPT"
@@ -144,7 +147,8 @@ object KruzNotificationHelper {
 
     fun notifIdFor(kind: String, data: Map<String, String>): Int {
         val lower = kind.lowercase()
-        val raw = when {
+        val recipientUid = firstNonBlank(data["recipient_user_id"], data["user_id"])
+        val baseKey = when {
             lower in setOf("message", "message_reaction", "pinned_message", "group_join") ->
                 firstNonBlank(data["target_conversation_id"], data["conversation_id"])
             lower == "call" ->
@@ -155,6 +159,7 @@ object KruzNotificationHelper {
                     "${lower}:${data["title"].orEmpty()}:${data["body"].orEmpty()}:${data["post_id"].orEmpty()}",
                 )
         }
+        val raw = if (recipientUid.isNotBlank()) "$recipientUid:$baseKey" else baseKey
         val h = raw.hashCode()
         return if (h == 0) 1 else h
     }
@@ -575,6 +580,12 @@ object KruzNotificationHelper {
         )
         val isSquare = data["actor_is_square"].equals("true", ignoreCase = true)
         val postKind = data["post_kind"].orEmpty()
+        val txType = data["tx_type"].orEmpty()
+        val recipientUid = firstNonBlank(data["recipient_user_id"], data["user_id"])
+        val recipientHandle = firstNonBlank(data["recipient_handle"]).removePrefix("@")
+        val savedAccountCount = data["saved_account_count"]?.toIntOrNull()
+            ?: runCatching { com.kruz.app.data.KruzSupabaseClient.listSavedAccounts(context).size }.getOrDefault(1)
+        val acctSuffix = if (recipientUid.isNotBlank()) "_$recipientUid" else ""
 
         val isGroupChat = data["conversation_kind"].equals("group", ignoreCase = true) ||
             !data["group_title"].isNullOrBlank()
@@ -597,10 +608,14 @@ object KruzNotificationHelper {
             kind = kind,
             targetTab = targetTab,
             postId = postId,
+            commentId = commentId,
             convId = convId,
             commSlug = commSlug,
             actorHandle = actorHandle,
             postKind = postKind,
+            txType = txType,
+            recipientUserId = recipientUid,
+            recipientHandle = recipientHandle,
         )
 
         val builder = NotificationCompat.Builder(context, resolvedChannel)
@@ -612,6 +627,9 @@ object KruzNotificationHelper {
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent)
+        if (recipientHandle.isNotBlank() && savedAccountCount > 1) {
+            builder.setSubText("@$recipientHandle")
+        }
 
         when (kind) {
             "message", "message_reaction", "pinned_message", "group_join" -> {
@@ -650,13 +668,21 @@ object KruzNotificationHelper {
                 builder.setCategory(NotificationCompat.CATEGORY_MESSAGE)
 
                 val shortcutKey = convId.ifBlank { notifId.toString() }
-                val shortcutId = "kruz_chat_$shortcutKey"
+                val shortcutId = "kruz_chat_${shortcutKey}$acctSuffix"
                 runCatching {
                     val launchIntent = Intent(context, MainActivity::class.java).apply {
                         action = Intent.ACTION_VIEW
-                        setData(Uri.parse("kruz://shortcut/chat/${Uri.encode(shortcutKey)}"))
+                        val acctQuery = buildString {
+                            if (recipientUid.isNotBlank()) {
+                                append("?acct=${Uri.encode(recipientUid)}")
+                                if (recipientHandle.isNotBlank()) append("&acct_handle=${Uri.encode(recipientHandle)}")
+                            }
+                        }
+                        setData(Uri.parse("kruz://shortcut/chat/${Uri.encode(shortcutKey)}$acctQuery"))
                         putExtra(EXTRA_TARGET_CONV_ID, convId)
                         putExtra(EXTRA_NOTIF_KIND, "message")
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     val shortcut = ShortcutInfoCompat.Builder(context, shortcutId)
                         .setShortLabel(chatTitle.take(24).ifBlank { "Chat" })
@@ -676,12 +702,14 @@ object KruzNotificationHelper {
                     val replyPi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_CHAT_REPLY,
-                        uniqueId = "chat_reply_$convId",
+                        uniqueId = "chat_reply_${convId}$acctSuffix",
                         notifId = notifId,
                         mutable = true,
                     ) {
                         putExtra(EXTRA_TARGET_CONV_ID, convId)
                         putExtra(EXTRA_NOTIF_KIND, kind)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -697,11 +725,13 @@ object KruzNotificationHelper {
                     val markReadPi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_CHAT_MARK_READ,
-                        uniqueId = "chat_read_$convId",
+                        uniqueId = "chat_read_${convId}$acctSuffix",
                         notifId = notifId,
                         mutable = false,
                     ) {
                         putExtra(EXTRA_TARGET_CONV_ID, convId)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -714,11 +744,13 @@ object KruzNotificationHelper {
                     val mutePi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_CHAT_MUTE,
-                        uniqueId = "chat_mute_$convId",
+                        uniqueId = "chat_mute_${convId}$acctSuffix",
                         notifId = notifId,
                         mutable = false,
                     ) {
                         putExtra(EXTRA_TARGET_CONV_ID, convId)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -736,14 +768,18 @@ object KruzNotificationHelper {
                 if (actorHandle.isNotBlank()) {
                     val viewAccountPi = buildMainActivityPendingIntent(
                         context = context,
-                        requestCode = ("view_account_$actorHandle").hashCode(),
+                        requestCode = ("view_account_${actorHandle}$acctSuffix").hashCode(),
                         kind = "profile_visit",
                         targetTab = "profile",
                         postId = "",
+                        commentId = "",
                         convId = "",
                         commSlug = "",
                         actorHandle = actorHandle,
                         postKind = "",
+                        txType = "",
+                        recipientUserId = recipientUid,
+                        recipientHandle = recipientHandle,
                     )
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -762,11 +798,13 @@ object KruzNotificationHelper {
                     val likePi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_POST_LIKE,
-                        uniqueId = "post_like_$postId",
+                        uniqueId = "post_like_${postId}$acctSuffix",
                         notifId = notifId,
                         mutable = false,
                     ) {
                         putExtra(EXTRA_TARGET_POST_ID, postId)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -782,11 +820,13 @@ object KruzNotificationHelper {
                     val commentPi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_POST_COMMENT,
-                        uniqueId = "post_comment_$postId",
+                        uniqueId = "post_comment_${postId}$acctSuffix",
                         notifId = notifId,
                         mutable = true,
                     ) {
                         putExtra(EXTRA_TARGET_POST_ID, postId)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -808,12 +848,14 @@ object KruzNotificationHelper {
                     val likePi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_COMMENT_LIKE,
-                        uniqueId = "comment_like_$targetKey",
+                        uniqueId = "comment_like_${targetKey}$acctSuffix",
                         notifId = notifId,
                         mutable = false,
                     ) {
                         putExtra(EXTRA_TARGET_COMMENT_ID, commentId)
                         putExtra(EXTRA_TARGET_POST_ID, postId)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -829,12 +871,14 @@ object KruzNotificationHelper {
                     val replyPi = buildReceiverPendingIntent(
                         context = context,
                         action = ACTION_COMMENT_REPLY,
-                        uniqueId = "comment_reply_$targetKey",
+                        uniqueId = "comment_reply_${targetKey}$acctSuffix",
                         notifId = notifId,
                         mutable = true,
                     ) {
                         putExtra(EXTRA_TARGET_COMMENT_ID, commentId)
                         putExtra(EXTRA_TARGET_POST_ID, postId)
+                        if (recipientUid.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUid)
+                        if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
                     }
                     builder.addAction(
                         NotificationCompat.Action.Builder(
@@ -853,14 +897,18 @@ object KruzNotificationHelper {
                 builder.setCategory(NotificationCompat.CATEGORY_SOCIAL)
                 val viewPi = buildMainActivityPendingIntent(
                     context = context,
-                    requestCode = ("view_${kind}_${postId.ifBlank { notifId.toString() }}").hashCode(),
+                    requestCode = ("view_${kind}_${postId.ifBlank { notifId.toString() }}$acctSuffix").hashCode(),
                     kind = kind,
                     targetTab = targetTab,
                     postId = postId,
+                    commentId = commentId,
                     convId = convId,
                     commSlug = commSlug,
                     actorHandle = actorHandle,
                     postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
                 )
                 builder.addAction(
                     NotificationCompat.Action.Builder(
@@ -876,19 +924,23 @@ object KruzNotificationHelper {
                 builder.setCategory(NotificationCompat.CATEGORY_STATUS)
                 val walletPi = buildMainActivityPendingIntent(
                     context = context,
-                    requestCode = ("view_wallet_${kind}_$notifId").hashCode(),
+                    requestCode = ("view_wallet_${kind}_${notifId}$acctSuffix").hashCode(),
                     kind = kind,
-                    targetTab = "wallet",
+                    targetTab = if (kind == "subscribe" && txType.equals("org_verification", ignoreCase = true)) "premium" else "wallet",
                     postId = postId,
+                    commentId = commentId,
                     convId = convId,
                     commSlug = commSlug,
                     actorHandle = actorHandle,
                     postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
                 )
                 builder.addAction(
                     NotificationCompat.Action.Builder(
                         android.R.drawable.ic_menu_view,
-                        "View Wallet",
+                        if (kind == "subscribe" && txType.equals("org_verification", ignoreCase = true)) "View Verification" else "View Wallet",
                         walletPi,
                     ).build(),
                 )
@@ -900,14 +952,18 @@ object KruzNotificationHelper {
                 val hasPost = postId.isNotBlank()
                 val targetPi = buildMainActivityPendingIntent(
                     context = context,
-                    requestCode = ("view_market_${postId.ifBlank { notifId.toString() }}").hashCode(),
+                    requestCode = ("view_market_${postId.ifBlank { notifId.toString() }}$acctSuffix").hashCode(),
                     kind = kind,
                     targetTab = if (hasPost) "pulse" else "wallet",
                     postId = postId,
+                    commentId = commentId,
                     convId = convId,
                     commSlug = commSlug,
                     actorHandle = actorHandle,
                     postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
                 )
                 builder.addAction(
                     NotificationCompat.Action.Builder(
@@ -932,20 +988,28 @@ object KruzNotificationHelper {
         kind: String,
         targetTab: String,
         postId: String,
+        commentId: String,
         convId: String,
         commSlug: String,
         actorHandle: String,
         postKind: String,
+        txType: String,
+        recipientUserId: String,
+        recipientHandle: String,
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             if (kind.isNotBlank()) putExtra(EXTRA_NOTIF_KIND, kind)
             if (targetTab.isNotBlank()) putExtra(EXTRA_TARGET_TAB, targetTab)
             if (postId.isNotBlank()) putExtra(EXTRA_TARGET_POST_ID, postId)
+            if (commentId.isNotBlank()) putExtra(EXTRA_TARGET_COMMENT_ID, commentId)
             if (convId.isNotBlank()) putExtra(EXTRA_TARGET_CONV_ID, convId)
             if (commSlug.isNotBlank()) putExtra(EXTRA_TARGET_COMMUNITY_SLUG, commSlug)
             if (actorHandle.isNotBlank()) putExtra(EXTRA_ACTOR_HANDLE, actorHandle)
             if (postKind.isNotBlank()) putExtra(EXTRA_POST_KIND, postKind)
+            if (txType.isNotBlank()) putExtra(EXTRA_TX_TYPE, txType)
+            if (recipientUserId.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUserId)
+            if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
         }
         return PendingIntent.getActivity(
             context,

@@ -8,9 +8,13 @@ import UIKit
 public struct KruzDeepLinkTarget: Equatable {
     public var tab: KruzTab? = nil
     public var postId: String? = nil
+    public var commentId: String? = nil
+    public var postKind: String? = nil
     public var conversationId: String? = nil
     public var communitySlug: String? = nil
     public var profileHandle: String? = nil
+    public var recipientUserId: String? = nil
+    public var recipientHandle: String? = nil
     public var callId: String? = nil
     public var callAction: String? = nil
     public var spaceId: String? = nil
@@ -76,7 +80,7 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
         let label = "iOS"
         #endif
         Task {
-            _ = await KruzBackendClient.shared.registerPushToken(token: hex, deviceLabel: label)
+            _ = await KruzBackendClient.shared.registerPushTokenForAllSavedAccounts(token: hex, deviceLabel: label)
         }
     }
 
@@ -139,9 +143,17 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
         let convId = str("target_conversation_id", "conversation_id", "kruz_target_conv_id")
         let postId = str("target_post_id", "post_id", "kruz_target_post_id")
         let commSlug = str("target_community_slug", "community_slug", "kruz_target_comm_slug")
+        let commentId = str("comment_id", "target_comment_id", "kruz_target_comment_id")
+        let postKind = str("post_kind", "kruz_post_kind")
         let actorHandle = str("actor_handle", "visitor_handle", "follower_handle", "kruz_actor_handle")
+        let recipientUid = str("recipient_user_id", "user_id", "kruz_recipient_user_id")
+        let recipientHandle = str("recipient_handle", "kruz_recipient_handle").replacingOccurrences(of: "@", with: "")
 
         var target = KruzDeepLinkTarget()
+        target.recipientUserId = recipientUid.isEmpty ? nil : recipientUid
+        target.recipientHandle = recipientHandle.isEmpty ? nil : recipientHandle
+        if !commentId.isEmpty { target.commentId = commentId }
+        if !postKind.isEmpty { target.postKind = postKind }
         if !callId.isEmpty || kind == "call" || targetTab == "calls" {
             target.callId = callId.isEmpty ? nil : callId
             target.openCallsHub = true

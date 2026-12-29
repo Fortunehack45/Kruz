@@ -20,6 +20,7 @@ struct WalletView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.kruzLayoutMode) private var layoutMode
 
+    @AppStorage("kruz_wallet_hide_balance") private var hideBalance = false
     @State private var cashFilter = "all"
     @State private var kzFilter = "all"
     @State private var showDepositSheet = false
@@ -40,6 +41,10 @@ struct WalletView: View {
 
     private func formatNgn(_ kobo: Int64) -> String {
         String(format: "₦%.2f", Double(kobo) / 100.0)
+    }
+
+    private func maskBalance(_ visible: String, dots: String = "••••••") -> String {
+        hideBalance ? dots : visible
     }
 
     private func withdrawalFees(_ amountKobo: Int64) -> (fee: Int64, duty: Int64, net: Int64) {
@@ -143,10 +148,20 @@ struct WalletView: View {
 
     private var cashBalanceCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("AVAILABLE BALANCE")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(palette.inkMuted)
+                Button {
+                    hideBalance.toggle()
+                } label: {
+                    Image(systemName: hideBalance ? "eye" : "eye.slash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(palette.inkSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(palette.bgCanvas))
+                }
+                .accessibilityLabel(hideBalance ? "Show balance" : "Hide balance")
                 Spacer()
                 Text("Paystack NGN")
                     .font(.system(size: 10.5, weight: .bold))
@@ -156,12 +171,12 @@ struct WalletView: View {
                     .background(palette.emeraldBg)
                     .clipShape(Capsule())
             }
-            Text(formatNgn(monetizationStatus.availableKobo))
+            Text(maskBalance(formatNgn(monetizationStatus.availableKobo)))
                 .font(.system(size: 30, weight: .heavy))
                 .foregroundColor(palette.inkPrimary)
             HStack(spacing: 14) {
-                Text("Pending: \(formatNgn(monetizationStatus.pendingKobo))")
-                Text("Lifetime: \(formatNgn(monetizationStatus.lifetimeEarnedKobo))")
+                Text("Pending: \(maskBalance(formatNgn(monetizationStatus.pendingKobo), dots: "••••"))")
+                Text("Lifetime: \(maskBalance(formatNgn(monetizationStatus.lifetimeEarnedKobo), dots: "••••"))")
             }
             .font(.system(size: 12))
             .foregroundColor(palette.inkMuted)
@@ -328,7 +343,7 @@ struct WalletView: View {
                             }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text("\(entry.amountKobo >= 0 ? "+" : "-")\(formatNgn(abs(entry.amountKobo)))")
+                                Text("\(entry.amountKobo >= 0 ? "+" : "-")\(maskBalance(formatNgn(abs(entry.amountKobo)), dots: "••••"))")
                                     .font(.system(size: 13.5, weight: .bold))
                                     .foregroundColor(entry.amountKobo >= 0 && entry.status != "pending" ? palette.emerald : palette.inkPrimary)
                                 Text(entry.status.capitalized).font(.system(size: 10.5)).foregroundColor(palette.inkMuted)
@@ -345,16 +360,26 @@ struct WalletView: View {
 
     private var kzBalanceCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("KRUZ POINTS (NON-CASH)")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(palette.inkMuted)
+                Button {
+                    hideBalance.toggle()
+                } label: {
+                    Image(systemName: hideBalance ? "eye" : "eye.slash")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(palette.inkSecondary)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(palette.bgCanvas))
+                }
+                .accessibilityLabel(hideBalance ? "Show balance" : "Hide balance")
                 Spacer()
-                Text("Lifetime: \(String(format: "%.1f KZ", lifetimeEarnedKz))")
+                Text("Lifetime: \(maskBalance(String(format: "%.1f KZ", lifetimeEarnedKz), dots: "•••• KZ"))")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(palette.inkMuted)
             }
-            Text(String(format: "%.2f KZ", kzBalance))
+            Text(maskBalance(String(format: "%.2f KZ", kzBalance), dots: "•••• KZ"))
                 .font(.system(size: 30, weight: .heavy))
                 .foregroundColor(palette.inkPrimary)
             Text("KZ points power Post Market trading and daily streaks. They cannot be converted directly to cash.")
@@ -438,7 +463,7 @@ struct WalletView: View {
                                     .font(.system(size: 12)).foregroundColor(palette.inkMuted)
                             }
                             Spacer()
-                            Text(String(format: "%.2f KZ", asset.spotPriceKz * asset.ownedShares))
+                            Text(maskBalance(String(format: "%.2f KZ", asset.spotPriceKz * asset.ownedShares), dots: "•••• KZ"))
                                 .font(.system(size: 14, weight: .heavy))
                                 .foregroundColor(palette.emerald)
                         }
@@ -471,7 +496,7 @@ struct WalletView: View {
                             Text("\(tx.subtitle) · \(tx.timeAgo)").font(.system(size: 11.5)).foregroundColor(palette.inkMuted)
                         }
                         Spacer()
-                        Text(String(format: "%+.1f KZ", tx.amountKz))
+                        Text(hideBalance ? "\(tx.amountKz >= 0 ? "+" : "-")•••• KZ" : String(format: "%+.1f KZ", tx.amountKz))
                             .font(.system(size: 13.5, weight: .bold))
                             .foregroundColor(tx.amountKz >= 0 ? palette.emerald : palette.inkPrimary)
                     }

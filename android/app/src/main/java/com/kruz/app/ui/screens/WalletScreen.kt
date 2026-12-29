@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -123,6 +124,14 @@ fun WalletScreen(
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
+    val ctx = LocalContext.current
+    val uiPrefs = remember(ctx) { ctx.getSharedPreferences("kruz_ui_prefs", android.content.Context.MODE_PRIVATE) }
+    var hideBalance by remember { mutableStateOf(uiPrefs.getBoolean("wallet_hide_balance", false)) }
+    fun toggleHideBalance() {
+        hideBalance = !hideBalance
+        uiPrefs.edit().putBoolean("wallet_hide_balance", hideBalance).apply()
+    }
+    fun mask(visible: String, dots: String = "••••••"): String = if (hideBalance) dots else visible
     val scope = rememberCoroutineScope()
     var section by remember { mutableStateOf(initialSection) }
     var kzFilter by remember { mutableStateOf("all") }
@@ -217,6 +226,21 @@ fun WalletScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Icon(KruzIcons.Bank, contentDescription = null, tint = p.emerald, modifier = Modifier.size(17.dp))
                         Text("Available Balance", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(p.bgCard)
+                                .clickable { toggleHideBalance() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (hideBalance) KruzIcons.Eye else KruzIcons.EyeSlash,
+                                contentDescription = if (hideBalance) "Show balance" else "Hide balance",
+                                tint = p.inkSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 9.dp, vertical = 3.dp),
@@ -229,10 +253,10 @@ fun WalletScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(formatNgn(ms.availableKobo), color = p.inkPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
+                    Text(mask(formatNgn(ms.availableKobo)), color = p.inkPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Pending: ${formatNgn(ms.pendingKobo)}", color = p.inkMuted, fontSize = 12.sp)
-                        Text("Lifetime: ${formatNgn(ms.lifetimeEarnedKobo)}", color = p.inkMuted, fontSize = 12.sp)
+                        Text("Pending: ${mask(formatNgn(ms.pendingKobo), "••••")}", color = p.inkMuted, fontSize = 12.sp)
+                        Text("Lifetime: ${mask(formatNgn(ms.lifetimeEarnedKobo), "••••")}", color = p.inkMuted, fontSize = 12.sp)
                     }
                 }
 
@@ -371,7 +395,7 @@ fun WalletScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Text(formatNgn(ms.estimatedCycleKobo), color = p.inkPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
+                    Text(mask(formatNgn(ms.estimatedCycleKobo)), color = p.inkPrimary, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
                     Text(
                         "Score ${ms.currentCycleQualityScore} · ${String.format("%.2f", ms.tierMultiplierBps / 10000.0)}×",
                         color = p.inkSecondary,
@@ -498,10 +522,10 @@ fun WalletScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(formatNgn(req.amountKobo), color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(mask(formatNgn(req.amountKobo)), color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 Text(stLabel, color = stColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(stColor.copy(alpha = 0.14f)).padding(horizontal = 9.dp, vertical = 3.dp))
                             }
-                            Text("Net ${formatNgn(req.netKobo)} · Fee ${formatNgn(req.transferFeeKobo + req.stampDutyKobo)}", color = p.inkMuted, fontSize = 11.5.sp)
+                            Text("Net ${mask(formatNgn(req.netKobo), "••••")} · Fee ${mask(formatNgn(req.transferFeeKobo + req.stampDutyKobo), "••••")}", color = p.inkMuted, fontSize = 11.5.sp)
                             if (req.failureReason.isNotBlank()) Text(req.failureReason, color = p.crimson, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                         }
                     }
@@ -565,7 +589,7 @@ fun WalletScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("${if (credit) "+" else "-"}${formatNgn(abs(entry.amountKobo))}", color = if (credit && !isPending) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Text("${if (credit) "+" else "-"}${mask(formatNgn(abs(entry.amountKobo)), "••••")}", color = if (credit && !isPending) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                             val statusLabel = when {
                                 entry.entryType == "withdrawal_hold" -> "Held"
                                 entry.entryType == "withdrawal_refund" -> "Refunded"
@@ -590,6 +614,21 @@ fun WalletScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         KzCoinMark(size = 18.dp)
                         Text("Kruz Points", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(p.bgCard)
+                                .clickable { toggleHideBalance() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (hideBalance) KruzIcons.Eye else KruzIcons.EyeSlash,
+                                contentDescription = if (hideBalance) "Show balance" else "Hide balance",
+                                tint = p.inkSecondary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     }
                     Row(modifier = Modifier.clip(CircleShape).background(p.bgCard).padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(KruzIcons.ShieldCheckFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(11.dp))
@@ -599,10 +638,10 @@ fun WalletScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(KruzRustEngine.formatKz(kzBalance), color = p.inkPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp)
+                            Text(mask(KruzRustEngine.formatKz(kzBalance), "••••"), color = p.inkPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp)
                             Text("KZ", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 5.dp))
                         }
-                        Text("Lifetime ${KruzRustEngine.formatKz(lifetimeEarnedKz).substringBefore(".")} KZ · $streakCount-day streak", color = p.inkMuted, fontSize = 12.sp)
+                        Text("Lifetime ${mask(KruzRustEngine.formatKz(lifetimeEarnedKz).substringBefore("."), "••••")} KZ · $streakCount-day streak", color = p.inkMuted, fontSize = 12.sp)
                     }
                     Row(
                         modifier = Modifier.clip(CircleShape).background(if (claimedToday) p.bgCard else p.btnSolidBg).clickable(enabled = !claimedToday) {
@@ -641,7 +680,7 @@ fun WalletScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     Icon(KruzIcons.Bank, contentDescription = null, tint = p.emerald, modifier = Modifier.size(18.dp))
-                    Text("Creator Cash Wallet (${formatNgnShort(ms.availableKobo)})", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Creator Cash Wallet (${mask(formatNgnShort(ms.availableKobo), "••••")})", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text("Open →", color = p.brand, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
@@ -677,7 +716,7 @@ fun WalletScreen(
                                     Text("${String.format("%.2f", pos.ownedShares)} sh held", color = p.inkMuted, fontSize = 11.sp)
                                 }
                             }
-                            Text("${KruzRustEngine.formatKz(liveVal)} KZ", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Text("${mask(KruzRustEngine.formatKz(liveVal), "••••")} KZ", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -719,7 +758,7 @@ fun WalletScreen(
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("${if (credit) "+" else "-"}${KruzRustEngine.formatKz(abs(tx.amountKz))} KZ", color = if (credit) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Text("${if (credit) "+" else "-"}${mask(KruzRustEngine.formatKz(abs(tx.amountKz)), "••••")} KZ", color = if (credit) p.emerald else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     Text(tx.timeAgo, color = p.inkMuted, fontSize = 11.sp)
                 }
             }

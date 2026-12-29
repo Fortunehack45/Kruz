@@ -30,6 +30,7 @@ object KruzSupabaseClient {
     private const val KEY_EMAIL = "email"
     private const val KEY_CACHED_PROFILE = "cached_profile_json"
     private const val KEY_SAVED_ACCOUNTS = "saved_accounts_v1"
+    private const val KEY_FCM_TOKEN = "last_fcm_token"
     const val MAX_SAVED_ACCOUNTS = 10
 
     data class SavedAccountSession(
@@ -243,6 +244,20 @@ object KruzSupabaseClient {
                 .putString(KEY_EMAIL, email)
                 .remove(KEY_CACHED_PROFILE)
                 .apply()
+            // Keep rotated access/refresh tokens in sync inside the multi-account vault
+            val existing = listSavedAccounts(context)
+            if (existing.any { it.userId == uid }) {
+                val updated = existing.map { acc ->
+                    if (acc.userId == uid) {
+                        acc.copy(
+                            accessToken = access,
+                            refreshToken = refresh ?: acc.refreshToken,
+                            email = email ?: acc.email,
+                        )
+                    } else acc
+                }
+                writeSavedAccounts(context, updated)
+            }
         }
     }
 
@@ -641,18 +656,26 @@ object KruzSupabaseClient {
         }.getOrDefault(JSONArray())
     }
 
-    suspend fun insertRow(table: String, payload: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
+    suspend fun insertRow(
+        table: String,
+        payload: JSONObject,
+        bearerOverride: String? = null,
+    ): JSONObject? = withContext(Dispatchers.IO) {
         runCatching {
             val headers = mapOf("Prefer" to "return=representation")
-            val res = request("POST", "$SUPABASE_URL/rest/v1/$table", payload.toString(), accessToken, headers)
+            val res = request("POST", "$SUPABASE_URL/rest/v1/$table", payload.toString(), bearerOverride ?: accessToken, headers)
             if (res.first in 200..299) JSONArray(res.second).optJSONObject(0) else null
         }.getOrNull()
     }
 
-    suspend fun rpc(fnName: String, params: JSONObject = JSONObject()): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun rpc(
+        fnName: String,
+        params: JSONObject = JSONObject(),
+        bearerOverride: String? = null,
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val encoded = URLEncoder.encode(fnName, "UTF-8")
-            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/$encoded", params.toString(), accessToken)
+            val res = request("POST", "$SUPABASE_URL/rest/v1/rpc/$encoded", params.toString(), bearerOverride ?: accessToken)
             if (res.first !in 200..299) {
                 throw IllegalStateException(parseErrorMessage(res.second, "Something went wrong. Please try again."))
             }
@@ -1214,8 +1237,10 @@ object KruzSupabaseClient {
         body: String,
         parentId: String? = null,
         anonymousMask: Boolean = false,
+        userIdOverride: String? = null,
+        bearerOverride: String? = null,
     ): JSONObject? = withContext(Dispatchers.IO) {
-        val uid = currentUserId ?: return@withContext null
+        val uid = userIdOverride ?: currentUserId ?: return@withContext null
         val uuidRe = Regex("^[0-9a-fA-F-]{36}$")
         if (!uuidRe.matches(postId)) return@withContext null
         val payload = JSONObject()
@@ -1226,7 +1251,7 @@ object KruzSupabaseClient {
         if (!parentId.isNullOrBlank() && uuidRe.matches(parentId)) {
             payload.put("parent_comment_id", parentId)
         }
-        insertRow("post_comments", payload)
+        insertRow("post_comments", payload, bearerOverride = bearerOverride)
     }
 
     suspend fun fetchCommentsForPosts(postIds: List<String>): JSONArray = withContext(Dispatchers.IO) {
@@ -1332,8 +1357,12 @@ object KruzSupabaseClient {
                 .put("p_kind", kind),
         ).mapCatching { JSONObject(it) }
 
-    suspend fun likeComment(commentId: String): Boolean = withContext(Dispatchers.IO) {
-        val uid = currentUserId ?: return@withContext false
+    suspend fun likeComment(
+        commentId: String,
+        userIdOverride: String? = null,
+        bearerOverride: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val uid = userIdOverride ?: currentUserId ?: return@withContext false
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(commentId)) return@withContext false
         runCatching {
             val payload = JSONObject()
@@ -1345,7 +1374,7 @@ object KruzSupabaseClient {
                 "POST",
                 "$SUPABASE_URL/rest/v1/comment_engagements?on_conflict=comment_id,user_id,kind",
                 payload.toString(),
-                accessToken,
+                bearerOverride ?: accessToken,
                 headers,
             )
             res.first in 200..299
@@ -1389,15 +1418,17 @@ object KruzSupabaseClient {
         postId: String,
         kind: String,
         note: String? = null,
+        bearerOverride: String? = null,
     ): EngagementResult = withContext(Dispatchers.IO) {
-        if (!isSignedIn || !Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
+        val token = bearerOverride ?: accessToken
+        if (token.isNullOrBlank() || !Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
             return@withContext EngagementResult(ok = false, code = "INVALID")
         }
         val body = JSONObject()
             .put("p_post_id", postId)
             .put("p_kind", kind)
             .put("p_note", if (note != null) note.trim().take(280) else JSONObject.NULL)
-        val res = rpc("toggle_post_engagement", body).mapCatching { JSONObject(it) }
+        val res = rpc("toggle_post_engagement", body, bearerOverride = token).mapCatching { JSONObject(it) }
         val obj = res.getOrNull() ?: return@withContext EngagementResult(ok = false, code = "NETWORK")
         val ok = obj.optBoolean("ok", false)
         EngagementResult(
@@ -1414,7 +1445,8 @@ object KruzSupabaseClient {
         kind: String,
         active: Boolean,
         note: String? = null,
-    ): Boolean = togglePostEngagementDetailed(postId, kind, note).ok
+        bearerOverride: String? = null,
+    ): Boolean = togglePostEngagementDetailed(postId, kind, note, bearerOverride = bearerOverride).ok
 
     suspend fun setSquadVoteRpc(postId: String, vote: Int): Result<JSONObject> =
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
@@ -1647,9 +1679,11 @@ object KruzSupabaseClient {
         isVoiceNote: Boolean = false,
         voiceDuration: String? = null,
         attachment: JSONObject? = null,
+        userIdOverride: String? = null,
+        bearerOverride: String? = null,
     ): JSONObject? =
         withContext(Dispatchers.IO) {
-            val uid = currentUserId ?: return@withContext null
+            val uid = userIdOverride ?: currentUserId ?: return@withContext null
             if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext null
             val payload = JSONObject()
                 .put("conversation_id", conversationId)
@@ -1667,7 +1701,7 @@ object KruzSupabaseClient {
                 if (!voiceDuration.isNullOrBlank()) payload.put("voice_duration", voiceDuration)
             }
             if (attachment != null) payload.put("attachment", attachment)
-            insertRow("messages", payload)
+            insertRow("messages", payload, bearerOverride = bearerOverride)
         }
 
     suspend fun editMessage(messageId: String, newBody: String): Boolean = withContext(Dispatchers.IO) {
@@ -1696,10 +1730,15 @@ object KruzSupabaseClient {
         }.getOrDefault(false)
     }
 
-    suspend fun markConversationRead(conversationId: String): Boolean = withContext(Dispatchers.IO) {
-        val uid = currentUserId ?: return@withContext false
+    suspend fun markConversationRead(
+        conversationId: String,
+        userIdOverride: String? = null,
+        bearerOverride: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val uid = userIdOverride ?: currentUserId ?: return@withContext false
+        val token = bearerOverride ?: accessToken
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
-        val rpcRes = rpc("mark_conversation_messages_read", JSONObject().put("p_conversation_id", conversationId))
+        val rpcRes = rpc("mark_conversation_messages_read", JSONObject().put("p_conversation_id", conversationId), bearerOverride = token)
         if (rpcRes.isSuccess) return@withContext true
         runCatching {
             val body = JSONObject().put("unread_count", 0)
@@ -1707,7 +1746,7 @@ object KruzSupabaseClient {
                 "PATCH",
                 "$SUPABASE_URL/rest/v1/conversation_members?conversation_id=eq.$conversationId&user_id=eq.$uid",
                 body.toString(),
-                accessToken,
+                token,
             )
             res.first in 200..299
         }.getOrDefault(false)
@@ -1734,8 +1773,10 @@ object KruzSupabaseClient {
         conversationId: String,
         muted: Boolean = true,
         snoozeHours: Int? = null,
+        bearerOverride: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!isSignedIn) return@withContext false
+        val token = bearerOverride ?: accessToken
+        if (token.isNullOrBlank()) return@withContext false
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext false
         val params = JSONObject()
             .put("p_conversation_id", conversationId)
@@ -1745,7 +1786,7 @@ object KruzSupabaseClient {
         } else {
             params.put("p_snooze_hours", JSONObject.NULL)
         }
-        rpc("set_conversation_muted", params).isSuccess
+        rpc("set_conversation_muted", params, bearerOverride = token).isSuccess
     }
 
     suspend fun updateNotificationPreferences(prefsJson: JSONObject): Boolean = withContext(Dispatchers.IO) {
@@ -1886,25 +1927,136 @@ object KruzSupabaseClient {
 
     suspend fun registerPushToken(token: String, deviceLabel: String = android.os.Build.MODEL ?: "Android"): Boolean =
         withContext(Dispatchers.IO) {
+            appContextRef?.let { ctx ->
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_FCM_TOKEN, token)
+                    .apply()
+            }
             val uid = currentUserId ?: return@withContext false
             val access = accessToken ?: return@withContext false
-            runCatching {
-                val body = JSONObject()
-                    .put("user_id", uid)
-                    .put("token", token)
-                    .put("platform", "android")
-                    .put("device_label", deviceLabel)
-                    .put("updated_at", isoNowUtc())
-                val res = request(
-                    "POST",
-                    "$SUPABASE_URL/rest/v1/device_push_tokens?on_conflict=user_id,token",
-                    body.toString(),
-                    access,
-                    extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal"),
-                )
-                res.first in 200..299
-            }.getOrDefault(false)
+            registerPushTokenForAccount(uid, access, token, deviceLabel)
         }
+
+    private suspend fun registerPushTokenForAccount(
+        userId: String,
+        bearerToken: String,
+        token: String,
+        deviceLabel: String = android.os.Build.MODEL ?: "Android",
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject()
+                .put("user_id", userId)
+                .put("token", token)
+                .put("platform", "android")
+                .put("device_label", deviceLabel)
+                .put("updated_at", isoNowUtc())
+            val res = request(
+                "POST",
+                "$SUPABASE_URL/rest/v1/device_push_tokens?on_conflict=user_id,token",
+                body.toString(),
+                bearerToken,
+                extraHeaders = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal"),
+            )
+            res.first in 200..299
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Resolves a valid `(userId, accessToken)` for a saved account without disturbing the active UI session.
+     * Refreshes via the saved account's refreshToken if needed and writes rotated tokens back to `saved_accounts_v1`.
+     */
+    suspend fun resolveAuthForSavedAccount(context: Context, targetUserId: String): Pair<String, String>? =
+        withContext(Dispatchers.IO) {
+            appContextRef = context.applicationContext
+            val cleanTarget = targetUserId.trim()
+            if (cleanTarget.isBlank() || cleanTarget == currentUserId) {
+                val valid = isSignedIn && validateSession(context)
+                if (!valid) return@withContext null
+                val uid = currentUserId ?: return@withContext null
+                val tok = accessToken ?: return@withContext null
+                return@withContext uid to tok
+            }
+            val accounts = listSavedAccounts(context)
+            val acc = accounts.firstOrNull { it.userId == cleanTarget } ?: return@withContext null
+            val probe = runCatching {
+                request("GET", "$SUPABASE_URL/auth/v1/user", null, acc.accessToken)
+            }.getOrNull()
+            if (probe != null && probe.first in 200..299) {
+                return@withContext acc.userId to acc.accessToken
+            }
+            if (probe != null && (probe.first == 401 || probe.first == 403) && acc.refreshToken.isNotBlank()) {
+                val refreshed = runCatching {
+                    val body = JSONObject().put("refresh_token", acc.refreshToken).toString()
+                    request("POST", "$SUPABASE_URL/auth/v1/token?grant_type=refresh_token", body, null)
+                }.getOrNull()
+                if (refreshed != null && refreshed.first in 200..299) {
+                    val json = runCatching { JSONObject(refreshed.second) }.getOrNull()
+                    val newAccess = json?.optString("access_token").orEmpty()
+                    val newRefresh = json?.optString("refresh_token").orEmpty().ifBlank { acc.refreshToken }
+                    if (newAccess.isNotBlank()) {
+                        val updated = listSavedAccounts(context).map { item ->
+                            if (item.userId == acc.userId) item.copy(accessToken = newAccess, refreshToken = newRefresh) else item
+                        }
+                        writeSavedAccounts(context, updated)
+                        return@withContext acc.userId to newAccess
+                    }
+                }
+                return@withContext null
+            }
+            // Offline/transient error: return existing token best-effort
+            acc.userId to acc.accessToken
+        }
+
+    /**
+     * Registers the device's FCM token for the active account AND every saved account in the vault
+     * so background accounts keep receiving real-time notifications on this phone.
+     */
+    suspend fun syncPushTokenForAllSavedAccounts(
+        context: Context,
+        token: String,
+        deviceLabel: String = android.os.Build.MODEL ?: "Android",
+    ): Int = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext 0
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FCM_TOKEN, token)
+            .apply()
+        val targetIds = LinkedHashSet<String>()
+        currentUserId?.takeIf { it.isNotBlank() }?.let { targetIds.add(it) }
+        listSavedAccounts(context).forEach { targetIds.add(it.userId) }
+        var okCount = 0
+        for (uid in targetIds) {
+            val auth = resolveAuthForSavedAccount(context, uid) ?: continue
+            if (registerPushTokenForAccount(auth.first, auth.second, token, deviceLabel)) {
+                okCount += 1
+            }
+        }
+        okCount
+    }
+
+    /** Removes ONLY the specified user's `(user_id, token)` row on explicit sign-out. */
+    suspend fun unregisterPushTokenForUser(
+        context: Context,
+        userId: String?,
+        bearerToken: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val uid = userId?.takeIf { it.isNotBlank() } ?: return@withContext false
+        val tok = bearerToken?.takeIf { it.isNotBlank() } ?: return@withContext false
+        val fcmToken = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_FCM_TOKEN, null)
+            ?.takeIf { it.isNotBlank() } ?: return@withContext false
+        runCatching {
+            val encTok = URLEncoder.encode(fcmToken, "UTF-8")
+            val res = request(
+                "DELETE",
+                "$SUPABASE_URL/rest/v1/device_push_tokens?user_id=eq.$uid&token=eq.$encTok",
+                null,
+                tok,
+            )
+            res.first in 200..299
+        }.getOrDefault(false)
+    }
 
     suspend fun setPinnedPost(postId: String?): Boolean {
         val patch = JSONObject().put("pinned_post_id", postId ?: JSONObject.NULL)
@@ -1951,9 +2103,14 @@ object KruzSupabaseClient {
         JSONObject().put("p_call_id", callId).put("p_invitee_id", inviteeId),
     ).mapCatching { JSONObject(it) }
 
-    suspend fun respondToCall(callId: String, action: String): Result<JSONObject> = rpc(
+    suspend fun respondToCall(
+        callId: String,
+        action: String,
+        bearerOverride: String? = null,
+    ): Result<JSONObject> = rpc(
         "respond_to_call",
         JSONObject().put("p_call_id", callId).put("p_action", action),
+        bearerOverride = bearerOverride,
     ).mapCatching { JSONObject(it) }
 
     suspend fun joinCallByCode(code: String): Result<JSONObject> = rpc(

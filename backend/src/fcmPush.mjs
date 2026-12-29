@@ -245,6 +245,8 @@ function enforceDataBudget(stringData, rawData) {
     'call_id',
     'status',
     'silent',
+    'recipient_user_id',
+    'recipient_handle',
   ]);
   const trimOrder = Object.keys(stringData)
     .filter((k) => !protectedKeys.has(k))
@@ -429,7 +431,7 @@ export async function sendTestPushForUser(userId) {
         title: 'Kruz Notifications Active',
         body: 'Real-time push alerts are connected on this device.',
         channel: 'kruz_social_v2',
-        data: { kind: 'account', target_tab: 'notifications' },
+        data: { kind: 'account', target_tab: 'notifications', recipient_user_id: userId },
         platform: t.platform || 'android',
       });
       if (r.ok) {
@@ -508,7 +510,7 @@ export async function drainPushOutboxNow() {
             title: item.title,
             body: item.body,
             channel: item.channel || 'kruz_social',
-            data: item.data_json || {},
+            data: { ...(item.data_json || {}), recipient_user_id: item.user_id },
             platform: t.platform || 'android',
           });
           if (r.ok) {

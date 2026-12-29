@@ -92,6 +92,91 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal fun buildNotificationLaunchUri(
+    dataUri: Uri? = null,
+    action: String? = null,
+    callId: String = "",
+    convId: String = "",
+    postId: String = "",
+    commentId: String = "",
+    postKind: String = "",
+    commSlug: String = "",
+    actorHandle: String = "",
+    targetTab: String = "",
+    kind: String = "",
+    txType: String = "",
+    recipientUserId: String = "",
+    recipientHandle: String = "",
+): Uri? {
+    fun appendAcct(uri: Uri): Uri {
+        val cleanUid = recipientUserId.trim()
+        val cleanHandle = recipientHandle.trim().removePrefix("@")
+        if (cleanUid.isBlank()) return uri
+        val existingAcct = uri.getQueryParameter("acct")
+        if (!existingAcct.isNullOrBlank()) return uri
+        val b = uri.buildUpon().appendQueryParameter("acct", cleanUid)
+        if (cleanHandle.isNotBlank() && uri.getQueryParameter("acct_handle").isNullOrBlank()) {
+            b.appendQueryParameter("acct_handle", cleanHandle)
+        }
+        return b.build()
+    }
+
+    if (callId.isNotBlank()) {
+        val b = Uri.parse("kruz://shortcut/call/${Uri.encode(callId)}").buildUpon()
+        if (action == com.kruz.app.push.KruzNotificationHelper.ACTION_CALL_ACCEPT) {
+            b.appendQueryParameter("accept", "1")
+        }
+        return appendAcct(b.build())
+    }
+    if (dataUri != null) {
+        return appendAcct(dataUri)
+    }
+    if (convId.isNotBlank()) {
+        return appendAcct(Uri.parse("kruz://shortcut/chat/${Uri.encode(convId)}"))
+    }
+    if (postId.isNotBlank()) {
+        val b = Uri.parse("kruz://post/${Uri.encode(postId)}").buildUpon()
+        val cleanKind = postKind.trim().lowercase()
+        if (cleanKind.isNotBlank()) b.appendQueryParameter("post_kind", cleanKind)
+        val cleanComment = commentId.trim()
+        if (cleanComment.isNotBlank()) b.appendQueryParameter("comment_id", cleanComment)
+        val cleanSlug = commSlug.trim()
+        if (cleanSlug.isNotBlank()) b.appendQueryParameter("community_slug", cleanSlug)
+        return appendAcct(b.build())
+    }
+    if (commSlug.isNotBlank()) {
+        return appendAcct(Uri.parse("kruz://k/${Uri.encode(commSlug.removePrefix("k/"))}"))
+    }
+    val lowerKind = kind.trim().lowercase()
+    val lowerTab = targetTab.trim().lowercase()
+    val lowerTx = txType.trim().lowercase()
+    if (lowerKind == "achievement") {
+        val cleanRecHandle = recipientHandle.trim().removePrefix("@")
+        val achUri = if (cleanRecHandle.isNotBlank()) {
+            Uri.parse("kruz://u/${Uri.encode(cleanRecHandle)}/achievements")
+        } else {
+            Uri.parse("kruz://shortcut/notifications")
+        }
+        return appendAcct(achUri)
+    }
+    if (actorHandle.isNotBlank()) {
+        return appendAcct(Uri.parse("kruz://u/${Uri.encode(actorHandle.removePrefix("@"))}"))
+    }
+    val route = when {
+        lowerTab == "premium" || (lowerKind == "subscribe" && lowerTx == "org_verification") -> "premium"
+        lowerTab == "chat" || lowerKind in setOf("message", "message_reaction", "pinned_message", "group_join") -> "chat"
+        lowerTab == "calls" || lowerKind == "call" -> "calls"
+        lowerTab == "vibe" || lowerKind == "vibe" -> "vibe"
+        lowerTab == "reels" -> "reels"
+        lowerTab == "squads" -> "squads"
+        lowerKind == "kz_reward" -> "wallet?section=kz"
+        lowerTab == "wallet" || lowerKind in setOf("tip", "transfer", "subscribe", "withdrawal", "market_trade") -> "wallet"
+        lowerTab.isNotBlank() || lowerKind.isNotBlank() -> "notifications"
+        else -> ""
+    }
+    return if (route.isNotBlank()) appendAcct(Uri.parse("kruz://shortcut/$route")) else null
+}
+
 class MainActivity : ComponentActivity() {
     private val deepLinkUriState = mutableStateOf<Uri?>(null)
     private val deepLinkNonceState = mutableIntStateOf(0)
@@ -125,7 +210,16 @@ class MainActivity : ComponentActivity() {
             pipReceiverRegistered = true
         }
         com.kruz.app.util.KruzShortcutsHelper.syncDynamicShortcuts(this, onlyIfEmpty = true)
+        KruzSupabaseClient.restoreSession(this)
         val launchUri = resolveLaunchUri(intent)
+        val targetAcctUid = launchUri?.getQueryParameter("acct")?.trim().orEmpty()
+        var coldSwitchedHandle: String? = null
+        if (targetAcctUid.isNotBlank() && targetAcctUid != KruzSupabaseClient.currentUserId) {
+            val savedTarget = KruzSupabaseClient.listSavedAccounts(this).firstOrNull { it.userId == targetAcctUid }
+            if (savedTarget != null && KruzSupabaseClient.switchAccount(this, targetAcctUid)) {
+                coldSwitchedHandle = savedTarget.handle
+            }
+        }
         deepLinkUriState.value = launchUri
         if (launchUri != null) deepLinkNonceState.intValue += 1
         enableEdgeToEdge(
@@ -153,6 +247,7 @@ class MainActivity : ComponentActivity() {
             KruzAppRoot(
                 initialDeepLinkUri = deepLinkUriState.value,
                 deepLinkNonce = deepLinkNonceState.intValue,
+                initialAutoSwitchedHandle = coldSwitchedHandle,
                 pipHostState = pipHostState,
             )
         }
@@ -209,39 +304,22 @@ class MainActivity : ComponentActivity() {
             }
             return ""
         }
-        val callId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_CALL_ID, "call_id")
-        if (callId.isNotBlank()) {
-            val acceptFlag = if (intent.action == com.kruz.app.push.KruzNotificationHelper.ACTION_CALL_ACCEPT) "?accept=1" else ""
-            return Uri.parse("kruz://shortcut/call/${Uri.encode(callId)}$acceptFlag")
-        }
-        intent.data?.let { return it }
-        if (extras == null) return null
-        val convId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_CONV_ID, "target_conversation_id")
-        if (convId.isNotBlank()) return Uri.parse("kruz://shortcut/chat/${Uri.encode(convId)}")
-        val postId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_POST_ID, "target_post_id")
-        if (postId.isNotBlank()) {
-            val postKind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_POST_KIND, "post_kind").lowercase()
-            val q = if (postKind.isNotBlank()) "?post_kind=${Uri.encode(postKind)}" else ""
-            return Uri.parse("kruz://post/${Uri.encode(postId)}$q")
-        }
-        val commSlug = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_COMMUNITY_SLUG, "target_community_slug")
-        if (commSlug.isNotBlank()) return Uri.parse("kruz://k/${Uri.encode(commSlug.removePrefix("k/"))}")
-        val actor = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_ACTOR_HANDLE, "visitor_handle", "follower_handle")
-        if (actor.isNotBlank()) return Uri.parse("kruz://u/${Uri.encode(actor.removePrefix("@"))}")
-        val tab = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_TAB, "target_tab").lowercase()
-        val kind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_NOTIF_KIND, "kind").lowercase()
-        val route = when {
-            tab == "chat" || kind in setOf("message", "message_reaction", "pinned_message", "group_join") -> "chat"
-            tab == "calls" || kind == "call" -> "calls"
-            tab == "vibe" || kind == "vibe" -> "vibe"
-            tab == "reels" -> "reels"
-            tab == "squads" -> "squads"
-            kind == "kz_reward" -> "wallet?section=kz"
-            tab == "wallet" || kind in setOf("tip", "transfer", "subscribe", "withdrawal", "market_trade") -> "wallet"
-            tab.isNotBlank() || kind.isNotBlank() -> "notifications"
-            else -> ""
-        }
-        return if (route.isNotBlank()) Uri.parse("kruz://shortcut/$route") else null
+        return buildNotificationLaunchUri(
+            dataUri = intent.data,
+            action = intent.action,
+            callId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_CALL_ID, "call_id"),
+            convId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_CONV_ID, "target_conversation_id", "conversation_id"),
+            postId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_POST_ID, "target_post_id", "post_id"),
+            commentId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_COMMENT_ID, "target_comment_id", "comment_id"),
+            postKind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_POST_KIND, "post_kind"),
+            commSlug = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_COMMUNITY_SLUG, "target_community_slug", "community_slug"),
+            actorHandle = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_ACTOR_HANDLE, "visitor_handle", "follower_handle"),
+            targetTab = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TARGET_TAB, "target_tab"),
+            kind = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_NOTIF_KIND, "kind"),
+            txType = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_TX_TYPE, "tx_type"),
+            recipientUserId = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_RECIPIENT_USER_ID, "recipient_user_id", "user_id"),
+            recipientHandle = firstExtra(com.kruz.app.push.KruzNotificationHelper.EXTRA_RECIPIENT_HANDLE, "recipient_handle"),
+        )
     }
 }
 
@@ -885,6 +963,7 @@ fun KruzAppRoot(
     previewData: KruzPreviewData? = null,
     initialDeepLinkUri: Uri? = null,
     deepLinkNonce: Int = 0,
+    initialAutoSwitchedHandle: String? = null,
     pipHostState: com.kruz.app.media.KruzPipHostState = remember { com.kruz.app.media.KruzPipHostState() },
 ) {
     val ctx = LocalContext.current
@@ -1487,6 +1566,38 @@ fun KruzAppRoot(
         }
     }
 
+    LaunchedEffect(initialAutoSwitchedHandle) {
+        if (!initialAutoSwitchedHandle.isNullOrBlank()) {
+            toastMsg = "Switched to @${initialAutoSwitchedHandle.removePrefix("@")}"
+        }
+    }
+
+    suspend fun maybeSwitchAccountForUri(uri: Uri): Boolean {
+        val targetUid = uri.getQueryParameter("acct")?.trim().orEmpty()
+        if (targetUid.isBlank() || targetUid == KruzSupabaseClient.currentUserId) return true
+        val targetHandleHint = uri.getQueryParameter("acct_handle")?.trim()?.removePrefix("@").orEmpty()
+        val saved = KruzSupabaseClient.listSavedAccounts(ctx)
+        val match = saved.firstOrNull { it.userId == targetUid }
+        if (match == null) {
+            toastMsg = "Sign in to ${if (targetHandleHint.isNotBlank()) "@$targetHandleHint" else "that account"} to view this notification"
+            showAccountSwitcher = true
+            return false
+        }
+        if (!KruzSupabaseClient.switchAccount(ctx, targetUid)) return false
+        val ok = if (!isRobolectric) KruzSupabaseClient.validateSession(ctx) else true
+        if (!ok) {
+            toastMsg = "Please sign in to @${match.handle} again"
+            showAccountSwitcher = true
+            return false
+        }
+        savedAccounts = KruzSupabaseClient.listSavedAccounts(ctx)
+        resetAccountState()
+        authStage = null
+        accountSwitchNonce += 1
+        toastMsg = "Switched to @${match.handle}"
+        return true
+    }
+
     var lastHandledShortcutNonce by remember { mutableIntStateOf(-1) }
     LaunchedEffect(initialDeepLinkUri, deepLinkNonce) {
         val uri = initialDeepLinkUri ?: return@LaunchedEffect
@@ -1494,6 +1605,7 @@ fun KruzAppRoot(
         val host = uri.host?.lowercase().orEmpty()
         if (scheme == "kruz" && host == "shortcut" && deepLinkNonce != lastHandledShortcutNonce) {
             lastHandledShortcutNonce = deepLinkNonce
+            if (!maybeSwitchAccountForUri(uri)) return@LaunchedEffect
             if (!KruzSupabaseClient.isSignedIn) {
                 toastMsg = "Sign in to continue"
                 return@LaunchedEffect
@@ -1510,6 +1622,9 @@ fun KruzAppRoot(
             openCommunityPageSlug = null
             chatRoomOpen = false
             when (action) {
+                "premium" -> {
+                    activeSheet = "premium"
+                }
                 "search" -> {
                     searchInitialTab = 0
                     showSearch = true
@@ -1666,11 +1781,54 @@ fun KruzAppRoot(
             if (segs.size >= 2) segs[0].lowercase() to segs[1] else "" to ""
         }
         if (target.isBlank()) return@LaunchedEffect
+        if (!maybeSwitchAccountForUri(uri)) {
+            lastHandledDeepLinkNonce = deepLinkNonce
+            return@LaunchedEffect
+        }
         when (kind) {
             "post", "p" -> {
                 authStage = null
                 val hintedKind = uri.getQueryParameter("post_kind")?.lowercase().orEmpty()
-                when {
+                val commentId = uri.getQueryParameter("comment_id")?.takeIf { it.isNotBlank() }
+                val commSlug = uri.getQueryParameter("community_slug")?.takeIf { it.isNotBlank() }
+                if (!commentId.isNullOrBlank() || !commSlug.isNullOrBlank()) {
+                    showProfile = false
+                    showSearch = false
+                    activeSheet = null
+                    openMediaPayload = null
+                    val resolvedKind = when {
+                        hintedKind in setOf("reel", "squad", "pulse") -> hintedKind
+                        reels.any { it.id == target } -> "reel"
+                        threads.any { it.id == target } -> "squad"
+                        posts.any { it.id == target } -> "pulse"
+                        !isRobolectric && KruzSupabaseClient.isSignedIn ->
+                            KruzSupabaseClient.fetchPostsByIds(listOf(target)).optJSONObject(0)?.optString("kind")?.lowercase().orEmpty()
+                        else -> "pulse"
+                    }
+                    commentFocusNonce += 1
+                    when (resolvedKind) {
+                        "reel" -> {
+                            activeTab = KruzTab.REELS
+                            openReelId = target
+                            openReelComments = commentId != null
+                            openReelCommentId = commentId
+                        }
+                        "squad" -> {
+                            if (!commSlug.isNullOrBlank()) {
+                                selectedSquadCommunity = if (commSlug.startsWith("k/", ignoreCase = true)) commSlug else "k/$commSlug"
+                            }
+                            activeTab = KruzTab.SQUADS
+                            openSquadPostId = target
+                            openSquadCommentId = commentId
+                        }
+                        else -> {
+                            activeTab = KruzTab.PULSE
+                            openPulsePostId = target
+                            openPulseCommentId = commentId
+                        }
+                    }
+                    lastHandledDeepLinkNonce = deepLinkNonce
+                } else when {
                     posts.any { it.id == target } -> {
                         activeTab = KruzTab.PULSE
                         openPulsePostId = target
@@ -7866,6 +8024,11 @@ fun KruzAppRoot(
                                 }
                             } else null,
                             onLogout = {
+                                val outUid = KruzSupabaseClient.currentUserId
+                                val outTok = KruzSupabaseClient.accessToken
+                                if (!isRobolectric) {
+                                    scope.launch { KruzSupabaseClient.unregisterPushTokenForUser(ctx, outUid, outTok) }
+                                }
                                 KruzSupabaseClient.signOut(ctx)
                                 resetAccountState()
                                 posts = emptyList()
@@ -10010,6 +10173,11 @@ fun KruzAppRoot(
                     },
                     onSwitchAccount = { showAccountSwitcher = true },
                     onSignOut = {
+                        val outUid = KruzSupabaseClient.currentUserId
+                        val outTok = KruzSupabaseClient.accessToken
+                        if (!isRobolectric) {
+                            scope.launch { KruzSupabaseClient.unregisterPushTokenForUser(ctx, outUid, outTok) }
+                        }
                         KruzSupabaseClient.signOut(ctx)
                         resetAccountState()
                         posts = emptyList()

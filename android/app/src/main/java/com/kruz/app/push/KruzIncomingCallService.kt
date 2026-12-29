@@ -482,9 +482,20 @@ class KruzIncomingCallService : Service() {
                 .setImportant(true)
                 .build()
 
+            val recipientUid = KruzNotificationHelper.firstNonBlank(data["recipient_user_id"], data["user_id"])
+            val recipientHandle = KruzNotificationHelper.firstNonBlank(data["recipient_handle"]).removePrefix("@")
+            val savedAccountCount = data["saved_account_count"]?.toIntOrNull()
+                ?: runCatching { com.kruz.app.data.KruzSupabaseClient.listSavedAccounts(context).size }.getOrDefault(1)
+            val acctQuery = buildString {
+                if (recipientUid.isNotBlank()) {
+                    append("&acct=${Uri.encode(recipientUid)}")
+                    if (recipientHandle.isNotBlank()) append("&acct_handle=${Uri.encode(recipientHandle)}")
+                }
+            }
+
             val answerIntent = Intent(context, MainActivity::class.java).apply {
                 action = KruzNotificationHelper.ACTION_CALL_ACCEPT
-                setData(Uri.parse("kruz://shortcut/call/${Uri.encode(callId)}?accept=1"))
+                setData(Uri.parse("kruz://shortcut/call/${Uri.encode(callId)}?accept=1$acctQuery"))
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(KruzNotificationHelper.EXTRA_NOTIF_KIND, "call")
                 putExtra(KruzNotificationHelper.EXTRA_CALL_ID, callId)
@@ -496,23 +507,27 @@ class KruzIncomingCallService : Service() {
                 putExtra(KruzNotificationHelper.EXTRA_GROUP_NAME, groupName)
                 putExtra(KruzNotificationHelper.EXTRA_GROUP_AVATAR_URL, data["group_avatar_url"].orEmpty())
                 putExtra(KruzNotificationHelper.EXTRA_PARTICIPANT_AVATARS, data["participant_avatars"].orEmpty())
+                if (recipientUid.isNotBlank()) putExtra(KruzNotificationHelper.EXTRA_RECIPIENT_USER_ID, recipientUid)
+                if (recipientHandle.isNotBlank()) putExtra(KruzNotificationHelper.EXTRA_RECIPIENT_HANDLE, recipientHandle)
             }
             val answerPi = PendingIntent.getActivity(
                 context,
-                "call_accept_$callId".hashCode(),
+                "call_accept_${callId}_$recipientUid".hashCode(),
                 answerIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
             val declineIntent = Intent(context, KruzNotificationActionReceiver::class.java).apply {
                 action = KruzNotificationHelper.ACTION_CALL_DECLINE
-                setData(Uri.parse("kruz://notif-action/call_decline/${Uri.encode(callId)}"))
+                setData(Uri.parse("kruz://notif-action/call_decline/${Uri.encode(callId)}${if (recipientUid.isNotBlank()) "?acct=${Uri.encode(recipientUid)}" else ""}"))
                 putExtra(KruzNotificationHelper.EXTRA_CALL_ID, callId)
                 putExtra(KruzNotificationHelper.EXTRA_NOTIF_INT_ID, notifId)
+                if (recipientUid.isNotBlank()) putExtra(KruzNotificationHelper.EXTRA_RECIPIENT_USER_ID, recipientUid)
+                if (recipientHandle.isNotBlank()) putExtra(KruzNotificationHelper.EXTRA_RECIPIENT_HANDLE, recipientHandle)
             }
             val declinePi = PendingIntent.getBroadcast(
                 context,
-                "call_decline_$callId".hashCode(),
+                "call_decline_${callId}_$recipientUid".hashCode(),
                 declineIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -521,7 +536,7 @@ class KruzIncomingCallService : Service() {
                 .forIncomingCall(callerPerson, declinePi, answerPi)
                 .setIsVideo(isVideo)
 
-            val notif = NotificationCompat.Builder(context, channelId)
+            val builder = NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setColor(0xFFFF4F04.toInt())
                 .setContentTitle(displayTitle)
@@ -535,7 +550,10 @@ class KruzIncomingCallService : Service() {
                 .setContentIntent(answerPi)
                 .setFullScreenIntent(answerPi, true)
                 .setStyle(callStyle)
-                .build()
+            if (recipientHandle.isNotBlank() && savedAccountCount > 1) {
+                builder.setSubText("@$recipientHandle")
+            }
+            val notif = builder.build()
             if (insistent) {
                 notif.flags = notif.flags or Notification.FLAG_INSISTENT
             }
