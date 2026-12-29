@@ -499,8 +499,8 @@ export function OnboardingAuth({
       setStage('signup_1');
       return;
     }
-    if (cleanOptionalEmail && !EMAIL_RE.test(cleanOptionalEmail)) {
-      setSignupErr('Enter a valid email address or leave it blank.');
+    if (!cleanOptionalEmail || !EMAIL_RE.test(cleanOptionalEmail)) {
+      setSignupErr('Please enter a valid email address in step 1 to create your account.');
       setStage('signup_1');
       return;
     }
@@ -549,7 +549,7 @@ export function OnboardingAuth({
         phone: normalizedPhone,
         dial_code: dialCode,
         country_code: countryCode,
-        email: cleanOptionalEmail || undefined,
+        email: cleanOptionalEmail,
         password: pw,
         data: meta,
       });
@@ -951,13 +951,17 @@ export function OnboardingAuth({
                   })}
                 </div>
               )}
-              <div style={{ ...fieldStyle('optEmail'), height: 48, marginTop: 10, marginBottom: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 6 }}>
+                <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>Email address</span>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: EMAIL_RE.test(optionalEmail.trim()) ? '#10B981' : '#FF4F04' }}>Required</span>
+              </div>
+              <div style={{ ...fieldStyle('optEmail'), height: 48, marginBottom: 12 }}>
                 <input
                   value={optionalEmail}
                   onChange={(e) => { setOptionalEmail(e.target.value); setSignupErr(null); }}
                   onFocus={() => setFocusedField('optEmail')}
                   onBlur={() => setFocusedField(null)}
-                  placeholder="Email address (optional)"
+                  placeholder="Email address"
                   inputMode="email"
                   style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
                 />
@@ -1064,7 +1068,7 @@ export function OnboardingAuth({
               setHandle(fullName.trim().toLowerCase().replace(/[^a-z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 14) || 'kruz_user');
             }
             setStage('signup_2');
-          }, Boolean(fullName.trim()) && Boolean(normalizePhoneE164(phoneNumber.trim(), dialCode)) && (!optionalEmail.trim() || EMAIL_RE.test(optionalEmail.trim())) && Boolean(gender))}
+          }, Boolean(fullName.trim()) && Boolean(normalizePhoneE164(phoneNumber.trim(), dialCode)) && EMAIL_RE.test(optionalEmail.trim()) && Boolean(gender))}
           <div style={{ textAlign: 'center', paddingTop: 10, fontSize: 13.5, color: 'var(--ink-muted)' }}>
             Already have an account?{' '}
             <button onClick={() => setStage('login')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Log in</button>

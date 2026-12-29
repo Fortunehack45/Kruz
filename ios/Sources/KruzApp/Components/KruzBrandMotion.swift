@@ -622,9 +622,16 @@ default:
                             .frame(height: 52)
                             .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
                     }
-                    TextField("Email address (optional)", text: $optionalEmail)
+                    HStack {
+                        Text("Email address").font(.system(size: 13.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+                        Spacer()
+                        let curEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let curEmailOk = !curEmail.isEmpty && curEmail.contains("@") && curEmail.contains(".")
+                        Text("Required").font(.system(size: 11.5, weight: .semibold)).foregroundColor(curEmailOk ? palette.emerald : brandOrange)
+                    }
+                    TextField("Email address", text: $optionalEmail)
                         .padding(.horizontal, 15).frame(height: 52).background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
-                    Text("Your phone number is required so friends can find you on Kruz. It is never shown publicly.")
+                    Text("Your phone number and email are required to create your account. Your phone number is never shown publicly.")
                         .font(.system(size: 12))
                         .foregroundColor(palette.inkMuted)
                     HStack {
@@ -710,7 +717,7 @@ default:
                     Spacer()
                     let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
                     let phoneOk = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode) != nil
-                    let emailOk = cleanOptEmail.isEmpty || cleanOptEmail.contains("@")
+                    let emailOk = !cleanOptEmail.isEmpty && cleanOptEmail.contains("@") && cleanOptEmail.contains(".")
                     nextButton("Next", enabled: !fullName.trimmingCharacters(in: .whitespaces).isEmpty && phoneOk && emailOk && !selectedGender.isEmpty) { stage = "signup_2" }
                 }
             case 2:
@@ -1153,9 +1160,9 @@ default:
                         let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                         guard let normalizedPhone = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode),
                               !fullName.trimmingCharacters(in: .whitespaces).isEmpty,
-                              (cleanOptEmail.isEmpty || cleanOptEmail.contains("@")),
+                              (!cleanOptEmail.isEmpty && cleanOptEmail.contains("@") && cleanOptEmail.contains(".")),
                               password.count >= 8 else {
-                            authError = "Enter your name, valid phone number, and 8+ character password."
+                            authError = "Enter your name, valid phone number, valid email address, and 8+ character password."
                             return
                         }
                         if !suggestedCreators.isEmpty && followedCreators.isEmpty {
@@ -1195,7 +1202,7 @@ default:
                                 dialCode: selectedDialCode,
                                 countryCode: selectedCountryCode,
                                 password: password,
-                                email: cleanOptEmail.isEmpty ? nil : cleanOptEmail,
+                                email: cleanOptEmail,
                                 metadata: meta
                             )
                             switch res {

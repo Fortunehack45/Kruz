@@ -532,8 +532,8 @@ fun OnboardingAuthScreen(
             stage = "signup_1"
             return
         }
-        if (cleanOptionalEmail.isNotBlank() && !AUTH_EMAIL_REGEX.matches(cleanOptionalEmail)) {
-            signupError = "Enter a valid email address or leave it blank."
+        if (cleanOptionalEmail.isBlank() || !AUTH_EMAIL_REGEX.matches(cleanOptionalEmail)) {
+            signupError = "Please enter a valid email address in step 1 to create your account."
             stage = "signup_1"
             return
         }
@@ -589,7 +589,7 @@ fun OnboardingAuthScreen(
                 dialCode = selectedDialCode,
                 countryCode = selectedCountryCode,
                 password = password,
-                email = cleanOptionalEmail.ifBlank { null },
+                email = cleanOptionalEmail,
                 metadata = signupMeta,
             )
             if (res.isFailure) {
@@ -1692,7 +1692,7 @@ private fun SignupOnboardingScaffold(
     }
 }
 
-/** Step 1: Create Account & Age (Full Name with counter, compulsory Phone Number + optional Email, DOB, Gender). */
+/** Step 1: Create Account & Age (Full Name with counter, compulsory Phone Number + Email, DOB, Gender). */
 @Composable
 private fun ColumnScope.SignupAccountStep(
     fullName: String,
@@ -1723,7 +1723,7 @@ private fun ColumnScope.SignupAccountStep(
     val safeDay = day.coerceIn(1, maxDay)
     val age = exactAgeYears(monthIdx, safeDay, year)
     val phoneValid = com.kruz.app.data.KruzContactsManager.normalizePhoneE164(phoneNumber.trim(), dialCode) != null
-    val emailValid = optionalEmail.isBlank() || AUTH_EMAIL_REGEX.matches(optionalEmail.trim())
+    val emailValid = AUTH_EMAIL_REGEX.matches(optionalEmail.trim())
     val canProceed = fullName.trim().isNotEmpty() && phoneValid && emailValid && gender.isNotBlank()
 
     Column(
@@ -1835,10 +1835,23 @@ private fun ColumnScope.SignupAccountStep(
             }
         }
         Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Email address", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Required",
+                color = if (emailValid) Color(0xFF10B981) else p.brand,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
         AuthCleanField(
             value = optionalEmail,
             onValueChange = onOptionalEmailChange,
-            placeholder = "Email address (optional)",
+            placeholder = "Email address",
             keyboardType = KeyboardType.Email,
         )
         Spacer(Modifier.height(18.dp))

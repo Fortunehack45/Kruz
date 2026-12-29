@@ -433,15 +433,17 @@ public final class KruzBackendClient {
         guard let e164 = KruzContactsManager.normalizePhoneE164(phone, defaultDialCode: dialCode) else {
             return .failure(NSError(domain: "KruzAuth", code: 400, userInfo: [NSLocalizedDescriptionKey: "Enter a valid phone number."]))
         }
+        guard let cleanEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !cleanEmail.isEmpty, cleanEmail.contains("@"), cleanEmail.contains(".") else {
+            return .failure(NSError(domain: "KruzAuth", code: 400, userInfo: [NSLocalizedDescriptionKey: "Enter a valid email address."]))
+        }
         var body: [String: Any] = [
             "phone": e164,
             "dial_code": dialCode,
             "country_code": countryCode,
+            "email": cleanEmail,
             "password": password,
         ]
-        if let e = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !e.isEmpty {
-            body["email"] = e
-        }
         if !metadata.isEmpty { body["data"] = metadata }
         guard let req = buildRequest(method: "POST", urlString: "\(railwayBaseURL)/v1/auth/phone-signup", body: body, bearer: nil) else {
             return .failure(NSError(domain: "KruzAuth", code: -1, userInfo: [NSLocalizedDescriptionKey: "Could not create your account. Please try again."]))

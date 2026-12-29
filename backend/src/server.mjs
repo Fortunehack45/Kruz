@@ -1565,8 +1565,8 @@ const server = http.createServer(async (req, res) => {
       if (!phoneE164) {
         return sendJson(req, res, 400, { ok: false, error: 'Enter a valid phone number.' });
       }
-      if (optionalEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(optionalEmail)) {
-        return sendJson(req, res, 400, { ok: false, error: 'Enter a valid email address or leave it blank.' });
+      if (!optionalEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(optionalEmail)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Enter a valid email address.' });
       }
       if (password.length < 8) {
         return sendJson(req, res, 400, { ok: false, error: 'Password must be at least 8 characters.' });
@@ -1584,7 +1584,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const authEmail = optionalEmail || phoneSyntheticEmail(phoneE164);
+      const authEmail = optionalEmail;
       const created = await createAuthUserAdmin({
         email: authEmail,
         password,
@@ -1593,7 +1593,7 @@ const server = http.createServer(async (req, res) => {
           phone_e164: phoneE164,
           country_code: countryCode,
           signup_method: 'phone',
-          ...(optionalEmail ? { contact_email: optionalEmail } : {}),
+          contact_email: optionalEmail,
         },
       });
       if (!created.ok) {

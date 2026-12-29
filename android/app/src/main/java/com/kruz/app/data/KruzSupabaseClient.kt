@@ -422,9 +422,10 @@ object KruzSupabaseClient {
                 .put("country_code", countryCode)
                 .put("password", password)
             val cleanEmail = email?.trim()?.lowercase().orEmpty()
-            if (cleanEmail.isNotBlank()) {
-                body.put("email", cleanEmail)
+            if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
+                throw IllegalStateException("Enter a valid email address.")
             }
+            body.put("email", cleanEmail)
             if (metadata != null && metadata.length() > 0) {
                 body.put("data", metadata)
             }
