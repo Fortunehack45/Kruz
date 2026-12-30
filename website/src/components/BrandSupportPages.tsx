@@ -42,7 +42,7 @@ export function AboutUsPage({ onSelectPage, onOpenDownload }: AboutUsPageProps) 
             Built for real communities.
           </h1>
           <p className="mt-6 max-w-[620px] mx-auto text-[16px] sm:text-[18px] leading-relaxed text-[#0C0C0E]/85 font-medium">
-            Kruz brings together posts, campus Squads, short video Reels, live audio Spaces, private messaging, and direct creator payouts in one fast app.
+            Posts, campus Squads, Reels, live audio Spaces, private messaging, and direct Naira payouts in a single native app.
           </p>
 
           <div className="mt-10 sm:mt-12 relative rounded-[32px] overflow-hidden border-4 border-[#0C0C0E] shadow-2xl max-w-[920px] mx-auto">
@@ -60,13 +60,13 @@ export function AboutUsPage({ onSelectPage, onOpenDownload }: AboutUsPageProps) 
         <div className="max-w-[1140px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
           <div className="lg:col-span-6">
             <h2 className="font-yubo-title text-[#FF5A36] text-[46px] sm:text-[62px] leading-[0.96]">
-              Everything your community uses, in one place.
+              One app, not five.
             </h2>
             <p className="mt-6 text-[16px] sm:text-[17px] leading-[1.72] text-white/85">
-              People should not have to juggle five separate apps just to stay close to their campus, watch video, host a live conversation, and support creators they follow. Kruz puts Squads, Reels, Spaces, private messaging, and your wallet under one roof.
+              Keeping up with your campus, watching short video, hosting a late-night audio room, and paying creators you follow should not require jumping between separate apps. Kruz puts Squads, Reels, Spaces, private messaging, and your wallet in one place.
             </p>
             <p className="mt-4 text-[16px] sm:text-[17px] leading-[1.72] text-white/75">
-              We build natively for Android, iOS, and the web so the app opens fast, stays light on storage and memory, and feels responsive on any phone.
+              We build natively in Kotlin for Android and SwiftUI for iOS, backed by a shared Rust core, so the app opens quickly and stays dependable on everyday hardware and mobile networks.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <button
@@ -115,10 +115,10 @@ export function AboutUsPage({ onSelectPage, onOpenDownload }: AboutUsPageProps) 
         <div className="max-w-[1140px] mx-auto">
           <div className="max-w-[740px]">
             <h2 className="font-yubo-title text-white text-[44px] sm:text-[60px] leading-[0.98]">
-              Designed for everyday speed and reliability.
+              Engineered for everyday phones.
             </h2>
             <p className="mt-5 text-[16px] leading-[1.7] text-white/75">
-              Across major Nigerian campuses including UNILAG, UI, OAU, UNN, ABU, FUTA, Covenant, LASU, UNIBEN, and Babcock, Kruz is built to run reliably on real devices and everyday mobile networks.
+              Built from the ground up for real devices and variable mobile networks across Nigerian campuses and beyond.
             </p>
           </div>
 
@@ -126,18 +126,18 @@ export function AboutUsPage({ onSelectPage, onOpenDownload }: AboutUsPageProps) 
             {[
               {
                 stat: '2 GB',
-                title: 'Ready for Everyday Phones',
-                desc: 'Native Android and iOS apps engineered to stay smooth and lightweight on modest hardware.',
+                title: 'Lightweight Footprint',
+                desc: 'Native Android and iOS builds with strict image and media memory budgets for modest devices.',
               },
               {
                 stat: '10',
                 title: 'Accounts on One Device',
-                desc: 'Switch effortlessly between personal, campus, and creator profiles with accurate per-account notifications.',
+                desc: 'Keep personal, campus, and creator profiles signed in with isolated per-account notification routing.',
               },
               {
-                stat: '24/7',
-                title: 'Privacy & Payout Protection',
-                desc: 'Message Requests, Hide Balance mode, Wallet PIN security, and direct Paystack bank withdrawals.',
+                stat: 'NGN',
+                title: 'Direct Bank Payouts',
+                desc: 'PIN-protected withdrawals, Hide Balance mode, and verifiable Paystack receipts on every payout.',
               },
             ].map((item) => (
               <div
@@ -484,7 +484,7 @@ export function ContactPage() {
             Contact us
           </h1>
           <p className="mt-5 max-w-[560px] mx-auto text-[16px] sm:text-[17px] text-[#0C0C0E]/85 font-medium">
-            Got a question about Kruz, campus onboarding, licensing, or creator support? Drop us a line below.
+            Questions about accounts, reserved handles, campus onboarding, payouts, or legal notices.
           </p>
         </div>
       </section>
@@ -601,7 +601,7 @@ export function ContactPage() {
                 role="status"
               >
                 <Check className="w-5 h-5 shrink-0 text-[#16A34A]" />
-                <span>Message received! The Kruz team will get back to you shortly.</span>
+                <span>Your message has been logged. Our team will respond via email.</span>
               </div>
             )}
 
@@ -722,10 +722,10 @@ export function SupportHubPage({ activeTab, onSelectPage }: SupportHubPageProps)
             <div className="rounded-[24px] bg-[#0C0C0E] text-white p-7 sm:p-9 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
               <div>
                 <h3 className="font-yubo-title text-[#FF5A36] text-[30px] leading-tight">
-                  Still need a hand?
+                  Need further assistance?
                 </h3>
                 <p className="mt-1 text-[14.5px] text-white/75">
-                  Send a message directly to Kruz support or file a confidential safety report.
+                  Contact Kruz Support directly or submit a confidential safety report.
                 </p>
               </div>
               <div className="flex flex-wrap gap-3 shrink-0">

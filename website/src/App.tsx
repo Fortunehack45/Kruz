@@ -20,7 +20,7 @@ import { NavDrawer } from './components/YuboModals';
 import { BLOG_ARTICLES, SUPPORTED_LANGUAGES } from './data/yuboData';
 import type { SupportedLanguage } from './data/yuboData';
 import { getArticleById } from './data/yuboLogic';
-import { resolvePageRouteMeta } from './data/yuboPagesData';
+import { DOCUMENT_PAGES, resolvePageRouteMeta } from './data/yuboPagesData';
 import type { HubId } from './data/yuboPagesData';
 import { createPageTranslatorController } from './utils/browserTranslator';
 import { resolveActiveSection } from './utils/scrollChoreography';
@@ -37,6 +37,63 @@ type ActiveRoute =
   | { view: 'page'; pageId: string; hubId?: HubId }
   | { view: 'download'; platform?: 'ios' | 'android' };
 
+const PATH_PAGE_ALIASES: Record<string, { pageId: string; hubId?: HubId }> = {
+  terms: { pageId: 'terms', hubId: 'legal' },
+  'terms-of-service': { pageId: 'terms', hubId: 'legal' },
+  'terms-and-conditions': { pageId: 'terms', hubId: 'legal' },
+  privacy: { pageId: 'privacy-policy', hubId: 'privacy-hub' },
+  'privacy-policy': { pageId: 'privacy-policy', hubId: 'privacy-hub' },
+  cookies: { pageId: 'cookies-policy', hubId: 'privacy-hub' },
+  'cookies-policy': { pageId: 'cookies-policy', hubId: 'privacy-hub' },
+  legal: { pageId: 'legal-notice', hubId: 'legal' },
+  'legal-notice': { pageId: 'legal-notice', hubId: 'legal' },
+  'law-enforcement': { pageId: 'law-enforcement', hubId: 'legal' },
+  guidelines: { pageId: 'community-guidelines' },
+  'community-guidelines': { pageId: 'community-guidelines' },
+  safety: { pageId: 'our-approach', hubId: 'safety-hub' },
+  about: { pageId: 'about-us' },
+  'about-us': { pageId: 'about-us' },
+  contact: { pageId: 'contact-us' },
+  'contact-us': { pageId: 'contact-us' },
+  support: { pageId: 'help-center', hubId: 'support' },
+  'help-center': { pageId: 'help-center', hubId: 'support' },
+  faq: { pageId: 'faq', hubId: 'support' },
+  careers: { pageId: 'careers' },
+  newsroom: { pageId: 'newsroom' },
+};
+
+function readRouteFromLocation(): ActiveRoute {
+  if (typeof window === 'undefined') return { view: 'home' };
+  const rawPath = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!rawPath) return { view: 'home' };
+  if (rawPath === 'blog') return { view: 'blog-index' };
+  if (rawPath.startsWith('blog/')) {
+    const slug = decodeURIComponent(rawPath.slice(5)).trim();
+    return slug ? { view: 'blog-post', articleId: slug } : { view: 'blog-index' };
+  }
+  if (rawPath === 'download') return { view: 'download' };
+  if (rawPath === 'download/ios') return { view: 'download', platform: 'ios' };
+  if (rawPath === 'download/android') return { view: 'download', platform: 'android' };
+
+  const alias = PATH_PAGE_ALIASES[rawPath];
+  if (alias) return { view: 'page', pageId: alias.pageId, hubId: alias.hubId };
+  if (DOCUMENT_PAGES[rawPath]) {
+    const meta = resolvePageRouteMeta(rawPath);
+    return { view: 'page', pageId: meta.pageId, hubId: meta.hubId ?? undefined };
+  }
+  return { view: 'home' };
+}
+
+function routeToPath(next: ActiveRoute): string {
+  if (next.view === 'home') return '/';
+  if (next.view === 'blog-index') return '/blog';
+  if (next.view === 'blog-post') return `/blog/${encodeURIComponent(next.articleId)}`;
+  if (next.view === 'download') return next.platform ? `/download/${next.platform}` : '/download';
+  if (next.pageId === 'privacy-policy') return '/privacy';
+  if (next.pageId === 'cookies-policy') return '/cookies';
+  return `/${next.pageId}`;
+}
+
 function readInitialLanguage(): SupportedLanguage {
   if (typeof window === 'undefined') return 'English';
   try {
@@ -51,8 +108,28 @@ function readInitialLanguage(): SupportedLanguage {
 }
 
 export default function App() {
-  const [route, setRoute] = useState<ActiveRoute>({ view: 'home' });
+  const [route, setRoute] = useState<ActiveRoute>(readRouteFromLocation);
   const [navOpen, setNavOpen] = useState(false);
+
+  const navigate = (next: ActiveRoute, replace = false) => {
+    setRoute(next);
+    if (typeof window !== 'undefined') {
+      const targetPath = routeToPath(next);
+      if (window.location.pathname !== targetPath) {
+        if (replace) window.history.replaceState(null, '', targetPath);
+        else window.history.pushState(null, '', targetPath);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      setRoute(readRouteFromLocation());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [language, setLanguage] = useState<SupportedLanguage>(readInitialLanguage);
   const [isTranslating, setIsTranslating] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionKey>('hero');
@@ -150,22 +227,22 @@ export default function App() {
   };
 
   const handleOpenDownload = (platform?: 'ios' | 'android') => {
-    setRoute({ view: 'download', platform });
+    navigate({ view: 'download', platform });
     scrollToTop();
   };
 
   const handleGoHome = () => {
-    setRoute({ view: 'home' });
+    navigate({ view: 'home' });
     scrollToTop();
   };
 
   const handleOpenBlogIndex = () => {
-    setRoute({ view: 'blog-index' });
+    navigate({ view: 'blog-index' });
     scrollToTop();
   };
 
   const handleOpenArticle = (articleId: string) => {
-    setRoute({ view: 'blog-post', articleId });
+    navigate({ view: 'blog-post', articleId });
     void recordBlogView(articleId);
     scrollToTop();
   };
@@ -176,7 +253,7 @@ export default function App() {
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     if (route.view !== 'home') {
-      setRoute({ view: 'home' });
+      navigate({ view: 'home' });
       window.setTimeout(scrollToWaitlist, 120);
     } else {
       scrollToWaitlist();
@@ -184,7 +261,7 @@ export default function App() {
   };
 
   const handleOpenPage = (pageId: string, hubId?: HubId) => {
-    setRoute({ view: 'page', pageId, hubId });
+    navigate({ view: 'page', pageId, hubId });
     scrollToTop();
   };
 

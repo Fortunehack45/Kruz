@@ -715,6 +715,13 @@ default:
                     }
                     .padding(.top, 6)
                     Spacer()
+                    Text("By continuing, you agree to Kruz's [Terms](https://kruzsocial.xyz/terms) and [Privacy Policy](https://kruzsocial.xyz/privacy).")
+                        .font(.system(size: 12))
+                        .foregroundColor(palette.inkMuted)
+                        .tint(brandOrange)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 4)
                     let cleanOptEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines)
                     let phoneOk = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode) != nil
                     let emailOk = !cleanOptEmail.isEmpty && cleanOptEmail.contains("@") && cleanOptEmail.contains(".")
@@ -789,7 +796,7 @@ default:
                         } else if (handleStatus == "available" || handleStatus == "reserved_for_you") && handle.count >= 3 {
                             Circle().fill(Color(red: 0.06, green: 0.73, blue: 0.51)).frame(width: 20, height: 20)
                                 .overlay(Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(.white))
-                        } else if ["taken", "waitlist_reserved", "reserved", "invalid"].contains(handleStatus) {
+                        } else if ["taken", "waitlist_reserved", "public_figure_reserved", "reserved", "invalid"].contains(handleStatus) {
                             Circle().fill(Color.red).frame(width: 20, height: 20)
                                 .overlay(Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(.white))
                         }
@@ -809,6 +816,7 @@ default:
                             switch handleStatus {
                             case "checking": return "Checking @\(handle)..."
                             case "reserved_for_you": return "@\(handle) is reserved for you on the waitlist!"
+                            case "public_figure_reserved": return "@\(handle) is reserved for a notable public figure or brand. Contact verification to claim it."
                             case "waitlist_reserved": return "@\(handle) has been reserved on the waitlist. Please choose another."
                             case "taken": return "@\(handle) has already been used. Please choose another."
                             case "reserved": return "@\(handle) is reserved by Kruz. Pick another username."
@@ -1183,7 +1191,9 @@ default:
                             if !recheck.available && recheck.reason != "error" {
                                 await MainActor.run {
                                     handleStatus = recheck.reason
-                                    if recheck.reason == "waitlist_reserved" {
+                                    if recheck.reason == "public_figure_reserved" {
+                                        authError = "@\(handle) is reserved for a notable public figure or brand. Contact verification to claim it."
+                                    } else if recheck.reason == "waitlist_reserved" {
                                         authError = "@\(handle) has been reserved on the waitlist. Please choose another."
                                     } else if recheck.reason == "reserved" {
                                         authError = "@\(handle) is reserved by Kruz. Pick another username."
@@ -1293,7 +1303,7 @@ default:
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 handleStatus = res.reason
-                if res.reason == "taken" || res.reason == "reserved" || res.reason == "waitlist_reserved" {
+                if res.reason == "taken" || res.reason == "reserved" || res.reason == "waitlist_reserved" || res.reason == "public_figure_reserved" {
                     loadHandleSuggestions(base: raw, exclude: raw)
                 }
             }

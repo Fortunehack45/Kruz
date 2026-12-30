@@ -8,6 +8,68 @@ import {
   validateTranslateRequest,
   type AllowedTargetLang,
 } from './src/utils/translateServerLogic.ts';
+import { detectNotableHandle } from './src/utils/notabilityDetector.ts';
+
+const SUPABASE_URL = (
+  process.env.VITE_SUPABASE_URL ||
+  process.env.SUPABASE_URL ||
+  'https://zdtajtdueppkadhjqvgb.supabase.co'
+).replace(/\/+$/, '');
+
+const SUPABASE_KEY =
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.SUPABASE_PUBLISHABLE_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  'sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy';
+
+async function callPublicSupabaseRpc(fnName: string, params: Record<string, unknown>) {
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+    },
+    body: JSON.stringify(params),
+    signal: AbortSignal.timeout(8000),
+  });
+  const data = (await response.json().catch(() => null)) as Record<string, any> | null;
+  return { ok: response.ok, status: response.status, data };
+}
+
+async function resolveHandleWithNotability(handle: string, email?: string | null, phoneE164?: string | null) {
+  const rpc = await callPublicSupabaseRpc('check_handle_availability', {
+    p_handle: handle,
+    p_email: email?.trim().toLowerCase() || null,
+    p_phone_e164: phoneE164?.trim() || null,
+  });
+  if (!rpc.ok || !rpc.data) return rpc;
+
+  const base = rpc.data;
+  if (base.available && !base.override_allowed && !base.cached_notability_clear) {
+    const det = await detectNotableHandle(String(base.handle || handle));
+    if (det.reserved) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ...base,
+          handle: det.handle,
+          valid: true,
+          available: false,
+          reason: det.category === 'official' ? 'reserved' : 'public_figure_reserved',
+          reserved_category: det.category,
+          reserved_for_you: false,
+          message:
+            det.category === 'official'
+              ? 'This username is reserved by Kruz. Please choose another.'
+              : `@${det.handle} is reserved for a notable public figure or brand. If this is you, contact verification to claim it.`,
+        },
+      };
+    }
+  }
+  return rpc;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,6 +133,60 @@ async function startServer() {
       res.json({ translations });
     } catch {
       res.status(502).json({ error: 'Translation service temporarily unavailable.' });
+    }
+  });
+
+  app.get('/api/waitlist-check', async (req, res) => {
+    try {
+      const handle = String(req.query.handle || '').trim();
+      const email = req.query.email ? String(req.query.email) : null;
+      const phone = req.query.phone_e164 || req.query.phone ? String(req.query.phone_e164 || req.query.phone) : null;
+      const checked = await resolveHandleWithNotability(handle, email, phone);
+      if (!checked.ok || !checked.data) {
+        res.status(502).json({ ok: false, error: 'Could not check username availability.' });
+        return;
+      }
+      res.status(200).json(checked.data);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not check username availability.' });
+    }
+  });
+
+  app.post('/api/waitlist-reserve', async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const handle = String(body.handle || '').trim();
+      const email = String(body.email || '').trim().toLowerCase();
+      const phoneE164 = String(body.phone_e164 || body.phone || '').trim();
+      const fullName = String(body.full_name || body.fullName || '').trim();
+      const campus = String(body.campus || 'ALL').trim();
+      const referredBy = body.referred_by || body.referredBy || null;
+
+      const checked = await resolveHandleWithNotability(handle, email, phoneE164);
+      if (checked.ok && checked.data && checked.data.available === false) {
+        res.status(409).json({
+          ok: false,
+          reason: checked.data.reason || 'taken',
+          error: checked.data.message || 'This username is not available. Please choose another.',
+        });
+        return;
+      }
+
+      const reserve = await callPublicSupabaseRpc('reserve_waitlist_username', {
+        p_handle: handle,
+        p_email: email,
+        p_phone_e164: phoneE164,
+        p_full_name: fullName,
+        p_campus: campus,
+        p_referred_by: referredBy,
+      });
+      if (!reserve.ok || !reserve.data) {
+        res.status(reserve.status || 502).json({ ok: false, error: 'Could not reserve username right now.' });
+        return;
+      }
+      res.status(reserve.data.ok === false ? 409 : 200).json(reserve.data);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not reserve username right now.' });
     }
   });
 

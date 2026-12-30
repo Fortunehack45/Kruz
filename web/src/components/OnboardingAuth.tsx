@@ -236,7 +236,7 @@ export function OnboardingAuth({
   initialCampus = 'Lagos',
   onCancelToApp,
   onComplete,
-  onOpenUrl,
+  onOpenUrl: _onOpenUrl,
 }: {
   initialStage?: AuthStage;
   initialCampus?: string;
@@ -276,7 +276,7 @@ export function OnboardingAuth({
   const [forgotSent, setForgotSent] = useState(false);
   const [signupErr, setSignupErr] = useState<string | null>(null);
   const [signupBusy, setSignupBusy] = useState(false);
-  const [handleStatus, setHandleStatus] = useState<'idle' | 'checking' | 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'taken' | 'reserved' | 'invalid' | 'error'>('idle');
+  const [handleStatus, setHandleStatus] = useState<'idle' | 'checking' | 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'public_figure_reserved' | 'taken' | 'reserved' | 'invalid' | 'error'>('idle');
   const [handleRetryNonce, setHandleRetryNonce] = useState(0);
   const [verifiedSuggestions, setVerifiedSuggestions] = useState<string[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
@@ -355,7 +355,7 @@ export function OnboardingAuth({
 
   useEffect(() => {
     if (stage !== 'signup_3') return;
-    const isUnavailable = handleStatus === 'taken' || handleStatus === 'reserved' || handleStatus === 'waitlist_reserved';
+    const isUnavailable = handleStatus === 'taken' || handleStatus === 'reserved' || handleStatus === 'waitlist_reserved' || handleStatus === 'public_figure_reserved';
     const shouldFetch = verifiedSuggestions.length === 0 || isUnavailable || handleRetryNonce > 0;
     if (!shouldFetch) return;
     let cancelled = false;
@@ -534,11 +534,13 @@ export function OnboardingAuth({
       if (!recheck.available && recheck.reason !== 'error') {
         setHandleStatus(recheck.reason);
         setSignupErr(
-          recheck.reason === 'waitlist_reserved'
-            ? `@${cleanHandle} has been reserved on the waitlist. Please choose another.`
-            : recheck.reason === 'reserved'
-              ? `@${cleanHandle} is reserved by Kruz. Pick another username.`
-              : `@${cleanHandle} has already been used. Pick one of the available suggestions.`,
+          recheck.reason === 'public_figure_reserved'
+            ? `@${cleanHandle} is reserved for a notable public figure or brand. Contact verification to claim it.`
+            : recheck.reason === 'waitlist_reserved'
+              ? `@${cleanHandle} has been reserved on the waitlist. Please choose another.`
+              : recheck.reason === 'reserved'
+                ? `@${cleanHandle} is reserved by Kruz. Pick another username.`
+                : `@${cleanHandle} has already been used. Pick one of the available suggestions.`,
         );
         setSignupBusy(false);
         setStage('signup_3');
@@ -1073,10 +1075,34 @@ export function OnboardingAuth({
             {signupErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 6 }}>{signupErr}</div>}
           </div>
           <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', textAlign: 'center', margin: '0 0 8px', lineHeight: '16px' }}>
-            By continuing, you agree to Kruz&apos;s{' '}
-            <button type="button" onClick={() => onOpenUrl?.('https://app.kruzsocial.xyz/terms')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Terms</button>
-            {' '}and{' '}
-            <button type="button" onClick={() => onOpenUrl?.('https://app.kruzsocial.xyz/privacy')} style={{ color: 'var(--brand)', fontWeight: 600, padding: 0, textDecoration: 'underline' }}>Privacy Policy</button>.
+            {(() => {
+              const siteBase = (
+                (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WEBSITE_URL ||
+                'https://kruzsocial.xyz'
+              ).replace(/\/+$/, '');
+              return (
+                <>
+                  By continuing, you agree to Kruz&apos;s{' '}
+                  <a
+                    href={`${siteBase}/terms`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--brand)', fontWeight: 600, textDecoration: 'underline' }}
+                  >
+                    Terms
+                  </a>
+                  {' '}and{' '}
+                  <a
+                    href={`${siteBase}/privacy`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--brand)', fontWeight: 600, textDecoration: 'underline' }}
+                  >
+                    Privacy Policy
+                  </a>.
+                </>
+              );
+            })()}
           </p>
           {primaryBtn('Next', () => {
             setSignupErr(null);
@@ -1226,7 +1252,7 @@ export function OnboardingAuth({
                   <Check size={11} weight="bold" color="#FFFFFF" />
                 </span>
               )}
-              {(handleStatus === 'taken' || handleStatus === 'waitlist_reserved' || handleStatus === 'reserved' || handleStatus === 'invalid') && (
+              {(handleStatus === 'taken' || handleStatus === 'waitlist_reserved' || handleStatus === 'public_figure_reserved' || handleStatus === 'reserved' || handleStatus === 'invalid') && (
                 <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#EF4444', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <X size={10} weight="bold" color="#FFFFFF" />
                 </span>
@@ -1238,7 +1264,7 @@ export function OnboardingAuth({
                 style={{
                   fontSize: 12.5,
                   fontWeight: 600,
-                  color: (handleStatus === 'taken' || handleStatus === 'waitlist_reserved' || handleStatus === 'reserved' || handleStatus === 'invalid') ? '#EF4444' : handleStatus === 'error' ? '#FF4F04' : handleStatus === 'checking' ? 'var(--ink-muted)' : '#10B981',
+                  color: (handleStatus === 'taken' || handleStatus === 'waitlist_reserved' || handleStatus === 'public_figure_reserved' || handleStatus === 'reserved' || handleStatus === 'invalid') ? '#EF4444' : handleStatus === 'error' ? '#FF4F04' : handleStatus === 'checking' ? 'var(--ink-muted)' : '#10B981',
                   marginTop: 8,
                   paddingLeft: 4,
                   cursor: handleStatus === 'error' ? 'pointer' : 'default',
@@ -1248,17 +1274,19 @@ export function OnboardingAuth({
                   ? `Checking @${handle}...`
                   : handleStatus === 'reserved_for_you'
                     ? `@${handle} is reserved for you on the waitlist!`
-                    : handleStatus === 'waitlist_reserved'
-                      ? `@${handle} has been reserved on the waitlist. Please choose another.`
-                      : handleStatus === 'taken'
-                        ? `@${handle} has already been used. Please choose another.`
-                        : handleStatus === 'reserved'
-                          ? `@${handle} is reserved by Kruz. Pick another username.`
-                          : handleStatus === 'invalid'
-                            ? 'Use 4 to 15 letters, numbers, or underscores'
-                            : handleStatus === 'error'
-                              ? "Couldn't check username · Tap to retry"
-                              : `@${handle} is available`}
+                    : handleStatus === 'public_figure_reserved'
+                      ? `@${handle} is reserved for a notable public figure or brand. Contact verification to claim it.`
+                      : handleStatus === 'waitlist_reserved'
+                        ? `@${handle} has been reserved on the waitlist. Please choose another.`
+                        : handleStatus === 'taken'
+                          ? `@${handle} has already been used. Please choose another.`
+                          : handleStatus === 'reserved'
+                            ? `@${handle} is reserved by Kruz. Pick another username.`
+                            : handleStatus === 'invalid'
+                              ? 'Use 4 to 15 letters, numbers, or underscores'
+                              : handleStatus === 'error'
+                                ? "Couldn't check username · Tap to retry"
+                                : `@${handle} is available`}
               </div>
             )}
 

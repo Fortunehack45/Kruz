@@ -60,7 +60,7 @@ function InlineSafetyReportForm() {
         </h3>
       </div>
       <p className="text-[14px] text-[#444444] leading-relaxed mb-6">
-        Your identity stays strictly confidential. Kruz Trust &amp; Safety reviews every report.
+        Reports are confidential and your identity is never shared with the reported account.
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -138,7 +138,7 @@ function InlineSafetyReportForm() {
           >
             <Check className="w-5 h-5 shrink-0 mt-0.5 text-[#16A34A]" />
             <span>
-              Thank you. Your confidential report ({submittedRef}) has been queued for Kruz Trust &amp; Safety.
+              Report {submittedRef} has been recorded for Kruz Trust &amp; Safety review.
             </span>
           </div>
         )}
@@ -178,7 +178,7 @@ function InlineDataRightsForm() {
         Privacy Rights Request
       </h3>
       <p className="text-[14px] text-[#444444] leading-relaxed mb-5">
-        Verify your request with Kruz Privacy Operations. We respond to verified requests within 30 days.
+        Enter the email address associated with your account or waitlist reservation. Verified requests are processed within 30 days.
       </p>
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -235,7 +235,7 @@ function InlineDataRightsForm() {
             role="status"
           >
             <Check className="w-5 h-5 shrink-0 text-[#16A34A]" />
-            <span>Verification instructions have been sent for your Kruz privacy request.</span>
+            <span>Your privacy request has been logged. Verification instructions will be sent to your email.</span>
           </div>
         )}
 

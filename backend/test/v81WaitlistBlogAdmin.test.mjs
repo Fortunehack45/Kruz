@@ -40,8 +40,9 @@ test('server.mjs registers v81 public and admin waitlist & blog CMS routes', () 
     "'list_published_blog_posts'",
     "'get_published_blog_post'",
     'uploadStorageObjectAdmin',
-    'p_email: optionalEmail',
-    'p_phone_e164: phoneE164',
+    'checkHandleWithDynamicNotability',
+    'optionalEmail,',
+    'phoneE164,',
     'readJsonBody(req, 8 * 1024 * 1024)',
   ]) {
     assert.ok(src.includes(snippet), `Missing expected backend v81 snippet: ${snippet}`);

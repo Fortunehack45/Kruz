@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -506,7 +507,7 @@ fun OnboardingAuthScreen(
 
     LaunchedEffect(stage, fullName, handleStatus, handleRetryNonce) {
         if (stage != "signup_3") return@LaunchedEffect
-        val isUnavailable = handleStatus == "taken" || handleStatus == "reserved" || handleStatus == "waitlist_reserved"
+        val isUnavailable = handleStatus == "taken" || handleStatus == "reserved" || handleStatus == "waitlist_reserved" || handleStatus == "public_figure_reserved"
         val baseSeed = when {
             isUnavailable -> handle
             else -> fullName.ifBlank { handle.ifBlank { "kruz" } }
@@ -574,6 +575,7 @@ fun OnboardingAuthScreen(
             if (recheckResult != null && !recheckResult.available) {
                 handleStatus = recheckResult.reason
                 signupError = when (recheckResult.reason) {
+                    "public_figure_reserved" -> "@$finalHandle is reserved for a notable public figure or brand. Contact verification to claim it."
                     "waitlist_reserved" -> "@$finalHandle has been reserved on the waitlist. Please choose another."
                     "reserved" -> "@$finalHandle is reserved by Kruz. Pick another username."
                     else -> "@$finalHandle has already been used. Pick one of the available suggestions."
@@ -2018,15 +2020,39 @@ private fun ColumnScope.SignupAccountStep(
         }
     }
 
-    Text(
-        "By continuing, you agree to Kruz's Terms and Privacy Policy.",
-        color = p.inkMuted,
-        fontSize = 12.sp,
-        textAlign = TextAlign.Center,
+    val uriHandler = LocalUriHandler.current
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp),
-    )
+        horizontalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("By continuing, you agree to Kruz's ", color = p.inkMuted, fontSize = 12.sp)
+        Text(
+            "Terms",
+            color = KruzBrandOrange,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            textDecoration = TextDecoration.Underline,
+            modifier = Modifier.clickable {
+                runCatching { uriHandler.openUri("https://kruzsocial.xyz/terms") }
+            },
+        )
+        Text(" and ", color = p.inkMuted, fontSize = 12.sp)
+        Text(
+            "Privacy Policy",
+            color = KruzBrandOrange,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            textDecoration = TextDecoration.Underline,
+            modifier = Modifier.clickable {
+                runCatching { uriHandler.openUri("https://kruzsocial.xyz/privacy") }
+            },
+        )
+        Text(".", color = p.inkMuted, fontSize = 12.sp)
+    }
     AuthPrimaryButton("Next", enabled = canProceed, onClick = onNext)
     Row(
         modifier = Modifier
@@ -2365,7 +2391,7 @@ private fun ColumnScope.SignupUsernameStep(
                             Icon(KruzIcons.CheckBold, contentDescription = "Available", tint = Color.White, modifier = Modifier.size(11.dp))
                         }
                     }
-                    "taken", "waitlist_reserved", "reserved", "invalid" -> Box(
+                    "taken", "waitlist_reserved", "public_figure_reserved", "reserved", "invalid" -> Box(
                         modifier = Modifier
                             .size(20.dp)
                             .clip(CircleShape)
@@ -2382,6 +2408,7 @@ private fun ColumnScope.SignupUsernameStep(
             val (msg, clr) = when (handleStatus) {
                 "checking" -> "Checking @$handle..." to p.inkMuted
                 "reserved_for_you" -> "@$handle is reserved for you on the waitlist!" to Color(0xFF10B981)
+                "public_figure_reserved" -> "@$handle is reserved for a notable public figure or brand. Contact verification to claim it." to p.crimson
                 "waitlist_reserved" -> "@$handle has been reserved on the waitlist. Please choose another." to p.crimson
                 "taken" -> "@$handle has already been used. Please choose another." to p.crimson
                 "reserved" -> "@$handle is reserved by Kruz. Pick another username." to p.crimson

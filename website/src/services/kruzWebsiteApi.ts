@@ -2,6 +2,12 @@ import type { BlogArticle } from '../data/yuboData';
 
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 
+export const KRUZ_API_URL = (
+  env.VITE_KRUZ_API_URL ||
+  env.VITE_API_URL ||
+  'https://kruz-production.up.railway.app'
+).replace(/\/+$/, '');
+
 export const SUPABASE_URL = (
   env.VITE_SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co'
 ).replace(/\/+$/, '');
@@ -83,8 +89,9 @@ export interface HandleCheckResult {
   handle: string;
   valid: boolean;
   available: boolean;
-  reason: 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'taken' | 'reserved' | 'invalid';
+  reason: 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'public_figure_reserved' | 'taken' | 'reserved' | 'invalid';
   reserved_for_you?: boolean;
+  reserved_category?: string;
   message?: string;
 }
 
@@ -124,6 +131,21 @@ export interface WaitlistLookupResult {
 }
 
 export async function fetchWaitlistStats(): Promise<WaitlistStats | null> {
+  try {
+    const apiRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/stats`);
+    if (apiRes.ok) {
+      const data = (await apiRes.json().catch(() => null)) as Partial<WaitlistStats> | null;
+      if (data && typeof data.total_count !== 'undefined') {
+        return {
+          total_reserved: Number(data.total_reserved || 0),
+          total_claimed: Number(data.total_claimed || 0),
+          total_count: Number(data.total_count || 0),
+        };
+      }
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
   const res = await callRpc<WaitlistStats>('get_waitlist_public_stats', {});
   if (!res.ok || !res.data) return null;
   return {
@@ -138,6 +160,29 @@ export async function checkWaitlistHandle(
   email?: string,
   phoneE164?: string,
 ): Promise<HandleCheckResult | null> {
+  const qs = new URLSearchParams({ handle });
+  if (email?.trim()) qs.set('email', email.trim().toLowerCase());
+  if (phoneE164?.trim()) qs.set('phone_e164', phoneE164.trim());
+
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/check?${qs.toString()}`);
+    if (backendRes.ok) {
+      const data = (await backendRes.json().catch(() => null)) as HandleCheckResult | null;
+      if (data && typeof data.available === 'boolean') return data;
+    }
+  } catch {
+    // Fall back to website serverless route
+  }
+
+  try {
+    const apiRes = await fetch(`/api/waitlist-check?${qs.toString()}`);
+    if (apiRes.ok) {
+      const data = (await apiRes.json().catch(() => null)) as HandleCheckResult | null;
+      if (data && typeof data.available === 'boolean') return data;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC when serverless route is unavailable
+  }
   const res = await callRpc<HandleCheckResult>('check_handle_availability', {
     p_handle: handle,
     p_email: email?.trim().toLowerCase() || null,
@@ -147,6 +192,19 @@ export async function checkWaitlistHandle(
 }
 
 export async function suggestWaitlistHandles(base: string, exclude?: string): Promise<string[]> {
+  try {
+    const qs = new URLSearchParams({ base, limit: '4' });
+    if (exclude) qs.set('exclude', exclude);
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/auth/suggest-handles?${qs.toString()}`);
+    if (backendRes.ok) {
+      const data = (await backendRes.json().catch(() => null)) as { suggestions?: unknown } | null;
+      if (Array.isArray(data?.suggestions)) {
+        return data.suggestions.map((s) => String(s)).filter(Boolean);
+      }
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
   const res = await callRpc<string[]>('suggest_available_handles', {
     p_base: base,
     p_exclude: exclude || null,
@@ -163,6 +221,42 @@ export async function reserveWaitlistUsername(payload: {
   campus: string;
   referredBy?: string | null;
 }): Promise<WaitlistReservationResult> {
+  const bodyPayload = JSON.stringify({
+    handle: payload.handle,
+    email: payload.email.trim().toLowerCase(),
+    phone_e164: payload.phoneE164,
+    full_name: payload.fullName.trim(),
+    campus: payload.campus || 'ALL',
+    referred_by: payload.referredBy?.trim() || null,
+  });
+
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/reserve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyPayload,
+    });
+    if (backendRes.status !== 404 && backendRes.status < 500) {
+      const json = (await backendRes.json().catch(() => null)) as WaitlistReservationResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to website serverless route
+  }
+
+  try {
+    const apiRes = await fetch('/api/waitlist-reserve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyPayload,
+    });
+    if (apiRes.status !== 404 && apiRes.status < 500) {
+      const json = (await apiRes.json().catch(() => null)) as WaitlistReservationResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
   const res = await callRpc<WaitlistReservationResult>('reserve_waitlist_username', {
     p_handle: payload.handle,
     p_email: payload.email.trim().toLowerCase(),
@@ -176,6 +270,22 @@ export async function reserveWaitlistUsername(payload: {
 }
 
 export async function lookupWaitlistReservation(email: string, phoneE164: string): Promise<WaitlistLookupResult> {
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/lookup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: email.trim().toLowerCase(),
+        phone_e164: phoneE164,
+      }),
+    });
+    if (backendRes.status !== 404 && backendRes.status < 500) {
+      const json = (await backendRes.json().catch(() => null)) as WaitlistLookupResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
   const res = await callRpc<WaitlistLookupResult>('lookup_waitlist_reservation', {
     p_email: email.trim().toLowerCase(),
     p_phone_e164: phoneE164,
@@ -257,6 +367,21 @@ function mapBlogRow(row: RawBlogRow, allSlugs: string[]): BlogArticle {
 }
 
 export async function fetchPublishedBlogPosts(category?: string, query?: string): Promise<BlogArticle[] | null> {
+  try {
+    const qs = new URLSearchParams({ limit: '60' });
+    if (category && category !== 'All') qs.set('category', category);
+    if (query?.trim()) qs.set('q', query.trim());
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/blog/posts?${qs.toString()}`);
+    if (backendRes.ok) {
+      const json = (await backendRes.json().catch(() => null)) as { posts?: RawBlogRow[] } | null;
+      if (Array.isArray(json?.posts) && json.posts.length > 0) {
+        const allSlugs = json.posts.map((r) => r.slug);
+        return json.posts.map((r) => mapBlogRow(r, allSlugs));
+      }
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
   const res = await callRpc<RawBlogRow[]>('list_published_blog_posts', {
     p_category: category && category !== 'All' ? category : null,
     p_query: query?.trim() || null,
@@ -268,5 +393,11 @@ export async function fetchPublishedBlogPosts(category?: string, query?: string)
 }
 
 export async function recordBlogView(slug: string): Promise<void> {
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/blog/post?slug=${encodeURIComponent(slug)}`);
+    if (backendRes.ok) return;
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
   await callRpc('get_published_blog_post', { p_slug: slug });
 }

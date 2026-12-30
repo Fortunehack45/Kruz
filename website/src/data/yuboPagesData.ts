@@ -91,65 +91,127 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'terms',
     defaultHub: 'legal',
     title: 'Terms of Service',
-    lastUpdated: 'Last updated on 29 December 2026',
+    lastUpdated: 'Effective 30 December 2026',
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'introduction',
-        tocLabel: 'Introduction',
-        heading: 'Introduction',
+        id: 'scope',
+        tocLabel: '1. Scope & Agreement',
+        heading: '1. Scope and Acceptance',
         paragraphs: [
-          'Welcome to Kruz. These Terms of Service govern your access to and use of the Kruz mobile applications for Android and iOS, our web application at app.kruzsocial.xyz, and all related services including Posts, Squads, Reels, Spaces, Messages, VibeMatch, and the Kruz Wallet and Post Market.',
-          'By creating an account or using Kruz, you agree to these Terms, our Privacy Policy, our Legal Notice, and our Community Guidelines.',
+          'These Terms of Service ("Terms") form a binding agreement between you and Kruz ("Kruz", "we", "us") governing your access to the Kruz mobile applications for Android and iOS, the web application at app.kruzsocial.xyz, the website at kruzsocial.xyz, the username waitlist, and all related features including Posts, Squads, Mask Mode, Reels, live Spaces, direct messages, voice and video calls, VibeMatch, and the Kruz Wallet and Post Market (collectively, the "Services").',
+          'By reserving a username, registering an account, or using any part of the Services, you agree to be bound by these Terms, our Privacy Policy, our Cookies Policy, our Legal Notice, and our Community Guidelines. If you do not agree, do not use the Services.',
         ],
       },
       {
-        id: 'acceptance',
-        tocLabel: '1. ACCEPTANCE OF TERMS',
-        heading: '1. Acceptance of Terms',
+        id: 'eligibility',
+        tocLabel: '2. Eligibility',
+        heading: '2. Eligibility and Age Requirements',
         paragraphs: [
-          'By downloading, installing, registering for, or using Kruz, you confirm that you have read and agreed to these Terms of Service.',
-          'We may update these Terms as our products evolve or as required by law. When we make material changes, we will notify you inside the app before the updates take effect.',
+          'You must be at least 13 years old (or the minimum digital consent age in your jurisdiction, if higher) to create a Kruz account. If you are under 18, you confirm that your parent or legal guardian has reviewed and agreed to these Terms on your behalf.',
+          'Access to Naira Cash Wallet deposits, creator monetization payouts, and bank withdrawals is restricted to users who are at least 18 years old and legally able to hold a bank account and enter into payment agreements.',
         ],
       },
       {
-        id: 'account',
-        tocLabel: '2. YOUR ACCOUNT',
-        heading: '2. Creating and Managing Your Account',
+        id: 'accounts',
+        tocLabel: '3. Accounts & Security',
+        heading: '3. Accounts, Multi-Account Access, and Security',
         paragraphs: [
-          'Kruz lets you stay signed into up to 10 accounts on a single device. You are responsible for keeping your login credentials and Wallet PIN secure across every account you manage.',
+          'Creating an account requires a valid email address and mobile phone number. Kruz allows you to remain signed into up to 10 accounts on a single device. You are responsible for all activity occurring under every account you control.',
         ],
         bullets: [
-          'Provide accurate registration details and do not share your Wallet PIN or login verification codes.',
-          'Do not impersonate other people, universities, student organizations, or Kruz employees.',
-          'You may deactivate or permanently delete any account at any time in Settings.',
+          'Provide accurate registration details and keep your password, login codes, and Wallet PIN strictly confidential.',
+          'Do not share, sell, lease, or transfer your account credentials to another person without written authorization from Kruz.',
+          'Notify Kruz immediately if you suspect unauthorized access to your account or wallet.',
+          'You may deactivate or permanently delete your account at any time through in-app Settings.',
         ],
       },
       {
-        id: 'services',
-        tocLabel: '3. WALLET & POST MARKET',
-        heading: '3. Kruz Wallet, Payments, and Post Market',
+        id: 'usernames',
+        tocLabel: '4. Usernames & Waitlist',
+        heading: '4. Waitlist Reservations and Username Policy',
         paragraphs: [
-          'Kruz provides a Naira Cash Wallet powered by Paystack for deposits, peer-to-peer transfers, creator tips, Squad subscriptions, and bank withdrawals, alongside non-cash Kruz Points (KZ) used for community rewards and Post Market activity.',
-          'Cash transactions are processed through regulated payment partners and include downloadable receipts. Non-cash Kruz Points (KZ) do not carry a guaranteed cash value outside published creator payout programs.',
+          'Our waitlist allows prospective users to reserve one username per unique email address and phone number prior to registration. A reserved handle is held exclusively for the matching email and phone number used to reserve it and becomes permanently claimed once registered to an active profile.',
+          'Username squatting, bulk registration, automated reservation scripts, and the sale or brokering of usernames are strictly prohibited. To prevent impersonation, Kruz automatically reserves official system handles and usernames associated with notable public figures, institutions, and registered brands. Verified rights holders may contact Kruz to claim an eligible reserved handle.',
+          'Kruz reserves the right to reclaim, modify, or reassign any username that violates trademark rights, impersonates another person or organization, breaches these Terms, or remains inactive.',
         ],
       },
       {
         id: 'conduct',
-        tocLabel: '4. CONTENT & OWNERSHIP',
-        heading: '4. User Content and Intellectual Property',
+        tocLabel: '5. Acceptable Use',
+        heading: '5. Acceptable Use and Community Standards',
         paragraphs: [
-          'You retain ownership of the posts, videos, audio, and messages you share on Kruz. By posting content, you grant Kruz a limited license to host, display, and distribute it as needed to operate the service.',
-          'All Kruz software, applications, trademarks, logos, visual designs, and proprietary systems are the exclusive intellectual property of Kruz (Copyright © 2026 Kruz. All Rights Reserved). Copying, scraping, reverse engineering, or redistributing Kruz software without written permission is prohibited.',
+          'You must comply with our Community Guidelines and all applicable laws across every surface of Kruz, including anonymous posts made via Mask Mode, live Spaces, voice and video calls, and direct messages.',
+        ],
+        bullets: [
+          'Do not harass, threaten, defame, dox, or incite violence against any individual or group.',
+          'Do not impersonate another person, campus union, brand, verified creator, or Kruz personnel.',
+          'Do not upload unlawful, sexually explicit non-consensual, infringing, or deceptive material.',
+          'Do not probe, scrape, reverse engineer, overload, or bypass security, rate-limit, or access controls on Kruz infrastructure.',
+          'Do not use Kruz to operate phishing schemes, unauthorized lotteries, pyramid schemes, or fraudulent fundraising.',
         ],
       },
       {
-        id: 'termination',
-        tocLabel: '5. ENFORCEMENT & LAW',
-        heading: '5. Enforcement, Appeals, and Governing Law',
+        id: 'content',
+        tocLabel: '6. User Content',
+        heading: '6. Your Content and License to Kruz',
         paragraphs: [
-          'Violations of these Terms or our Community Guidelines may result in content removal, temporary feature restrictions, payout holds during fraud investigations, or account suspension. Affected users may request a review through Kruz Support.',
-          'These Terms are governed by applicable laws, including the Nigerian Copyright Act, applicable data protection legislation, and international intellectual property treaties.',
+          'You retain ownership of the text, photos, videos, audio, and other content you create and post on Kruz. You represent that you have all rights necessary to share that content without infringing third-party copyright, trademark, or privacy rights.',
+          'By posting content to Kruz, you grant Kruz a worldwide, non-exclusive, royalty-free, sublicensable license to host, store, transcode, reproduce, display, and distribute your content solely as required to operate, improve, moderate, and promote the Services. This license ends when you delete your content or account, except for content retained in backups, reposted/quoted by others as permitted by product functionality, or held for legal compliance.',
+          'If you speak in a live Kruz Space where recording is enabled by the host, you consent to that session being recorded and made available as a replay on Kruz.',
+        ],
+      },
+      {
+        id: 'wallet',
+        tocLabel: '7. Wallet & Post Market',
+        heading: '7. Kruz Wallet, Payments, and Post Market',
+        paragraphs: [
+          'Kruz operates two distinct balances: a Naira (NGN) Cash Wallet processed through licensed third-party payment processor Paystack, and non-cash Kruz Points (KZ) used for in-app community engagement and Post Market mechanics.',
+          'Kruz Points (KZ) are virtual platform units with no guaranteed monetary value outside published creator reward programs, and they do not constitute deposits, securities, or legal tender.',
+        ],
+        bullets: [
+          'Deposits, tips, paid Squad subscriptions, peer-to-peer transfers, and bank withdrawals are subject to applicable Paystack transfer fees, statutory levies, minimum withdrawal thresholds, and security holds.',
+          'All Naira transactions are final once settled unless reversed due to verified technical error or fraud investigation.',
+          'Kruz may place temporary holds on payouts to verify identity, investigate chargebacks, or comply with anti-money-laundering and financial regulations.',
+          'Creators are solely responsible for reporting and paying any taxes applicable to earnings received through Kruz.',
+        ],
+      },
+      {
+        id: 'ip',
+        tocLabel: '8. Intellectual Property',
+        heading: '8. Kruz Intellectual Property',
+        paragraphs: [
+          'All Kruz software, mobile and web applications, backend systems, Rust modules, schemas, visual designs, trademarks, logos, and documentation are the proprietary property of Kruz (Copyright © 2026 Kruz. All Rights Reserved).',
+          'Except for the limited, revocable right to use the Services in accordance with these Terms, no license is granted to copy, modify, redistribute, decompile, scrape, or train machine learning models on any part of Kruz.',
+        ],
+      },
+      {
+        id: 'enforcement',
+        tocLabel: '9. Enforcement & Appeals',
+        heading: '9. Moderation, Restrictions, and Termination',
+        paragraphs: [
+          'We may remove content, restrict specific features (such as posting, messaging, calling, or monetization), freeze disputed wallet payouts, or permanently suspend accounts that violate these Terms or create safety or legal risk for Kruz or other users.',
+          'Where practical, we state the reason for account restrictions or suspensions and provide an in-app appeals flow so affected users can request human review.',
+        ],
+      },
+      {
+        id: 'liability',
+        tocLabel: '10. Disclaimers & Liability',
+        heading: '10. Disclaimers, Limitation of Liability, and Indemnity',
+        paragraphs: [
+          'The Services are provided on an "as is" and "as available" basis without warranties of any kind, whether express or implied, including implied warranties of merchantability, fitness for a particular purpose, or uninterrupted availability.',
+          'To the maximum extent permitted by law, Kruz and its officers, employees, and partners shall not be liable for any indirect, incidental, consequential, or punitive damages, or for loss of profits, data, or goodwill arising from your use of the Services. Kruz’s aggregate liability for any claim arising out of these Terms shall not exceed the greater of the fees you paid to Kruz in the 12 months preceding the claim or ₦50,000.',
+          'You agree to indemnify and hold Kruz harmless from claims, damages, and reasonable legal expenses arising from your content, your misuse of the Services, or your breach of these Terms.',
+        ],
+      },
+      {
+        id: 'governing-law',
+        tocLabel: '11. Law & Contact',
+        heading: '11. Changes, Governing Law, and Contact',
+        paragraphs: [
+          'We may revise these Terms to reflect product updates or legal requirements. Material changes will be announced inside the app or on this page before taking effect. Continued use after the effective date constitutes acceptance.',
+          'These Terms are governed by the laws of the Federal Republic of Nigeria, without regard to conflict-of-law principles, alongside applicable mandatory consumer protection statutes in your jurisdiction. If any provision is held unenforceable, the remaining provisions remain in full effect.',
+          'Legal notices and questions regarding these Terms may be sent to fortunedomination@gmail.com.',
         ],
       },
     ],
@@ -158,54 +220,112 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'privacy-policy',
     defaultHub: 'privacy-hub',
     title: 'Privacy Policy',
-    lastUpdated: 'Last updated on 29 December 2026',
+    lastUpdated: 'Effective 30 December 2026',
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'introduction',
-        tocLabel: 'Introduction',
-        heading: 'Introduction',
+        id: 'scope',
+        tocLabel: '1. Scope',
+        heading: '1. Scope of This Policy',
         paragraphs: [
-          'Your privacy matters to us. This Privacy Policy explains what information Kruz collects when you use our mobile and web apps, how we use and protect that information, and the controls available to you.',
+          'This Privacy Policy describes how Kruz collects, uses, stores, shares, and protects personal data when you use the Kruz Android and iOS apps, the web app at app.kruzsocial.xyz, the website at kruzsocial.xyz, and the Kruz username waitlist.',
         ],
       },
       {
-        id: 'data-collected',
-        tocLabel: '1. INFORMATION WE COLLECT',
-        heading: '1. Information We Collect',
+        id: 'data-provided',
+        tocLabel: '2. Data You Provide',
+        heading: '2. Information You Provide Directly',
         paragraphs: [
-          'We collect only the information necessary to operate your account, deliver messages and live audio, and process payments securely:',
+          'We collect the information you supply when creating an account, reserving a username, posting content, or transacting in the Kruz Wallet:',
         ],
         bullets: [
-          'Account and Profile Details: Your username, display name, profile photo, bio, and optional campus selection.',
-          'Notifications and Device Tokens: Technical identifiers needed to deliver push notifications accurately to the right account on your device.',
-          'Payment and Payout Records: Transaction history, receipts, and bank account verification details processed through Paystack for Naira deposits and withdrawals.',
-          'Safety Reports: Information you provide when reporting abuse, spam, or suspicious wallet activity.',
+          'Account & Waitlist Details: Email address, mobile phone number (stored in E.164 format and cryptographic hash for lookup), chosen @username, display name, date of birth, gender, campus/hub selection, bio, and profile or banner media.',
+          'Content & Communications: Posts, Squad threads (including Mask Mode posts linked internally for safety enforcement), Reels, Stories, comments, live Space audio and saved replays, direct messages, and call signaling metadata.',
+          'Wallet & Verification Records: Bank account details submitted for Paystack withdrawals, verification documents submitted for creator or organization badges, and support or appeal submissions.',
+        ],
+      },
+      {
+        id: 'contacts',
+        tocLabel: '3. Contacts & Discovery',
+        heading: '3. Phone Numbers and Optional Contact Discovery',
+        paragraphs: [
+          'A phone number is required during registration to deter spam, enforce one-per-user waitlist claims, and support optional friend discovery. Your phone number and email address are never displayed publicly on your profile.',
+          'If you enable contact access in the mobile app, Kruz hashes phone numbers from your address book using SHA-256 so we can identify contacts who already use Kruz or notify you when a saved contact joins. Your contact labels are used strictly to display notifications to you, are never shared with other users, and contact sync can be disabled at any time in Settings.',
+        ],
+      },
+      {
+        id: 'auto-collected',
+        tocLabel: '4. Technical Data',
+        heading: '4. Information Collected Automatically',
+        paragraphs: [
+          'To deliver fast feeds, live calls, and multi-account push notifications, our systems process limited technical data:',
+        ],
+        bullets: [
+          'Device & Notification Tokens: Operating system version, app version, and Firebase Cloud Messaging (FCM) or Apple Push Notification service (APNs) tokens mapped to your signed-in account slots.',
+          'Usage & Ranking Signals: Feed interactions, views, follows, Squad memberships, and muted keywords used to rank content and prevent duplicate view inflation.',
+          'Security & Diagnostics: IP address, request timestamps, rate-limit counters, and crash logs used to block abuse and diagnose app errors.',
+        ],
+      },
+      {
+        id: 'permissions',
+        tocLabel: '5. Device Permissions',
+        heading: '5. Camera, Microphone, and Media Permissions',
+        paragraphs: [
+          'Kruz requests camera, microphone, and photo library access only when you initiate features that require them, such as recording Stories or Reels, joining voice or video calls, hosting or speaking in a Space, or matching in VibeMatch. You can revoke any permission in your device settings at any time.',
         ],
       },
       {
         id: 'how-we-use',
-        tocLabel: '2. HOW WE USE DATA',
-        heading: '2. How We Use and Protect Your Information',
+        tocLabel: '6. How We Use Data',
+        heading: '6. How We Use Personal Data',
         paragraphs: [
-          'We use your information to run feeds, Squads, live Spaces, messaging, and payment services, as well as to prevent spam, fraud, and unauthorized account access. Private messages and financial records are protected with strict access controls and encryption in transit.',
-          'Kruz does not sell your personal data, private messages, or wallet history to third-party data brokers.',
+          'We process personal data solely to operate, secure, and improve Kruz:',
+        ],
+        bullets: [
+          'Authenticate sessions, route notifications to the correct account slot, and match waitlist reservations to legitimate signups.',
+          'Deliver feeds, Squads, Reels, Spaces, direct messages, and WebRTC voice/video sessions.',
+          'Process Naira deposits, tips, subscriptions, and bank withdrawals through Paystack and issue verifiable receipts.',
+          'Detect spam, impersonation, reserved-handle abuse, payment fraud, and violations of our Community Guidelines.',
+          'Comply with statutory obligations, including Nigerian financial record-keeping and data protection laws.',
         ],
       },
       {
-        id: 'retention',
-        tocLabel: '3. SECURITY & RETENTION',
-        heading: '3. Account Security and Data Retention',
+        id: 'sharing',
+        tocLabel: '7. Data Sharing',
+        heading: '7. When We Share Information',
         paragraphs: [
-          'You can hide your balance on screen with Hide Balance mode, protect withdrawals with a Wallet PIN, and delete your account at any time. Certain payment records may be retained where required by financial and tax regulations.',
+          'Kruz does not sell personal data, private messages, contact hashes, or wallet histories to advertisers or data brokers. We share data only in the following circumstances:',
+        ],
+        bullets: [
+          'Infrastructure & Payment Processors: Cloud hosting and database providers, Paystack (for Naira payment processing and bank verification), and Google/Apple push notification gateways under contractual confidentiality obligations.',
+          'Public Content: Posts, replies, public profile details, and public Squad activity you choose to publish are visible to other users according to your privacy settings.',
+          'Legal & Safety Requirements: When required by valid court order, statutory demand, or to prevent an imminent threat to life or financial fraud.',
         ],
       },
       {
-        id: 'your-rights',
-        tocLabel: '4. YOUR RIGHTS',
-        heading: '4. Your Privacy Rights',
+        id: 'security-retention',
+        tocLabel: '8. Security & Retention',
+        heading: '8. Security Controls and Data Retention',
         paragraphs: [
-          'You can access, update, export, or delete your personal data through Settings inside Kruz or by contacting our privacy team at fortunedomination@gmail.com.',
+          'All traffic between Kruz clients and servers is encrypted in transit over TLS. Database access is enforced through row-level security policies, financial ledgers are integrity-checked, and sensitive controls such as Wallet PIN and Hide Balance protect on-device privacy.',
+          'We retain account data for as long as your account remains active. Waitlist reservations are retained until claimed, released, or deleted upon request. When you delete your account, profile and social data are removed from active systems within 30 days, while payment ledger and fraud-prevention records are retained only for the period mandated by Nigerian tax, financial, and anti-fraud statutes.',
+        ],
+      },
+      {
+        id: 'children',
+        tocLabel: '9. Children',
+        heading: '9. Children’s Privacy',
+        paragraphs: [
+          'Kruz is not directed to children under 13, and we do not knowingly collect personal data from anyone under 13. If you believe an underage user has created an account, contact fortunedomination@gmail.com and we will promptly terminate the account and erase its data.',
+        ],
+      },
+      {
+        id: 'rights-contact',
+        tocLabel: '10. Rights & Contact',
+        heading: '10. Your Privacy Rights and Contact',
+        paragraphs: [
+          'Under the Nigeria Data Protection Act (NDPA) 2023, the EU/UK GDPR, and similar laws, you have the right to request access to your data, correct inaccurate information, export your records, object to certain processing, withdraw consent for optional features (such as contact sync), and delete your account.',
+          'Manage settings directly inside the Kruz app or send privacy inquiries and formal requests to fortunedomination@gmail.com.',
         ],
       },
     ],
@@ -214,36 +334,37 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'cookies-policy',
     defaultHub: 'privacy-hub',
     title: 'Cookies Policy',
-    lastUpdated: 'Last updated on 29 December 2026',
+    lastUpdated: 'Effective 30 December 2026',
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'introduction',
-        tocLabel: 'Overview',
-        heading: 'How Kruz Uses Cookies and Local Storage',
+        id: 'overview',
+        tocLabel: '1. Overview',
+        heading: '1. How Kruz Uses Cookies and Browser Storage',
         paragraphs: [
-          'When you visit Kruz on the web, we use essential cookies and browser storage to keep you signed in securely, remember your display theme, and save your chosen language.',
+          'When you access kruzsocial.xyz or the web application at app.kruzsocial.xyz, Kruz uses strictly necessary cookies and browser storage (such as localStorage and sessionStorage) to maintain authenticated sessions, preserve user preferences, and keep navigation responsive.',
+          'Kruz does not deploy third-party cross-site advertising trackers on its website or web application.',
         ],
       },
       {
         id: 'categories',
-        tocLabel: 'Types of Storage',
-        heading: 'Categories We Use',
+        tocLabel: '2. Storage Categories',
+        heading: '2. Categories of Storage We Use',
         paragraphs: [
-          'We limit browser storage to practical, functional purposes:',
+          'Browser storage on Kruz is limited to three functional categories:',
         ],
         bullets: [
-          'Authentication and Security: Keeps your session active and protects your account against unauthorized access.',
-          'Preferences: Saves your theme choice (Dark, Dim, or Light) and selected display language.',
-          'Performance: Helps pages and media load smoothly across visits.',
+          'Strictly Necessary Authentication & Security: Stores encrypted session tokens, CSRF/security state, and isolated account switcher credentials so you remain signed in safely.',
+          'User Preferences: Remembers your selected display language on kruzsocial.xyz, theme mode (Dark, OLED, or Light), Hide Balance toggle, and notification settings.',
+          'Performance Caching: Temporarily caches recent feed metadata and translations in browser storage to reduce data usage and page load latency.',
         ],
       },
       {
-        id: 'managing',
-        tocLabel: 'Managing Cookies',
-        heading: 'Managing Your Browser Settings',
+        id: 'controls',
+        tocLabel: '3. Browser Controls',
+        heading: '3. Managing or Clearing Browser Storage',
         paragraphs: [
-          'You can clear or block cookies at any time through your browser settings. Please note that disabling essential storage will sign you out of active web sessions.',
+          'You can inspect, block, or clear cookies and local storage at any time through your browser settings. Blocking strictly necessary storage will prevent you from staying signed into app.kruzsocial.xyz and will reset saved display preferences.',
         ],
       },
     ],
@@ -257,44 +378,44 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     sections: [
       {
         id: 'ownership',
-        tocLabel: '1. PROPRIETARY OWNERSHIP',
+        tocLabel: '1. Ownership',
         heading: '1. Proprietary Ownership',
         paragraphs: [
-          'All source code, compiled binaries, Android and iOS applications, web applications, backend services, database schemas, interface designs, artwork, logos, brand assets, and documentation (collectively, the "Software") are the exclusive intellectual property and confidential property of Kruz.',
-          'This Software is proprietary and not open source. No license, express or implied, is granted to copy, modify, or redistribute any part of the Software without prior written authorization from the copyright holder.',
+          'All source code, compiled binaries, Android and iOS applications, web applications, administrative consoles, backend services, Rust core modules, database schemas, interface designs, icons, logos, brand names, and documentation (collectively, the "Software") are the exclusive intellectual property and confidential property of Kruz.',
+          'The Software is proprietary and is not open source. No license—express, implied, or by estoppel—is granted to copy, modify, or redistribute any portion of the Software without prior written authorization signed by the copyright holder.',
         ],
       },
       {
         id: 'prohibited',
-        tocLabel: '2. PROHIBITED USES',
+        tocLabel: '2. Prohibited Actions',
         heading: '2. Strictly Prohibited Actions',
         paragraphs: [
-          'Without written permission from Kruz, no person, company, or automated system may:',
+          'Without express prior written authorization from Kruz, no individual, company, automated tool, or third party may:',
         ],
         bullets: [
-          'Copy, clone, mirror, or reproduce any part of the Software, source code, or brand assets.',
-          'Redistribute, resell, sublicense, or republish any portion of the platform.',
-          'Create derivative works based on the Software or its visual identity.',
-          'Reverse engineer, decompile, disassemble, or scrape proprietary code, models, or data.',
-          'Remove or alter copyright, trademark, or ownership notices.',
-          'Use any portion of the Software to train machine learning models or build competing services.',
+          'Copy, clone, mirror, or reproduce any portion of the Software, source code, database schema, or brand assets.',
+          'Redistribute, resell, sublicense, rent, or republish the Software in whole or in part.',
+          'Modify, adapt, or build derivative works based on Kruz code, architecture, or visual identity.',
+          'Reverse engineer, decompile, disassemble, or scrape proprietary code, ranking models, or user data.',
+          'Remove or alter any copyright, trademark, or ownership notices.',
+          'Use any part of the Software or its assets to train machine learning models or develop competing services.',
         ],
       },
       {
         id: 'enforcement',
-        tocLabel: '3. ENFORCEMENT',
-        heading: '3. Copyright and Legal Enforcement',
+        tocLabel: '3. Legal Enforcement',
+        heading: '3. Copyright Enforcement',
         paragraphs: [
-          'Unauthorized reproduction, misappropriation, or infringement of Kruz intellectual property violates applicable copyright and cybercrime laws, including the Nigerian Copyright Act, the DMCA, and international intellectual property treaties.',
-          'Kruz actively enforces its rights through formal takedown notices, civil remedies, and legal action where necessary.',
+          'Unauthorized copying, theft, redistribution, or infringement of Kruz intellectual property violates the Nigerian Copyright Act, the Digital Millennium Copyright Act (DMCA), the WIPO Copyright Treaty, and applicable cybercrime statutes.',
+          'Kruz enforces its intellectual property rights through formal platform takedowns, app store removal requests, civil injunctive and damages proceedings, and criminal referrals where warranted.',
         ],
       },
       {
         id: 'contact',
-        tocLabel: '4. CONTACT',
-        heading: '4. Licensing and Legal Contact',
+        tocLabel: '4. Contact',
+        heading: '4. Licensing and Infringement Notices',
         paragraphs: [
-          'For licensing inquiries, permissions, or infringement reports, contact fortunedomination@gmail.com.',
+          'Direct licensing requests, trademark inquiries, and DMCA or copyright infringement notices to fortunedomination@gmail.com.',
         ],
       },
     ],
@@ -303,44 +424,45 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'law-enforcement',
     defaultHub: 'legal',
     title: 'Law Enforcement Guidelines',
-    lastUpdated: 'Last updated on 29 December 2026',
+    lastUpdated: 'Effective 30 December 2026',
     layout: 'two-column-toc',
     sections: [
       {
         id: 'overview',
-        tocLabel: 'Overview',
-        heading: 'Overview',
+        tocLabel: '1. Overview',
+        heading: '1. Scope and Legal Compliance',
         paragraphs: [
-          'Kruz works with authorized law enforcement agencies in accordance with applicable Nigerian and international law while upholding user privacy and due process.',
+          'Kruz cooperates with authorized law enforcement agencies in compliance with Nigerian law, applicable international treaties, and established due-process safeguards. All requests are reviewed for legal validity and scope before any data is disclosed.',
         ],
       },
       {
-        id: 'legal-process',
-        tocLabel: '1. LEGAL PROCESS',
-        heading: '1. Requirements for Information Requests',
+        id: 'process',
+        tocLabel: '2. Required Process',
+        heading: '2. Legal Process Requirements',
         paragraphs: [
-          'Routine requests for account information or transaction records require valid legal process issued by a court or statutory authority with jurisdiction.',
+          'Non-emergency requests for account metadata, private communications, or wallet transaction records must be supported by binding legal process issued by a court or competent statutory authority.',
         ],
         bullets: [
-          'Send requests from an official government or agency email address to fortunedomination@gmail.com.',
-          'Include specific usernames, account identifiers, or receipt references along with a clear date range.',
-          'State the legal basis and the exact records requested.',
-        ],
-      },
-      {
-        id: 'emergency',
-        tocLabel: '2. EMERGENCY REQUESTS',
-        heading: '2. Emergency Disclosure Requests',
-        paragraphs: [
-          'In urgent situations involving an imminent threat to life or serious physical harm, verified law enforcement officers may submit an emergency request for prioritized review.',
+          'Submit requests from an official government or law enforcement domain to fortunedomination@gmail.com.',
+          'Identify the target account precisely using the @username, account ID, email address, phone number, or transaction reference.',
+          'Specify the narrowest relevant date range and exact categories of records sought, along with the authorizing statute or court order.',
         ],
       },
       {
         id: 'preservation',
-        tocLabel: '3. PRESERVATION',
-        heading: '3. Preservation Requests',
+        tocLabel: '3. Preservation',
+        heading: '3. Account Preservation Requests',
         paragraphs: [
-          'Upon receiving a valid written preservation request, Kruz will preserve relevant account records for 90 days while formal legal process is obtained.',
+          'Upon receiving a signed preservation request from an authorized agency, Kruz will preserve a snapshot of existing account records for 90 calendar days pending receipt of formal legal process. Preservation may be extended once for an additional 90 days upon timely written request.',
+        ],
+      },
+      {
+        id: 'emergency',
+        tocLabel: '4. Emergencies & Notice',
+        heading: '4. Emergency Disclosures and User Notice',
+        paragraphs: [
+          'Where an authorized officer certifies in writing an imminent risk of death or serious physical injury, Kruz may disclose strictly limited records necessary to avert the threat without delay.',
+          'Unless prohibited by law, court sealing order, or an active threat to safety or child protection, Kruz’s policy is to notify affected users before producing account records.',
         ],
       },
     ],
@@ -352,41 +474,33 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'introduction',
-        tocLabel: 'Introduction',
-        heading: 'Building a Safer Social Platform',
+        id: 'architecture',
+        tocLabel: 'Safety by Design',
+        heading: 'Safety Built Into the Product',
         paragraphs: [
-          'People share more honestly when they know their inbox, conversations, and wallet are protected. Safety at Kruz is built into every feature, from private messaging controls to live audio moderation and secure payments.',
+          'Trust on a social platform comes from clear controls, predictable enforcement, and financial accountability. Rather than bolting moderation on after launch, Kruz embeds privacy boundaries, reporting pipelines, and payment safeguards directly into every surface.',
         ],
       },
       {
-        id: 'safety-strategy',
-        tocLabel: 'Core Principles',
-        heading: 'Our Four Safety Principles',
+        id: 'pillars',
+        tocLabel: 'Key Protections',
+        heading: 'How Kruz Protects Members',
         paragraphs: [
-          'Every product decision we make is guided by four practical commitments:',
+          'Our safety operations focus on the areas where risk actually occurs on campus and creator networks:',
         ],
         bullets: [
-          'Inbox Control: Message Requests and DM privacy settings keep unfamiliar messages separate from your main chats.',
-          'Responsible Anonymity: Mask Mode lets students post candidly inside Squads while keeping abusive behavior fully reportable and accountable.',
-          'Wallet Security: PIN-protected withdrawals, Hide Balance privacy, and verifiable transaction receipts protect every payout.',
-          'Responsive Moderation: Community moderators and our Trust & Safety team review reports and enforce clear rules consistently.',
+          'Direct Message Boundaries: Messages from accounts you do not follow are routed to Message Requests by default so unwanted media or spam never lands in your primary inbox.',
+          'Accountable Anonymity: Mask Mode conceals your username from other members inside participating Squads while preserving internal attribution so moderators and Trust & Safety can act on abuse.',
+          'Financial Integrity: Withdrawals require a dedicated Wallet PIN, balances can be masked on screen with Hide Balance, and every Naira deposit, tip, or payout generates a verifiable receipt.',
+          'Live Room Moderation: Space hosts and co-hosts control stage access, can mute or remove disruptive speakers immediately, and control whether replays are published.',
         ],
       },
       {
-        id: 'human-rights',
-        tocLabel: 'Community Standards',
-        heading: 'Supporting Healthy Campus Communities',
+        id: 'enforcement',
+        tocLabel: 'Enforcement',
+        heading: 'Consistent Enforcement and Human Appeals',
         paragraphs: [
-          'Across universities and interest groups, we protect open discussion and creativity while drawing firm lines against harassment, fraud, and impersonation.',
-        ],
-      },
-      {
-        id: 'protection-measures',
-        tocLabel: 'Practical Protections',
-        heading: 'Built-In Protections Across Devices',
-        paragraphs: [
-          'Lock-screen notification privacy keeps message content discreet across accounts, and Space hosts can mute or remove disruptive speakers immediately.',
+          'Automated checks catch obvious spam, phishing links, and impersonation early, while account restrictions, suspensions, and payout disputes are reviewed by human operators with a structured appeals process.',
         ],
       },
     ],
@@ -398,40 +512,41 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'introduction',
-        tocLabel: 'Everyday Safety',
-        heading: 'Practical Safety Habits on Kruz',
+        id: 'account-hygiene',
+        tocLabel: 'Account Security',
+        heading: 'Securing Your Account',
         paragraphs: [
-          'A few simple settings help keep your profile, messages, and wallet secure every day.',
+          'Use a unique password for Kruz and never share one-time verification codes. Kruz staff will never ask for your password, login code, or Wallet PIN in a DM, Space, or email.',
         ],
       },
       {
         id: 'wallet-safety',
-        tocLabel: 'Wallet Security',
-        heading: 'Keeping Your Wallet Protected',
+        tocLabel: 'Wallet & Payouts',
+        heading: 'Protecting Your Wallet',
         paragraphs: [
-          'Set a unique Wallet PIN before sending transfers or withdrawing funds, and use Hide Balance whenever you check your wallet around other people.',
+          'Treat your Kruz Cash Wallet with the same care as your primary banking app:',
         ],
         bullets: [
-          'Never share your Wallet PIN or login codes. Kruz support will never ask for them.',
-          'Confirm a creator’s profile and verification badge before sending tips or joining paid Squads.',
-          'Save your official Kruz Wallet receipt for any important payment or withdrawal.',
+          'Set a Wallet PIN that differs from your phone unlock code before making transfers or bank withdrawals.',
+          'Toggle Hide Balance whenever viewing your wallet in public or sharing your screen.',
+          'Verify a creator’s handle and badge before sending tips or subscribing to paid Squads.',
+          'Keep downloadable receipts for any transfer or withdrawal you may need to reference later.',
         ],
       },
       {
-        id: 'hosting-spaces',
-        tocLabel: 'Hosting Spaces',
-        heading: 'Running Smooth Live Audio Spaces',
+        id: 'live-rooms',
+        tocLabel: 'Spaces & VibeMatch',
+        heading: 'Running Safe Live Spaces and Calls',
         paragraphs: [
-          'When hosting larger rooms, invite trusted co-hosts to help manage speaker requests and mute or remove anyone who disrupts the conversation.',
+          'For large campus Spaces, appoint co-hosts before opening the stage so speaker requests and disruptions are handled promptly. In VibeMatch, you can end a session or file a report with a single tap if another participant violates our guidelines.',
         ],
       },
       {
         id: 'boundaries',
-        tocLabel: 'Blocking & Reporting',
-        heading: 'Manage Boundaries Anytime',
+        tocLabel: 'Blocking & Muting',
+        heading: 'Managing Unwanted Contact',
         paragraphs: [
-          'Use Message Requests to filter unfamiliar senders, mute noisy threads, and block or report any account that makes you uncomfortable.',
+          'Blocking an account prevents them from viewing your profile, replying to your posts, or messaging you. You can also mute specific keywords or accounts without notifying them.',
         ],
       },
     ],
@@ -447,31 +562,31 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
         tocLabel: 'Message Requests',
         heading: 'DM Privacy and Message Requests',
         paragraphs: [
-          'Decide who can message you directly. Messages from people you do not follow go straight to Message Requests, where you can preview, accept, delete, or block without notifying the sender.',
+          'Configure who can send direct messages in Settings → Privacy. Unfamiliar senders are placed in Message Requests where you can read previews, accept, delete, or block without sending read receipts.',
         ],
       },
       {
         id: 'wallet-controls',
-        tocLabel: 'Wallet PIN & Privacy',
-        heading: 'Wallet PIN and Hide Balance Mode',
+        tocLabel: 'Wallet Controls',
+        heading: 'Wallet PIN and Hide Balance',
         paragraphs: [
-          'Hide your cash balance and Kruz Points with one tap when in public, and require your personal Wallet PIN for outgoing transfers and bank withdrawals.',
+          'Hide Balance masks Naira and KZ amounts across Wallet screens until you explicitly reveal them. Outgoing transfers and Paystack bank withdrawals require Wallet PIN verification.',
         ],
       },
       {
         id: 'space-controls',
-        tocLabel: 'Live Space Controls',
-        heading: 'Host and Co-Host Moderation Tools',
+        tocLabel: 'Space Controls',
+        heading: 'Host and Co-Host Audio Controls',
         paragraphs: [
-          'Hosts can approve speakers, mute microphones, remove disruptive listeners, and choose whether a recorded Space Replay is published after the session ends.',
+          'Space hosts can invite or revoke co-hosts, approve or decline speaker requests, mute microphones, remove disruptive listeners, and disable replay saving before ending a session.',
         ],
       },
       {
-        id: 'badges-tombstones',
-        tocLabel: 'Verification & Clarity',
-        heading: 'Verified Badges and Clear Removal Notices',
+        id: 'verification',
+        tocLabel: 'Verification & Badges',
+        heading: 'Verification Badges and Reserved Handles',
         paragraphs: [
-          'Verified creator, organization, and campus badges help you recognize authentic accounts quickly, while clear removal notices keep comment threads transparent when violating posts are taken down.',
+          'Verified individual, organization, and campus badges distinguish official accounts from lookalikes, and automated reserved-handle protection blocks squatting on public figure and brand usernames.',
         ],
       },
     ],
@@ -483,33 +598,33 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'wellbeing',
-        tocLabel: 'Digital Wellbeing',
-        heading: 'Healthy Habits Online',
+        id: 'controls',
+        tocLabel: 'Feed & Quiet Controls',
+        heading: 'Managing Notifications and Feed Filters',
         paragraphs: [
-          'Manage notification schedules, mute keywords you prefer not to see, and switch to dark mode at night so Kruz fits comfortably into your daily routine.',
+          'Customize push notification categories independently per account in Settings → Notifications, mute keywords across your feed, and enable Dark or OLED mode for low-light reading.',
         ],
       },
       {
         id: 'helplines',
-        tocLabel: 'Support Helplines',
-        heading: 'Confidential Support Helplines',
+        tocLabel: 'Crisis Helplines',
+        heading: 'Independent Crisis and Mental Health Helplines',
         paragraphs: [
-          'If you or someone you know needs immediate emotional or crisis support, free confidential help is available:',
+          'If you or someone you know is in immediate distress, contact a local emergency service or a confidential helpline:',
         ],
         bullets: [
           'Nigeria: Mentally Aware Nigeria Initiative (MANI) — 0809 111 6264 · SURPIN Helpline — 0908 021 7555.',
-          'United Kingdom: Samaritans — Call 116 123 or text SHOUT to 85258.',
+          'United Kingdom: Samaritans — call 116 123 or text SHOUT to 85258.',
           'United States & Canada: Call or text 988 (Suicide & Crisis Lifeline).',
-          'International: Locate free local support services at findahelpline.com.',
+          'Worldwide Directory: findahelpline.com.',
         ],
       },
       {
-        id: 'creator-safety',
-        tocLabel: 'For Squad Leaders',
-        heading: 'Guide for Squad Moderators',
+        id: 'moderators',
+        tocLabel: 'Squad Moderators',
+        heading: 'Standards for Squad Administrators',
         paragraphs: [
-          'If you run a campus or interest Squad, pin clear community rules, add reliable co-moderators, and respond promptly to flagged posts to keep discussions welcoming.',
+          'Squad admins can define clear topic flairs, pin community rules, appoint co-moderators, and remove off-topic or abusive posts. Squad rules may be stricter than Kruz’s baseline guidelines, but never more permissive.',
         ],
       },
     ],
@@ -518,53 +633,53 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'transparency-report',
     defaultHub: 'safety-hub',
     title: 'Transparency Report',
-    lastUpdated: 'Reporting Period: 2026 Overview',
+    lastUpdated: 'Reporting Period: 2026 Baseline',
     layout: 'two-column-toc',
     stats: [
       {
         value: '24/7',
-        label: 'Safety Review Coverage',
-        detail: 'Continuous monitoring and human escalation for urgent abuse and fraud reports.',
+        label: 'Safety Intake',
+        detail: 'Continuous in-app and web reporting intake with escalation for urgent harm and fraud.',
       },
       {
         value: '10',
         label: 'Isolated Account Slots',
-        detail: 'Separate session storage and private notification handling per saved account.',
+        detail: 'Per-account token isolation and targeted push routing on shared devices.',
       },
       {
         value: '100%',
-        label: 'Receipt Transparency',
-        detail: 'Downloadable transaction records for every Naira deposit, tip, and bank payout.',
+        label: 'Ledger Auditability',
+        detail: 'Verifiable receipts for Naira transactions and SHA-256 hash-chained Post Market trades.',
       },
     ],
     sections: [
       {
         id: 'overview',
-        tocLabel: 'Summary',
-        heading: 'Our Commitment to Transparency',
+        tocLabel: 'Overview',
+        heading: 'Accountability in Enforcement',
         paragraphs: [
-          'We share clear updates on how Kruz enforces Community Guidelines, protects user privacy, and maintains reliable creator payouts.',
+          'This report outlines the operational controls Kruz maintains across moderation, financial safety, and government data requests. As platform volume grows, Kruz will publish periodic enforcement metrics here.',
         ],
       },
       {
-        id: 'enforcement',
-        tocLabel: 'Safety Operations',
-        heading: 'How We Protect the Platform',
+        id: 'operations',
+        tocLabel: 'Operations',
+        heading: 'How Reports Are Processed',
         paragraphs: [
-          'Kruz combines automated spam and fraud filters with campus Squad moderators and dedicated Trust & Safety reviewers.',
+          'Incoming reports are triaged by severity—prioritizing threats of physical harm, non-consensual imagery, child safety, and active wallet scams before routine spam or off-topic disputes.',
         ],
         bullets: [
-          'Strict separation between private messages, Message Requests, and public posts.',
-          'Automated checks to block phishing links, fake giveaways, and suspicious payout activity.',
-          'Human review for account appeals, impersonation reports, and payout verifications.',
+          'Automated filters block known phishing URLs, bulk spam bursts, and unauthorized impersonation handles.',
+          'Squad moderators manage community-specific rules and flairs within their own Squads.',
+          'Kruz Trust & Safety handles platform-wide bans, Mask Mode unmasking for severe violations, and payout fraud holds.',
         ],
       },
       {
         id: 'appeals',
-        tocLabel: 'Appeals Process',
-        heading: 'Appeals and Accountability',
+        tocLabel: 'Appeals',
+        heading: 'Appeals and Reversals',
         paragraphs: [
-          'Whenever we take action on an account or post, we explain the reason clearly and provide a straightforward way to request a second review.',
+          'Every restricted or suspended account receives an explanation of the action taken and access to an in-app appeal form reviewed by a human operator.',
         ],
       },
     ],
@@ -579,25 +694,25 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
       {
         id: 'confidential',
         tocLabel: 'Confidentiality',
-        heading: 'Confidential Reporting',
+        heading: 'Confidential Safety Reporting',
         paragraphs: [
-          'If you see harassment, impersonation, abusive audio in a live Space, or a suspected wallet scam, let us know. Reports are strictly confidential and your name is never shared with the reported account.',
+          'Reports submitted to Kruz Trust & Safety are confidential. Your identity is never disclosed to the reported account.',
         ],
       },
       {
         id: 'in-app',
-        tocLabel: 'Reporting in the App',
-        heading: 'Fastest Option: Report Inside Kruz',
+        tocLabel: 'In-App Reporting',
+        heading: 'Reporting Directly Inside Kruz',
         paragraphs: [
-          'Tap the menu icon on any post, Mask Mode thread, Reel, Space, or message in the app so our team automatically receives the relevant context.',
+          'For the fastest review, use the Report option in the three-dot menu on any post, Mask Mode thread, Reel, live Space, profile, or message. In-app reports attach immutable message and post identifiers automatically.',
         ],
       },
       {
         id: 'web-report',
-        tocLabel: 'Web Report Form',
-        heading: 'Submit a Report Online',
+        tocLabel: 'Web Form',
+        heading: 'Submit a Report From the Web',
         paragraphs: [
-          'Use the form below to reach Kruz Trust & Safety directly from the web.',
+          'If you cannot access the app or are reporting on behalf of another person, use the form below.',
         ],
       },
     ],
@@ -606,37 +721,38 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'us-privacy-notice',
     defaultHub: 'privacy-hub',
     title: 'Regional Privacy Notice',
-    lastUpdated: 'Last updated on 29 December 2026',
+    lastUpdated: 'Effective 30 December 2026',
     layout: 'two-column-toc',
     sections: [
       {
         id: 'scope',
-        tocLabel: 'Applicable Laws',
-        heading: 'NDPA, GDPR, and Regional Privacy Rights',
+        tocLabel: 'Jurisdictions',
+        heading: 'NDPA 2023, GDPR, and US State Privacy Laws',
         paragraphs: [
-          'This notice supplements our Privacy Policy for users covered by the Nigeria Data Protection Act (NDPA), the EU and UK GDPR, and applicable US state privacy laws.',
+          'This notice supplements our Privacy Policy with jurisdiction-specific disclosures for residents of Nigeria under the Nigeria Data Protection Act (NDPA) 2023, the European Economic Area and United Kingdom under the GDPR, and US states with comprehensive consumer privacy statutes (including California under the CCPA/CPRA).',
         ],
       },
       {
         id: 'rights',
-        tocLabel: 'Your Rights',
-        heading: 'Summary of Your Data Rights',
+        tocLabel: 'Statutory Rights',
+        heading: 'Your Statutory Data Rights',
         paragraphs: [
-          'Wherever you use Kruz, we provide clear tools to manage your personal information:',
+          'Depending on your jurisdiction, you have the right to:',
         ],
         bullets: [
-          'Access and Export: Request a downloadable copy of your profile details, posts, and wallet receipts.',
-          'Deletion: Permanently close your account and erase associated personal data.',
-          'Correction: Update inaccurate account or profile information.',
-          'No Sale of Personal Data: Kruz does not sell personal information to third parties.',
+          'Know and Access: Confirm whether we process your personal data and obtain a portable copy of it.',
+          'Rectification: Correct inaccurate or incomplete account details.',
+          'Erasure: Request deletion of your personal data, subject to statutory financial and fraud-prevention retention requirements.',
+          'Restriction & Objection: Object to or restrict non-essential processing and withdraw consent for optional permissions such as contact sync.',
+          'No Sale or Cross-Context Behavioral Sharing: Kruz does not sell personal information or share it for cross-context behavioral advertising, and we will never discriminate against you for exercising your privacy rights.',
         ],
       },
       {
-        id: 'exercise',
-        tocLabel: 'How to Submit',
-        heading: 'Exercising Your Rights',
+        id: 'submit',
+        tocLabel: 'Exercising Rights',
+        heading: 'How to Submit a Request',
         paragraphs: [
-          'Update your preferences anytime in Settings inside Kruz or submit a formal request through the Your Rights Over Your Data page.',
+          'Exercise your rights through in-app Settings, the Your Rights Over Your Data portal, or by writing to fortunedomination@gmail.com. We verify account ownership before fulfilling requests and respond within 30 days (or any shorter period mandated by local law).',
         ],
       },
     ],
@@ -649,24 +765,24 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     sections: [
       {
         id: 'account-security',
-        tocLabel: 'Account Security',
-        heading: 'Protect Your Account and Wallet',
+        tocLabel: 'Account & Wallet',
+        heading: 'Hardening Your Account and Wallet',
         paragraphs: [
-          'A few quick habits go a long way toward keeping your profile and funds safe:',
+          'Review these controls after creating your account:',
         ],
         bullets: [
-          'Choose a Wallet PIN that is different from your phone passcode.',
-          'Turn on Hide Balance before opening your wallet in crowded places.',
-          'Review your signed-in devices periodically and sign out of old phones.',
-          'Ignore unofficial links promising free Kruz Points or asking for your verification code.',
+          'Use a dedicated Wallet PIN that does not match your phone lock code or birth date.',
+          'Keep Hide Balance enabled when checking your wallet in shared spaces.',
+          'Review your signed-in sessions periodically and remove devices you no longer use.',
+          'Ignore messages or external sites offering free Kruz Points or requesting your verification code.',
         ],
       },
       {
         id: 'dm-controls',
-        tocLabel: 'Message Privacy',
-        heading: 'Control Who Can Message You',
+        tocLabel: 'Inbox & Notifications',
+        heading: 'Controlling Inbox Access and Lock-Screen Previews',
         paragraphs: [
-          'Visit Settings → Privacy to keep messages from non-followers in Message Requests and hide sensitive message previews on your lock screen.',
+          'Open Settings → Privacy to keep non-followers in Message Requests, disable optional contact sync if you prefer not to be discoverable by phone number, and adjust lock-screen notification previews in your device settings.',
         ],
       },
     ],
@@ -679,33 +795,33 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     hasDataRightsRequest: true,
     sections: [
       {
-        id: 'control',
+        id: 'overview',
         tocLabel: 'Overview',
-        heading: 'You Control Your Data',
+        heading: 'Managing Your Personal Data',
         paragraphs: [
-          'Kruz makes it simple to review, export, correct, or delete the personal information associated with your account.',
+          'Every Kruz user can review, update, export, or permanently delete their account data at no cost. Most controls are available immediately inside Settings.',
         ],
       },
       {
-        id: 'rights-list',
-        tocLabel: 'Available Requests',
-        heading: 'What You Can Request',
+        id: 'request-types',
+        tocLabel: 'Request Types',
+        heading: 'Requests You Can Submit',
         paragraphs: [
-          'You can submit a request at no cost to:',
+          'Use the portal below or email fortunedomination@gmail.com to:',
         ],
         bullets: [
-          'Download a copy of your account profile, posts, and wallet receipts.',
-          'Correct inaccurate profile or verification details.',
-          'Delete your account and personal information permanently.',
-          'Adjust optional personalization and notification settings.',
+          'Export a machine-readable copy of your profile, posts, and wallet receipts.',
+          'Correct inaccurate account or verification records.',
+          'Permanently delete your account and associated personal data.',
+          'Remove a waitlist reservation prior to account signup.',
         ],
       },
       {
-        id: 'request-portal',
-        tocLabel: 'Submit Request',
+        id: 'portal',
+        tocLabel: 'Request Portal',
         heading: 'Submit a Privacy Request',
         paragraphs: [
-          'Select your request below and enter the email address linked to your Kruz account to begin verification.',
+          'Select the request type below and provide the email address registered on your Kruz account or waitlist entry so we can verify your identity.',
         ],
       },
     ],
@@ -717,27 +833,27 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     layout: 'two-column-toc',
     sections: [
       {
-        id: 'how-it-works',
-        tocLabel: 'How It Works',
-        heading: 'How Kruz Reviews Reported Content',
+        id: 'process',
+        tocLabel: 'Review Pipeline',
+        heading: 'How Moderation Decisions Are Made',
         paragraphs: [
-          'Moderation on Kruz combines community Squad moderators, automated safety filters, and human Trust & Safety specialists.',
+          'Content and account enforcement on Kruz uses a layered approach combining automated safety signals, Squad-level community moderators, and human Trust & Safety reviewers.',
         ],
       },
       {
-        id: 'automated-signals',
-        tocLabel: 'Automated Filters',
-        heading: 'Stopping Spam and Fraud Early',
+        id: 'automation',
+        tocLabel: 'Automated Checks',
+        heading: 'Role of Automated Signals',
         paragraphs: [
-          'Automated checks help block bulk spam, impersonation attempts, and suspicious payment patterns before they affect everyday members.',
+          'Automated rules handle objective, high-volume threats such as rate-limit abuse, known phishing domains, duplicate spam, and reserved public-figure username protection.',
         ],
       },
       {
         id: 'human-review',
-        tocLabel: 'Human Appeals',
+        tocLabel: 'Human Review',
         heading: 'Human Review and Appeals',
         paragraphs: [
-          'Serious account actions and payout holds are reviewed by people. If you think a decision was made in error, you can appeal through Kruz Support.',
+          'Context-dependent enforcement—including account restrictions, suspensions, Mask Mode escalations, and disputed payout holds—is reviewed by human operators. When action is taken against an account, the affected user is informed of the policy cited and may submit an appeal for independent review.',
         ],
       },
     ],
@@ -747,7 +863,7 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     defaultHub: 'standalone',
     bannerTitle: 'Community Guidelines',
     title: 'Community Guidelines',
-    lastUpdated: 'Last updated on 29 December 2026',
+    lastUpdated: 'Effective 30 December 2026',
     layout: 'single-column',
     sections: [
       {
@@ -755,53 +871,52 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
         tocLabel: 'Overview',
         heading: 'Overview',
         paragraphs: [
-          'Kruz is built for real conversation across campuses, interest groups, live audio rooms, and creator communities. Keeping the platform welcoming depends on clear standards that apply equally to everyone.',
-          'These guidelines cover every part of Kruz, including public posts, Squads, Mask Mode, Reels, live Spaces, direct messages, and the Post Market.',
+          'These Community Guidelines define what is and is not permitted on Kruz. They apply to all accounts and every feature—including public posts, Squads, Mask Mode threads, Reels, Stories, live audio Spaces, VibeMatch, direct messages, and the Post Market.',
         ],
       },
       {
         id: 'authenticity',
-        tocLabel: 'Authenticity',
-        heading: '1. Be Authentic and Respect Squad Rules',
+        tocLabel: '1. Authenticity',
+        heading: '1. Authenticity, Impersonation, and Mask Mode',
         paragraphs: [
-          'Mask Mode allows candid conversation inside participating Squads without displaying your username. It is never a shield for bullying, defamation, or sharing private personal details.',
+          'Mask Mode hides your handle from other members inside participating Squads so you can discuss sensitive topics candidly. Mask Mode is not an exemption from these guidelines; Kruz retains internal attribution for safety enforcement.',
         ],
         bullets: [
-          'Do not impersonate students, creators, organizations, or Kruz staff.',
-          'Do not run spam campaigns, coordinated manipulation, or deceptive giveaways.',
-          'Follow the topic guidelines set by Squad moderators.',
+          'Do not impersonate another person, student union, public figure, brand, or Kruz staff member.',
+          'Do not reserve, squat, or trade usernames intended for other people or organizations.',
+          'Do not operate coordinated spam networks, fake engagement rings, or deceptive giveaways.',
         ],
       },
       {
-        id: 'respect',
-        tocLabel: 'Respect',
+        id: 'harassment',
+        tocLabel: '2. Harassment & Privacy',
         heading: '2. No Harassment, Hate Speech, or Doxxing',
         paragraphs: [
-          'Disagree openly with ideas, never by targeting people. Threats, slurs, sharing private photos without consent, or publishing someone’s private contact or financial information will result in immediate action.',
+          'Critique ideas freely, not people. Targeted abuse, credible threats, slurs, stalking, sexual harassment, non-consensual intimate imagery, and publishing someone’s private phone number, home address, or financial details will result in immediate removal and account action.',
         ],
       },
       {
-        id: 'economy',
-        tocLabel: 'Wallet & Market',
-        heading: '3. Honest Conduct in the Post Market and Wallet',
+        id: 'financial',
+        tocLabel: '3. Financial Integrity',
+        heading: '3. Honest Conduct in the Wallet and Post Market',
         paragraphs: [
-          'The Post Market and Kruz Wallet exist to support genuine creators. Scams, phishing for Wallet PINs, fraudulent chargebacks, and deceptive fundraising are strictly prohibited.',
+          'Scams, phishing for Wallet PINs or login codes, fraudulent payment disputes, wash trading, and deceptive fundraising are strictly prohibited and may result in permanent suspension and payout forfeiture where permitted by law.',
         ],
       },
       {
-        id: 'live-safety',
-        tocLabel: 'Live & Video Safety',
-        heading: '4. Keep Reels, Spaces, and VibeMatch Safe',
+        id: 'live-media',
+        tocLabel: '4. Live & Media Safety',
+        heading: '4. Reels, Stories, Spaces, and VibeMatch',
         paragraphs: [
-          'Do not share graphic violence, self-harm encouragement, non-consensual recordings, or illegal content in Reels, live audio Spaces, or VibeMatch sessions.',
+          'Graphic violence, promotion of self-harm or suicide, child exploitation, terrorism, non-consensual recordings of private spaces, and illegal goods or services are banned across all video, audio, and live calling features.',
         ],
       },
       {
         id: 'enforcement',
-        tocLabel: 'Enforcement',
-        heading: '5. How We Enforce These Guidelines',
+        tocLabel: '5. Enforcement',
+        heading: '5. Enforcement and Appeals',
         paragraphs: [
-          'Depending on severity, violations may lead to content removal, temporary restrictions on Mask Mode or Spaces, or permanent account removal. Anyone affected may request a human review through Support.',
+          'Enforcement scales with severity and history—ranging from content removal and temporary restrictions on posting, messaging, calling, or monetization to permanent account suspension. Users who believe an action was taken in error may submit an appeal in-app for human review.',
         ],
       },
     ],
@@ -825,7 +940,7 @@ export const NEWSROOM_ARTICLES: NewsroomArticle[] = [
     category: 'Economy',
     title: 'Kruz Launches Post Market and Direct Naira Wallet Payouts for Creators',
     summary:
-      'Creators can now receive tips, Squad subscriptions, and direct post backing with instant Paystack bank withdrawals and downloadable receipts.',
+      'Creators can receive tips, Squad subscriptions, and direct post backing with Paystack bank withdrawals and downloadable transaction receipts.',
     image: YUBO_ASSETS.heroFriendsGroup,
     relatedBlogId: 'inside-the-kruz-post-market',
   },
@@ -833,9 +948,9 @@ export const NEWSROOM_ARTICLES: NewsroomArticle[] = [
     id: 'spaces-dynamic-island',
     date: 'November 2026',
     category: 'Product',
-    title: 'Kruz Spaces Introduces Recorded Replays and Background Listening on iOS and Android',
+    title: 'Kruz Spaces Adds Recorded Replays and Background Playback on iOS and Android',
     summary:
-      'Host live audio rooms with co-host controls, listen smoothly while multitasking, and share recorded sessions with your Squad afterward.',
+      'Host live audio rooms with co-host controls, keep listening while switching apps, and publish recorded sessions for your Squad.',
     image: YUBO_ASSETS.friendsMealPortrait,
     relatedBlogId: 'kruz-spaces-vibematch-dynamic-island',
   },
@@ -843,9 +958,9 @@ export const NEWSROOM_ARTICLES: NewsroomArticle[] = [
     id: 'dm-privacy-hardening',
     date: 'October 2026',
     category: 'Safety',
-    title: 'Expanded Message Requests and Privacy Controls Roll Out Across All Campuses',
+    title: 'Expanded Message Requests and DM Privacy Controls Roll Out Across Kruz',
     summary:
-      'New DM filtering and lock-screen notification privacy help students stay in control across every saved account.',
+      'Default filtering for non-followers and per-account notification privacy give members tighter control over every inbox.',
     image: YUBO_ASSETS.blogObsession,
     relatedBlogId: 'mask-mode-and-dm-privacy',
   },
@@ -853,9 +968,9 @@ export const NEWSROOM_ARTICLES: NewsroomArticle[] = [
     id: 'low-ram-architecture',
     date: 'September 2026',
     category: 'Engineering',
-    title: 'How Kruz Delivers Smooth Native Performance on Everyday Smartphones',
+    title: 'Building Kruz Natively for Fast Performance on 2 GB RAM Phones',
     summary:
-      'A look inside our native Android and iOS engineering effort to keep feeds, Reels, and audio fast on 2 GB RAM devices.',
+      'How native Kotlin, SwiftUI, and a shared Rust core keep feeds, Reels, and live audio responsive on entry-level hardware.',
     image: YUBO_ASSETS.avatarSquad,
     relatedBlogId: 'engineering-kruz-for-2gb-ram',
   },
@@ -884,7 +999,7 @@ export const CAREER_OPENINGS: CareerOpening[] = [
     team: 'Mobile (Kotlin & Swift)',
     location: 'Lagos / Remote',
     type: 'Full-time',
-    summary: 'Lead native Jetpack Compose architecture, low-memory media performance, and reliable multi-account push handling.',
+    summary: 'Own Jetpack Compose architecture, low-memory media pipelines, and multi-account push routing on Android.',
   },
   {
     id: 'senior-ios-swiftui',
@@ -892,7 +1007,7 @@ export const CAREER_OPENINGS: CareerOpening[] = [
     team: 'Mobile (Kotlin & Swift)',
     location: 'Lagos / Remote',
     type: 'Full-time',
-    summary: 'Own SwiftUI interfaces, live audio playback, Dynamic Island controls, and seamless parity across iPhone and iPad.',
+    summary: 'Build SwiftUI surfaces, background Spaces playback, Dynamic Island activities, and iPad layouts.',
   },
   {
     id: 'rust-lean-core',
@@ -900,7 +1015,7 @@ export const CAREER_OPENINGS: CareerOpening[] = [
     team: 'Rust & Backend',
     location: 'Remote',
     type: 'Full-time',
-    summary: 'Maintain our shared Rust ranking and pricing core across mobile and web, focusing on correctness and performance.',
+    summary: 'Develop and verify our shared Rust ranking and integer pricing engine across Android, iOS, and WebAssembly.',
   },
   {
     id: 'backend-payments',
@@ -908,7 +1023,7 @@ export const CAREER_OPENINGS: CareerOpening[] = [
     team: 'Rust & Backend',
     location: 'Lagos / Hybrid',
     type: 'Full-time',
-    summary: 'Scale real-time messaging infrastructure, transaction ledgers, and Paystack Naira payout reliability.',
+    summary: 'Maintain real-time messaging infrastructure, hash-chained transaction ledgers, and Paystack payout settlement.',
   },
   {
     id: 'motion-brand-designer',
@@ -916,7 +1031,7 @@ export const CAREER_OPENINGS: CareerOpening[] = [
     team: 'Product & Motion',
     location: 'Lagos / Remote',
     type: 'Full-time',
-    summary: 'Design intuitive mobile and web experiences across feeds, Spaces, Squads, and creator wallet flows.',
+    summary: 'Design clear, high-contrast mobile and desktop interfaces across feeds, Spaces, Squads, and creator monetization.',
   },
   {
     id: 'trust-safety-lead',
@@ -924,7 +1039,7 @@ export const CAREER_OPENINGS: CareerOpening[] = [
     team: 'Trust & Safety',
     location: 'Lagos / Remote',
     type: 'Full-time',
-    summary: 'Oversee campus community safety programs, moderation policy enforcement, and user appeal workflows.',
+    summary: 'Run moderation operations, campus safety escalation, impersonation review, and user appeals.',
   },
 ];
 
@@ -938,64 +1053,69 @@ export interface HelpCategory {
 export const HELP_CENTER_CATEGORIES: HelpCategory[] = [
   {
     id: 'getting-started',
-    title: 'Getting Started & Multiple Accounts',
-    description: 'Set up your profile, pick your campus, and switch between saved accounts.',
+    title: 'Accounts, Waitlist & Multi-Account',
+    description: 'Username reservations, onboarding, and managing multiple accounts on one phone.',
     articles: [
+      {
+        title: 'How does username reservation on the waitlist work?',
+        answer:
+          'You can reserve one @username per email address and phone number on kruzsocial.xyz. Other people see the handle as reserved until you sign up in Kruz with the exact same email and phone number to claim it.',
+      },
       {
         title: 'How do I switch between multiple accounts on one phone?',
         answer:
-          'You can stay signed into up to 10 accounts in Settings → Accounts. When a notification arrives for one of your saved accounts, tapping it switches you directly to that profile and opens the message or post.',
+          'You can remain signed into up to 10 accounts under Settings → Accounts. Tapping an incoming notification automatically switches you to the matching account and opens the thread or post.',
       },
       {
-        title: 'Which campuses are available on Kruz?',
+        title: 'Which campuses and hubs are supported?',
         answer:
-          'Kruz supports dedicated campus feeds and Squads for UNILAG, UI, OAU, UNN, ABU, FUTA, Covenant, LASU, UNIBEN, Babcock, and a growing list of student communities.',
+          'Kruz includes dedicated hubs for major Nigerian campuses and cities, and you can browse or create topic-based Squads from any location.',
       },
     ],
   },
   {
     id: 'spaces-reels',
     title: 'Squads, Reels, Spaces & VibeMatch',
-    description: 'Hosting live audio rooms, sharing Reels, and posting with Mask Mode.',
+    description: 'Live audio rooms, recorded replays, Mask Mode, and Squad tags.',
     articles: [
       {
         title: 'How do Kruz Spaces and Replays work?',
         answer:
-          'Start a live audio room immediately or schedule one for your Squad. Hosts can invite co-hosts, approve speakers, and save recorded replays so members can listen later.',
+          'Start a live audio room immediately or schedule one ahead of time. Hosts can invite co-hosts, manage speaker requests, and optionally publish a recorded replay when the room ends.',
       },
       {
         title: 'How does Mask Mode work in Squads?',
         answer:
-          'Inside participating campus Squads, toggle Mask Mode before posting to share without showing your public username. All Community Guidelines still apply.',
+          'In participating Squads, enable Mask Mode in the composer to post without displaying your handle to other members. Community Guidelines and moderation still apply.',
       },
     ],
   },
   {
     id: 'wallet-market',
     title: 'Kruz Wallet & Post Market',
-    description: 'Deposits, creator tips, bank withdrawals, and wallet privacy settings.',
+    description: 'Naira deposits, creator tips, bank withdrawals, and wallet privacy.',
     articles: [
       {
         title: 'What is the difference between the Naira Wallet and Kruz Points?',
         answer:
-          'Your Naira Cash Wallet handles real deposits, peer-to-peer transfers, creator tips, Squad subscriptions, and bank withdrawals via Paystack with downloadable receipts. Kruz Points (KZ) are non-cash community points.',
+          'Your Naira Cash Wallet handles real deposits, peer-to-peer transfers, creator tips, Squad subscriptions, and Paystack bank withdrawals with downloadable receipts. Kruz Points (KZ) are non-cash platform points.',
       },
       {
         title: 'How do I hide my balance or set a Wallet PIN?',
         answer:
-          'Tap the Eye icon in Wallet to hide your balance on screen anytime, and visit Settings → Security to set a personal PIN for transfers and withdrawals.',
+          'Tap the visibility toggle in Wallet to mask balances on screen, and set a withdrawal PIN in Settings → Security.',
       },
     ],
   },
   {
     id: 'privacy-safety',
     title: 'Privacy, Messaging & Reporting',
-    description: 'Message Requests, blocking, and confidential safety reports.',
+    description: 'Message Requests, blocking, contact sync, and safety reports.',
     articles: [
       {
         title: 'How do I filter messages from people I do not follow?',
         answer:
-          'Open Settings → Privacy → DM Privacy to route messages from unfamiliar accounts into Message Requests before they reach your main inbox.',
+          'Open Settings → Privacy → DM Privacy to route messages from non-followers into Message Requests before they appear in your primary inbox.',
       },
     ],
   },
@@ -1014,49 +1134,49 @@ export const FAQ_ITEMS: FaqItem[] = [
     category: 'General',
     question: 'What is Kruz?',
     answer:
-      'Kruz is a social app for Android, iOS, and the web that brings together posts, campus Squads, short video Reels, live audio Spaces, private messaging, and direct creator support.',
+      'Kruz is a social platform for Android, iOS, and the web combining posts, campus Squads, short video Reels, live audio Spaces, private messaging, and direct creator monetization.',
   },
   {
     id: 'is-kruz-free',
     category: 'General',
     question: 'Is Kruz free to use?',
     answer:
-      'Yes. Joining Kruz, posting, joining Squads, watching Reels, hosting live audio Spaces, and messaging friends are all free across Android, iOS, and app.kruzsocial.xyz.',
+      'Yes. Creating an account, posting, joining Squads, watching Reels, hosting live Spaces, and messaging friends are free across Android, iOS, and app.kruzsocial.xyz.',
   },
   {
     id: 'post-market-faq',
     category: 'Economy',
     question: 'How do the Post Market and Kruz Wallet work?',
     answer:
-      'Your Kruz Wallet lets you deposit Naira, tip creators, join paid Squads, and withdraw to your bank account through Paystack with downloadable receipts. Non-cash Kruz Points (KZ) power community rewards and Post Market activity.',
+      'The Kruz Wallet supports Naira deposits, creator tips, paid Squad subscriptions, and Paystack bank withdrawals with verifiable receipts. Non-cash Kruz Points (KZ) power community rewards and Post Market activity.',
   },
   {
     id: 'dm-privacy-faq',
     category: 'Safety',
-    question: 'How do Message Requests and Mask Mode protect users?',
+    question: 'How do Message Requests and Mask Mode work?',
     answer:
-      'Message Requests keep unfamiliar senders out of your primary inbox until you approve them. Mask Mode lets you post anonymously inside participating Squads while remaining reportable and moderated under our Community Guidelines.',
+      'Message Requests separate messages from accounts you do not follow until you accept them. Mask Mode lets you post anonymously inside participating Squads while remaining accountable under our Community Guidelines.',
   },
   {
     id: 'low-ram-faq',
     category: 'Engineering',
-    question: 'Does Kruz work smoothly on older or budget smartphones?',
+    question: 'Does Kruz run well on budget or older phones?',
     answer:
-      'Yes. Because Kruz is built natively for Android and iOS with strict memory optimization, it stays fast and dependable even on phones with 2 GB of RAM.',
+      'Yes. Kruz is built natively in Kotlin for Android and SwiftUI for iOS with strict memory budgets so scrolling, video, and live audio stay smooth on 2 GB RAM devices.',
   },
   {
     id: 'ten-accounts-faq',
     category: 'General',
-    question: 'Can I stay logged into multiple accounts at once?',
+    question: 'Can I manage multiple accounts on one device?',
     answer:
-      'Yes. You can save up to 10 accounts on one device and switch between them effortlessly, including directly from incoming notifications.',
+      'Yes. You can stay signed into up to 10 accounts on one device, and tapping a push notification switches directly to the account it belongs to.',
   },
   {
     id: 'medals-faq',
     category: 'Engineering',
     question: 'What are Kruz Achievement Medals?',
     answer:
-      'Achievement Medals are collectible 3D profile badges earned through community milestones, campus activity, and creator streaks across Android, iOS, and Web.',
+      'Achievement Medals are profile badges earned through verified community, creator, and campus milestones across Android, iOS, and Web.',
   },
 ];
 
@@ -1151,7 +1271,7 @@ export function validateContactForm(input: {
     return { valid: false, error: 'Please enter a valid email address.' };
   }
   if (input.message.trim().length < 10) {
-    return { valid: false, error: 'Please share a bit more detail (at least 10 characters).' };
+    return { valid: false, error: 'Please provide at least 10 characters of detail.' };
   }
   return { valid: true };
 }

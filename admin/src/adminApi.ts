@@ -194,6 +194,49 @@ async function trySupabaseV81Fallback<T>(
     }
   }
 
+  if (pathname === '/v1/admin/reserved-handles') {
+    if (method === 'GET') {
+      const status = parsedUrl.searchParams.get('status') || null;
+      const q = parsedUrl.searchParams.get('q') || '';
+      const limit = Math.min(500, Math.max(1, Number(parsedUrl.searchParams.get('limit') || 200)));
+      const rpc = await callSupabaseAdminRpc(
+        'admin_list_reserved_usernames',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: { ok: true, data: rpc.data } as T };
+    }
+    if (method === 'POST') {
+      const body = parseBodyJson(options);
+      const rpc = await callSupabaseAdminRpc(
+        'admin_upsert_reserved_username',
+        {
+          p_handle: String(body.handle || ''),
+          p_category: String(body.category || 'public_figure'),
+          p_entity_name: String(body.entity_name ?? body.entityName ?? ''),
+          p_status: String(body.status || 'active'),
+          p_assigned_email: body.assigned_email ?? body.assignedEmail ?? null,
+          p_assigned_phone_e164: body.assigned_phone_e164 ?? body.assignedPhoneE164 ?? null,
+          p_notes: String(body.notes || ''),
+        },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+        return { ok: false, status: 400, error: String(rpc.data.error || 'Could not save reserved handle') };
+      }
+      return { ok: true, data: rpc.data as T };
+    }
+    if (method === 'DELETE') {
+      const body = parseBodyJson(options);
+      const handle = String(parsedUrl.searchParams.get('handle') || body.handle || '').trim();
+      const rpc = await callSupabaseAdminRpc('admin_delete_reserved_username', { p_handle: handle }, session.accessToken);
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: rpc.data as T };
+    }
+  }
+
   if (pathname === '/v1/admin/blog') {
     if (method === 'GET') {
       const status = parsedUrl.searchParams.get('status') || null;

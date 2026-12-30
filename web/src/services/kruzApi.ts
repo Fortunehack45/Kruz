@@ -1206,7 +1206,7 @@ export interface HandleCheckResult {
   handle: string;
   valid: boolean;
   available: boolean;
-  reason: 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'taken' | 'reserved' | 'invalid' | 'error';
+  reason: 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'public_figure_reserved' | 'taken' | 'reserved' | 'invalid' | 'error';
   reserved_for_you?: boolean;
   message?: string;
 }
@@ -1237,7 +1237,7 @@ export async function checkHandleAvailabilityWeb(
       reserved_for_you?: boolean;
       message?: string;
     };
-    const validReasons = ['available', 'reserved_for_you', 'waitlist_reserved', 'taken', 'reserved', 'invalid'] as const;
+    const validReasons = ['available', 'reserved_for_you', 'waitlist_reserved', 'public_figure_reserved', 'taken', 'reserved', 'invalid'] as const;
     const reason = (validReasons as readonly string[]).includes(obj.reason || '')
       ? (obj.reason as HandleCheckResult['reason'])
       : 'error';

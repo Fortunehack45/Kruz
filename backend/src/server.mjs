@@ -69,6 +69,56 @@ import {
 } from './ogRenderer.mjs';
 import { drainPushOutboxNow, getPushHealth, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
 import { startSchedulerWorker } from './schedulerWorker.mjs';
+import { detectNotableHandle } from './notabilityDetector.mjs';
+
+async function checkHandleWithDynamicNotability(rawHandle, emailParam = null, phoneParam = null) {
+  const email = emailParam ? String(emailParam).trim().toLowerCase() : null;
+  const phone = phoneParam ? String(phoneParam).trim() : null;
+  const rpc = await callSupabaseRpc('check_handle_availability', {
+    p_handle: rawHandle,
+    p_email: email || null,
+    p_phone_e164: phone || null,
+  });
+  if (!rpc.ok || !rpc.data) return rpc;
+
+  const data = rpc.data;
+  if (data.available && !data.override_allowed && !data.cached_notability_clear) {
+    const det = await detectNotableHandle(data.handle || rawHandle);
+    if (!det.uncertain && !det.skipped) {
+      void callSupabaseRpcService('service_upsert_notability_result', {
+        p_handle: det.handle,
+        p_is_notable: Boolean(det.reserved),
+        p_category: det.category || 'public_figure',
+        p_entity_name: det.entity_name || '',
+        p_entity_id: det.entity_id || null,
+        p_confidence: det.confidence ?? 0,
+        p_sitelinks_count: det.sitelinks_count ?? 0,
+        p_match_reason: det.match_reason || '',
+        p_metadata: det.reserved ? { detected_via: 'backend_live' } : {},
+      }).catch(() => {});
+    }
+    if (det.reserved) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          ...data,
+          handle: det.handle,
+          valid: true,
+          available: false,
+          reason: det.category === 'official' ? 'reserved' : 'public_figure_reserved',
+          reserved_category: det.category,
+          reserved_for_you: false,
+          message:
+            det.category === 'official'
+              ? 'This username is reserved by Kruz. Please choose another.'
+              : `@${det.handle} is reserved for a notable public figure or brand. If this is you, contact verification to claim it.`,
+        },
+      };
+    }
+  }
+  return rpc;
+}
 
 const DEV_ERROR_RE = /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|invalid input syntax|\buuid\b|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d|econnrefused|enotfound|etimedout|fetch failed|socket hang up)/i;
 function sanitizeUserError(raw, fallback = 'Something went wrong. Please try again.') {
@@ -1201,6 +1251,53 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
+    // ─── v82 Admin Reserved Usernames Routes ──────────────────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/admin/reserved-handles') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const status = url.searchParams.get('status') || null;
+      const q = url.searchParams.get('q') || '';
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') || 200)));
+      const rpc = await callSupabaseRpc(
+        'admin_list_reserved_usernames',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/reserved-handles') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'admin_upsert_reserved_username',
+        {
+          p_handle: String(body.handle || ''),
+          p_category: String(body.category || 'public_figure'),
+          p_entity_name: String(body.entity_name ?? body.entityName ?? ''),
+          p_status: String(body.status || 'active'),
+          p_assigned_email: body.assigned_email ?? body.assignedEmail ?? null,
+          p_assigned_phone_e164: body.assigned_phone_e164 ?? body.assignedPhoneE164 ?? null,
+          p_notes: String(body.notes || ''),
+        },
+        auth.token,
+      );
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/v1/admin/reserved-handles') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req).catch(() => ({}));
+      const handle = String(url.searchParams.get('handle') || body.handle || '').trim();
+      if (!handle) return sendJson(req, res, 400, { ok: false, error: 'Missing handle.' });
+      const rpc = await callSupabaseRpc('admin_delete_reserved_username', { p_handle: handle }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
     if (req.method === 'GET' && url.pathname === '/v1/admin/blog') {
       const auth = await requireAdmin(req, res);
       if (!auth) return;
@@ -2042,11 +2139,11 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (metadata.handle) {
-        const handleCheck = await callSupabaseRpc('check_handle_availability', {
-          p_handle: String(metadata.handle),
-          p_email: optionalEmail,
-          p_phone_e164: phoneE164,
-        });
+        const handleCheck = await checkHandleWithDynamicNotability(
+          String(metadata.handle),
+          optionalEmail,
+          phoneE164,
+        );
         if (handleCheck.ok && handleCheck.data && handleCheck.data.available === false) {
           return sendJson(req, res, 409, {
             ok: false,
@@ -2147,11 +2244,7 @@ const server = http.createServer(async (req, res) => {
       const rawHandle = url.searchParams.get('handle') || '';
       const emailParam = url.searchParams.get('email') || null;
       const phoneParam = url.searchParams.get('phone_e164') || url.searchParams.get('phone') || null;
-      const rpc = await callSupabaseRpc('check_handle_availability', {
-        p_handle: rawHandle,
-        p_email: emailParam ? emailParam.trim().toLowerCase() : null,
-        p_phone_e164: phoneParam ? phoneParam.trim() : null,
-      });
+      const rpc = await checkHandleWithDynamicNotability(rawHandle, emailParam, phoneParam);
       if (!rpc.ok || !rpc.data) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not check username availability' });
       }
@@ -2171,11 +2264,7 @@ const server = http.createServer(async (req, res) => {
       const rawHandle = url.searchParams.get('handle') || '';
       const emailParam = url.searchParams.get('email') || null;
       const phoneParam = url.searchParams.get('phone_e164') || url.searchParams.get('phone') || null;
-      const rpc = await callSupabaseRpc('check_handle_availability', {
-        p_handle: rawHandle,
-        p_email: emailParam ? emailParam.trim().toLowerCase() : null,
-        p_phone_e164: phoneParam ? phoneParam.trim() : null,
-      });
+      const rpc = await checkHandleWithDynamicNotability(rawHandle, emailParam, phoneParam);
       if (!rpc.ok || !rpc.data) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not check username availability' });
       }
@@ -2188,6 +2277,18 @@ const server = http.createServer(async (req, res) => {
       const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
       if (!phoneE164) {
         return sendJson(req, res, 400, { ok: false, reason: 'invalid_phone', error: 'Please enter a valid phone number with country code.' });
+      }
+      const handleCheck = await checkHandleWithDynamicNotability(
+        String(body.handle || ''),
+        String(body.email || ''),
+        phoneE164,
+      );
+      if (handleCheck.ok && handleCheck.data && handleCheck.data.available === false) {
+        return sendJson(req, res, 409, {
+          ok: false,
+          reason: handleCheck.data.reason || 'taken',
+          error: handleCheck.data.message || 'This username is not available. Please choose another.',
+        });
       }
       const rpc = await callSupabaseRpc('reserve_waitlist_username', {
         p_handle: String(body.handle || ''),
