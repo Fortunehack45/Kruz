@@ -519,86 +519,100 @@ fun SquadsScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Row(
-                                modifier = Modifier.width(96.dp).height(34.dp).clip(CircleShape).background(voteBg),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Box(
-                                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(activePost.id, 1) },
-                                    contentAlignment = Alignment.Center,
+                                Row(
+                                    modifier = Modifier.width(86.dp).height(34.dp).clip(CircleShape).background(voteBg),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    KruzVoteArrow(
-                                        up = true,
-                                        filled = activePost.userVote == 1,
-                                        tint = voteInk,
-                                        size = 16.dp,
-                                    )
+                                    Box(
+                                        modifier = Modifier.width(26.dp).fillMaxHeight().clickable { onVote(activePost.id, 1) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        KruzVoteArrow(
+                                            up = true,
+                                            filled = activePost.userVote == 1,
+                                            tint = voteInk,
+                                            size = 15.dp,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            com.kruz.app.ui.components.formatVoteScore(activePost.score),
+                                            color = voteInk,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier.width(26.dp).fillMaxHeight().clickable { onVote(activePost.id, -1) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        KruzVoteArrow(
+                                            up = false,
+                                            filled = activePost.userVote == -1,
+                                            tint = voteInk,
+                                            size = 15.dp,
+                                        )
+                                    }
                                 }
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.Center,
+                                Row(
+                                    modifier = Modifier.height(34.dp).clip(CircleShape).background(p.bgCard).clickable { replyTarget = null }.padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
+                                    Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(14.5.dp))
+                                    Text("$totalCount", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (activePost.reposted) p.emerald.copy(alpha = 0.14f) else p.bgCard)
+                                        .clickable { onOpenRepostMenu(activePost) }
+                                        .padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        if (activePost.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
+                                        contentDescription = "Repost or quote",
+                                        tint = if (activePost.reposted) p.emerald else p.inkPrimary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
                                     Text(
-                                        com.kruz.app.ui.components.formatVoteScore(activePost.score),
-                                        color = voteInk,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
+                                        "${activePost.reposts}",
+                                        color = if (activePost.reposted) p.emerald else p.inkPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         softWrap = false,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
                                     )
                                 }
-                                Box(
-                                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(activePost.id, -1) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    KruzVoteArrow(
-                                        up = false,
-                                        filled = activePost.userVote == -1,
-                                        tint = voteInk,
-                                        size = 16.dp,
-                                    )
-                                }
+                                KruzMarketPill(onClick = { onOpenPostMarket(activePost) }, compactSquad = true)
                             }
-                            Row(
-                                modifier = Modifier.height(34.dp).clip(CircleShape).background(p.bgCard).clickable { replyTarget = null }.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
-                                Text("$totalCount", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                            Row(
+                            Box(
                                 modifier = Modifier
+                                    .width(36.dp)
                                     .height(34.dp)
                                     .clip(CircleShape)
-                                    .background(if (activePost.reposted) p.emerald.copy(alpha = 0.14f) else p.bgCard)
-                                    .clickable { onOpenRepostMenu(activePost) }
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    if (activePost.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
-                                    contentDescription = "Repost or quote",
-                                    tint = if (activePost.reposted) p.emerald else p.inkPrimary,
-                                    modifier = Modifier.size(14.5.dp),
-                                )
-                                Text(
-                                    "${activePost.reposts}",
-                                    color = if (activePost.reposted) p.emerald else p.inkPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            KruzMarketPill(onClick = { onOpenPostMarket(activePost) }, compactSquad = true)
-                            Spacer(Modifier.weight(1f))
-                            Box(
-                                modifier = Modifier.height(34.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenShareSheet(activePost) }.padding(horizontal = 11.dp),
+                                    .background(p.bgCard)
+                                    .clickable { onOpenShareSheet(activePost) },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(KruzIcons.ShareFat, contentDescription = "Share", tint = p.inkPrimary, modifier = Modifier.size(15.dp))

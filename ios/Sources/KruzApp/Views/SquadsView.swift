@@ -402,72 +402,78 @@ struct SquadsView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Button {
-                        let prev = val.userVote
-                        let next = nextSquadVote(current: prev, direction: 1)
-                        let upDelta = (next == 1 ? 1 : 0) - (prev == 1 ? 1 : 0)
-                        let downDelta = (next == -1 ? 1 : 0) - (prev == -1 ? 1 : 0)
-                        item.wrappedValue.score = max(0, val.score + upDelta)
-                        item.wrappedValue.downvotes = max(0, val.downvotes + downDelta)
-                        item.wrappedValue.userVote = next
-                        Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
-                    } label: {
-                        Image(systemName: val.userVote == 1 ? "arrowshape.up.fill" : "arrowshape.up")
-                            .foregroundColor(val.userVote == 1 ? palette.upvote : palette.inkSecondary)
-                    }
-                    Text("\(val.score)")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(val.userVote == 1 ? palette.upvote : (val.userVote == -1 ? palette.downvote : palette.inkSecondary))
-                    Button {
-                        let prev = val.userVote
-                        let next = nextSquadVote(current: prev, direction: -1)
-                        let upDelta = (next == 1 ? 1 : 0) - (prev == 1 ? 1 : 0)
-                        let downDelta = (next == -1 ? 1 : 0) - (prev == -1 ? 1 : 0)
-                        item.wrappedValue.score = max(0, val.score + upDelta)
-                        item.wrappedValue.downvotes = max(0, val.downvotes + downDelta)
-                        item.wrappedValue.userVote = next
-                        Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
-                    } label: {
-                        Image(systemName: val.userVote == -1 ? "arrowshape.down.fill" : "arrowshape.down")
-                            .foregroundColor(val.userVote == -1 ? palette.downvote : palette.inkSecondary)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
-
-                Button { openPostId = val.id } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "bubble.left")
-                        Text("\(max(val.commentCount, val.comments.reduce(0) { $0 + countTree($1) }))")
-                    }
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(palette.inkSecondary)
-                    .padding(.horizontal, 11)
-                    .frame(height: 30)
-                    .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Spacer()
-
-                if !val.anonymousMask && !currentUserHandle.isEmpty && val.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
-                   let cb = onOpenPostAnalytics {
-                    Button { cb(val.id) } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "chart.bar")
-                            Text("\(val.views)")
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            Button {
+                                let prev = val.userVote
+                                let next = nextSquadVote(current: prev, direction: 1)
+                                let upDelta = (next == 1 ? 1 : 0) - (prev == 1 ? 1 : 0)
+                                let downDelta = (next == -1 ? 1 : 0) - (prev == -1 ? 1 : 0)
+                                item.wrappedValue.score = max(0, val.score + upDelta)
+                                item.wrappedValue.downvotes = max(0, val.downvotes + downDelta)
+                                item.wrappedValue.userVote = next
+                                Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
+                            } label: {
+                                Image(systemName: val.userVote == 1 ? "arrowshape.up.fill" : "arrowshape.up")
+                                    .foregroundColor(val.userVote == 1 ? palette.upvote : palette.inkSecondary)
+                            }
+                            Text("\(val.score)")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(val.userVote == 1 ? palette.upvote : (val.userVote == -1 ? palette.downvote : palette.inkSecondary))
+                                .lineLimit(1)
+                            Button {
+                                let prev = val.userVote
+                                let next = nextSquadVote(current: prev, direction: -1)
+                                let upDelta = (next == 1 ? 1 : 0) - (prev == 1 ? 1 : 0)
+                                let downDelta = (next == -1 ? 1 : 0) - (prev == -1 ? 1 : 0)
+                                item.wrappedValue.score = max(0, val.score + upDelta)
+                                item.wrappedValue.downvotes = max(0, val.downvotes + downDelta)
+                                item.wrappedValue.userVote = next
+                                Task { _ = await KruzBackendClient.shared.setSquadVote(postId: val.id, direction: next) }
+                            } label: {
+                                Image(systemName: val.userVote == -1 ? "arrowshape.down.fill" : "arrowshape.down")
+                                    .foregroundColor(val.userVote == -1 ? palette.downvote : palette.inkSecondary)
+                            }
                         }
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.inkSecondary)
                         .padding(.horizontal, 10)
                         .frame(height: 30)
                         .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+
+                        Button { openPostId = val.id } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "bubble.left")
+                                Text("\(max(val.commentCount, val.comments.reduce(0) { $0 + countTree($1) }))")
+                                    .lineLimit(1)
+                            }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(palette.inkSecondary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+
+                        if !val.anonymousMask && !currentUserHandle.isEmpty && val.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
+                           let cb = onOpenPostAnalytics {
+                            Button { cb(val.id) } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chart.bar")
+                                    Text("\(val.views)")
+                                        .lineLimit(1)
+                                }
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(palette.inkSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 30)
+                                .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 Button {
                     item.wrappedValue.bookmarked.toggle()
@@ -481,6 +487,7 @@ struct SquadsView: View {
                         .overlay(Circle().stroke(palette.borderHairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
 
                 Button {
                     if val.crosspostedTo != nil || val.crosspostSourceId != nil {
@@ -492,11 +499,11 @@ struct SquadsView: View {
                     Image(systemName: val.crosspostedTo != nil || val.crosspostSourceId != nil ? "arrow.uturn.backward" : "arrowshape.turn.up.right")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(val.crosspostedTo != nil || val.crosspostSourceId != nil ? palette.brand : palette.inkSecondary)
-                        .padding(.horizontal, 11)
-                        .frame(height: 30)
+                        .frame(width: 34, height: 30)
                         .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                .fixedSize()
             }
         }
         .padding(16)
@@ -661,29 +668,36 @@ struct SquadsView: View {
                         ForEach(p.effectiveMedia) { m in
                             KruzMediaFrame(imageName: m.imageName.isEmpty ? nil : m.imageName, urlString: m.url, isVideo: m.isVideo)
                         }
-                        HStack(spacing: 8) {
-                            Text("↑ \(p.score) ↓")
-                                .font(.system(size: 12.5, weight: .bold))
-                                .padding(.horizontal, 11).frame(height: 34)
-                                .background(palette.bgCard).clipShape(Capsule())
-                            Label("\(totalCount)", systemImage: "bubble.left")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .padding(.horizontal, 11).frame(height: 34)
-                                .background(palette.bgCard).clipShape(Capsule())
-                            if !p.anonymousMask && !currentUserHandle.isEmpty && p.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
-                               let cb = onOpenPostAnalytics {
-                                Button { cb(p.id) } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "chart.bar")
-                                        Text("\(p.views)")
+                        HStack(spacing: 6) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    Text("↑ \(p.score) ↓")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 10).frame(height: 34)
+                                        .background(palette.bgCard).clipShape(Capsule())
+                                    Label("\(totalCount)", systemImage: "bubble.left")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 10).frame(height: 34)
+                                        .background(palette.bgCard).clipShape(Capsule())
+                                    if !p.anonymousMask && !currentUserHandle.isEmpty && p.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
+                                       let cb = onOpenPostAnalytics {
+                                        Button { cb(p.id) } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "chart.bar")
+                                                Text("\(p.views)")
+                                                    .lineLimit(1)
+                                            }
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .padding(.horizontal, 10).frame(height: 34)
+                                            .background(palette.bgCard).clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .padding(.horizontal, 11).frame(height: 34)
-                                    .background(palette.bgCard).clipShape(Capsule())
                                 }
-                                .buttonStyle(.plain)
                             }
-                            Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             Button { onShareThread(p) } label: {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.system(size: 13, weight: .semibold))
@@ -691,6 +705,7 @@ struct SquadsView: View {
                                     .background(palette.bgCard).clipShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .fixedSize()
                         }
                         .foregroundColor(palette.inkPrimary)
                         .padding(.top, 4)

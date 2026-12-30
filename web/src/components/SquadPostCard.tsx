@@ -397,78 +397,79 @@ export function SquadPostCard({
       ) : null}
 
       <div className="r-actions" onClick={(e) => e.stopPropagation()}>
-        <div className={`r-vote-pill ${voteClass}`}>
+        <div className="r-actions-scroll">
+          <div className={`r-vote-pill ${voteClass}`}>
+            <button
+              type="button"
+              className="r-vote-btn"
+              onClick={() => onVote?.(post.id, 1)}
+              aria-label={post.userVote === 1 ? 'Remove upvote' : 'Upvote'}
+              aria-pressed={post.userVote === 1}
+            >
+              <VoteUpGlyph size={15} active={post.userVote === 1} />
+            </button>
+            <span className="r-vote-count">{formatVoteScore(post.score)}</span>
+            <button
+              type="button"
+              className="r-vote-btn"
+              onClick={() => onVote?.(post.id, -1)}
+              aria-label={post.userVote === -1 ? 'Remove downvote' : 'Downvote'}
+              aria-pressed={post.userVote === -1}
+            >
+              <VoteDownGlyph size={15} active={post.userVote === -1} />
+            </button>
+          </div>
+
+          <button type="button" className="r-pill" onClick={() => onOpenPost?.(post.id)}>
+            <ChatCircle size={14.5} weight="regular" />
+            {count}
+          </button>
+
           <button
             type="button"
-            className="r-vote-btn"
-            onClick={() => onVote?.(post.id, 1)}
-            aria-label={post.userVote === 1 ? 'Remove upvote' : 'Upvote'}
-            aria-pressed={post.userVote === 1}
+            className="r-pill"
+            onClick={() => onOpenRepostMenu?.(post)}
+            style={{
+              gap: 3.5,
+              background: post.reposted ? 'rgba(16,185,129,0.14)' : undefined,
+              color: post.reposted ? 'var(--emerald)' : undefined,
+            }}
+            aria-label="Repost or quote"
           >
-            <VoteUpGlyph size={16} active={post.userVote === 1} />
+            <Repeat size={14} weight={post.reposted ? 'bold' : 'regular'} />
+            {post.reposts ?? 0}
           </button>
-          <span className="r-vote-count">{formatVoteScore(post.score)}</span>
-          <button
-            type="button"
-            className="r-vote-btn"
-            onClick={() => onVote?.(post.id, -1)}
-            aria-label={post.userVote === -1 ? 'Remove downvote' : 'Downvote'}
-            aria-pressed={post.userVote === -1}
-          >
-            <VoteDownGlyph size={16} active={post.userVote === -1} />
-          </button>
+
+          {onOpenPostMarket && (
+            <button
+              type="button"
+              className="r-pill"
+              onClick={() => onOpenPostMarket(post)}
+              style={{ gap: 3.5 }}
+              aria-label="Open KZ post market"
+            >
+              <KzCoinMark size={12} />
+              KZ
+            </button>
+          )}
+
+          {isOwn && onOpenPostAnalytics && (
+            <button
+              type="button"
+              className="r-pill"
+              onClick={() => onOpenPostAnalytics(post.id)}
+              style={{ gap: 3.5 }}
+              aria-label="Post analytics"
+            >
+              <ChartBar size={13.5} weight="bold" />
+              {formatVoteScore(post.views ?? 0)}
+            </button>
+          )}
         </div>
 
-        <button type="button" className="r-pill" onClick={() => onOpenPost?.(post.id)}>
-          <ChatCircle size={15} weight="regular" />
-          {count}
-        </button>
-
         <button
           type="button"
-          className="r-pill"
-          onClick={() => onOpenRepostMenu?.(post)}
-          style={{
-            gap: 4,
-            background: post.reposted ? 'rgba(16,185,129,0.14)' : undefined,
-            color: post.reposted ? 'var(--emerald)' : undefined,
-          }}
-          aria-label="Repost or quote"
-        >
-          <Repeat size={14.5} weight={post.reposted ? 'bold' : 'regular'} />
-          {post.reposts ?? 0}
-        </button>
-
-        {onOpenPostMarket && (
-          <button
-            type="button"
-            className="r-pill"
-            onClick={() => onOpenPostMarket(post)}
-            style={{ gap: 5 }}
-            aria-label="Open KZ post market"
-          >
-            <KzCoinMark size={13} />
-            KZ
-          </button>
-        )}
-
-        {isOwn && onOpenPostAnalytics && (
-          <button
-            type="button"
-            className="r-pill"
-            onClick={() => onOpenPostAnalytics(post.id)}
-            style={{ gap: 4 }}
-            aria-label="Post analytics"
-          >
-            <ChartBar size={14} weight="bold" />
-            {formatVoteScore(post.views ?? 0)}
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="r-pill"
-          style={{ marginLeft: 'auto' }}
+          className="r-pill r-share-btn"
           onClick={() => onOpenShareSheet?.(post)}
           aria-label="Share"
         >

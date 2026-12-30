@@ -1094,60 +1094,62 @@ export function SquadsView({
               </div>
             ) : null}
             <div className="r-actions" style={{ marginTop: 4 }}>
-              <div className={`r-vote-pill ${voteClass}`} style={{ height: 34 }}>
-                <button className="r-vote-btn" onClick={() => onVote(activePost.id, 1)} aria-label="Upvote">
-                  <VoteUpGlyph size={16} active={activePost.userVote === 1} />
+              <div className="r-actions-scroll">
+                <div className={`r-vote-pill ${voteClass}`} style={{ height: 34 }}>
+                  <button className="r-vote-btn" onClick={() => onVote(activePost.id, 1)} aria-label="Upvote">
+                    <VoteUpGlyph size={15} active={activePost.userVote === 1} />
+                  </button>
+                  <span className="r-vote-count">{formatVoteScore(activePost.score)}</span>
+                  <button className="r-vote-btn" onClick={() => onVote(activePost.id, -1)} aria-label="Downvote">
+                    <VoteDownGlyph size={15} active={activePost.userVote === -1} />
+                  </button>
+                </div>
+                <button className="r-pill" style={{ height: 34 }} onClick={() => setReplyTarget(null)}>
+                  <ChatCircle size={14.5} />
+                  {totalCount}
                 </button>
-                <span className="r-vote-count">{formatVoteScore(activePost.score)}</span>
-                <button className="r-vote-btn" onClick={() => onVote(activePost.id, -1)} aria-label="Downvote">
-                  <VoteDownGlyph size={16} active={activePost.userVote === -1} />
+                <button
+                  type="button"
+                  className="r-pill"
+                  onClick={() => onOpenRepostMenu?.(activePost)}
+                  style={{
+                    height: 34,
+                    gap: 3.5,
+                    background: activePost.reposted ? 'rgba(16,185,129,0.14)' : undefined,
+                    color: activePost.reposted ? 'var(--emerald)' : undefined,
+                  }}
+                  aria-label="Repost or quote"
+                >
+                  <Repeat size={14} weight={activePost.reposted ? 'bold' : 'regular'} />
+                  {activePost.reposts ?? 0}
                 </button>
+                {onOpenPostMarket && (
+                  <button
+                    type="button"
+                    className="r-pill"
+                    onClick={() => onOpenPostMarket(activePost)}
+                    style={{ height: 34, gap: 3.5 }}
+                    aria-label="Open KZ post market"
+                  >
+                    <KzCoinMark size={12} />
+                    KZ
+                  </button>
+                )}
+                {!opIsAnon && currentUserHandle && activePost.author.toLowerCase() === currentUserHandle.toLowerCase() && onOpenPostAnalytics && (
+                  <button
+                    type="button"
+                    className="r-pill"
+                    onClick={() => onOpenPostAnalytics(activePost.id)}
+                    style={{ height: 34, gap: 3.5 }}
+                    aria-label="View post activity"
+                    title="View post activity"
+                  >
+                    <ChartBar size={13.5} />
+                    {activePost.views ?? 0}
+                  </button>
+                )}
               </div>
-              <button className="r-pill" style={{ height: 34 }} onClick={() => setReplyTarget(null)}>
-                <ChatCircle size={15} />
-                {totalCount}
-              </button>
-              <button
-                type="button"
-                className="r-pill"
-                onClick={() => onOpenRepostMenu?.(activePost)}
-                style={{
-                  height: 34,
-                  gap: 4,
-                  background: activePost.reposted ? 'rgba(16,185,129,0.14)' : undefined,
-                  color: activePost.reposted ? 'var(--emerald)' : undefined,
-                }}
-                aria-label="Repost or quote"
-              >
-                <Repeat size={14.5} weight={activePost.reposted ? 'bold' : 'regular'} />
-                {activePost.reposts ?? 0}
-              </button>
-              {onOpenPostMarket && (
-                <button
-                  type="button"
-                  className="r-pill"
-                  onClick={() => onOpenPostMarket(activePost)}
-                  style={{ height: 34, gap: 5 }}
-                  aria-label="Open KZ post market"
-                >
-                  <KzCoinMark size={13} />
-                  KZ
-                </button>
-              )}
-              {!opIsAnon && currentUserHandle && activePost.author.toLowerCase() === currentUserHandle.toLowerCase() && onOpenPostAnalytics && (
-                <button
-                  type="button"
-                  className="r-pill"
-                  onClick={() => onOpenPostAnalytics(activePost.id)}
-                  style={{ height: 34, gap: 5 }}
-                  aria-label="View post activity"
-                  title="View post activity"
-                >
-                  <ChartBar size={14.5} />
-                  {activePost.views ?? 0}
-                </button>
-              )}
-              <button className="r-pill" style={{ height: 34, marginLeft: 'auto' }} onClick={() => onOpenShareSheet?.(activePost)} aria-label="Share">
+              <button className="r-pill r-share-btn" style={{ height: 34, width: 36, minWidth: 36 }} onClick={() => onOpenShareSheet?.(activePost)} aria-label="Share">
                 <ShareFat size={15} />
               </button>
             </div>

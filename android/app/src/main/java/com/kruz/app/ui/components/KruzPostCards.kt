@@ -6,7 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -343,18 +345,18 @@ fun KruzPulsePostCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(modifier = Modifier.clickable { onOpenPost(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.clickable { onOpenPost(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(KruzIcons.ChatCircle, contentDescription = "Reply", tint = p.inkSecondary, modifier = Modifier.size(18.dp))
-                    if (partReplyTotal > 0) Text("$partReplyTotal", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    if (partReplyTotal > 0) Text("$partReplyTotal", color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
-                Row(modifier = Modifier.clickable { onToggleLike(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(modifier = Modifier.clickable { onToggleLike(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(if (part.liked) KruzIcons.HeartFill else KruzIcons.Heart, contentDescription = "Like", tint = if (part.liked) p.brand else p.inkSecondary, modifier = Modifier.size(18.dp))
-                    Text(fmtCardCount(part.likes), color = if (part.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Text(fmtCardCount(part.likes), color = if (part.liked) p.brand else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
-                Row(modifier = Modifier.clickable { onOpenRepostMenu(part) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(modifier = Modifier.clickable { onOpenRepostMenu(part) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(if (part.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost or quote", tint = if (part.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
-                    Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
                 val displayViews = if (part.id == post.id && viewCountOverride != null) viewCountOverride else part.views
                 val canOpenPartAnalytics = isSelfPost && onOpenPostAnalytics != null
@@ -365,13 +367,13 @@ fun KruzPulsePostCard(
                         Modifier
                     },
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                 ) {
                     Icon(KruzIcons.ChartBar, contentDescription = if (canOpenPartAnalytics) "View post analytics ($displayViews views)" else "$displayViews views", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
-                    Text(fmtCardCount(displayViews), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Text(fmtCardCount(displayViews), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 KruzMarketPill(onClick = { onOpenPostMarket(part) })
                 Icon(
                     if (part.bookmarked) KruzIcons.BookmarkSimpleFill else KruzIcons.BookmarkSimple,
@@ -778,101 +780,115 @@ fun KruzSquadPostCard(
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier.width(96.dp).height(32.dp).clip(CircleShape).background(voteBg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Box(
-                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(item.id, 1) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KruzVoteArrow(
-                        up = true,
-                        filled = item.userVote == 1,
-                        tint = voteInk,
-                        size = 16.dp,
-                    )
-                }
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        formatVoteScore(item.score),
-                        color = voteInk,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-                Box(
-                    modifier = Modifier.width(28.dp).fillMaxHeight().clickable { onVote(item.id, -1) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KruzVoteArrow(
-                        up = false,
-                        filled = item.userVote == -1,
-                        tint = voteInk,
-                        size = 16.dp,
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenPost(item.id) }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(15.dp))
-                Text("$count", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Row(
                 modifier = Modifier
-                    .height(32.dp)
-                    .clip(CircleShape)
-                    .background(if (item.reposted) p.emerald.copy(alpha = 0.14f) else p.bgCard)
-                    .clickable { onOpenRepostMenu(item) }
-                    .padding(horizontal = 10.dp),
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(
-                    if (item.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
-                    contentDescription = "Repost or quote",
-                    tint = if (item.reposted) p.emerald else p.inkPrimary,
-                    modifier = Modifier.size(14.5.dp),
-                )
-                Text(
-                    "${item.reposts}",
-                    color = if (item.reposted) p.emerald else p.inkPrimary,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            KruzMarketPill(onClick = { onOpenPostMarket(item) }, compactSquad = true)
-            if (isSelfSquad && onOpenPostAnalytics != null) {
+                Row(
+                    modifier = Modifier.width(82.dp).height(32.dp).clip(CircleShape).background(voteBg),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box(
+                        modifier = Modifier.width(25.dp).fillMaxHeight().clickable { onVote(item.id, 1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KruzVoteArrow(
+                            up = true,
+                            filled = item.userVote == 1,
+                            tint = voteInk,
+                            size = 15.dp,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            formatVoteScore(item.score),
+                            color = voteInk,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.width(25.dp).fillMaxHeight().clickable { onVote(item.id, -1) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KruzVoteArrow(
+                            up = false,
+                            filled = item.userVote == -1,
+                            tint = voteInk,
+                            size = 15.dp,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenPost(item.id) }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                ) {
+                    Icon(KruzIcons.ChatCircle, contentDescription = "Comments", tint = p.inkPrimary, modifier = Modifier.size(14.5.dp))
+                    Text("$count", color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
                 Row(
                     modifier = Modifier
                         .height(32.dp)
                         .clip(CircleShape)
-                        .background(p.bgCard)
-                        .clickable { onOpenPostAnalytics(item.id) }
-                        .padding(horizontal = 9.dp),
+                        .background(if (item.reposted) p.emerald.copy(alpha = 0.14f) else p.bgCard)
+                        .clickable { onOpenRepostMenu(item) }
+                        .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                 ) {
-                    Icon(KruzIcons.ChartBar, contentDescription = "Post analytics", tint = p.inkSecondary, modifier = Modifier.size(14.dp))
-                    Text(fmtCardCount(item.views), color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(
+                        if (item.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat,
+                        contentDescription = "Repost or quote",
+                        tint = if (item.reposted) p.emerald else p.inkPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        "${item.reposts}",
+                        color = if (item.reposted) p.emerald else p.inkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                KruzMarketPill(onClick = { onOpenPostMarket(item) }, compactSquad = true)
+                if (isSelfSquad && onOpenPostAnalytics != null) {
+                    Row(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(CircleShape)
+                            .background(p.bgCard)
+                            .clickable { onOpenPostAnalytics(item.id) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                    ) {
+                        Icon(KruzIcons.ChartBar, contentDescription = "Post analytics", tint = p.inkSecondary, modifier = Modifier.size(13.5.dp))
+                        Text(fmtCardCount(item.views), color = p.inkSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
                 }
             }
-            Spacer(Modifier.weight(1f))
             Box(
-                modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenShareSheet(item) }.padding(horizontal = 10.dp),
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(32.dp)
+                    .clip(CircleShape)
+                    .background(p.bgCard)
+                    .clickable { onOpenShareSheet(item) },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(KruzIcons.ShareFat, contentDescription = "Share", tint = p.inkPrimary, modifier = Modifier.size(15.dp))

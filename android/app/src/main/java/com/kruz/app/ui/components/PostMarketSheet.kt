@@ -241,9 +241,9 @@ fun KruzMarketPill(
 ) {
     val p = LocalKruzPalette.current
     val h = if (compactSquad) 32.dp else 22.dp
-    val padH = if (compactSquad) 11.dp else 7.dp
-    val iconSz = if (compactSquad) 13.dp else 11.dp
-    val fontSz = if (compactSquad) 12.sp else 10.5.sp
+    val padH = if (compactSquad) 8.dp else 7.dp
+    val iconSz = if (compactSquad) 12.dp else 11.dp
+    val fontSz = if (compactSquad) 11.5.sp else 10.5.sp
     Row(
         modifier = modifier
             .height(h)
@@ -253,10 +253,18 @@ fun KruzMarketPill(
             .clickable(onClick = onClick)
             .padding(horizontal = padH),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compactSquad) 5.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compactSquad) 3.5.dp else 4.dp),
     ) {
         KzCoinMark(size = iconSz)
-        Text("KZ", color = if (compactSquad) p.inkPrimary else p.inkSecondary, fontSize = fontSz, fontWeight = FontWeight.Bold, letterSpacing = 0.2.sp)
+        Text(
+            "KZ",
+            color = if (compactSquad) p.inkPrimary else p.inkSecondary,
+            fontSize = fontSz,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.2.sp,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
