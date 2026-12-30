@@ -8,7 +8,9 @@
     "render:1": "npx remotion render src/index.ts Style1BrandReel ../design-system/motion/kruz-style-1-brand-reel.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
     "render:2": "npx remotion render src/index.ts Style2ElasticMorph ../design-system/motion/kruz-style-2-elastic-morph.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
     "render:3": "npx remotion render src/index.ts Style3BezierMacro ../design-system/motion/kruz-style-3-bezier-macro.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
-    "render:4": "npx remotion render src/index.ts Style4MatchCut ../design-system/motion/kruz-style-4-match-cut.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle"
+    "render:4": "npx remotion render src/index.ts Style4MatchCut ../design-system/motion/kruz-style-4-match-cut.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --gl=angle",
+    "render:waitlist:vertical": "npx remotion render src/index.ts WaitlistPromoVertical ../design-system/motion/kruz-waitlist-reserve-vertical.mp4 --codec=h264 --crf=15 --pixel-format=yuv420p",
+    "render:waitlist:landscape": "npx remotion render src/index.ts WaitlistPromoLandscape ../design-system/motion/kruz-waitlist-reserve-landscape.mp4 --codec=h264 --crf=15 --pixel-format=yuv420p"
   },
   "dependencies": {
     "@remotion/cli": "^4.0.280",

@@ -2298,6 +2298,8 @@ const server = http.createServer(async (req, res) => {
       if (!phoneE164) {
         return sendJson(req, res, 400, { ok: false, reason: 'invalid_phone', error: 'Please enter a valid phone number with country code.' });
       }
+      const rawFinish = String(body.pass_finish ?? body.passFinish ?? 'flame').trim().toLowerCase();
+      const passFinish = rawFinish === 'obsidian' || rawFinish === 'chalk' ? rawFinish : 'flame';
       const handleCheck = await checkHandleWithDynamicNotability(
         String(body.handle || ''),
         String(body.email || ''),
@@ -2317,11 +2319,71 @@ const server = http.createServer(async (req, res) => {
         p_full_name: String(body.full_name ?? body.fullName ?? ''),
         p_campus: String(body.campus || 'ALL'),
         p_referred_by: body.referred_by ?? body.referredBy ?? null,
+        p_pass_finish: passFinish,
       });
       if (!rpc.ok || !rpc.data) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not reserve username right now.' });
       }
       return sendJson(req, res, rpc.data.ok === false ? 409 : 200, rpc.data);
+    }
+
+    if (req.method === 'PATCH' && url.pathname === '/v1/waitlist/pass-finish') {
+      const body = await readJsonBody(req);
+      const dialCode = String(body.dial_code || body.dialCode || '+234').trim();
+      const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
+      const email = String(body.email || '').trim().toLowerCase();
+      const passFinish = String(body.pass_finish ?? body.passFinish ?? '').trim().toLowerCase();
+      if (!email || !phoneE164) {
+        return sendJson(req, res, 400, { ok: false, error: 'Email and phone number are required.' });
+      }
+      if (passFinish !== 'flame' && passFinish !== 'obsidian' && passFinish !== 'chalk') {
+        return sendJson(req, res, 400, { ok: false, error: 'Pass finish must be flame, obsidian, or chalk.' });
+      }
+      const rpc = await callSupabaseRpc('update_waitlist_pass_finish', {
+        p_email: email,
+        p_phone_e164: phoneE164,
+        p_pass_finish: passFinish,
+      });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not update pass finish.' });
+      }
+      return sendJson(req, res, rpc.data.ok === false ? 404 : 200, rpc.data);
+    }
+
+    const waitlistPassMatch = url.pathname.match(/^\/v1\/waitlist\/pass\/([^/]+)$/);
+    if (req.method === 'GET' && waitlistPassMatch) {
+      const decodedCode = decodeURIComponent(waitlistPassMatch[1] || '').trim();
+      if (!decodedCode) {
+        return sendJson(req, res, 400, { ok: false, error: 'Missing Reserve Pass code.' });
+      }
+      const rpc = await callSupabaseRpc('resolve_waitlist_pass', { p_code: decodedCode });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not resolve Reserve Pass.' });
+      }
+      return sendJson(req, res, rpc.data.ok === false ? 404 : 200, rpc.data);
+    }
+
+    const waitlistInviteMatch = url.pathname.match(/^\/v1\/waitlist\/invite\/([^/]+)$/);
+    if (req.method === 'GET' && waitlistInviteMatch) {
+      const decodedCode = decodeURIComponent(waitlistInviteMatch[1] || '').trim();
+      if (!decodedCode) {
+        return sendJson(req, res, 400, { ok: false, error: 'Missing referral code.' });
+      }
+      const rpc = await callSupabaseRpc('get_waitlist_invite_progress', { p_code: decodedCode });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load invite progress.' });
+      }
+      return sendJson(req, res, rpc.data.ok === false ? 404 : 200, rpc.data);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/referrals/me') {
+      const auth = await requireAuth(req, res);
+      if (!auth) return;
+      const rpc = await callSupabaseRpc('get_my_referral_summary', {}, auth.token);
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load referral summary.' });
+      }
+      return sendJson(req, res, 200, rpc.data);
     }
 
     if (req.method === 'POST' && url.pathname === '/v1/waitlist/lookup') {

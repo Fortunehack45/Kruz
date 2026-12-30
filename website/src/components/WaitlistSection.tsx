@@ -5,9 +5,9 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  Copy,
   Loader2,
 } from 'lucide-react';
+import { WaitlistPassCard } from './WaitlistPassCard';
 import { KRUZ_CAMPUSES } from '../data/yuboData';
 import {
   checkWaitlistHandle,
@@ -17,10 +17,12 @@ import {
   normalizePhoneE164,
   reserveWaitlistUsername,
   suggestWaitlistHandles,
+  updateWaitlistPassFinish,
 } from '../services/kruzWebsiteApi';
 import type {
   HandleCheckResult,
   WaitlistLookupResult,
+  WaitlistPassFinish,
   WaitlistReservationResult,
 } from '../services/kruzWebsiteApi';
 import { useScrollReveal } from '../utils/useScrollReveal';
@@ -132,73 +134,6 @@ const CAMPUS_OPTIONS: BuiltInOption[] = [
   ...KRUZ_CAMPUSES.map((c) => ({ value: c.toUpperCase(), label: c })),
   { value: 'OTHER', label: 'Other' },
 ];
-
-function SpotPass({
-  handle,
-  position,
-  status,
-  referralCode,
-  copied,
-  onCopy,
-  onReset,
-  resetLabel,
-}: {
-  handle: string;
-  position?: number;
-  status?: string;
-  referralCode?: string;
-  copied: boolean;
-  onCopy: (code: string) => void;
-  onReset: () => void;
-  resetLabel: string;
-}) {
-  return (
-    <div className="rounded-[32px] bg-[#FF5A36] text-[#0C0C0E] p-7 sm:p-9 animate-yubo-fade-slide">
-      <div className="flex items-center justify-between gap-4">
-        <span className="font-yubo-condensed text-[22px] sm:text-[24px] tracking-wide leading-none">
-          {position ? `SPOT #${position}` : 'WAITLIST PASS'}
-        </span>
-        <span className="px-3.5 py-1 rounded-full bg-[#0C0C0E] text-white text-[11px] font-extrabold uppercase tracking-wider">
-          {status || 'RESERVED'}
-        </span>
-      </div>
-
-      <div className="mt-5 font-yubo-display text-[#0C0C0E] text-[34px] sm:text-[48px] leading-[0.95] break-all">
-        @{handle}
-      </div>
-
-      <p className="mt-4 text-[15px] sm:text-[16px] font-medium text-[#0C0C0E]/85 leading-[1.45] max-w-[440px]">
-        Sign up in the Kruz app with this same email and phone number to claim it.
-      </p>
-
-      <div className="mt-7 pt-5 border-t border-[#0C0C0E]/15 flex flex-wrap items-center justify-between gap-4">
-        {referralCode ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-mono text-[14px] font-bold tracking-wide text-[#0C0C0E]">
-              {referralCode}
-            </span>
-            <button
-              type="button"
-              onClick={() => onCopy(referralCode)}
-              className="yubo-btn-violet h-10 px-5 text-[13px] font-bold inline-flex items-center gap-2 cursor-pointer"
-            >
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? 'Copied' : 'Copy invite link'}</span>
-            </button>
-          </div>
-        ) : <span />}
-
-        <button
-          type="button"
-          onClick={onReset}
-          className="text-[13.5px] font-bold text-[#0C0C0E] underline underline-offset-4 hover:opacity-70 transition-opacity cursor-pointer"
-        >
-          {resetLabel}
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export function WaitlistSection() {
   const reveal = useScrollReveal<HTMLElement>(0.15);
@@ -401,6 +336,12 @@ export function WaitlistSection() {
     });
   };
 
+  const persistFinish = async (targetEmail: string, targetDial: string, targetPhone: string, finish: WaitlistPassFinish) => {
+    const phoneE164 = normalizePhoneE164(targetPhone, targetDial);
+    if (!targetEmail.trim() || !phoneE164) return;
+    await updateWaitlistPassFinish(targetEmail, phoneE164, finish);
+  };
+
   return (
     <section
       id="waitlist"
@@ -461,11 +402,18 @@ export function WaitlistSection() {
           style={{ transitionDelay: '100ms' }}
         >
           {mode === 'reserve' && confirmation ? (
-            <SpotPass
+            <WaitlistPassCard
               handle={confirmation.handle || cleanHandle}
               position={confirmation.position}
               status={confirmation.status}
               referralCode={confirmation.referral_code}
+              createdAt={confirmation.created_at}
+              initialFinish={confirmation.pass_finish || 'flame'}
+              inviteSummary={confirmation.invite_summary || null}
+              onFinishChange={(next) => {
+                setConfirmation((prev) => (prev ? { ...prev, pass_finish: next } : prev));
+                return persistFinish(email, activeDial, phone, next);
+              }}
               copied={copiedRef}
               onCopy={copyReferralLink}
               onReset={() => {
@@ -677,11 +625,18 @@ export function WaitlistSection() {
               )}
             </form>
           ) : lookupResult && lookupResult.found ? (
-            <SpotPass
+            <WaitlistPassCard
               handle={lookupResult.handle || ''}
               position={lookupResult.position}
               status={lookupResult.status}
               referralCode={lookupResult.referral_code}
+              createdAt={lookupResult.created_at}
+              initialFinish={lookupResult.pass_finish || 'flame'}
+              inviteSummary={lookupResult.invite_summary || null}
+              onFinishChange={(next) => {
+                setLookupResult((prev) => (prev ? { ...prev, pass_finish: next } : prev));
+                return persistFinish(lookupEmail, activeLookupDial, lookupPhone, next);
+              }}
               copied={copiedRef}
               onCopy={copyReferralLink}
               onReset={() => setLookupResult(null)}

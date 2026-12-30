@@ -584,6 +584,7 @@ fun KruzProfileShareCardDialog(
                         .background(Color(0xFF0B0B0E)),
                 ) {
                     val s = maxWidth / 780f
+                    val stageScale = maxWidth.value / 780f
                     if (viewMode == "card") {
                         Box(modifier = Modifier.fillMaxSize()) {
                             // Header wordmark
@@ -599,7 +600,7 @@ fun KruzProfileShareCardDialog(
                                 Text(
                                     text = "Kruz Pass",
                                     color = Color(0xFFF5F5F7),
-                                    fontSize = (28f * maxWidth.value / 780f).sp,
+                                    fontSize = (28f * stageScale).sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = (-0.5).sp,
                                 )
@@ -645,7 +646,7 @@ fun KruzProfileShareCardDialog(
                                         Text(
                                             text = safeDisplayName,
                                             color = Color(0xFF0C0C0E),
-                                            fontSize = (43f * maxWidth.value / 780f).sp,
+                                            fontSize = (43f * stageScale).sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -665,7 +666,7 @@ fun KruzProfileShareCardDialog(
                                     Text(
                                         text = joinedLabel,
                                         color = Color(0xFF5E5E66),
-                                        fontSize = (19f * maxWidth.value / 780f).sp,
+                                        fontSize = (19f * stageScale).sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier.offset(x = s * 40f, y = s * 98f),
                                     )
@@ -683,7 +684,7 @@ fun KruzProfileShareCardDialog(
                                         Text(
                                             text = campusLabel.take(10).uppercase(Locale.US),
                                             color = Color(0xFF5E5E66),
-                                            fontSize = (15f * maxWidth.value / 780f).sp,
+                                            fontSize = (15f * stageScale).sp,
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = 1.sp,
                                             maxLines = 1,
@@ -715,7 +716,7 @@ fun KruzProfileShareCardDialog(
                                         Text(
                                             text = clusterLabel,
                                             color = Color(0xFF0C0C0E),
-                                            fontSize = (18f * maxWidth.value / 780f).sp,
+                                            fontSize = (18f * stageScale).sp,
                                             fontWeight = FontWeight.ExtraBold,
                                         )
                                     }
@@ -750,14 +751,14 @@ fun KruzProfileShareCardDialog(
                                         Text(
                                             text = identityLabel.uppercase(Locale.US),
                                             color = finish.muted,
-                                            fontSize = (15f * maxWidth.value / 780f).sp,
+                                            fontSize = (15f * stageScale).sp,
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = 0.6.sp,
                                         )
                                         Text(
                                             text = "Profile Pass",
                                             color = finish.ink,
-                                            fontSize = (35f * maxWidth.value / 780f).sp,
+                                            fontSize = (35f * stageScale).sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
                                         )
@@ -855,9 +856,9 @@ fun KruzProfileShareCardDialog(
                                             .offset(x = s * 290f, y = s * 198f)
                                             .width(s * 346f),
                                     ) {
-                                        PassSpecRow(label = "USERNAME", value = "@$cleanHandle", finish = finish, scaleFont = maxWidth.value / 780f, showDivider = true, s = s)
-                                        PassSpecRow(label = "CAMPUS", value = campusLabel, finish = finish, scaleFont = maxWidth.value / 780f, showDivider = true, s = s)
-                                        PassSpecRow(label = "KRUZ ID", value = passId, finish = finish, scaleFont = maxWidth.value / 780f, showDivider = false, s = s)
+                                        PassSpecRow(label = "USERNAME", value = "@$cleanHandle", finish = finish, scaleFont = stageScale, showDivider = true, s = s)
+                                        PassSpecRow(label = "CAMPUS", value = campusLabel, finish = finish, scaleFont = stageScale, showDivider = true, s = s)
+                                        PassSpecRow(label = "KRUZ ID", value = passId, finish = finish, scaleFont = stageScale, showDivider = false, s = s)
                                     }
 
                                     // Footer bar: plain affiliation text (no duplicate icon) + borderless real Code 128B barcode
@@ -887,7 +888,7 @@ fun KruzProfileShareCardDialog(
                                                             append(cleanAffOrg)
                                                         }
                                                     },
-                                                    fontSize = (17f * maxWidth.value / 780f).sp,
+                                                    fontSize = (17f * stageScale).sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f).padding(end = s * 12f),
@@ -896,7 +897,7 @@ fun KruzProfileShareCardDialog(
                                                 Text(
                                                     text = "KRUZ PASS · EST. 2026",
                                                     color = finish.muted,
-                                                    fontSize = (13.5f * maxWidth.value / 780f).sp,
+                                                    fontSize = (13.5f * stageScale).sp,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     letterSpacing = 1.6.sp,
                                                     maxLines = 1,
@@ -965,7 +966,7 @@ fun KruzProfileShareCardDialog(
                                         Text(
                                             text = initials,
                                             color = Color(0xFFF6F6F4),
-                                            fontSize = (64f * maxWidth.value / 780f).sp,
+                                            fontSize = (64f * stageScale).sp,
                                             fontWeight = FontWeight.ExtraBold,
                                         )
                                     }
@@ -986,7 +987,7 @@ fun KruzProfileShareCardDialog(
                                     Text(
                                         text = "Profile Snapshot",
                                         color = Color(0x8FF5F5F7),
-                                        fontSize = (20f * maxWidth.value / 780f).sp,
+                                        fontSize = (20f * stageScale).sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(s * 12f)) {
@@ -1027,8 +1028,8 @@ fun KruzProfileShareCardDialog(
                                                 .padding(horizontal = s * 22f, vertical = s * 20f),
                                             verticalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            Text(num, color = Color(0xFFF5F5F7), fontSize = (34f * maxWidth.value / 780f).sp, fontWeight = FontWeight.ExtraBold)
-                                            Text(lbl, color = Color(0x80F5F5F7), fontSize = (18f * maxWidth.value / 780f).sp, fontWeight = FontWeight.SemiBold)
+                                            Text(num, color = Color(0xFFF5F5F7), fontSize = (34f * stageScale).sp, fontWeight = FontWeight.ExtraBold)
+                                            Text(lbl, color = Color(0x80F5F5F7), fontSize = (18f * stageScale).sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -1038,7 +1039,7 @@ fun KruzProfileShareCardDialog(
                             Text(
                                 text = shareUrl.removePrefix("https://").removePrefix("http://"),
                                 color = Color(0x61F5F5F7),
-                                fontSize = (18f * maxWidth.value / 780f).sp,
+                                fontSize = (18f * stageScale).sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier

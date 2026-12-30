@@ -48,6 +48,8 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
   const fullName = String(body.full_name || body.fullName || '').trim();
   const campus = String(body.campus || 'ALL').trim();
   const referredBy = body.referred_by || body.referredBy || null;
+  const rawFinish = String(body.pass_finish || body.passFinish || 'flame').trim().toLowerCase();
+  const passFinish = rawFinish === 'obsidian' || rawFinish === 'chalk' ? rawFinish : 'flame';
 
   const check = await callRpc('check_handle_availability', {
     p_handle: handle,
@@ -88,6 +90,7 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
     p_full_name: fullName,
     p_campus: campus,
     p_referred_by: referredBy,
+    p_pass_finish: passFinish,
   });
 
   if (!reserve.ok || !reserve.data) {

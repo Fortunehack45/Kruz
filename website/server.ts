@@ -161,6 +161,8 @@ async function startServer() {
       const fullName = String(body.full_name || body.fullName || '').trim();
       const campus = String(body.campus || 'ALL').trim();
       const referredBy = body.referred_by || body.referredBy || null;
+      const rawFinish = String(body.pass_finish || body.passFinish || 'flame').trim().toLowerCase();
+      const passFinish = rawFinish === 'obsidian' || rawFinish === 'chalk' ? rawFinish : 'flame';
 
       const checked = await resolveHandleWithNotability(handle, email, phoneE164);
       if (checked.ok && checked.data && checked.data.available === false) {
@@ -179,6 +181,7 @@ async function startServer() {
         p_full_name: fullName,
         p_campus: campus,
         p_referred_by: referredBy,
+        p_pass_finish: passFinish,
       });
       if (!reserve.ok || !reserve.data) {
         res.status(reserve.status || 502).json({ ok: false, error: 'Could not reserve username right now.' });
@@ -187,6 +190,71 @@ async function startServer() {
       res.status(reserve.data.ok === false ? 409 : 200).json(reserve.data);
     } catch {
       res.status(502).json({ ok: false, error: 'Could not reserve username right now.' });
+    }
+  });
+
+  app.patch('/api/waitlist-pass-finish', async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const email = String(body.email || '').trim().toLowerCase();
+      const phoneE164 = String(body.phone_e164 || body.phone || '').trim();
+      const passFinish = String(body.pass_finish || body.passFinish || '').trim().toLowerCase();
+      if (!email || !phoneE164) {
+        res.status(400).json({ ok: false, error: 'Email and phone number are required.' });
+        return;
+      }
+      if (passFinish !== 'flame' && passFinish !== 'obsidian' && passFinish !== 'chalk') {
+        res.status(400).json({ ok: false, error: 'Pass finish must be flame, obsidian, or chalk.' });
+        return;
+      }
+      const rpc = await callPublicSupabaseRpc('update_waitlist_pass_finish', {
+        p_email: email,
+        p_phone_e164: phoneE164,
+        p_pass_finish: passFinish,
+      });
+      if (!rpc.ok || !rpc.data) {
+        res.status(rpc.status || 502).json({ ok: false, error: 'Could not update pass finish.' });
+        return;
+      }
+      res.status(rpc.data.ok === false ? 404 : 200).json(rpc.data);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not update pass finish.' });
+    }
+  });
+
+  app.get('/api/waitlist-pass', async (req, res) => {
+    try {
+      const code = String(req.query.code || '').trim();
+      if (!code) {
+        res.status(400).json({ ok: false, error: 'Missing Reserve Pass code.' });
+        return;
+      }
+      const rpc = await callPublicSupabaseRpc('resolve_waitlist_pass', { p_code: code });
+      if (!rpc.ok || !rpc.data) {
+        res.status(rpc.status || 502).json({ ok: false, error: 'Could not resolve Reserve Pass.' });
+        return;
+      }
+      res.status(rpc.data.ok === false ? 404 : 200).json(rpc.data);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not resolve Reserve Pass.' });
+    }
+  });
+
+  app.get('/api/waitlist-invite', async (req, res) => {
+    try {
+      const code = String(req.query.code || '').trim();
+      if (!code) {
+        res.status(400).json({ ok: false, error: 'Missing referral code.' });
+        return;
+      }
+      const rpc = await callPublicSupabaseRpc('get_waitlist_invite_progress', { p_code: code });
+      if (!rpc.ok || !rpc.data) {
+        res.status(rpc.status || 502).json({ ok: false, error: 'Could not load invite progress.' });
+        return;
+      }
+      res.status(rpc.data.ok === false ? 404 : 200).json(rpc.data);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not load invite progress.' });
     }
   });
 

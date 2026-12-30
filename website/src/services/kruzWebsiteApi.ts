@@ -101,16 +101,32 @@ export interface WaitlistStats {
   total_count: number;
 }
 
+export type WaitlistPassFinish = 'flame' | 'obsidian' | 'chalk';
+
+export interface WaitlistInviteSummary {
+  premium_goal: number;
+  free_premium_days: number;
+  invites_reserved: number;
+  invites_joined: number;
+  remaining_for_premium: number;
+  free_premium_unlocked: boolean;
+  free_premium_granted: boolean;
+}
+
 export interface WaitlistReservationResult {
   ok: boolean;
   id?: string;
   position?: number;
   handle?: string;
   campus?: string;
+  full_name?: string;
   referral_code?: string;
+  referred_by?: string | null;
+  pass_finish?: WaitlistPassFinish;
   status?: 'reserved' | 'claimed' | 'released';
   created_at?: string;
   total_reserved?: number;
+  invite_summary?: WaitlistInviteSummary;
   reason?: string;
   existing_handle?: string;
   error?: string;
@@ -125,8 +141,34 @@ export interface WaitlistLookupResult {
   referral_code?: string;
   campus?: string;
   full_name?: string;
+  pass_finish?: WaitlistPassFinish;
   created_at?: string;
   claimed_at?: string | null;
+  invite_summary?: WaitlistInviteSummary;
+  error?: string;
+}
+
+export interface WaitlistPassFinishResult {
+  ok: boolean;
+  handle?: string;
+  position?: number;
+  status?: 'reserved' | 'claimed' | 'released';
+  referral_code?: string;
+  pass_finish?: WaitlistPassFinish;
+  error?: string;
+}
+
+export interface WaitlistResolvedPass {
+  ok: boolean;
+  pass?: {
+    handle: string;
+    position: number;
+    status: 'reserved' | 'claimed' | 'released';
+    referral_code: string;
+    pass_finish: WaitlistPassFinish;
+    created_at: string;
+    invite_summary?: WaitlistInviteSummary;
+  };
   error?: string;
 }
 
@@ -220,7 +262,10 @@ export async function reserveWaitlistUsername(payload: {
   fullName: string;
   campus: string;
   referredBy?: string | null;
+  passFinish?: WaitlistPassFinish;
 }): Promise<WaitlistReservationResult> {
+  const finish: WaitlistPassFinish =
+    payload.passFinish === 'obsidian' || payload.passFinish === 'chalk' ? payload.passFinish : 'flame';
   const bodyPayload = JSON.stringify({
     handle: payload.handle,
     email: payload.email.trim().toLowerCase(),
@@ -228,6 +273,7 @@ export async function reserveWaitlistUsername(payload: {
     full_name: payload.fullName.trim(),
     campus: payload.campus || 'ALL',
     referred_by: payload.referredBy?.trim() || null,
+    pass_finish: finish,
   });
 
   try {
@@ -264,9 +310,125 @@ export async function reserveWaitlistUsername(payload: {
     p_full_name: payload.fullName.trim(),
     p_campus: payload.campus || 'ALL',
     p_referred_by: payload.referredBy?.trim() || null,
+    p_pass_finish: finish,
   });
   if (!res.ok) return { ok: false, error: res.error };
   return res.data || { ok: false, error: 'Could not complete reservation.' };
+}
+
+export async function updateWaitlistPassFinish(
+  email: string,
+  phoneE164: string,
+  passFinish: WaitlistPassFinish,
+): Promise<WaitlistPassFinishResult> {
+  const payload = JSON.stringify({
+    email: email.trim().toLowerCase(),
+    phone_e164: phoneE164,
+    pass_finish: passFinish,
+  });
+
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/pass-finish`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    });
+    if (backendRes.status !== 404 && backendRes.status < 500) {
+      const json = (await backendRes.json().catch(() => null)) as WaitlistPassFinishResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to website serverless route
+  }
+
+  try {
+    const apiRes = await fetch('/api/waitlist-pass-finish', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    });
+    if (apiRes.status !== 404 && apiRes.status < 500) {
+      const json = (await apiRes.json().catch(() => null)) as WaitlistPassFinishResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
+
+  const res = await callRpc<WaitlistPassFinishResult>('update_waitlist_pass_finish', {
+    p_email: email.trim().toLowerCase(),
+    p_phone_e164: phoneE164,
+    p_pass_finish: passFinish,
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return res.data || { ok: false, error: 'Could not update pass finish.' };
+}
+
+export async function resolveWaitlistPass(code: string): Promise<WaitlistResolvedPass> {
+  const clean = encodeURIComponent(code.trim());
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/pass/${clean}`);
+    if (backendRes.status !== 404 && backendRes.status < 500) {
+      const json = (await backendRes.json().catch(() => null)) as WaitlistResolvedPass | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
+
+  try {
+    const apiRes = await fetch(`/api/waitlist-pass?code=${clean}`);
+    if (apiRes.status !== 404 && apiRes.status < 500) {
+      const json = (await apiRes.json().catch(() => null)) as WaitlistResolvedPass | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
+
+  const res = await callRpc<WaitlistResolvedPass>('resolve_waitlist_pass', { p_code: code.trim() });
+  if (!res.ok) return { ok: false, error: res.error };
+  return res.data || { ok: false, error: 'Reserve Pass not found.' };
+}
+
+export async function fetchWaitlistInviteProgress(
+  code: string,
+): Promise<{ ok: boolean; invite_summary?: WaitlistInviteSummary; error?: string }> {
+  const clean = encodeURIComponent(code.trim().toUpperCase());
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/waitlist/invite/${clean}`);
+    if (backendRes.status !== 404 && backendRes.status < 500) {
+      const json = (await backendRes.json().catch(() => null)) as {
+        ok: boolean;
+        invite_summary?: WaitlistInviteSummary;
+        error?: string;
+      } | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to website route
+  }
+
+  try {
+    const apiRes = await fetch(`/api/waitlist-invite?code=${clean}`);
+    if (apiRes.status !== 404 && apiRes.status < 500) {
+      const json = (await apiRes.json().catch(() => null)) as {
+        ok: boolean;
+        invite_summary?: WaitlistInviteSummary;
+        error?: string;
+      } | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
+
+  const res = await callRpc<{ ok: boolean; invite_summary?: WaitlistInviteSummary; error?: string }>(
+    'get_waitlist_invite_progress',
+    { p_code: code.trim().toUpperCase() },
+  );
+  if (!res.ok) return { ok: false, error: res.error };
+  return res.data || { ok: false, error: 'Invite code not found.' };
 }
 
 export async function lookupWaitlistReservation(email: string, phoneE164: string): Promise<WaitlistLookupResult> {

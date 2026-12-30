@@ -22,6 +22,10 @@ export interface WaitlistRow {
   campus: string;
   referral_code: string;
   referred_by?: string | null;
+  pass_finish?: 'flame' | 'obsidian' | 'chalk';
+  qualified_invites_count?: number;
+  free_premium_granted?: boolean;
+  free_premium_granted_at?: string | null;
   status: 'reserved' | 'claimed' | 'released';
   created_at: string;
   claimed_at?: string | null;
