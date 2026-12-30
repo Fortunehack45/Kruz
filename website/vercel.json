@@ -28,7 +28,7 @@
   "rewrites": [
     {
       "source": "/((?!api/|assets/|src/assets/).*)",
-      "destination": "/index.html"
+      "destination": "/api/og-page?path=$1"
     }
   ]
 }

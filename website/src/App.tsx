@@ -9,12 +9,12 @@ import { BlogIndexView, BlogPostView } from './components/BlogView';
 import { HubDocumentPage } from './components/HubDocumentPage';
 import {
   AboutUsPage,
-  CareersPage,
   ContactPage,
   DownloadPage,
   NewsroomPage,
   SupportHubPage,
 } from './components/BrandSupportPages';
+import { CareersPage } from './components/CareersPage';
 import { YuboFooter } from './components/YuboFooter';
 import { NavDrawer } from './components/YuboModals';
 import { BLOG_ARTICLES, SUPPORTED_LANGUAGES } from './data/yuboData';
@@ -27,6 +27,41 @@ import { resolveActiveSection } from './utils/scrollChoreography';
 import type { SectionKey } from './utils/scrollChoreography';
 import { fetchPublishedBlogPosts, recordBlogView } from './services/kruzWebsiteApi';
 import type { BlogArticle } from './data/yuboData';
+import {
+  DEFAULT_PAGE_META,
+  PAGE_META_MAP,
+  SITE_ORIGIN,
+  resolveAbsoluteImageUrl,
+  type PageMetaEntry,
+} from './data/pageMeta';
+
+function applyClientMeta(meta: PageMetaEntry) {
+  if (typeof document === 'undefined') return;
+  document.title = meta.title;
+  const setMeta = (selector: string, attr: 'name' | 'property', key: string, content: string) => {
+    let el = document.head.querySelector(selector) as HTMLMetaElement | null;
+    if (!el) {
+      el = document.createElement('meta');
+      el.setAttribute(attr, key);
+      document.head.appendChild(el);
+    }
+    el.setAttribute('content', content);
+  };
+  const fullUrl = `${SITE_ORIGIN}${meta.path.startsWith('/') ? meta.path : `/${meta.path}`}`;
+  const imgUrl = resolveAbsoluteImageUrl(meta.image);
+  setMeta('meta[name="description"]', 'name', 'description', meta.description);
+  setMeta('meta[property="og:url"]', 'property', 'og:url', fullUrl);
+  setMeta('meta[property="og:title"]', 'property', 'og:title', meta.title);
+  setMeta('meta[property="og:description"]', 'property', 'og:description', meta.description);
+  setMeta('meta[property="og:type"]', 'property', 'og:type', meta.type || 'website');
+  setMeta('meta[property="og:image"]', 'property', 'og:image', imgUrl);
+  setMeta('meta[property="og:image:secure_url"]', 'property', 'og:image:secure_url', imgUrl);
+  setMeta('meta[property="og:image:alt"]', 'property', 'og:image:alt', meta.alt || meta.title);
+  setMeta('meta[name="twitter:title"]', 'name', 'twitter:title', meta.title);
+  setMeta('meta[name="twitter:description"]', 'name', 'twitter:description', meta.description);
+  setMeta('meta[name="twitter:image"]', 'name', 'twitter:image', imgUrl);
+  setMeta('meta[name="twitter:image:alt"]', 'name', 'twitter:image:alt', meta.alt || meta.title);
+}
 
 const LANGUAGE_STORAGE_KEY = 'kruz_selected_language';
 
@@ -34,7 +69,7 @@ type ActiveRoute =
   | { view: 'home' }
   | { view: 'blog-index' }
   | { view: 'blog-post'; articleId: string }
-  | { view: 'page'; pageId: string; hubId?: HubId }
+  | { view: 'page'; pageId: string; hubId?: HubId; roleSlug?: string }
   | { view: 'download'; platform?: 'ios' | 'android' };
 
 const PATH_PAGE_ALIASES: Record<string, { pageId: string; hubId?: HubId }> = {
@@ -71,6 +106,11 @@ function readRouteFromLocation(): ActiveRoute {
     const slug = decodeURIComponent(rawPath.slice(5)).trim();
     return slug ? { view: 'blog-post', articleId: slug } : { view: 'blog-index' };
   }
+  if (rawPath === 'careers') return { view: 'page', pageId: 'careers' };
+  if (rawPath.startsWith('careers/')) {
+    const roleSlug = decodeURIComponent(rawPath.slice(8)).trim();
+    return { view: 'page', pageId: 'careers', roleSlug: roleSlug || undefined };
+  }
   if (rawPath === 'download') return { view: 'download' };
   if (rawPath === 'download/ios') return { view: 'download', platform: 'ios' };
   if (rawPath === 'download/android') return { view: 'download', platform: 'android' };
@@ -89,6 +129,7 @@ function routeToPath(next: ActiveRoute): string {
   if (next.view === 'blog-index') return '/blog';
   if (next.view === 'blog-post') return `/blog/${encodeURIComponent(next.articleId)}`;
   if (next.view === 'download') return next.platform ? `/download/${next.platform}` : '/download';
+  if (next.pageId === 'careers' && next.roleSlug) return `/careers/${encodeURIComponent(next.roleSlug)}`;
   if (next.pageId === 'privacy-policy') return '/privacy';
   if (next.pageId === 'cookies-policy') return '/cookies';
   return `/${next.pageId}`;
@@ -275,6 +316,41 @@ export default function App() {
       ? resolvePageRouteMeta(route.pageId, route.hubId)
       : null;
 
+  useEffect(() => {
+    if (route.view === 'home') {
+      applyClientMeta(DEFAULT_PAGE_META);
+      return;
+    }
+    if (route.view === 'blog-index') {
+      applyClientMeta(PAGE_META_MAP.blog);
+      return;
+    }
+    if (route.view === 'blog-post' && currentArticle) {
+      applyClientMeta({
+        title: `${currentArticle.title} — Kruz Blog`,
+        description: currentArticle.excerpt || PAGE_META_MAP.blog.description,
+        path: `/blog/${encodeURIComponent(currentArticle.slug || currentArticle.id)}`,
+        image:
+          currentArticle.image && /^https?:\/\//i.test(currentArticle.image)
+            ? currentArticle.image
+            : PAGE_META_MAP.blog.image,
+        alt: currentArticle.title,
+        type: 'article',
+      });
+      return;
+    }
+    if (route.view === 'download') {
+      if (route.platform === 'ios') applyClientMeta(PAGE_META_MAP['download-ios']);
+      else if (route.platform === 'android') applyClientMeta(PAGE_META_MAP['download-android']);
+      else applyClientMeta(PAGE_META_MAP.download);
+      return;
+    }
+    if (route.view === 'page' && resolvedPage) {
+      const meta = PAGE_META_MAP[resolvedPage.pageId] || DEFAULT_PAGE_META;
+      applyClientMeta(meta);
+    }
+  }, [route, currentArticle, resolvedPage]);
+
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-[#0C0C0E]">
       <StickyTopBar
@@ -350,7 +426,17 @@ export default function App() {
               />
             )}
 
-            {resolvedPage.kind === 'careers' && <CareersPage />}
+            {resolvedPage.kind === 'careers' && (
+              <CareersPage
+                initialRoleSlug={route.view === 'page' ? route.roleSlug : undefined}
+                onSelectRoleSlug={(slug) => {
+                  const targetPath = slug ? `/careers/${encodeURIComponent(slug)}` : '/careers';
+                  if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+                    window.history.replaceState(null, '', targetPath);
+                  }
+                }}
+              />
+            )}
 
             {resolvedPage.kind === 'contact-us' && <ContactPage />}
 

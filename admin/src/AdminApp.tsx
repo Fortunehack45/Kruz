@@ -3,6 +3,7 @@ import {
   Article,
   ArrowsClockwise,
   Bank,
+  Briefcase,
   Check,
   ClockCounterClockwise,
   Flag,
@@ -30,8 +31,9 @@ import { WaitlistView } from './components/WaitlistView';
 import type { WaitlistRow } from './components/WaitlistView';
 import { BlogEditorView } from './components/BlogEditorView';
 import type { BlogPostRow } from './components/BlogEditorView';
+import { JobsView } from './components/JobsView';
 
-type Tab = 'overview' | 'users' | 'waitlist' | 'blog' | 'requests' | 'monetization' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
+type Tab = 'overview' | 'users' | 'waitlist' | 'blog' | 'jobs' | 'requests' | 'monetization' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
 
 function KruzTriangleLogo({ size = 24 }: { size?: number }) {
   return (
@@ -531,6 +533,7 @@ export function AdminApp() {
         { id: 'users', label: 'Users & Badges', icon: Users },
         { id: 'waitlist', label: 'Waitlist', icon: UserPlus, badge: Number(overview.waitlist_reserved || 0) },
         { id: 'blog', label: 'Website Blog', icon: NotePencil, badge: Number(overview.draft_blogs || 0) },
+        { id: 'jobs', label: 'Careers & Jobs', icon: Briefcase, badge: Number(overview.job_applications_new || 0) },
         { id: 'requests', label: 'Verification', icon: SealCheck, badge: Number(overview.pending_verifications ?? overview.pending_requests ?? 0) },
         { id: 'monetization', label: 'Monetization', icon: Bank },
         { id: 'communities', label: 'Squads & Groups', icon: UsersThree },
@@ -641,6 +644,7 @@ export function AdminApp() {
           <ul className="whatsnew-list">
             <li><button type="button" onClick={() => selectTab('waitlist')}>• Waitlist handle locks</button></li>
             <li><button type="button" onClick={() => selectTab('blog')}>• Website Blog CMS</button></li>
+            <li><button type="button" onClick={() => selectTab('jobs')}>• Careers &amp; Applicants</button></li>
             <li><button type="button" onClick={() => selectTab('overview')}>• Live user telemetry</button></li>
           </ul>
         </div>
@@ -692,6 +696,17 @@ export function AdminApp() {
             posts={blogPosts}
             onRefresh={() => void loadTab('blog')}
             onToast={showToast}
+          />
+        )}
+
+        {tab === 'jobs' && (
+          <JobsView
+            onToast={showToast}
+            onCountsChanged={() => {
+              void adminFetch('/v1/admin/overview').then((res) => {
+                if (res.ok) setOverview(res.data?.overview || {});
+              });
+            }}
           />
         )}
 

@@ -9,6 +9,7 @@ import {
   type AllowedTargetLang,
 } from './src/utils/translateServerLogic.ts';
 import { detectNotableHandle } from './src/utils/notabilityDetector.ts';
+import { injectMetaIntoHtml, resolveStaticMetaByPath } from './src/data/pageMeta.ts';
 
 const SUPABASE_URL = (
   process.env.VITE_SUPABASE_URL ||
@@ -109,7 +110,7 @@ async function fetchGoogleTranslation(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.post('/api/translate', async (req, res) => {
     const validated = validateTranslateRequest(req.body);
@@ -258,6 +259,50 @@ async function startServer() {
     }
   });
 
+  app.post('/api/jobs-apply', async (req, res) => {
+    try {
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const jobId = String(body.job_id ?? body.jobId ?? '').trim();
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId)) {
+        res.status(400).json({ ok: false, error: 'Please select a valid open role.' });
+        return;
+      }
+      if (body.resume_file && typeof body.resume_file === 'object' && (body.resume_file as Record<string, unknown>).dataUrl) {
+        const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+        if (!serviceKey) {
+          res.status(503).json({
+            ok: false,
+            error: 'Direct CV file upload requires Railway backend or server credentials. Please paste a resume link instead.',
+          });
+          return;
+        }
+      }
+      const rpc = await callPublicSupabaseRpc('submit_job_application', {
+        p_job_id: jobId,
+        p_full_name: String(body.full_name ?? body.fullName ?? ''),
+        p_email: String(body.email ?? ''),
+        p_phone_e164: body.phone_e164 || null,
+        p_location: String(body.location ?? ''),
+        p_linkedin_url: body.linkedin_url ?? body.linkedinUrl ?? null,
+        p_portfolio_url: body.portfolio_url ?? body.portfolioUrl ?? null,
+        p_github_url: body.github_url ?? body.githubUrl ?? null,
+        p_resume_url: body.resume_url ?? body.resumeUrl ?? null,
+        p_years_experience: String(body.years_experience ?? body.yearsExperience ?? ''),
+        p_availability: String(body.availability ?? ''),
+        p_salary_expectation: String(body.salary_expectation ?? body.salaryExpectation ?? ''),
+        p_cover_letter: String(body.cover_letter ?? body.coverLetter ?? ''),
+        p_source: String(body.source || 'website'),
+      });
+      if (!rpc.ok || !rpc.data) {
+        res.status(rpc.status || 502).json({ ok: false, error: 'Could not submit application right now.' });
+        return;
+      }
+      res.status(rpc.data.ok === false ? (rpc.data.reason === 'duplicate' ? 409 : 400) : 200).json(rpc.data);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Could not submit application right now.' });
+    }
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -269,9 +314,11 @@ async function startServer() {
     const distDir = path.resolve(__dirname, 'dist');
     const distIndex = path.resolve(distDir, 'index.html');
     app.use(express.static(distDir, { index: false }));
-    app.use((_req, res) => {
+    app.use((req, res) => {
       if (fs.existsSync(distIndex)) {
-        res.sendFile(distIndex);
+        const meta = resolveStaticMetaByPath(req.path || '/');
+        const html = injectMetaIntoHtml(fs.readFileSync(distIndex, 'utf8'), meta);
+        res.status(200).type('html').send(html);
       } else {
         res.status(404).send('Build output not found.');
       }

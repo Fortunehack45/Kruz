@@ -44,6 +44,12 @@ export interface OverviewData {
   waitlist_released?: number;
   published_blogs?: number;
   draft_blogs?: number;
+  total_jobs?: number;
+  open_jobs?: number;
+  draft_jobs?: number;
+  job_applications_total?: number;
+  job_applications_new?: number;
+  job_applications_last_7d?: number;
   users_last_7d?: number;
   users_prev_7d?: number;
   waitlist_last_7d?: number;
@@ -453,6 +459,7 @@ export function DashboardView({
                 { label: 'Open Appeals Queue', onClick: () => onNavigateTab('appeals') },
                 { label: 'Manage Waitlist', onClick: () => onNavigateTab('waitlist') },
                 { label: 'Open Website Blog CMS', onClick: () => onNavigateTab('blog') },
+                { label: 'Careers & Job Applications', onClick: () => onNavigateTab('jobs') },
               ]}
             />
           </div>

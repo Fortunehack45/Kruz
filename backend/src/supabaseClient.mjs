@@ -719,3 +719,40 @@ export async function uploadStorageObjectAdmin({ bucket = 'kruz-media', objectPa
   const publicUrl = `${getSupabaseUrl()}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodedPath}`;
   return { ok: true, status: 200, path: cleanPath, publicUrl };
 }
+
+export async function createStorageSignedUrlAdmin({ bucket = 'kruz-resumes', objectPath, expiresIn = 300 }) {
+  if (!hasServiceRoleKey()) {
+    return { ok: false, status: 503, error: 'Signed downloads require SUPABASE_SERVICE_ROLE_KEY on server.' };
+  }
+  const cleanPath = String(objectPath || '').replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..')) {
+    return { ok: false, status: 400, error: 'Invalid storage path.' };
+  }
+  const encodedPath = cleanPath.split('/').map(encodeURIComponent).join('/');
+  const res = await fetch(`${getSupabaseUrl()}/storage/v1/object/sign/${encodeURIComponent(bucket)}/${encodedPath}`, {
+    method: 'POST',
+    headers: serviceHeaders(),
+    body: JSON.stringify({ expiresIn: Math.min(3600, Math.max(60, Number(expiresIn) || 300)) }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.signedURL) {
+    return { ok: false, status: res.status, error: data?.message || data?.error || 'Could not create download link.' };
+  }
+  const raw = String(data.signedURL);
+  const signedUrl = raw.startsWith('http') ? raw : `${getSupabaseUrl()}/storage/v1${raw.startsWith('/') ? '' : '/'}${raw}`;
+  return { ok: true, status: 200, signedUrl };
+}
+
+export async function deleteStorageObjectAdmin({ bucket = 'kruz-resumes', objectPath }) {
+  if (!hasServiceRoleKey()) return { ok: false, status: 503 };
+  const cleanPath = String(objectPath || '').replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..')) return { ok: false, status: 400 };
+  const encodedPath = cleanPath.split('/').map(encodeURIComponent).join('/');
+  const res = await fetch(`${getSupabaseUrl()}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`, {
+    method: 'DELETE',
+    headers: serviceHeaders(),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  return { ok: res.ok, status: res.status };
+}

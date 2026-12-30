@@ -355,6 +355,141 @@ async function trySupabaseV81Fallback<T>(
     return { ok: true, data: { ok: true, url: publicUrl, path: objectPath } as T };
   }
 
+  if (pathname === '/v1/admin/jobs') {
+    if (method === 'GET') {
+      const status = parsedUrl.searchParams.get('status') || null;
+      const q = parsedUrl.searchParams.get('q') || '';
+      const limit = Math.min(300, Math.max(1, Number(parsedUrl.searchParams.get('limit') || 150)));
+      const rpc = await callSupabaseAdminRpc(
+        'admin_list_job_postings',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: { ok: true, data: rpc.data } as T };
+    }
+    if (method === 'POST') {
+      const body = parseBodyJson(options);
+      const cleanList = (val: unknown) =>
+        Array.isArray(val)
+          ? val.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 30)
+          : String(val || '')
+              .split(/\r?\n/)
+              .map((x) => x.replace(/^[-*•]\s*/, '').trim())
+              .filter(Boolean)
+              .slice(0, 30);
+      const deadlineRaw = String(body.application_deadline ?? body.applicationDeadline ?? '').trim();
+      const deadline = /^\d{4}-\d{2}-\d{2}$/.test(deadlineRaw) ? deadlineRaw : null;
+      const rpc = await callSupabaseAdminRpc(
+        'admin_upsert_job_posting',
+        {
+          p_id: body.id || null,
+          p_slug: body.slug || null,
+          p_title: String(body.title || ''),
+          p_team: String(body.team || 'Engineering'),
+          p_location: String(body.location || 'Lagos / Remote'),
+          p_work_mode: String(body.work_mode ?? body.workMode ?? 'remote'),
+          p_employment_type: String(body.employment_type ?? body.employmentType ?? 'Full-time'),
+          p_experience_level: String(body.experience_level ?? body.experienceLevel ?? 'Mid-Senior'),
+          p_compensation_range: String(body.compensation_range ?? body.compensationRange ?? ''),
+          p_summary: String(body.summary || ''),
+          p_description_markdown: String(body.description_markdown ?? body.descriptionMarkdown ?? ''),
+          p_responsibilities: cleanList(body.responsibilities),
+          p_requirements: cleanList(body.requirements),
+          p_benefits: cleanList(body.benefits),
+          p_application_deadline: deadline,
+          p_featured: Boolean(body.featured),
+          p_status: String(body.status || 'draft'),
+          p_sort_order: Number.isFinite(Number(body.sort_order ?? body.sortOrder))
+            ? Number(body.sort_order ?? body.sortOrder)
+            : 100,
+        },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+        return { ok: false, status: 400, error: String(rpc.data.error || 'Could not save job posting.') };
+      }
+      return { ok: true, data: rpc.data as T };
+    }
+    if (method === 'DELETE') {
+      const body = parseBodyJson(options);
+      const id = String(parsedUrl.searchParams.get('id') || body.id || body.p_id || '').trim();
+      const rpc = await callSupabaseAdminRpc('admin_delete_job_posting', { p_id: id }, session.accessToken);
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: rpc.data as T };
+    }
+  }
+
+  if (pathname === '/v1/admin/job-applications') {
+    if (method === 'GET') {
+      const jobIdRaw = String(parsedUrl.searchParams.get('job_id') || parsedUrl.searchParams.get('jobId') || '').trim();
+      const jobId = /^[0-9a-f-]{36}$/i.test(jobIdRaw) ? jobIdRaw : null;
+      const status = parsedUrl.searchParams.get('status') || null;
+      const q = parsedUrl.searchParams.get('q') || '';
+      const limit = Math.min(500, Math.max(1, Number(parsedUrl.searchParams.get('limit') || 250)));
+      const rpc = await callSupabaseAdminRpc(
+        'admin_list_job_applications',
+        { p_job_id: jobId, p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: { ok: true, data: rpc.data } as T };
+    }
+    if (method === 'PATCH') {
+      const body = parseBodyJson(options);
+      const clearRating = Boolean(body.clear_rating || body.rating === null);
+      const ratingNum = !clearRating && body.rating !== undefined && body.rating !== '' ? Number(body.rating) : null;
+      const rpc = await callSupabaseAdminRpc(
+        'admin_update_job_application',
+        {
+          p_id: String(body.id || body.p_id || ''),
+          p_status: body.status ? String(body.status) : null,
+          p_rating: Number.isInteger(ratingNum) ? ratingNum : null,
+          p_reviewer_notes: typeof body.reviewer_notes === 'string' ? body.reviewer_notes : null,
+          p_clear_rating: clearRating,
+        },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+        return { ok: false, status: 400, error: String(rpc.data.error || 'Could not update application.') };
+      }
+      return { ok: true, data: rpc.data as T };
+    }
+    if (method === 'DELETE') {
+      const body = parseBodyJson(options);
+      const id = String(parsedUrl.searchParams.get('id') || body.id || body.p_id || '').trim();
+      const rpc = await callSupabaseAdminRpc('admin_delete_job_application', { p_id: id }, session.accessToken);
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: rpc.data as T };
+    }
+  }
+
+  if (pathname === '/v1/admin/job-applications/resume-url' && method === 'GET') {
+    const objectPath = String(parsedUrl.searchParams.get('path') || '').trim();
+    if (!objectPath || objectPath.includes('..')) {
+      return { ok: false, status: 400, error: 'Invalid resume path.' };
+    }
+    const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
+    const signRes = await fetch(`${SUPABASE_URL}/storage/v1/object/sign/kruz-resumes/${encodedPath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${session.accessToken}`,
+      },
+      body: JSON.stringify({ expiresIn: 300 }),
+    });
+    const signJson = await signRes.json().catch(() => null);
+    if (!signRes.ok || !signJson?.signedURL) {
+      return { ok: false, status: signRes.status, error: String(signJson?.message || signJson?.error || 'Could not open resume.') };
+    }
+    const raw = String(signJson.signedURL);
+    const signedUrl = raw.startsWith('http') ? raw : `${SUPABASE_URL}/storage/v1${raw.startsWith('/') ? '' : '/'}${raw}`;
+    return { ok: true, data: { ok: true, signedUrl } as T };
+  }
+
   return null;
 }
 

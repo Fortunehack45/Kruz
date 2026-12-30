@@ -563,3 +563,202 @@ export async function recordBlogView(slug: string): Promise<void> {
   }
   await callRpc('get_published_blog_post', { p_slug: slug });
 }
+
+// ─── v87 Careers (Job Postings & Applications) ──────────────────────────────
+
+export interface JobPosting {
+  id: string;
+  slug: string;
+  title: string;
+  team: string;
+  location: string;
+  work_mode: 'remote' | 'hybrid' | 'onsite';
+  employment_type: string;
+  experience_level?: string;
+  compensation_range?: string;
+  summary: string;
+  description_markdown?: string;
+  responsibilities?: string[];
+  requirements?: string[];
+  benefits?: string[];
+  application_deadline?: string | null;
+  featured?: boolean;
+  status?: string;
+  applications_count?: number;
+  published_at?: string | null;
+}
+
+export interface JobApplicationPayload {
+  jobId: string;
+  fullName: string;
+  email: string;
+  dialCode?: string;
+  phone?: string;
+  location?: string;
+  linkedinUrl?: string;
+  portfolioUrl?: string;
+  githubUrl?: string;
+  resumeUrl?: string;
+  resumeFile?: {
+    filename: string;
+    contentType: string;
+    dataUrl: string;
+  } | null;
+  yearsExperience?: string;
+  availability?: string;
+  salaryExpectation?: string;
+  coverLetter?: string;
+}
+
+export interface JobApplicationResult {
+  ok: boolean;
+  id?: string;
+  reference_code?: string;
+  job_id?: string;
+  job_slug?: string;
+  job_title?: string;
+  status?: string;
+  reason?: string;
+  error?: string;
+}
+
+function normalizeJobRow(row: Partial<JobPosting>): JobPosting {
+  const toStrArray = (v: unknown) =>
+    Array.isArray(v) ? v.map((x) => String(x || '').trim()).filter(Boolean) : [];
+  const mode = row.work_mode === 'hybrid' || row.work_mode === 'onsite' ? row.work_mode : 'remote';
+  return {
+    id: String(row.id || ''),
+    slug: String(row.slug || row.id || ''),
+    title: String(row.title || 'Open Role'),
+    team: String(row.team || 'General'),
+    location: String(row.location || 'Lagos / Remote'),
+    work_mode: mode,
+    employment_type: String(row.employment_type || 'Full-time'),
+    experience_level: String(row.experience_level || ''),
+    compensation_range: String(row.compensation_range || ''),
+    summary: String(row.summary || ''),
+    description_markdown: String(row.description_markdown || ''),
+    responsibilities: toStrArray(row.responsibilities),
+    requirements: toStrArray(row.requirements),
+    benefits: toStrArray(row.benefits),
+    application_deadline: row.application_deadline || null,
+    featured: Boolean(row.featured),
+    status: row.status || 'open',
+    applications_count: Number(row.applications_count || 0),
+    published_at: row.published_at || null,
+  };
+}
+
+export async function fetchOpenJobPostings(params?: {
+  team?: string;
+  workMode?: string;
+  query?: string;
+}): Promise<JobPosting[] | null> {
+  const qs = new URLSearchParams({ limit: '60' });
+  if (params?.team && params.team !== 'All') qs.set('team', params.team);
+  if (params?.workMode && params.workMode !== 'all') qs.set('work_mode', params.workMode);
+  if (params?.query?.trim()) qs.set('q', params.query.trim());
+
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/jobs?${qs.toString()}`);
+    if (backendRes.ok) {
+      const json = (await backendRes.json().catch(() => null)) as { jobs?: Partial<JobPosting>[] } | null;
+      if (Array.isArray(json?.jobs)) {
+        return json.jobs.map(normalizeJobRow);
+      }
+    }
+  } catch {
+    // Fall back to direct Supabase RPC
+  }
+
+  const res = await callRpc<Partial<JobPosting>[]>('list_open_job_postings', {
+    p_team: params?.team && params.team !== 'All' ? params.team : null,
+    p_work_mode: params?.workMode && params.workMode !== 'all' ? params.workMode : null,
+    p_query: params?.query?.trim() || null,
+    p_limit: 60,
+  });
+  if (!res.ok || !Array.isArray(res.data)) return null;
+  return res.data.map(normalizeJobRow);
+}
+
+export async function submitJobApplication(payload: JobApplicationPayload): Promise<JobApplicationResult> {
+  const phoneE164 = payload.phone?.trim()
+    ? normalizePhoneE164(payload.phone.trim(), payload.dialCode || '+234')
+    : null;
+  if (payload.phone?.trim() && !phoneE164) {
+    return { ok: false, error: 'Please enter a valid phone number with country code.' };
+  }
+
+  const bodyJson = JSON.stringify({
+    job_id: payload.jobId,
+    full_name: payload.fullName.trim(),
+    email: payload.email.trim().toLowerCase(),
+    dial_code: payload.dialCode || '+234',
+    phone_e164: phoneE164,
+    location: payload.location?.trim() || '',
+    linkedin_url: payload.linkedinUrl?.trim() || null,
+    portfolio_url: payload.portfolioUrl?.trim() || null,
+    github_url: payload.githubUrl?.trim() || null,
+    resume_url: payload.resumeUrl?.trim() || null,
+    resume_file: payload.resumeFile || null,
+    years_experience: payload.yearsExperience?.trim() || '',
+    availability: payload.availability?.trim() || '',
+    salary_expectation: payload.salaryExpectation?.trim() || '',
+    cover_letter: payload.coverLetter?.trim() || '',
+    source: 'website',
+  });
+
+  try {
+    const backendRes = await fetch(`${KRUZ_API_URL}/v1/jobs/apply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyJson,
+    });
+    if (backendRes.status !== 404 && backendRes.status < 500) {
+      const json = (await backendRes.json().catch(() => null)) as JobApplicationResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to website API route or direct Supabase RPC
+  }
+
+  try {
+    const apiRes = await fetch('/api/jobs-apply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyJson,
+    });
+    if (apiRes.status !== 404 && apiRes.status < 500) {
+      const json = (await apiRes.json().catch(() => null)) as JobApplicationResult | null;
+      if (json && typeof json.ok === 'boolean') return json;
+    }
+  } catch {
+    // Fall back to direct Supabase RPC (without binary file upload if server unavailable)
+  }
+
+  if (payload.resumeFile) {
+    return {
+      ok: false,
+      error: 'Direct CV file upload is temporarily unavailable. Please paste a Google Drive, Dropbox, or Notion link to your resume instead.',
+    };
+  }
+
+  const res = await callRpc<JobApplicationResult>('submit_job_application', {
+    p_job_id: payload.jobId,
+    p_full_name: payload.fullName.trim(),
+    p_email: payload.email.trim().toLowerCase(),
+    p_phone_e164: phoneE164,
+    p_location: payload.location?.trim() || '',
+    p_linkedin_url: payload.linkedinUrl?.trim() || null,
+    p_portfolio_url: payload.portfolioUrl?.trim() || null,
+    p_github_url: payload.githubUrl?.trim() || null,
+    p_resume_url: payload.resumeUrl?.trim() || null,
+    p_years_experience: payload.yearsExperience?.trim() || '',
+    p_availability: payload.availability?.trim() || '',
+    p_salary_expectation: payload.salaryExpectation?.trim() || '',
+    p_cover_letter: payload.coverLetter?.trim() || '',
+    p_source: 'website',
+  });
+  if (!res.ok) return { ok: false, error: res.error };
+  return res.data || { ok: false, error: 'Could not submit application.' };
+}
