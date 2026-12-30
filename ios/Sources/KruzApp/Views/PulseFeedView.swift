@@ -1,11 +1,23 @@
 import SwiftUI
 
+private struct PulsePostMutationOverride: Equatable {
+    var liked: Bool? = nil
+    var likes: Int? = nil
+    var reposted: Bool? = nil
+    var reposts: Int? = nil
+    var bookmarked: Bool? = nil
+    var pollSelectedId: String? = nil
+    var pollHasOverride: Bool = false
+}
+
 struct PulseFeedView: View {
     let palette: KruzPalette
     @Binding var posts: [PulsePostItem]
     @Binding var stories: [StoryUserGroup]
     var selfStory: StoryUserGroup? = nil
     var spaces: [SpaceItem] = []
+    var marketAssets: [PostMarketAssetItem] = []
+    var viewCountOverrides: [String: Int] = [:]
     let campus: String
     var userHandle: String = ""
     var userAvatarUrl: String? = nil
@@ -48,9 +60,47 @@ struct PulseFeedView: View {
     @State private var appendThreadDraft = ""
     @State private var orderedForYouIds: [String] = []
     @State private var lastRankingSignature: String = ""
+    @State private var postOverrides: [String: PulsePostMutationOverride] = [:]
+    @State private var lastOpenedPostId: String? = nil
 
     private var rankingSignature: String {
-        "\(subTab)|\(rankingEpoch)|\(campus)|\(posts.map { $0.id }.joined(separator: ","))"
+        let sigFollows = rankingSignals.followingHandles.sorted().joined(separator: ",")
+        let localFollows = followingAuthors.sorted().joined(separator: ",")
+        let volSig = marketAssets.prefix(20).map { "\($0.id):\($0.volumeKz)" }.joined(separator: ",")
+        return "\(subTab)|\(rankingEpoch)|\(campus)|\(sigFollows)|\(localFollows)|\(volSig)|\(posts.map { $0.id }.joined(separator: ","))"
+    }
+
+    private func kzVolumeMap() -> [String: Double] {
+        var out: [String: Double] = [:]
+        for asset in marketAssets {
+            let pid = asset.id.hasPrefix("pm-") ? String(asset.id.dropFirst(3)) : asset.id
+            out[pid] = asset.volumeKz
+        }
+        return out
+    }
+
+    private func resolvedPost(_ base: PulsePostItem) -> PulsePostItem {
+        guard let ov = postOverrides[base.id] else { return base }
+        var copy = base
+        if let liked = ov.liked { copy.liked = liked }
+        if let likes = ov.likes { copy.likes = likes }
+        if let reposted = ov.reposted { copy.reposted = reposted }
+        if let reposts = ov.reposts { copy.reposts = reposts }
+        if let bookmarked = ov.bookmarked { copy.bookmarked = bookmarked }
+        if ov.pollHasOverride, var poll = copy.poll {
+            let prev = poll.selectedId
+            if prev != ov.pollSelectedId {
+                if let p = prev, let pi = poll.options.firstIndex(where: { $0.id == p }) {
+                    poll.options[pi].votes = max(0, poll.options[pi].votes - 1)
+                }
+                if let n = ov.pollSelectedId, let ni = poll.options.firstIndex(where: { $0.id == n }) {
+                    poll.options[ni].votes += 1
+                }
+                poll.selectedId = ov.pollSelectedId
+            }
+            copy.poll = poll
+        }
+        return copy
     }
 
     private func recomputeOrderedForYouIds() {
@@ -70,6 +120,7 @@ struct PulseFeedView: View {
         }
         let fresh = base.filter { $0.timeAgo == "now" }
         let rest = base.filter { $0.timeAgo != "now" }
+        let volMap = kzVolumeMap()
         let scores = rest.map { post -> Double in
             let ageH = parseRelativeAgeHours(post.timeAgo)
             let authorKey = post.handle.lowercased()
@@ -103,8 +154,9 @@ struct PulseFeedView: View {
                     reposts: Double(post.reposts),
                     quotes: Double(post.quotes),
                     bookmarks: Double(post.bookmarks),
-                    views: Double(post.views),
+                    views: Double(viewCountOverrides[post.id] ?? post.views),
                     dwellSecs: dwellSecs,
+                    kzVolume: volMap[post.id] ?? 0.0,
                     ageHours: ageH,
                     affinity: affinity,
                     negSignals: Double(aSig?.skips ?? 0) * 0.2,
@@ -144,12 +196,20 @@ struct PulseFeedView: View {
     }
 
     var body: some View {
+        let detailIdx: Int? = openPostId.flatMap { activeId in
+            posts.firstIndex(where: { $0.id == activeId || $0.threadChildren.contains(where: { $0.id == activeId }) })
+        }
         KruzCenteredFeedContainer {
-            if let activeId = openPostId,
-               let idx = posts.firstIndex(where: { $0.id == activeId || $0.threadChildren.contains(where: { $0.id == activeId }) }) {
-                threadDetailView(post: $posts[idx])
-            } else {
+            ZStack {
                 feedListView
+                    .opacity(detailIdx == nil ? 1 : 0)
+                    .allowsHitTesting(detailIdx == nil)
+                    .accessibilityHidden(detailIdx != nil)
+
+                if let idx = detailIdx {
+                    threadDetailView(post: $posts[idx])
+                        .background(palette.bgCanvas)
+                }
             }
         }
         .confirmationDialog(
@@ -218,6 +278,9 @@ struct PulseFeedView: View {
         .onAppear { recomputeOrderedForYouIds() }
         .onChange(of: rankingSignature) { _ in recomputeOrderedForYouIds() }
         .onChange(of: openPostId) { newId in
+            if let oldId = lastOpenedPostId, oldId != newId {
+                KruzFeedTelemetry.shared.onDetailClose(postId: oldId)
+            }
             if let pid = newId, !pid.isEmpty {
                 let target = posts.first(where: { $0.id == pid })
                 KruzFeedTelemetry.shared.onDetailOpen(
@@ -226,6 +289,7 @@ struct PulseFeedView: View {
                     topics: inferPostTopics(topic: target?.topic, community: nil, body: target?.body)
                 )
             }
+            lastOpenedPostId = newId
         }
     }
 
@@ -345,58 +409,89 @@ struct PulseFeedView: View {
                             onOpenProfile: onOpenProfile
                         )
                     }
-                    let indexById = Dictionary(uniqueKeysWithValues: posts.enumerated().map { ($1.id, $0) })
                     ForEach(visiblePosts) { item in
-                        if let idx = indexById[item.id] {
-                            KruzPulsePostCard(
-                                palette: palette,
-                                post: $posts[idx],
-                                currentUserHandle: userHandle,
-                                onOpenPost: { openPostId = $0 },
-                                onOpenQuotedPost: { q in
-                                    if let cb = onOpenQuotedPost {
-                                        cb(q)
-                                    } else {
-                                        openPostId = q.parentPostId ?? q.id
-                                    }
-                                },
-                                onOpenProfile: onOpenProfile,
-                                onOpenPostMarket: onOpenPostMarket,
-                                onOpenRepostMenu: { repostTarget = $0 },
-                                onOpenShareSheet: onSharePost,
-                                onVotePoll: { pid, oid in
-                                    Task { _ = await KruzBackendClient.shared.togglePollVote(postId: pid, optionId: oid) }
-                                },
-                                onTogglePin: { target in
-                                    let nextPin = target.isPinned ? nil : target.id
-                                    for i in posts.indices {
-                                        posts[i].isPinned = (posts[i].id == nextPin)
-                                    }
-                                    Task { _ = await KruzBackendClient.shared.setPinnedPost(nextPin) }
-                                    onToast?(nextPin == nil ? "Unpinned" : "Pinned to profile")
-                                },
-                                onEditPost: { target in
-                                    editDraft = target.body
-                                    editingPost = target
-                                },
-                                onDeletePost: { target in
-                                    posts.removeAll { $0.id == target.id }
-                                    Task { _ = await KruzBackendClient.shared.deleteOwnPost(target.id) }
-                                    onToast?("Post deleted")
-                                },
-                                onUnlockSubscriber: onUnlockSubscriber,
-                                onOpenLink: { browserURL = $0 }
+                        let cardPost = resolvedPost(item)
+                        KruzPulsePostCard(
+                            palette: palette,
+                            post: cardPost,
+                            viewCountOverride: viewCountOverrides[item.id],
+                            currentUserHandle: userHandle,
+                            onOpenPost: { openPostId = $0 },
+                            onOpenQuotedPost: { q in
+                                if let cb = onOpenQuotedPost {
+                                    cb(q)
+                                } else {
+                                    openPostId = q.parentPostId ?? q.id
+                                }
+                            },
+                            onOpenProfile: onOpenProfile,
+                            onOpenPostMarket: onOpenPostMarket,
+                            onOpenRepostMenu: { repostTarget = $0 },
+                            onOpenShareSheet: onSharePost,
+                            onToggleLike: { target, childId in
+                                if let cid = childId, let pIdx = posts.firstIndex(where: { $0.id == target.id }),
+                                   let cIdx = posts[pIdx].threadChildren.firstIndex(where: { $0.id == cid }) {
+                                    posts[pIdx].threadChildren[cIdx].liked.toggle()
+                                    posts[pIdx].threadChildren[cIdx].likes = max(0, posts[pIdx].threadChildren[cIdx].likes + (posts[pIdx].threadChildren[cIdx].liked ? 1 : -1))
+                                    let lk = posts[pIdx].threadChildren[cIdx].liked
+                                    Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: cid, kind: "like", active: lk) }
+                                } else {
+                                    var ov = postOverrides[target.id] ?? PulsePostMutationOverride()
+                                    let curLiked = ov.liked ?? target.liked
+                                    let nextLiked = !curLiked
+                                    let nextLikes = max(0, (ov.likes ?? target.likes) + (nextLiked ? 1 : -1))
+                                    ov.liked = nextLiked
+                                    ov.likes = nextLikes
+                                    postOverrides[target.id] = ov
+                                    Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: target.id, kind: "like", active: nextLiked) }
+                                }
+                            },
+                            onToggleBookmark: { target in
+                                var ov = postOverrides[target.id] ?? PulsePostMutationOverride()
+                                let nextBm = !(ov.bookmarked ?? target.bookmarked)
+                                ov.bookmarked = nextBm
+                                postOverrides[target.id] = ov
+                                Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: target.id, kind: "bookmark", active: nextBm) }
+                            },
+                            onVotePoll: { pid, oid in
+                                var ov = postOverrides[pid] ?? PulsePostMutationOverride()
+                                let cur = ov.pollHasOverride ? ov.pollSelectedId : item.poll?.selectedId
+                                ov.pollHasOverride = true
+                                ov.pollSelectedId = (cur == oid) ? nil : oid
+                                postOverrides[pid] = ov
+                                Task { _ = await KruzBackendClient.shared.togglePollVote(postId: pid, optionId: oid) }
+                            },
+                            onTogglePin: { target in
+                                let nextPin = target.isPinned ? nil : target.id
+                                for i in posts.indices {
+                                    posts[i].isPinned = (posts[i].id == nextPin)
+                                }
+                                Task { _ = await KruzBackendClient.shared.setPinnedPost(nextPin) }
+                                onToast?(nextPin == nil ? "Unpinned" : "Pinned to profile")
+                            },
+                            onEditPost: { target in
+                                editDraft = target.body
+                                editingPost = target
+                            },
+                            onDeletePost: { target in
+                                posts.removeAll { $0.id == target.id }
+                                postOverrides.removeValue(forKey: target.id)
+                                Task { _ = await KruzBackendClient.shared.deleteOwnPost(target.id) }
+                                onToast?("Post deleted")
+                            },
+                            onUnlockSubscriber: onUnlockSubscriber,
+                            onOpenLink: { browserURL = $0 }
+                        )
+                        .equatable()
+                        .onAppear {
+                            KruzFeedTelemetry.shared.onCardEnter(
+                                postId: item.id,
+                                authorHandle: item.handle,
+                                topics: inferPostTopics(topic: item.topic, community: nil, body: item.body)
                             )
-                            .onAppear {
-                                KruzFeedTelemetry.shared.onCardEnter(
-                                    postId: item.id,
-                                    authorHandle: item.handle,
-                                    topics: inferPostTopics(topic: item.topic, community: nil, body: item.body)
-                                )
-                            }
-                            .onDisappear {
-                                KruzFeedTelemetry.shared.onCardExit(postId: item.id)
-                            }
+                        }
+                        .onDisappear {
+                            KruzFeedTelemetry.shared.onCardExit(postId: item.id)
                         }
                     }
                 }
@@ -410,11 +505,17 @@ struct PulseFeedView: View {
     }
 
     private func toggleRepost(_ target: PulsePostItem) {
-        guard let idx = posts.firstIndex(where: { $0.id == target.id }) else { return }
-        posts[idx].reposted.toggle()
-        posts[idx].reposts = max(0, posts[idx].reposts + (posts[idx].reposted ? 1 : -1))
-        let active = posts[idx].reposted
-        Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: target.id, kind: "repost", active: active) }
+        var ov = postOverrides[target.id] ?? PulsePostMutationOverride()
+        let curRep = ov.reposted ?? target.reposted
+        let nextRep = !curRep
+        ov.reposted = nextRep
+        ov.reposts = max(0, (ov.reposts ?? target.reposts) + (nextRep ? 1 : -1))
+        postOverrides[target.id] = ov
+        if let idx = posts.firstIndex(where: { $0.id == target.id }) {
+            posts[idx].reposted = nextRep
+            posts[idx].reposts = ov.reposts ?? posts[idx].reposts
+        }
+        Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: target.id, kind: "repost", active: nextRep) }
     }
 
     private func threadDetailView(post: Binding<PulsePostItem>) -> some View {
@@ -499,7 +600,7 @@ struct PulseFeedView: View {
                             Text(p.timestampFull)
                             Spacer()
                             HStack(spacing: 3) {
-                                Text(fmt(p.views)).fontWeight(.bold).foregroundColor(palette.inkSecondary)
+                                Text(fmt(viewCountOverrides[p.id] ?? p.views)).fontWeight(.bold).foregroundColor(palette.inkSecondary)
                                 Text("views")
                             }
                         }

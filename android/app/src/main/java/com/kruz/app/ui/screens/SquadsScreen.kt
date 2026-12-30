@@ -170,6 +170,11 @@ fun SquadsScreen(
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
+    val feedListState = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.foundation.lazy.LazyListState.Saver,
+    ) {
+        androidx.compose.foundation.lazy.LazyListState()
+    }
     val boards = remember(communities, threads) {
         val slugs = buildList {
             communities.forEach { if (!contains(it.slug)) add(it.slug) }
@@ -1425,6 +1430,7 @@ fun SquadsScreen(
     }
 
     LazyColumn(
+        state = feedListState,
         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding + 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

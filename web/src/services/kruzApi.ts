@@ -319,13 +319,20 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
     myStoryViewsRes,
   ] = await Promise.all([
     missingThreadRootIds.size
-      ? supabase.from('posts').select('*, author:profiles!posts_author_id_fkey(*)').in('id', Array.from(missingThreadRootIds))
+      ? supabase
+          .from('posts')
+          .select('*, author:profiles!posts_author_id_fkey(*)')
+          .in('id', Array.from(missingThreadRootIds))
+          .is('deleted_at', null)
+          .eq('status', 'published')
       : Promise.resolve({ data: [] as any[] }),
     pulseRootIds.size
       ? supabase
           .from('posts')
           .select('*, author:profiles!posts_author_id_fkey(*)')
           .in('thread_root_id', Array.from(pulseRootIds).slice(0, 60))
+          .is('deleted_at', null)
+          .eq('status', 'published')
           .order('thread_position', { ascending: true })
           .order('created_at', { ascending: true })
       : Promise.resolve({ data: [] as any[] }),
@@ -489,6 +496,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const reels: ReelItem[] = [];
 
   for (const r of mergedPostRows) {
+    if (r?.deleted_at || (r?.status && r.status !== 'published')) continue;
     const author = r.author ? mapProfileRow(r.author) : { ...EMPTY_PROFILE, id: r.author_id, name: 'Kruz User', handle: 'kruz_user' };
     if (author.accountStatus === 'suspended' || author.isBanned) continue;
     const mediaList: PostMediaItem[] = Array.isArray(r.media_json)
@@ -873,7 +881,8 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 
     const convIds = (memberRows || []).map((m: any) => m.conversation_id);
     if (convIds.length) {
-      const [{ data: convRows }, { data: allMembers }, { data: msgRows }, { data: pinnedRows }] = await Promise.all([
+      const boundedConvIds = convIds.slice(0, 25);
+      const [{ data: convRows }, { data: allMembers }, perConvMsgResults, { data: pinnedRows }] = await Promise.all([
         supabase
           .from('conversations')
           .select('id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count,created_by')
@@ -882,17 +891,24 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           .from('conversation_members')
           .select('conversation_id,user_id')
           .in('conversation_id', convIds),
-        supabase
-          .from('messages')
-          .select('*')
-          .in('conversation_id', convIds)
-          .order('created_at', { ascending: true }),
+        Promise.all(
+          boundedConvIds.map((cid: string) =>
+            supabase
+              .from('messages')
+              .select('*')
+              .eq('conversation_id', cid)
+              .order('created_at', { ascending: false })
+              .limit(40)
+              .then((res) => (Array.isArray(res.data) ? res.data.slice().reverse() : [])),
+          ),
+        ),
         supabase
           .from('pinned_messages')
           .select('conversation_id,message_id,pinned_at')
           .in('conversation_id', convIds)
           .order('pinned_at', { ascending: false }),
       ]);
+      const msgRows = perConvMsgResults.flat();
 
       const pinnedByConv = new Map<string, string[]>();
       for (const pm of pinnedRows || []) {
@@ -1047,6 +1063,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           senderAffiliatedOrgAvatarUrl: !isMine ? senderAffUrl : undefined,
           text: isSysEvent ? sysText : rawBody,
           time: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          createdAtIso: m.created_at ? String(m.created_at) : undefined,
           isVoiceNote: Boolean(m.is_voice_note),
           voiceDuration: m.voice_duration || undefined,
           mediaUrl: m.media_url || undefined,
@@ -1512,6 +1529,8 @@ export function allowsNotificationKind(kind: string, prefs: NotificationPrefs): 
   if (['mention', 'reply', 'comment', 'comment_reply'].includes(k)) return prefs.mentions_replies;
   if (['like', 'repost', 'quote', 'story_like', 'comment_like'].includes(k)) return prefs.likes_reposts;
   if (k === 'follow') return prefs.new_followers;
+  if (k === 'contact_joined') return prefs.contact_joined;
+  if (k === 'draft_reminder' || k === 'scheduled_published') return prefs.draft_reminders;
   if (['message', 'message_reaction', 'pinned_message', 'group_join'].includes(k)) return prefs.direct_messages;
   if (k === 'vibe' || k === 'call') return prefs.vibe_calls;
   if (k === 'live' || k === 'space') return prefs.live_spaces;
@@ -1525,10 +1544,18 @@ export function allowsNotificationKind(kind: string, prefs: NotificationPrefs): 
 }
 
 export function resolveNotificationRoute(n: Pick<NotificationItem, 'type' | 'targetTab' | 'targetPostId' | 'metadata'>): {
-  kind: 'wallet' | 'verified' | 'pulse' | 'other';
+  kind: 'wallet' | 'verified' | 'pulse' | 'compose_draft' | 'other';
   walletSection?: 'cash' | 'kz';
   postId?: string;
+  draftId?: string;
 } {
+  if (n.type === 'draft_reminder') {
+    const draftId = n.metadata?.draft_id ? String(n.metadata.draft_id) : undefined;
+    return { kind: 'compose_draft', draftId };
+  }
+  if (n.type === 'scheduled_published' && n.targetPostId) {
+    return { kind: 'pulse', postId: n.targetPostId };
+  }
   const txType = String(n.metadata?.tx_type || '').toLowerCase();
   if (n.type === 'subscribe' && txType === 'org_verification') {
     return { kind: 'verified' };
@@ -1549,11 +1576,11 @@ export function resolveNotificationRoute(n: Pick<NotificationItem, 'type' | 'tar
 export function mapNotificationRows(rows: any[]): NotificationItem[] {
   const allowedKinds: NotificationItem['type'][] = [
     'like', 'reply', 'comment', 'comment_reply', 'comment_like', 'mention', 'quote',
-    'follow', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
+    'follow', 'contact_joined', 'profile_visit', 'story_like', 'message', 'message_reaction', 'pinned_message',
     'community_join', 'group_join', 'tip', 'transfer', 'subscribe', 'market_trade',
     'withdrawal', 'kz_reward',
     'call', 'vibe', 'space', 'live', 'repost', 'post', 'suggested_post', 'suggested',
-    'community_post', 'campus', 'verification', 'affiliate', 'system',
+    'community_post', 'campus', 'verification', 'affiliate', 'achievement', 'draft_reminder', 'scheduled_published', 'system',
   ];
   return (rows || [])
     .filter((n): n is Record<string, any> => Boolean(n && typeof n === 'object'))
@@ -2144,6 +2171,8 @@ export async function fetchMyRankingSignals(): Promise<import('./feedTelemetry')
     homeHub: String(d.home_hub || ''),
     followingHandles: new Set(Array.isArray(d.following_handles) ? d.following_handles.map((x: any) => String(x).toLowerCase()) : []),
     joinedSquads: new Set(Array.isArray(d.joined_squads) ? d.joined_squads.map((x: any) => String(x).toLowerCase()) : []),
+    blockedUserIds: new Set(Array.isArray(d.blocked_user_ids) ? d.blocked_user_ids.map((x: any) => String(x)) : []),
+    hiddenPostIds: new Set(Array.isArray(d.hidden_post_ids) ? d.hidden_post_ids.map((x: any) => String(x)) : []),
     topicWeights,
     authorSignals,
   };
@@ -3148,4 +3177,291 @@ export async function deleteSyncedContactsWeb(): Promise<{ ok: boolean; error?: 
   const { error } = await supabase.rpc('delete_synced_contacts');
   if (error) return { ok: false, error: 'Could not delete synced contacts.' };
   return { ok: true };
+}
+
+export async function fetchOlderMessages(
+  conversationId: string,
+  beforeIso: string,
+  limit = 40,
+): Promise<any[]> {
+  const { data, error } = await supabase
+    .from('messages')
+    .select('*')
+    .eq('conversation_id', conversationId)
+    .lt('created_at', beforeIso)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error || !Array.isArray(data)) return [];
+  return data.slice().reverse();
+}
+
+export async function fetchFeedPage(args: {
+  kind?: 'pulse' | 'squad' | 'reel';
+  tab?: 'for-you' | 'campus' | 'following';
+  campus?: string;
+  cursorTs?: string | null;
+  cursorId?: string | null;
+  limit?: number;
+}): Promise<{
+  items: PulsePost[];
+  nextCursorTs: string | null;
+  nextCursorId: string | null;
+  hasMore: boolean;
+}> {
+  const { data, error } = await supabase.rpc('fetch_feed_page', {
+    p_kind: args.kind || 'pulse',
+    p_tab: args.tab || 'for-you',
+    p_campus: args.campus || 'ALL',
+    p_cursor_ts: args.cursorTs ?? null,
+    p_cursor_id: args.cursorId ?? null,
+    p_limit: args.limit ?? 30,
+  });
+  if (error || !data || typeof data !== 'object') {
+    return { items: [], nextCursorTs: null, nextCursorId: null, hasMore: false };
+  }
+  const d = data as Record<string, any>;
+  const rawItems = Array.isArray(d.items) ? d.items : [];
+  const mapped: PulsePost[] = rawItems
+    .filter((r: any) => !r?.deleted_at && (!r?.status || r.status === 'published'))
+    .map((r: any) => {
+    const author = r.author
+      ? mapProfileRow(r.author)
+      : { ...EMPTY_PROFILE, id: String(r.author_id || ''), name: 'Kruz User', handle: 'kruz_user' };
+    const mediaList: PostMediaItem[] = Array.isArray(r.media_json)
+      ? r.media_json.map((m: any) => ({
+          url: String(m.url || ''),
+          type: m.type === 'video' ? 'video' : 'image',
+          thumbnailUrl: m.thumbnail_url || m.poster_url || undefined,
+          durationLabel: m.duration_label || undefined,
+          alt: m.alt || undefined,
+        }))
+      : [];
+    return {
+      id: String(r.id),
+      author,
+      timeAgo: relativeTime(r.published_at || r.created_at),
+      category: 'for-you',
+      topic: r.topic || undefined,
+      tags: [],
+      body: String(r.body || ''),
+      imageUrl: mediaList[0]?.url,
+      mediaItems: mediaList,
+      views: Number(r.views_count || 0),
+      likes: Number(r.likes_count || 0),
+      reposts: Number(r.reposts_count || 0),
+      quotes: Number(r.quotes_count || 0),
+      bookmarks: Number(r.bookmarks_count || 0),
+      replies: [],
+      poll: r.poll_json || undefined,
+      subscriberOnly: Boolean(r.subscriber_only),
+      parentPostId: r.parent_post_id ? String(r.parent_post_id) : undefined,
+      threadRootId: r.thread_root_id ? String(r.thread_root_id) : undefined,
+      threadPosition: Number(r.thread_position || 0),
+      threadChildren: [],
+      avgDwellMs: Number(r.avg_dwell_ms || 0),
+      watchCompletions: Number(r.watch_completions_count || 0),
+      rewatches: Number(r.rewatches_count || 0),
+      skips: Number(r.skips_count || 0),
+    };
+  });
+  return {
+    items: assemblePulseThreads(mapped),
+    nextCursorTs: d.next_cursor_ts ? String(d.next_cursor_ts) : null,
+    nextCursorId: d.next_cursor_id ? String(d.next_cursor_id) : null,
+    hasMore: Boolean(d.has_more),
+  };
+}
+
+export async function listPostDrafts(userId?: string | null): Promise<import('../types').PostDraftItem[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase
+    .from('post_drafts')
+    .select('*')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .limit(50);
+  if (error || !Array.isArray(data)) return [];
+  return data.map((d: any) => ({
+    id: String(d.id),
+    user_id: String(d.user_id),
+    kind: (d.kind === 'squad' || d.kind === 'reel' ? d.kind : 'pulse') as 'pulse' | 'squad' | 'reel',
+    thread_items_json: Array.isArray(d.thread_items_json) ? d.thread_items_json : [],
+    title: d.title ?? null,
+    community_slug: d.community_slug ?? null,
+    flair: d.flair ?? null,
+    anonymous_mask: Boolean(d.anonymous_mask),
+    poll_json: d.poll_json ?? null,
+    reply_policy: (d.reply_policy || 'everyone') as 'everyone' | 'following' | 'verified' | 'mentioned',
+    location_tag: d.location_tag ?? null,
+    quoted_post_id: d.quoted_post_id ?? null,
+    quoted_comment_id: d.quoted_comment_id ?? null,
+    subscriber_only: Boolean(d.subscriber_only),
+    sound_title: d.sound_title ?? null,
+    duration_sec: Number(d.duration_sec || 0),
+    is_live_pk: Boolean(d.is_live_pk),
+    media_json: Array.isArray(d.media_json) ? d.media_json : [],
+    scheduled_for: d.scheduled_for ?? null,
+    reminder_at: d.reminder_at ?? null,
+    last_reminded_at: d.last_reminded_at ?? null,
+    reminder_count: Number(d.reminder_count || 0),
+    created_at: String(d.created_at || new Date().toISOString()),
+    updated_at: String(d.updated_at || new Date().toISOString()),
+  }));
+}
+
+export async function upsertPostDraft(
+  userId: string,
+  draft: Partial<import('../types').PostDraftItem> & { id?: string },
+): Promise<import('../types').PostDraftItem | null> {
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, any> = {
+    user_id: userId,
+    kind: draft.kind || 'pulse',
+    thread_items_json: draft.thread_items_json || [],
+    title: draft.title ?? null,
+    community_slug: draft.community_slug ?? null,
+    flair: draft.flair ?? null,
+    anonymous_mask: Boolean(draft.anonymous_mask),
+    poll_json: draft.poll_json ?? null,
+    reply_policy: draft.reply_policy || 'everyone',
+    location_tag: draft.location_tag ?? null,
+    quoted_post_id: draft.quoted_post_id ?? null,
+    quoted_comment_id: draft.quoted_comment_id ?? null,
+    subscriber_only: Boolean(draft.subscriber_only),
+    sound_title: draft.sound_title ?? null,
+    duration_sec: Number(draft.duration_sec || 0),
+    is_live_pk: Boolean(draft.is_live_pk),
+    media_json: draft.media_json || [],
+    scheduled_for: draft.scheduled_for ?? null,
+    reminder_at: draft.reminder_at ?? null,
+    updated_at: nowIso,
+  };
+  const isExistingUuid = Boolean(draft.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(draft.id));
+  const query = isExistingUuid
+    ? supabase.from('post_drafts').update(payload).eq('id', draft.id!).eq('user_id', userId).select('*').maybeSingle()
+    : supabase.from('post_drafts').insert(payload).select('*').maybeSingle();
+  const { data, error } = await query;
+  if (error || !data) return null;
+  const d: any = data;
+  return {
+    id: String(d.id),
+    user_id: String(d.user_id),
+    kind: d.kind || 'pulse',
+    thread_items_json: Array.isArray(d.thread_items_json) ? d.thread_items_json : [],
+    title: d.title ?? null,
+    community_slug: d.community_slug ?? null,
+    flair: d.flair ?? null,
+    anonymous_mask: Boolean(d.anonymous_mask),
+    poll_json: d.poll_json ?? null,
+    reply_policy: d.reply_policy || 'everyone',
+    location_tag: d.location_tag ?? null,
+    quoted_post_id: d.quoted_post_id ?? null,
+    quoted_comment_id: d.quoted_comment_id ?? null,
+    subscriber_only: Boolean(d.subscriber_only),
+    sound_title: d.sound_title ?? null,
+    duration_sec: Number(d.duration_sec || 0),
+    is_live_pk: Boolean(d.is_live_pk),
+    media_json: Array.isArray(d.media_json) ? d.media_json : [],
+    scheduled_for: d.scheduled_for ?? null,
+    reminder_at: d.reminder_at ?? null,
+    last_reminded_at: d.last_reminded_at ?? null,
+    reminder_count: Number(d.reminder_count || 0),
+    created_at: String(d.created_at || nowIso),
+    updated_at: String(d.updated_at || nowIso),
+  };
+}
+
+export async function deletePostDraft(draftId: string, userId?: string | null): Promise<boolean> {
+  if (!draftId) return false;
+  let q = supabase.from('post_drafts').delete().eq('id', draftId);
+  if (userId) q = q.eq('user_id', userId);
+  const { error } = await q;
+  return !error;
+}
+
+export async function listMyScheduledPosts(userId?: string | null): Promise<import('../types').ScheduledPostItem[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase
+    .from('posts')
+    .select('id,kind,title,body,community_slug,flair,anonymous_mask,reply_policy,media_json,poll_json,scheduled_for,created_at,status')
+    .eq('author_id', userId)
+    .eq('status', 'scheduled')
+    .is('deleted_at', null)
+    .is('thread_root_id', null)
+    .order('scheduled_for', { ascending: true })
+    .limit(50);
+  if (error || !Array.isArray(data)) return [];
+  return data.map((r: any) => ({
+    id: String(r.id),
+    kind: (r.kind === 'squad' || r.kind === 'reel' ? r.kind : 'pulse') as 'pulse' | 'squad' | 'reel',
+    title: r.title ?? null,
+    body: String(r.body || ''),
+    community_slug: r.community_slug ?? null,
+    flair: r.flair ?? null,
+    anonymous_mask: Boolean(r.anonymous_mask),
+    reply_policy: r.reply_policy ?? 'everyone',
+    media_json: Array.isArray(r.media_json) ? r.media_json : [],
+    poll_json: r.poll_json ?? null,
+    scheduled_for: String(r.scheduled_for || r.created_at),
+    created_at: String(r.created_at || ''),
+    status: 'scheduled',
+  }));
+}
+
+export async function editOwnPost(postId: string, body: string, title?: string | null): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase.rpc('edit_own_post', {
+    p_post_id: postId,
+    p_body: body,
+    p_title: title ?? null,
+  });
+  if (error) return { ok: false, error: error.message };
+  if (data && typeof data === 'object' && (data as any).ok === false) {
+    return { ok: false, error: String((data as any).error || 'Could not edit post.') };
+  }
+  return { ok: true };
+}
+
+export async function updateOwnScheduledPost(args: {
+  postId: string;
+  body?: string | null;
+  title?: string | null;
+  scheduledFor?: string | null;
+  mediaJson?: PostMediaItem[] | null;
+  pollJson?: any;
+  replyPolicy?: string | null;
+  communitySlug?: string | null;
+  flair?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase.rpc('update_own_scheduled_post', {
+    p_post_id: args.postId,
+    p_body: args.body ?? null,
+    p_title: args.title ?? null,
+    p_scheduled_for: args.scheduledFor ?? null,
+    p_media_json: args.mediaJson ?? null,
+    p_poll_json: args.pollJson ?? null,
+    p_reply_policy: args.replyPolicy ?? null,
+    p_community_slug: args.communitySlug ?? null,
+    p_flair: args.flair ?? null,
+  });
+  if (error) return { ok: false, error: error.message };
+  if (data && typeof data === 'object' && (data as any).ok === false) {
+    return { ok: false, error: String((data as any).error || 'Could not update scheduled post.') };
+  }
+  return { ok: true };
+}
+
+export async function publishScheduledPostNow(postId: string): Promise<{ ok: boolean; error?: string }> {
+  const { data, error } = await supabase.rpc('publish_scheduled_post_now', {
+    p_post_id: postId,
+  });
+  if (error) return { ok: false, error: error.message };
+  if (data && typeof data === 'object' && (data as any).ok === false) {
+    return { ok: false, error: String((data as any).error || 'Could not publish scheduled post.') };
+  }
+  return { ok: true };
+}
+
+export async function deleteOwnScheduledPost(postId: string): Promise<boolean> {
+  const { error } = await supabase.rpc('delete_own_post', { p_post_id: postId });
+  return !error;
 }

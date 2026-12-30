@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-/** Official rasterized Kruz logo tile (/icon-512.png) — 1:1 square, zero stretching. */
+/** Crisp vector Kruz logo tile (from design-system/kruz-logo.svg) — zero pixelation at any DPI. */
 export function KruzOfficialLogo({
   size = 36,
   radius,
@@ -14,23 +14,31 @@ export function KruzOfficialLogo({
 }) {
   const r = radius ?? Math.round(size * 0.24);
   return (
-    <img
-      src="/icon-512.png"
-      alt="Kruz"
-      width={size}
-      height={size}
+    <span
       className={className}
+      role="img"
+      aria-label="Kruz"
       style={{
         width: size,
         height: size,
-        aspectRatio: '1 / 1',
-        objectFit: 'contain',
         borderRadius: r,
-        display: 'block',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
         flexShrink: 0,
         ...style,
       }}
-    />
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="4 10 92 80" width={size} height={Math.round(size * (80 / 92))} fill="none" aria-hidden="true">
+        <path fill="#FF4F04" d="M 44.8 18.8 Q 50 10 55.2 18.8 L 89.2 78.6 Q 94.2 87.3 84.2 87.3 L 15.8 87.3 Q 5.8 87.3 10.8 78.6 Z" />
+        <g transform="rotate(23 42.2 43.2)">
+          <rect x="39.4" y="36.8" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" />
+        </g>
+        <g transform="rotate(-23 57.8 43.2)">
+          <rect x="55.0" y="36.8" width="5.6" height="12.8" rx="2.8" fill="#FFFFFF" />
+        </g>
+      </svg>
+    </span>
   );
 }
 
@@ -168,8 +176,13 @@ export function KruzPullToRefresh({
   const startYRef = useRef<number | null>(null);
   const [pull, setPull] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const isFinePointer =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: fine)').matches;
 
   const handleStart = (clientY: number, el: HTMLElement) => {
+    if (isFinePointer) return;
     const scroller = el.closest('.shell-main') as HTMLElement | null;
     if (refreshing || (scroller && scroller.scrollTop > 4)) return;
     startYRef.current = clientY;

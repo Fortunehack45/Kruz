@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BookmarkSimple,
@@ -13,6 +13,7 @@ import {
   MagnifyingGlass,
   MapPin,
   Moon,
+  NotePencil,
   Phone,
   Plus,
   Sun,
@@ -24,29 +25,32 @@ import {
 } from '@phosphor-icons/react';
 import { PencilSimpleLine, Repeat } from '@phosphor-icons/react';
 import { BRAND } from './config/brand';
-import { initRustCore } from './engine/rustCore';
+import { useChrome, useChromeActions } from './contexts/ChromeContext';
+import { initRustCore, kzSpotPrice } from './engine/rustCore';
 import { createEmptyRankingSignals, kruzFeedTelemetry, type RankingSignals } from './services/feedTelemetry';
 import {
-  CAMPUS_DIRECTORY,
   DEFAULT_AI_SWITCHES,
   EMPTY_PROFILE,
 } from './data/constants';
 import { supabase } from './services/supabase';
 import { fetchMonetizationStatus, verifyPaystackPayment } from './services/monetizationApi';
-import { CreatorSubscribeModal, SendMoneyModal, SetWalletPinModal, TipCreatorModal } from './components/MonetizationModals';
 import type { CreatorSubscriptionPlan, MonetizationStatus } from './types';
 import {
   allowsNotificationKind,
   createSpace,
   deleteOwnCommentAny,
+  deleteOwnScheduledPost,
   deleteOwnStory,
+  deletePostDraft,
   endSpace,
   fetchAchievementsSummary,
   fetchAllLiveData,
   fetchCommunities,
+  fetchFeedPage,
   fetchMyFollowingHandles,
   fetchMyModerationStatus,
   fetchNotificationsWeb,
+  fetchOlderMessages,
   fetchProfileAchievements,
   fetchProfileByHandle,
   fetchSinglePostByIdWithComments,
@@ -58,6 +62,8 @@ import {
   listBookmarkedComments,
   listFeedRepostedComments,
   listMessageReaders,
+  listMyScheduledPosts,
+  listPostDrafts,
   listStoryViewers,
   mapNotificationRows,
   mapProfileRow,
@@ -67,6 +73,7 @@ import {
   markConversationRead,
   markConversationUnread,
   markNotificationsReadWeb,
+  publishScheduledPostNow,
   recordStoryView,
   applySilentSquadVote,
   batchRecordPostViews,
@@ -89,14 +96,15 @@ import {
   togglePinMessage,
   toggleSpaceReminder,
   toggleStoryLike,
+  updateOwnScheduledPost,
   updatePulseOrThreadChild,
   uploadKruzMedia,
+  upsertPostDraft,
   WALLET_NOTIFICATION_KINDS,
 } from './services/kruzApi';
 import { friendlyError, sanitizeToastMessage } from './utils/friendlyError';
 import { postShareUrl } from './services/shareLinks';
-import { InAppBrowserSheet } from './components/InAppBrowserSheet';
-import { ActiveCallOverlay, CallsHubPage, IncomingCallOverlay, type CallRecordWeb, type MutualFriendWeb } from './components/CallsHubPage';
+import type { CallRecordWeb, MutualFriendWeb } from './components/CallsHubPage';
 import {
   listSavedWebAccounts,
   MAX_SAVED_ACCOUNTS,
@@ -105,7 +113,7 @@ import {
 } from './services/accountVault';
 import { Avatar } from './components/Avatar';
 import { AffiliateBadge, VerifiedSeal } from './components/Icons';
-import { MediaLightbox, type MediaLightboxPayload } from './components/MediaLightbox';
+import type { MediaLightboxPayload } from './components/MediaLightbox';
 import {
   clearUserCache,
   loadWebSnapshot,
@@ -113,11 +121,7 @@ import {
   seedProfilesFromFeeds,
   setCachedAchievementsSummary,
 } from './services/kruzCache';
-import {
-  AccountAppealModal,
-  RestrictedOwnerBanner,
-  SuspendedAccountGate,
-} from './components/AccountModerationViews';
+import { RestrictedOwnerBanner } from './components/AccountModerationViews';
 import {
   DEFAULT_NOTIFICATION_PREFS,
   type AccountModerationStatus,
@@ -132,11 +136,13 @@ import {
   type DiscordServer,
   type NotificationItem,
   type NotificationPrefs,
+  type PostDraftItem,
   type PostMarketAsset,
   type PostMediaItem,
   type PostReply,
   type PulsePost,
   type ReelItem,
+  type ScheduledPostItem,
   type SquadComment,
   type SquadPost,
   type StoryGroup,
@@ -156,35 +162,137 @@ import {
   removeReelCommentTree,
   removeSquadCommentTree,
 } from './utils/commentTree';
-import { BookmarksPage } from './components/BookmarksPage';
 import { BottomTabBar } from './components/BottomTabBar';
-import { CampusPickerSheet } from './components/CampusPickerSheet';
 import { useDraggableSheet } from './components/useDraggableSheet';
-import { AchievementsPage } from './components/AchievementsPage';
 import { DeletedPostPage, resolveTombstoneReason, type PostTombstoneReason } from './components/PostTombstone';
-import { ChatHubView } from './components/ChatHubView';
-import { ComposeModal } from './components/ComposeModal';
 import { CreateSpaceModal } from './components/CreateSpaceModal';
-import { CreatorStudioPage } from './components/CreatorStudioPage';
-import { NotificationsPage } from './components/NotificationsPage';
-import { OnboardingAuth } from './components/OnboardingAuth';
 import { KruzOfficialLogo, KruzPullToRefresh, KruzSplashOverlay } from './components/KruzBrandMotion';
-import { PostMarketSheet } from './components/PostMarketSheet';
-import { PremiumPage } from './components/PremiumPage';
-import { ProfileAndHubSheet, type SettingsSection } from './components/ProfileAndHubSheet';
-import { ProfilePage } from './components/ProfilePage';
+import type { SettingsSection } from './components/ProfileAndHubSheet';
 import { PulseFeedView } from './components/PulseFeedView';
-import { ReelsView } from './components/ReelsView';
-import { CrosspostPickerSheet, ReelRepostNoteSheet, ShareSheet, type ShareFriendContact } from './components/ShareSheet';
-import { SearchPage } from './components/SearchPage';
-import { SideDrawer } from './components/SideDrawer';
-import { SpaceMiniPlayer } from './components/SpaceMiniPlayer';
-import { SpaceReplayModal } from './components/SpaceReplayModal';
-import { SquadsView } from './components/SquadsView';
+import type { ShareFriendContact } from './components/ShareSheet';
 import { StoryComposerModal, StoryViewerModal } from './components/StoriesRail';
 import { TopBar } from './components/TopBar';
-import { VibeMatchView } from './components/VibeMatchView';
-import { WalletPage } from './components/WalletPage';
+
+const CampusPickerSheet = lazy(() => import('./components/CampusPickerSheet').then((m) => ({ default: m.CampusPickerSheet })));
+const InAppBrowserSheet = lazy(() => import('./components/InAppBrowserSheet').then((m) => ({ default: m.InAppBrowserSheet })));
+const MediaLightbox = lazy(() => import('./components/MediaLightbox').then((m) => ({ default: m.MediaLightbox })));
+const SideDrawer = lazy(() => import('./components/SideDrawer').then((m) => ({ default: m.SideDrawer })));
+const SpaceMiniPlayer = lazy(() => import('./components/SpaceMiniPlayer').then((m) => ({ default: m.SpaceMiniPlayer })));
+const CrosspostPickerSheet = lazy(() => import('./components/ShareSheet').then((m) => ({ default: m.CrosspostPickerSheet })));
+const ReelRepostNoteSheet = lazy(() => import('./components/ShareSheet').then((m) => ({ default: m.ReelRepostNoteSheet })));
+const ShareSheet = lazy(() => import('./components/ShareSheet').then((m) => ({ default: m.ShareSheet })));
+const AccountAppealModal = lazy(() => import('./components/AccountModerationViews').then((m) => ({ default: m.AccountAppealModal })));
+const SuspendedAccountGate = lazy(() => import('./components/AccountModerationViews').then((m) => ({ default: m.SuspendedAccountGate })));
+
+const BookmarksPage = lazy(() => import('./components/BookmarksPage').then((m) => ({ default: m.BookmarksPage })));
+const AchievementsPage = lazy(() => import('./components/AchievementsPage').then((m) => ({ default: m.AchievementsPage })));
+const NotificationsPage = lazy(() => import('./components/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const PremiumPage = lazy(() => import('./components/PremiumPage').then((m) => ({ default: m.PremiumPage })));
+const ProfileAndHubSheet = lazy(() => import('./components/ProfileAndHubSheet').then((m) => ({ default: m.ProfileAndHubSheet })));
+const SearchPage = lazy(() => import('./components/SearchPage').then((m) => ({ default: m.SearchPage })));
+const SpaceReplayModal = lazy(() => import('./components/SpaceReplayModal').then((m) => ({ default: m.SpaceReplayModal })));
+
+const ChatHubView = lazy(() => import('./components/ChatHubView').then((m) => ({ default: m.ChatHubView })));
+const ProfilePage = lazy(() => import('./components/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const SquadsView = lazy(() => import('./components/SquadsView').then((m) => ({ default: m.SquadsView })));
+const ReelsView = lazy(() => import('./components/ReelsView').then((m) => ({ default: m.ReelsView })));
+const CreatorStudioPage = lazy(() => import('./components/CreatorStudioPage').then((m) => ({ default: m.CreatorStudioPage })));
+const WalletPage = lazy(() => import('./components/WalletPage').then((m) => ({ default: m.WalletPage })));
+const VibeMatchView = lazy(() => import('./components/VibeMatchView').then((m) => ({ default: m.VibeMatchView })));
+const CallsHubPage = lazy(() => import('./components/CallsHubPage').then((m) => ({ default: m.CallsHubPage })));
+const ActiveCallOverlay = lazy(() => import('./components/CallsHubPage').then((m) => ({ default: m.ActiveCallOverlay })));
+const IncomingCallOverlay = lazy(() => import('./components/CallsHubPage').then((m) => ({ default: m.IncomingCallOverlay })));
+const ComposeModal = lazy(() => import('./components/ComposeModal').then((m) => ({ default: m.ComposeModal })));
+const OnboardingAuth = lazy(() => import('./components/OnboardingAuth').then((m) => ({ default: m.OnboardingAuth })));
+const PostMarketSheet = lazy(() => import('./components/PostMarketSheet').then((m) => ({ default: m.PostMarketSheet })));
+const CreatorSubscribeModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.CreatorSubscribeModal })));
+const SendMoneyModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.SendMoneyModal })));
+const SetWalletPinModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.SetWalletPinModal })));
+const TipCreatorModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.TipCreatorModal })));
+const DraftsScheduledModal = lazy(() => import('./components/DraftsScheduledModal').then((m) => ({ default: m.DraftsScheduledModal })));
+
+function ConnectedToast({
+  toastMsg,
+  onClear,
+  showBottomBar,
+  autoHideBottomBar,
+  hasActiveSpace,
+  isFullBleed,
+  isThreadOpen,
+  isChatRoomOpen,
+}: {
+  toastMsg: string | null;
+  onClear: () => void;
+  showBottomBar: boolean;
+  autoHideBottomBar: boolean;
+  hasActiveSpace: boolean;
+  isFullBleed: boolean;
+  isThreadOpen: boolean;
+  isChatRoomOpen: boolean;
+}) {
+  const { chromeHidden } = useChrome();
+  if (!toastMsg) return null;
+  return (
+    <div
+      className="toast"
+      style={{
+        bottom:
+          !showBottomBar || (autoHideBottomBar && chromeHidden)
+            ? 'calc(var(--safe-bottom) + 14px)'
+            : hasActiveSpace && !isFullBleed && !isThreadOpen && !isChatRoomOpen
+              ? 'calc(var(--bottom-bar-h) + var(--safe-bottom) + 70px)'
+              : 'calc(var(--bottom-bar-h) + var(--safe-bottom) + 12px)',
+      }}
+      role="status"
+      aria-live="polite"
+      onClick={onClear}
+    >
+      <span className="toast-dot" aria-hidden="true" />
+      <span className="toast-text">{toastMsg}</span>
+    </div>
+  );
+}
+
+function ConnectedTopBar(
+  props: Omit<Parameters<typeof TopBar>[0], 'hidden' | 'scrolled' | 'offsetPx'> & { autoHide: boolean },
+) {
+  const { chromeHidden, feedScrolled, headerOffsetPx } = useChrome();
+  return (
+    <TopBar
+      {...props}
+      hidden={chromeHidden}
+      scrolled={feedScrolled}
+      offsetPx={props.autoHide ? headerOffsetPx : undefined}
+    />
+  );
+}
+
+function ConnectedTopEdgeFade() {
+  const { headerOffsetPx } = useChrome();
+  return (
+    <div
+      className="top-edge-fade"
+      style={{ opacity: Math.min(1, (headerOffsetPx / 56) * 1.35) }}
+      aria-hidden="true"
+    />
+  );
+}
+
+function ConnectedBottomTabBar(
+  props: Omit<Parameters<typeof BottomTabBar>[0], 'hidden' | 'hideFraction'> & { autoHide: boolean; autoHideChrome: boolean },
+) {
+  const { chromeHidden, headerOffsetPx } = useChrome();
+  return (
+    <BottomTabBar
+      activeTab={props.activeTab}
+      unreadMessages={props.unreadMessages}
+      autoHide={props.autoHide}
+      hidden={chromeHidden}
+      hideFraction={props.autoHide && props.autoHideChrome ? headerOffsetPx / 56 : undefined}
+      onSelectTab={props.onSelectTab}
+    />
+  );
+}
 
 export function App() {
   const params = new URLSearchParams(window.location.search);
@@ -218,11 +326,7 @@ export function App() {
     initialView === 'chat-room' ? 'ch-1' : null,
   );
   const [chatRoomOpen, setChatRoomOpen] = useState<boolean>(initialView === 'chat-room');
-  const [chromeHidden, setChromeHidden] = useState<boolean>(false);
-  const [headerOffsetPx, setHeaderOffsetPx] = useState<number>(0);
-  const headerOffsetRef = useRef<number>(0);
-  const [feedScrolled, setFeedScrolled] = useState<boolean>(false);
-  const lastScrollTopRef = useRef<number>(0);
+  const { setChromeHidden, resetChrome, handleMainScroll } = useChromeActions();
   const [showCampusPicker, setShowCampusPicker] = useState<boolean>(false);
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
@@ -338,6 +442,22 @@ export function App() {
   const [bookmarkedComments, setBookmarkedComments] = useState<BookmarkedCommentItem[]>([]);
   const [aiSwitches, setAiSwitches] = useState<AiAgentSwitch[]>(DEFAULT_AI_SWITCHES);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [postDrafts, setPostDrafts] = useState<PostDraftItem[]>([]);
+  const [scheduledPosts, setScheduledPosts] = useState<ScheduledPostItem[]>([]);
+  const [showDraftsModal, setShowDraftsModal] = useState<null | 'drafts' | 'scheduled'>(null);
+  const [editingDraft, setEditingDraft] = useState<PostDraftItem | null>(null);
+  const [editingScheduledPost, setEditingScheduledPost] = useState<ScheduledPostItem | null>(null);
+  const [composeQuickOpts, setComposeQuickOpts] = useState<{ text?: string; openSchedule?: boolean; openPoll?: boolean; location?: string } | null>(null);
+  const [pulseNextCursorTs, setPulseNextCursorTs] = useState<string | null>(null);
+  const [pulseNextCursorId, setPulseNextCursorId] = useState<string | null>(null);
+  const [pulseHasMore, setPulseHasMore] = useState<boolean>(false);
+  const [loadingMorePulse, setLoadingMorePulse] = useState<boolean>(false);
+  const threadsRef = useRef<ChatThread[]>([]);
+  useEffect(() => { threadsRef.current = threads; }, [threads]);
+  const postDraftsRef = useRef<PostDraftItem[]>([]);
+  useEffect(() => { postDraftsRef.current = postDrafts; }, [postDrafts]);
+  const hydratedUserIdRef = useRef<string | null | undefined>(undefined);
+  const hydrateInFlightRef = useRef<{ uid: string | null; promise: Promise<void> } | null>(null);
   const [activeSpace, setActiveSpace] = useState<AudioSpace | null>(null);
   const [spaceInitialExpanded, setSpaceInitialExpanded] = useState(initialView === 'space');
 
@@ -377,7 +497,8 @@ export function App() {
     kruzFeedTelemetry.configure({
       flush: batchRecordPostViews,
       onView: (postId, confirmedCount) => {
-        const patch = (cur: number) => (typeof confirmedCount === 'number' ? Math.max(cur, confirmedCount) : cur + 1);
+        if (typeof confirmedCount !== 'number') return;
+        const patch = (_cur: number) => confirmedCount;
         setPosts((prev) => {
           let changed = false;
           const next = prev.map((p) => {
@@ -442,20 +563,7 @@ export function App() {
         });
       },
     });
-    const vv = window.visualViewport;
-    const syncViewport = () => {
-      const h = vv ? vv.height : window.innerHeight;
-      document.documentElement.style.setProperty('--kruz-vh', `${Math.round(h)}px`);
-    };
-    syncViewport();
-    vv?.addEventListener('resize', syncViewport);
-    vv?.addEventListener('scroll', syncViewport);
-    window.addEventListener('resize', syncViewport);
-    return () => {
-      vv?.removeEventListener('resize', syncViewport);
-      vv?.removeEventListener('scroll', syncViewport);
-      window.removeEventListener('resize', syncViewport);
-    };
+    return undefined;
   }, []);
 
   const [showResetPassword, setShowResetPassword] = useState(
@@ -523,6 +631,15 @@ export function App() {
     setOpenMarketAssetId(null);
     setThreads([]);
     setNotifications([]);
+    setPostDrafts([]);
+    setScheduledPosts([]);
+    setEditingDraft(null);
+    setEditingScheduledPost(null);
+    setComposeQuickOpts(null);
+    setPulseNextCursorTs(null);
+    setPulseNextCursorId(null);
+    setPulseHasMore(false);
+    hydratedUserIdRef.current = undefined;
     setStories([]);
     setSelfStory(null);
     setKzBalance(0);
@@ -623,16 +740,39 @@ export function App() {
     showToast(nextJoined ? `Joined ${norm}` : `Left ${norm}`);
   };
 
-  const hydrateLiveData = async (uid?: string | null) => {
+  const hydrateLiveData = async (uid?: string | null, opts?: { force?: boolean }) => {
+    const targetUid = uid ?? null;
+    if (!opts?.force && hydrateInFlightRef.current && hydrateInFlightRef.current.uid === targetUid) {
+      return hydrateInFlightRef.current.promise;
+    }
+    let runPromise: Promise<void> | null = null;
+    runPromise = (async () => {
     try {
-      const [data, commList, rSig] = await Promise.all([
+      const [data, commList, rSig, draftsList, schedList] = await Promise.all([
         fetchAllLiveData(uid || undefined),
         fetchCommunities(uid || undefined),
         uid ? fetchMyRankingSignals().catch(() => null) : Promise.resolve(null),
+        uid ? listPostDrafts(uid).catch(() => []) : Promise.resolve([]),
+        uid ? listMyScheduledPosts(uid).catch(() => []) : Promise.resolve([]),
       ]);
       if (rSig) {
         setRankingSignals(rSig);
         setRankingEpoch((n) => n + 1);
+      }
+      const blockedIds = rSig?.blockedUserIds;
+      const hiddenIds = rSig?.hiddenPostIds;
+      const visiblePosts = (blockedIds?.size || hiddenIds?.size)
+        ? data.posts.filter((p) => !hiddenIds?.has(p.id) && !(p.author.id && blockedIds?.has(p.author.id)))
+        : data.posts;
+      const visibleSquads = hiddenIds?.size
+        ? data.squadPosts.filter((s) => !hiddenIds.has(s.id))
+        : data.squadPosts;
+      const visibleReels = (blockedIds?.size || hiddenIds?.size)
+        ? data.reels.filter((r) => !hiddenIds?.has(r.id) && !(r.creator.id && blockedIds?.has(r.creator.id)))
+        : data.reels;
+      if (uid) {
+        setPostDrafts(draftsList);
+        setScheduledPosts(schedList);
       }
       if (data.profile) {
         setUser(data.profile);
@@ -692,10 +832,11 @@ export function App() {
             }
           });
       }
-      setPosts(data.posts);
-      setSquadPosts(data.squadPosts);
+      setPosts(visiblePosts);
+      setPulseHasMore(visiblePosts.length >= 25);
+      setSquadPosts(visibleSquads);
       setCommunities(commList);
-      setReels(data.reels);
+      setReels(visibleReels);
       const nextSelf = data.stories.find((s) => s.isSelf) || null;
       const nextOthers = data.stories.filter((s) => !s.isSelf);
       setSelfStory(nextSelf);
@@ -743,7 +884,13 @@ export function App() {
       // Keep calm empty state if offline
     } finally {
       setIsHydratingFeed(false);
+      if (hydrateInFlightRef.current?.promise === runPromise) {
+        hydrateInFlightRef.current = null;
+      }
     }
+    })();
+    hydrateInFlightRef.current = { uid: targetUid, promise: runPromise };
+    return runPromise;
   };
 
   useEffect(() => {
@@ -783,9 +930,10 @@ export function App() {
         if (!bootSnap || bootSnap.profile?.id !== uid) {
           applySnap(loadWebSnapshot(uid));
         }
+      }
+      if (hydratedUserIdRef.current !== uid) {
+        hydratedUserIdRef.current = uid;
         void hydrateLiveData(uid);
-      } else {
-        void hydrateLiveData(null);
       }
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
@@ -794,7 +942,14 @@ export function App() {
       }
       const uid = session?.user?.id ?? null;
       setAuthUserId(uid);
-      if (uid) void hydrateLiveData(uid);
+      if (event === 'INITIAL_SESSION' && hydratedUserIdRef.current === uid) return;
+      if (event === 'TOKEN_REFRESHED') return;
+      if (uid && hydratedUserIdRef.current !== uid) {
+        hydratedUserIdRef.current = uid;
+        void hydrateLiveData(uid);
+      } else if (!uid && hydratedUserIdRef.current !== null) {
+        hydratedUserIdRef.current = null;
+      }
     });
     return () => {
       active = false;
@@ -883,8 +1038,10 @@ export function App() {
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${authUserId}` },
-        () => {
-          void hydrateLiveData(authUserId);
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          if (!row) return;
+          setUser((prev) => ({ ...prev, ...mapProfileRow(row) }));
         },
       )
       .on(
@@ -897,54 +1054,107 @@ export function App() {
           const nBody = String(row?.body || '');
           const nMeta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : undefined;
           const isWalletTx = WALLET_NOTIFICATION_KINDS.has(nKind);
+          const nextItem: NotificationItem = {
+            id: String(row?.id || `live-${Date.now()}`),
+            type: nKind as NotificationItem['type'],
+            category: nKind === 'profile_visit' ? 'visit' : isWalletTx ? 'wallet' : 'social',
+            actorName: nTitle,
+            actorHandle: String(row?.metadata?.visitor_handle || row?.metadata?.follower_handle || ''),
+            actorInitials: nTitle.slice(0, 2).toUpperCase() || 'K',
+            actorColor: '#FF5A36',
+            title: nTitle,
+            body: nBody,
+            timeAgo: 'now',
+            read: false,
+            actorId: row?.actor_id ? String(row.actor_id) : undefined,
+            targetTab: (row?.target_tab || (isWalletTx ? 'wallet' : 'pulse')) as NotificationItem['targetTab'],
+            targetPostId: row?.target_post_id ? String(row.target_post_id) : undefined,
+            targetConversationId: row?.target_conversation_id ? String(row.target_conversation_id) : undefined,
+            targetCommunitySlug: row?.target_community_slug ? String(row.target_community_slug) : undefined,
+            metadata: nMeta,
+          };
+          setNotifications((prev) => (prev.some((x) => x.id === nextItem.id) ? prev : [nextItem, ...prev]));
           if (allowsNotificationKind(nKind, notifPrefsRef.current)) {
-            const bannerItem: NotificationItem = {
-              id: String(row?.id || `live-${Date.now()}`),
-              type: nKind as NotificationItem['type'],
-              category: nKind === 'profile_visit' ? 'visit' : isWalletTx ? 'wallet' : 'social',
-              actorName: nTitle,
-              actorHandle: String(row?.metadata?.visitor_handle || row?.metadata?.follower_handle || ''),
-              actorInitials: nTitle.slice(0, 2).toUpperCase() || 'K',
-              actorColor: '#FF5A36',
-              title: nTitle,
-              body: nBody,
-              timeAgo: 'now',
-              read: false,
-              actorId: row?.actor_id ? String(row.actor_id) : undefined,
-              targetTab: (row?.target_tab || (isWalletTx ? 'wallet' : 'pulse')) as NotificationItem['targetTab'],
-              targetPostId: row?.target_post_id ? String(row.target_post_id) : undefined,
-              targetConversationId: row?.target_conversation_id ? String(row.target_conversation_id) : undefined,
-              targetCommunitySlug: row?.target_community_slug ? String(row.target_community_slug) : undefined,
-              metadata: nMeta,
-            };
-            setLiveNotifBanner(bannerItem);
-            window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === bannerItem.id ? null : cur)), 4600);
+            setLiveNotifBanner(nextItem);
+            window.setTimeout(() => setLiveNotifBanner((cur) => (cur?.id === nextItem.id ? null : cur)), 4600);
             if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && (document.hidden || isWalletTx)) {
               const showBrowserPush = () => {
                 try {
-                  new Notification(nTitle, { body: nBody, icon: '/icon-512.png', tag: bannerItem.id });
+                  new Notification(nTitle, { body: nBody, icon: '/icon-512.png', tag: nextItem.id });
                 } catch {
                   // ignore browser restriction
                 }
               };
               if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
                 void navigator.serviceWorker.ready
-                  .then((reg) => reg.showNotification(nTitle, { body: nBody, icon: '/icon-512.png', tag: bannerItem.id }))
+                  .then((reg) => reg.showNotification(nTitle, { body: nBody, icon: '/icon-512.png', tag: nextItem.id }))
                   .catch(showBrowserPush);
               } else {
                 showBrowserPush();
               }
             }
           }
-          void hydrateLiveData(authUserId);
           if (isWalletTx) void refreshMonetization();
         },
       )
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages' },
-        () => {
-          void hydrateLiveData(authUserId);
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          if (!row?.conversation_id) return;
+          const convId = String(row.conversation_id);
+          if (!threadsRef.current.some((t) => t.id === convId)) {
+            void hydrateLiveData(authUserId, { force: true });
+            return;
+          }
+          const senderId = String(row.sender_id || '');
+          const isMe = senderId === authUserId;
+          const msgId = String(row.id || `rt-${Date.now()}`);
+          const textBody = String(row.body || '');
+          const mediaUrl = row.media_url ? String(row.media_url) : undefined;
+          const rawMediaType = row.media_type ? String(row.media_type) : undefined;
+          const mediaType = rawMediaType === 'image' || rawMediaType === 'video' ? rawMediaType : undefined;
+          const isVoiceNote = rawMediaType === 'voice';
+          const att = row.attachment_json && typeof row.attachment_json === 'object' ? row.attachment_json : undefined;
+          const preview = isVoiceNote
+            ? 'Voice note'
+            : mediaType === 'image'
+              ? 'Photo'
+              : mediaType === 'video'
+                ? 'Video'
+                : textBody || 'New message';
+          setThreads((prev) =>
+            prev.map((t) => {
+              if (t.id !== convId) return t;
+              if (t.messages.some((m) => m.id === msgId)) return t;
+              if (isMe && t.messages.some((m) => m.sender === 'me' && m.id.startsWith('m-') && m.text === textBody)) {
+                return t;
+              }
+              return {
+                ...t,
+                subtitle: preview,
+                lastTime: 'now',
+                unread: isMe ? t.unread : t.unread + 1,
+                messages: [
+                  ...t.messages,
+                  {
+                    id: msgId,
+                    sender: isMe ? 'me' : 'them',
+                    senderName: isMe ? user.name : t.name,
+                    text: textBody,
+                    time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now',
+                    mediaUrl,
+                    mediaType,
+                    isVoiceNote,
+                    voiceDuration: row.voice_duration ? String(row.voice_duration) : undefined,
+                    attachment: att,
+                    status: isMe ? ('sent' as const) : ('seen' as const),
+                  },
+                ],
+              };
+            }),
+          );
         },
       )
       .on(
@@ -1010,6 +1220,8 @@ export function App() {
           .from('posts')
           .select('*,author:profiles!posts_author_id_fkey(*)')
           .eq('id', target)
+          .is('deleted_at', null)
+          .eq('status', 'published')
           .maybeSingle()
           .then(({ data: r }) => {
             if (!r) return;
@@ -1109,8 +1321,10 @@ export function App() {
 
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!vv) return;
     const syncViewport = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      document.documentElement.style.setProperty('--kruz-vh', `${Math.round(h)}px`);
+      if (!vv) return;
       const kbdInset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
       document.documentElement.style.setProperty('--kruz-kbd-inset', `${kbdInset}px`);
       document.documentElement.style.setProperty('--kruz-vv-height', `${Math.round(vv.height)}px`);
@@ -1122,13 +1336,68 @@ export function App() {
       }
     };
     syncViewport();
-    vv.addEventListener('resize', syncViewport);
-    vv.addEventListener('scroll', syncViewport);
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
     return () => {
-      vv.removeEventListener('resize', syncViewport);
-      vv.removeEventListener('scroll', syncViewport);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
     };
   }, []);
+
+  const openDraftById = (draftId: string) => {
+    const found = postDraftsRef.current.find((d) => d.id === draftId);
+    if (found) {
+      setEditingScheduledPost(null);
+      setEditingDraft(found);
+      setComposeMode(found.kind === 'squad' ? 'squad' : found.kind === 'reel' ? 'reel' : 'post');
+      setSheet('compose');
+      return;
+    }
+    if (authUserId) {
+      void listPostDrafts(authUserId).then((rows) => {
+        setPostDrafts(rows);
+        const match = rows.find((d) => d.id === draftId);
+        if (match) {
+          setEditingScheduledPost(null);
+          setEditingDraft(match);
+          setComposeMode(match.kind === 'squad' ? 'squad' : match.kind === 'reel' ? 'reel' : 'post');
+          setSheet('compose');
+        } else {
+          setShowDraftsModal('drafts');
+        }
+      });
+    }
+  };
+
+  useEffect(() => {
+    const qs = new URLSearchParams(window.location.search);
+    const draftParam = qs.get('composeDraft');
+    if (draftParam && authUserId) {
+      qs.delete('composeDraft');
+      const nextQs = qs.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${nextQs ? `?${nextQs}` : ''}${window.location.hash}`);
+      openDraftById(draftParam);
+    }
+  }, [authUserId, postDrafts.length]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMsg = (e: MessageEvent) => {
+      if (e.data?.type === 'KRUZ_NAVIGATE' && typeof e.data?.url === 'string') {
+        try {
+          const parsed = new URL(e.data.url, window.location.origin);
+          const draftId = parsed.searchParams.get('composeDraft');
+          if (draftId) openDraftById(draftId);
+        } catch {
+          // ignore invalid url
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMsg);
+  }, [authUserId]);
 
   const showToast = (msg: string) => {
     const clean = sanitizeToastMessage(msg);
@@ -1292,7 +1561,9 @@ export function App() {
     setProfileViewUser(null);
     setProfileInitialVerifiedSheet(false);
     const txRoute = resolveNotificationRoute(n);
-    if (txRoute.kind === 'verified') {
+    if (txRoute.kind === 'compose_draft') {
+      openDraftById(txRoute.draftId || '');
+    } else if (txRoute.kind === 'verified') {
       setProfileInitialEdit(false);
       setProfileInitialTab('posts');
       setProfileInitialVerifiedSheet(true);
@@ -1411,7 +1682,10 @@ export function App() {
 
   const handlePost = async (mode: 'pulse' | 'squad' | 'reel', payload: Record<string, any>) => {
     if (!authUserId) return;
-    const finalPayload = { ...payload };
+    const finalPayload: Record<string, any> = { ...payload };
+    if (finalPayload.scheduled_for) {
+      finalPayload.status = 'scheduled';
+    }
     if (Array.isArray(finalPayload.media_json) && finalPayload.media_json.length > 0) {
       const uploaded: Array<{ url: string; type: string }> = [];
       for (const item of finalPayload.media_json) {
@@ -1446,6 +1720,135 @@ export function App() {
       .maybeSingle();
     if (error) showToast(friendlyError(error, 'Could not sync post'));
     return data?.id as string | undefined;
+  };
+
+  const handleLoadMorePulse = async () => {
+    if (loadingMorePulse || !pulseHasMore) return;
+    setLoadingMorePulse(true);
+    try {
+      const page = await fetchFeedPage({
+        kind: 'pulse',
+        tab: 'for-you',
+        campus,
+        cursorTs: pulseNextCursorTs,
+        cursorId: pulseNextCursorId,
+        limit: 30,
+      });
+      if (page.items.length > 0) {
+        setPosts((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          const extra = page.items.filter((p) => !seen.has(p.id));
+          return extra.length ? [...prev, ...extra] : prev;
+        });
+      }
+      setPulseNextCursorTs(page.nextCursorTs);
+      setPulseNextCursorId(page.nextCursorId);
+      setPulseHasMore(page.hasMore);
+    } finally {
+      setLoadingMorePulse(false);
+    }
+  };
+
+  const handleSaveDraft = async (draftPatch: Partial<PostDraftItem> & { id?: string }) => {
+    if (!authUserId) {
+      showToast('Sign in to save drafts');
+      return null;
+    }
+    const saved = await upsertPostDraft(authUserId, draftPatch);
+    if (saved) {
+      setPostDrafts((prev) => {
+        const idx = prev.findIndex((d) => d.id === saved.id);
+        if (idx >= 0) return prev.map((d) => (d.id === saved.id ? saved : d));
+        return [saved, ...prev];
+      });
+      showToast(saved.reminder_at ? 'Draft & reminder saved' : 'Draft saved');
+    } else {
+      showToast('Could not save draft');
+    }
+    return saved;
+  };
+
+  const handleDeleteDraft = async (draftId: string) => {
+    if (!authUserId) return;
+    const prev = postDrafts;
+    setPostDrafts((cur) => cur.filter((d) => d.id !== draftId));
+    const ok = await deletePostDraft(draftId, authUserId);
+    if (!ok) {
+      setPostDrafts(prev);
+      showToast('Could not delete draft');
+      return;
+    }
+    showToast('Draft deleted');
+  };
+
+  const handleSetDraftReminder = async (draft: PostDraftItem, reminderAtIso: string | null) => {
+    if (!authUserId) return;
+    const saved = await upsertPostDraft(authUserId, { ...draft, reminder_at: reminderAtIso });
+    if (saved) {
+      setPostDrafts((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
+      showToast(reminderAtIso ? 'Reminder scheduled' : 'Reminder cleared');
+    }
+  };
+
+  const handleEditDraft = (draft: PostDraftItem) => {
+    setShowDraftsModal(null);
+    setEditingScheduledPost(null);
+    setEditingDraft(draft);
+    setComposeMode(draft.kind === 'squad' ? 'squad' : draft.kind === 'reel' ? 'reel' : 'post');
+    setSheet('compose');
+  };
+
+  const handleEditScheduled = (sp: ScheduledPostItem) => {
+    setShowDraftsModal(null);
+    setEditingDraft(null);
+    setEditingScheduledPost(sp);
+    setComposeMode(sp.kind === 'squad' ? 'squad' : sp.kind === 'reel' ? 'reel' : 'post');
+    setSheet('compose');
+  };
+
+  const handleUpdateScheduled = async (
+    postId: string,
+    patch: {
+      body: string;
+      title?: string | null;
+      scheduledFor?: string | null;
+      mediaJson?: PostMediaItem[];
+      pollJson?: any;
+      replyPolicy?: string;
+      communitySlug?: string | null;
+      flair?: string | null;
+    },
+  ) => {
+    const res = await updateOwnScheduledPost({ postId, ...patch });
+    if (!res.ok) {
+      showToast(res.error || 'Could not update scheduled post');
+      return;
+    }
+    if (authUserId) void listMyScheduledPosts(authUserId).then(setScheduledPosts);
+    showToast('Scheduled post updated');
+  };
+
+  const handlePublishScheduledNow = async (sp: ScheduledPostItem) => {
+    const res = await publishScheduledPostNow(sp.id);
+    if (!res.ok) {
+      showToast(res.error || 'Could not publish scheduled post');
+      return;
+    }
+    setScheduledPosts((prev) => prev.filter((x) => x.id !== sp.id));
+    if (authUserId) void hydrateLiveData(authUserId, { force: true });
+    showToast('Published now');
+  };
+
+  const handleDeleteScheduled = async (postId: string) => {
+    const prev = scheduledPosts;
+    setScheduledPosts((cur) => cur.filter((x) => x.id !== postId));
+    const ok = await deleteOwnScheduledPost(postId);
+    if (!ok) {
+      setScheduledPosts(prev);
+      showToast('Could not delete scheduled post');
+      return;
+    }
+    showToast('Scheduled post deleted');
   };
 
   const syncEngagement = (postId: string, kind: 'like' | 'repost' | 'bookmark', active: boolean) => {
@@ -1950,9 +2353,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    setChromeHidden(false);
-    lastScrollTopRef.current = 0;
-  }, [activeTab, openPulsePostId, openSquadPostId, profileViewUser, drawerOpen]);
+    resetChrome();
+  }, [activeTab, openPulsePostId, openSquadPostId, profileViewUser, drawerOpen, resetChrome]);
 
   const updateReplyTree = (list: PostReply[], replyId: string, updater: (r: PostReply) => PostReply): PostReply[] =>
     list.map((r) => {
@@ -2083,21 +2485,26 @@ export function App() {
   const isWideStage =
     !authStage &&
     (showCallsHub ||
-      showSearch ||
+      sheet === 'creator-studio' ||
+      sheet === 'post-market' ||
+      sheet === 'analytics' ||
+      sheet === 'premium' ||
+      sheet === 'premium-org' ||
+      (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe')));
+
+  const isViewportLocked =
+    !authStage &&
+    (Boolean(showSearch) ||
+      sheet === 'notifications' ||
+      sheet === 'bookmarks' ||
       sheet === 'wallet' ||
       sheet === 'creator-studio' ||
       sheet === 'post-market' ||
       sheet === 'analytics' ||
       sheet === 'premium' ||
       sheet === 'premium-org' ||
-      sheet === 'notifications' ||
-      sheet === 'bookmarks' ||
-      (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe')));
-
-  const isViewportLocked =
-    !authStage &&
-    !profileViewUser &&
-    (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub || isThreadOpen);
+      Boolean(achievementsView) ||
+      (!profileViewUser && (activeTab === 'chat' || activeTab === 'reels' || activeTab === 'vibe' || showCallsHub || isThreadOpen)));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2185,6 +2592,35 @@ export function App() {
   })();
 
   const activeLiveSpace = spaces.find((s) => s.status === 'live' || s.isLive) || spaces.find((s) => s.status === 'scheduled') || null;
+  const draftsScheduledCount = postDrafts.length + scheduledPosts.length;
+  const desktopTrending = useMemo(() => {
+    const counts = new Map<string, { label: string; query: string; count: number; sub: string }>();
+    const bump = (label: string, query: string, sub: string) => {
+      const k = label.toLowerCase();
+      const prev = counts.get(k);
+      if (prev) prev.count += 1;
+      else counts.set(k, { label, query, count: 1, sub });
+    };
+    posts.forEach((p) => {
+      const tags = p.body.match(/#[a-zA-Z0-9_]{2,30}/g) || [];
+      tags.forEach((t) => bump(t, t, `${p.author.campus || campus} · Trending`));
+      if (p.topic) bump(p.topic, p.topic, 'Topic');
+    });
+    squadPosts.forEach((s) => {
+      if (s.community) bump(s.community, s.community, `${s.campus || campus} · Squad`);
+    });
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 4);
+  }, [posts, squadPosts, campus]);
+
+  const topMarketMovers = useMemo(
+    () =>
+      [...marketAssets]
+        .sort((a, b) => Math.abs(b.change24hPct) + b.volumeKz * 0.01 - (Math.abs(a.change24hPct) + a.volumeKz * 0.01))
+        .slice(0, 3),
+    [marketAssets],
+  );
 
   return (
     <div className={`app-outer ${authStage ? 'is-auth-stage' : ''} ${authStage === 'welcome' ? 'is-auth-welcome' : ''} ${isViewportLocked ? 'is-viewport-locked' : ''}`}>
@@ -2205,6 +2641,9 @@ export function App() {
               aria-label="Kruz Home"
             >
               <KruzOfficialLogo size={32} radius={9} />
+              <span className="desktop-nav-label kruz-wordmark">
+                kruz<span className="kruz-wordmark-dot">.</span>
+              </span>
             </button>
             {[
               { id: 'pulse', label: 'Home', icon: House, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'pulse', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); } },
@@ -2213,6 +2652,7 @@ export function App() {
               { id: 'chat', label: 'Messages', icon: ChatCircle, badge: unreadMessages, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'chat', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('chat'); } },
               { id: 'squads', label: 'Squads', icon: UsersThree, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'squads', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setOpenSquadPostId(null); setActiveTab('squads'); } },
               { id: 'reels', label: 'Reels', icon: FilmSlate, active: !profileViewUser && !showCallsHub && !showSearch && !sheet && activeTab === 'reels', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileViewUser(null); setActiveTab('reels'); } },
+              { id: 'drafts', label: 'Drafts', icon: NotePencil, badge: draftsScheduledCount, active: showDraftsModal !== null, onClick: () => { setShowDesktopMore(false); setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : scheduledPosts.length > 0 ? 'scheduled' : 'drafts'); } },
               { id: 'wallet', label: 'Wallet', icon: Wallet, active: sheet === 'wallet', onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setWalletInitialSection('cash'); setSheet('wallet'); } },
               { id: 'profile', label: 'Profile', icon: User, active: !showCallsHub && !showSearch && !sheet && Boolean(profileViewUser && profileViewUser.id === user.id), onClick: () => { setShowDesktopMore(false); setShowCallsHub(false); setShowSearch(false); setSheet(null); setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); } },
             ].map((item) => {
@@ -2226,10 +2666,12 @@ export function App() {
                   title={item.label}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-                    <IconComp size={22} weight={item.active ? 'fill' : 'regular'} />
+                    <span className="desktop-nav-icon-wrap">
+                      <IconComp size={22} weight={item.active ? 'fill' : 'regular'} />
+                      {item.badge ? <span className="desktop-nav-badge">{item.badge > 99 ? '99+' : item.badge}</span> : null}
+                    </span>
                     <span className="desktop-nav-label">{item.label}</span>
                   </span>
-                  {item.badge ? <span className="desktop-nav-badge">{item.badge}</span> : null}
                 </button>
               );
             })}
@@ -2275,8 +2717,8 @@ export function App() {
               size={38}
             />
             <span className="desktop-nav-label" style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-              <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</strong>
-              <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle}</span>
+              <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name || 'Kruz User'}</strong>
+              <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{user.handle || 'kruz'}</span>
             </span>
             <DotsThree size={18} weight="bold" className="desktop-nav-label" style={{ color: 'var(--ink-muted)', flexShrink: 0 }} />
           </button>
@@ -2338,8 +2780,9 @@ export function App() {
         }}
       >
         {authStage ? (
-          <OnboardingAuth
-            initialStage={authStage}
+          <Suspense fallback={null}>
+            <OnboardingAuth
+              initialStage={authStage}
             initialCampus={campus}
             onCancelToApp={authUserId ? () => setAuthStage(null) : undefined}
             onOpenUrl={(url) => setBrowserUrl(url)}
@@ -2403,38 +2846,27 @@ export function App() {
               setAuthStage(null);
             }}
           />
+          </Suspense>
         ) : (
         <>
-        {toastMsg && (
-          <div
-            className="toast"
-            style={{
-              bottom:
-                !showBottomBar || (autoHideBottomBar && chromeHidden)
-                  ? 'calc(var(--safe-bottom) + 14px)'
-                  : activeSpace && !isFullBleed && !isThreadOpen && !isChatRoomOpen
-                    ? 'calc(var(--bottom-bar-h) + var(--safe-bottom) + 70px)'
-                    : 'calc(var(--bottom-bar-h) + var(--safe-bottom) + 12px)',
-            }}
-            role="status"
-            aria-live="polite"
-            onClick={() => setToastMsg(null)}
-          >
-            <span className="toast-dot" aria-hidden="true" />
-            <span className="toast-text">{toastMsg}</span>
-          </div>
-        )}
+        <ConnectedToast
+          toastMsg={toastMsg}
+          onClear={() => setToastMsg(null)}
+          showBottomBar={showBottomBar}
+          autoHideBottomBar={autoHideBottomBar}
+          hasActiveSpace={Boolean(activeSpace)}
+          isFullBleed={isFullBleed}
+          isThreadOpen={isThreadOpen}
+          isChatRoomOpen={isChatRoomOpen}
+        />
 
         {showTopBar && (
-          <TopBar
+          <ConnectedTopBar
             activeTab={activeTab}
             user={user}
             campus={campus}
             unreadNotifs={unreadNotifs}
             autoHide={autoHideChrome}
-            hidden={chromeHidden}
-            scrolled={feedScrolled}
-            offsetPx={autoHideChrome ? headerOffsetPx : undefined}
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenNotifications={() => {
               setSheet('notifications');
@@ -2458,13 +2890,7 @@ export function App() {
           />
         )}
 
-        {autoHideChrome && (
-          <div
-            className="top-edge-fade"
-            style={{ opacity: Math.min(1, (headerOffsetPx / 56) * 1.35) }}
-            aria-hidden="true"
-          />
-        )}
+        {autoHideChrome && <ConnectedTopEdgeFade />}
 
         {!isFullBleed && activeTab !== 'chat' && ownerModeration?.accountStatus === 'restricted' && (
           <RestrictedOwnerBanner moderation={ownerModeration} onAppeal={() => setShowAppealModal(true)} />
@@ -2474,25 +2900,10 @@ export function App() {
           className={`shell-main ${isFullBleed || isThreadOpen || (!profileViewUser && activeTab === 'chat') ? 'no-scroll' : ''} ${autoHideChrome ? 'has-floating-chrome' : ''}`}
           onScroll={(e) => {
             if (!autoHideChrome) return;
-            const el = e.currentTarget;
-            if (el.scrollHeight <= el.clientHeight + 8) {
-              lastScrollTopRef.current = 0;
-              headerOffsetRef.current = 0;
-              setHeaderOffsetPx(0);
-              setChromeHidden(false);
-              setFeedScrolled(false);
-              return;
-            }
-            const st = Math.max(0, el.scrollTop);
-            const delta = st - lastScrollTopRef.current;
-            lastScrollTopRef.current = st;
-            const nextOffset = st <= 0 ? 0 : Math.max(0, Math.min(56, headerOffsetRef.current + delta));
-            headerOffsetRef.current = nextOffset;
-            setHeaderOffsetPx(nextOffset);
-            setChromeHidden(nextOffset >= 48);
-            setFeedScrolled(st > nextOffset + 4);
+            handleMainScroll(e.currentTarget, autoHideChrome);
           }}
         >
+          <Suspense fallback={null}>
           {unavailablePostReason ? (
             <DeletedPostPage
               reason={unavailablePostReason}
@@ -2848,7 +3259,21 @@ export function App() {
                 }}>
                 <PulseFeedView
                   posts={posts}
+                  marketAssets={marketAssets}
                   isLoading={isHydratingFeed}
+                  hasMore={pulseHasMore}
+                  loadingMore={loadingMorePulse}
+                  onLoadMore={() => void handleLoadMorePulse()}
+                  draftsCount={postDrafts.length}
+                  scheduledCount={scheduledPosts.length}
+                  onOpenDraftsManager={() => setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled')}
+                  onOpenFullComposerWithOptions={(opts) => {
+                    setEditingDraft(null);
+                    setEditingScheduledPost(null);
+                    setComposeQuickOpts(opts);
+                    setComposeMode('post');
+                    setSheet('compose');
+                  }}
                   spaces={spaces}
                   stories={stories}
                   selfStory={selfStory}
@@ -3775,6 +4200,40 @@ export function App() {
                   servers={servers}
                   isLoading={isHydratingFeed}
                   initialThreadId={chatInitialThreadId}
+                  onLoadOlderMessages={async (threadId: string) => {
+                    if (!authUserId || !isUuid(threadId)) return false;
+                    const targetThread = threadsRef.current.find((t) => t.id === threadId);
+                    const oldestIso = targetThread?.messages?.find((m) => m.createdAtIso)?.createdAtIso || new Date().toISOString();
+                    const rows = await fetchOlderMessages(threadId, oldestIso, 40);
+                    if (!rows.length) return false;
+                    setThreads((prev) =>
+                      prev.map((t) => {
+                        if (t.id !== threadId) return t;
+                        const existingIds = new Set(t.messages.map((m) => m.id));
+                        const older = rows
+                          .filter((r: any) => !existingIds.has(String(r.id)))
+                          .map((r: any) => {
+                            const isMe = String(r.sender_id) === authUserId;
+                            return {
+                              id: String(r.id),
+                              sender: (isMe ? 'me' : 'them') as 'me' | 'them',
+                              senderName: isMe ? user.name : t.name,
+                              text: String(r.body || ''),
+                              time: r.created_at ? new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+                              createdAtIso: r.created_at ? String(r.created_at) : undefined,
+                              mediaUrl: r.media_url ? String(r.media_url) : undefined,
+                              mediaType: (r.media_type === 'image' || r.media_type === 'video' ? r.media_type : undefined) as 'image' | 'video' | undefined,
+                              isVoiceNote: r.media_type === 'voice',
+                              voiceDuration: r.voice_duration ? String(r.voice_duration) : undefined,
+                              attachment: r.attachment_json || undefined,
+                              status: 'seen' as const,
+                            };
+                          });
+                        return { ...t, messages: [...older, ...t.messages] };
+                      }),
+                    );
+                    return rows.length >= 40;
+                  }}
                   currentUserHandle={user.handle}
                   currentUserTier={user.subscriptionTier || 'free'}
                   currentUserVerified={Boolean(user.verified)}
@@ -4234,56 +4693,57 @@ export function App() {
               )}
             </>
           )}
+          </Suspense>
         </main>
 
         {activeSpace && !isFullBleed && !isThreadOpen && !isChatRoomOpen && (
-          <SpaceMiniPlayer
-            space={activeSpace}
-            currentUserId={authUserId || ''}
-            initialExpanded={spaceInitialExpanded}
-            isHost={Boolean(activeSpace.hostId && activeSpace.hostId === authUserId)}
-            onLeave={handleLeaveSpace}
-            onEndSpace={() => void handleEndSpace(activeSpace)}
-            onRecordingSaved={(spaceId, audioUrl, durationSec) => {
-              setSpaces((prev) => prev.map((s) => (s.id === spaceId ? { ...s, audioUrl, durationSec } : s)));
-              setPosts((prev) => prev.map((p) => (p.space?.id === spaceId ? { ...p, space: { ...p.space, audioUrl, durationSec } } : p)));
-            }}
-            onToast={showToast}
-          />
+          <Suspense fallback={null}>
+            <SpaceMiniPlayer
+              space={activeSpace}
+              currentUserId={authUserId || ''}
+              initialExpanded={spaceInitialExpanded}
+              isHost={Boolean(activeSpace.hostId && activeSpace.hostId === authUserId)}
+              onLeave={handleLeaveSpace}
+              onEndSpace={() => void handleEndSpace(activeSpace)}
+              onRecordingSaved={(spaceId, audioUrl, durationSec) => {
+                setSpaces((prev) => prev.map((s) => (s.id === spaceId ? { ...s, audioUrl, durationSec } : s)));
+                setPosts((prev) => prev.map((p) => (p.space?.id === spaceId ? { ...p, space: { ...p.space, audioUrl, durationSec } } : p)));
+              }}
+              onToast={showToast}
+            />
+          </Suspense>
         )}
 
         {replaySpace && (
-          <SpaceReplayModal
-            space={replaySpace}
-            expanded={replaySpaceExpanded}
-            onToggleExpand={setReplaySpaceExpanded}
-            onOpenHost={(h) => { setReplaySpace(null); openProfileByHandle(h); }}
-            onClose={() => { setReplaySpace(null); setReplaySpaceExpanded(true); }}
-          />
+          <Suspense fallback={null}>
+            <SpaceReplayModal
+              space={replaySpace}
+              expanded={replaySpaceExpanded}
+              onToggleExpand={setReplaySpaceExpanded}
+              onOpenHost={(h) => { setReplaySpace(null); openProfileByHandle(h); }}
+              onClose={() => { setReplaySpace(null); setReplaySpaceExpanded(true); }}
+            />
+          </Suspense>
         )}
 
         {showBottomBar && (
-          <BottomTabBar
+          <ConnectedBottomTabBar
             activeTab={activeTab}
             unreadMessages={unreadMessages}
             autoHide={autoHideBottomBar}
-            hidden={chromeHidden}
-            hideFraction={autoHideBottomBar && autoHideChrome ? headerOffsetPx / 56 : undefined}
+            autoHideChrome={autoHideChrome}
             onSelectTab={(tab) => {
               setProfileViewUser(null);
               setOpenPulsePostId(null);
               setOpenSquadPostId(null);
               setChatRoomOpen(false);
-              headerOffsetRef.current = 0;
-              setHeaderOffsetPx(0);
-              setChromeHidden(false);
-              setFeedScrolled(false);
-              lastScrollTopRef.current = 0;
+              resetChrome();
               setActiveTab(tab);
             }}
           />
         )}
 
+        <Suspense fallback={null}>
         {tipTarget && (
           <TipCreatorModal
             creatorId={tipTarget.creatorId}
@@ -4340,11 +4800,13 @@ export function App() {
             bookmarkedCount={bookmarkedCount}
             availableNgnKobo={monetizationStatus?.balances.available_kobo ?? 0}
             rewardsActive={Boolean(monetizationStatus?.enrollment.rewards_enabled)}
+            draftsScheduledCount={draftsScheduledCount}
             theme={theme}
             dataSaver={dataSaver}
             onClose={() => setDrawerOpen(false)}
             onOpenProfile={() => { setProfileInitialEdit(false); setProfileInitialTab('posts'); setProfileViewUser(user); }}
             onOpenBookmarks={() => setSheet('bookmarks')}
+            onOpenDraftsScheduled={() => setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled')}
             onOpenSquads={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('squads'); }}
             onOpenSpaces={() => { setProfileViewUser(null); setOpenPulsePostId(null); setActiveTab('pulse'); setExpandSpacesNonce((n) => n + 1); }}
             onOpenPremium={() => setSheet('premium')}
@@ -4393,6 +4855,8 @@ export function App() {
             onSendTraderChat={handleSendTraderChat}
             onOpenWallet={() => setSheet('wallet')}
             onOpenPremium={() => setSheet('premium')}
+            draftsScheduledCount={draftsScheduledCount}
+            onOpenDraftsScheduled={() => setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled')}
             onUseIdea={(prompt) => {
               showToast(`Loaded hook: ${prompt.slice(0, 26)}…`);
               setComposeMode('post');
@@ -4923,7 +5387,6 @@ export function App() {
 
         {showCampusPicker && (
           <CampusPickerSheet
-            campuses={CAMPUS_DIRECTORY}
             activeCampus={campus}
             onSelect={(code) => {
               const prevCampus = campus;
@@ -5086,13 +5549,44 @@ export function App() {
           />
         )}
 
+        {showDraftsModal && (
+          <DraftsScheduledModal
+            initialTab={showDraftsModal}
+            drafts={postDrafts}
+            scheduledPosts={scheduledPosts}
+            onEditDraft={handleEditDraft}
+            onSetDraftReminder={handleSetDraftReminder}
+            onDeleteDraft={handleDeleteDraft}
+            onEditScheduled={handleEditScheduled}
+            onReschedulePost={async (sp, scheduledForIso) => {
+              await handleUpdateScheduled(sp.id, { body: sp.body, scheduledFor: scheduledForIso });
+            }}
+            onPublishScheduledNow={handlePublishScheduledNow}
+            onDeleteScheduled={handleDeleteScheduled}
+            onClose={() => setShowDraftsModal(null)}
+            onToast={showToast}
+          />
+        )}
+
         {sheet === 'compose' && (
           <ComposeModal
             initialMode={composeMode}
             quotedPost={quotedPostForCompose}
+            initialDraft={editingDraft}
+            editingScheduled={editingScheduledPost}
+            initialOpenSchedule={Boolean(composeQuickOpts?.openSchedule)}
+            initialText={composeQuickOpts?.text || (composeQuickOpts?.location ? `📍 ${composeQuickOpts.location} ` : '')}
+            draftsCount={postDrafts.length}
+            scheduledCount={scheduledPosts.length}
             communities={communities}
             user={user}
             campus={campus}
+            onSaveDraft={handleSaveDraft}
+            onUpdateScheduled={handleUpdateScheduled}
+            onOpenDraftsManager={() => {
+              setSheet(null);
+              setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled');
+            }}
             onOpenCreateSpace={() => { setSheet(null); setShowCreateSpace(true); }}
             onCreatePulse={(body, opts) => {
               const tempId = `p-${Date.now()}`;
@@ -5104,6 +5598,39 @@ export function App() {
               }
               const ts = Date.now();
               const extraEntries = opts?.extraThreadReplies ?? [];
+              const scheduledForIso = opts?.scheduledForIso || null;
+              const activeDraftId = editingDraft?.id;
+              if (scheduledForIso) {
+                void handlePost('pulse', {
+                  body,
+                  topic: opts?.topic || null,
+                  reply_policy: opts?.replyPolicy || 'everyone',
+                  scheduled_for: scheduledForIso,
+                  status: 'scheduled',
+                  media_json: opts?.mediaItems ?? (opts?.imageUrl ? [{ url: opts.imageUrl, type: 'image' }] : []),
+                  thread_position: 0,
+                  poll_json: opts?.pollOptions
+                    ? {
+                        totalVotes: 0,
+                        endsIn: '24h left',
+                        options: opts.pollOptions.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })),
+                      }
+                    : null,
+                  ...quotePayload,
+                }).then((realId) => {
+                  if (realId && authUserId) {
+                    void listMyScheduledPosts(authUserId).then(setScheduledPosts);
+                  }
+                });
+                if (activeDraftId && authUserId) {
+                  void handleDeleteDraft(activeDraftId);
+                }
+                setEditingDraft(null);
+                setComposeQuickOpts(null);
+                setQuotedPostForCompose(null);
+                showToast('Post scheduled');
+                return;
+              }
               const threadChildren: PulsePost[] = extraEntries.map((entry, idx) => {
                 const childId = `p-thr-${ts}-${idx}`;
                 const parentId = idx === 0 ? tempId : `p-thr-${ts}-${idx - 1}`;
@@ -5131,6 +5658,7 @@ export function App() {
               void handlePost('pulse', {
                 body,
                 topic: opts?.topic || null,
+                reply_policy: opts?.replyPolicy || 'everyone',
                 media_json: opts?.mediaItems ?? (opts?.imageUrl ? [{ url: opts.imageUrl, type: 'image' }] : []),
                 thread_position: 0,
                 poll_json: opts?.pollOptions
@@ -5143,6 +5671,9 @@ export function App() {
                 ...quotePayload,
               }).then(async (realRootId) => {
                 if (!realRootId) return;
+                if (activeDraftId && authUserId) {
+                  void handleDeleteDraft(activeDraftId);
+                }
                 setPosts((prev) =>
                   prev.map((p) =>
                     p.id === tempId
@@ -5229,6 +5760,8 @@ export function App() {
                   ...updatedPrev,
                 ];
               });
+              setEditingDraft(null);
+              setComposeQuickOpts(null);
               setQuotedPostForCompose(null);
               setProfileViewUser(null);
               setActiveTab('pulse');
@@ -5240,14 +5773,33 @@ export function App() {
                     : 'Posted',
               );
             }}
-            onCreateReel={(caption, soundTitle, posterUrl, isLivePk) => {
+            onCreateReel={(caption, soundTitle, posterUrl, isLivePk, scheduledForIso) => {
               const tempId = `rl-${Date.now()}`;
+              const activeDraftId = editingDraft?.id;
+              if (scheduledForIso) {
+                void handlePost('reel', {
+                  body: caption,
+                  sound_title: soundTitle,
+                  media_json: posterUrl ? [{ url: posterUrl, type: 'video' }] : [],
+                  is_live_pk: Boolean(isLivePk),
+                  scheduled_for: scheduledForIso,
+                  status: 'scheduled',
+                }).then((realId) => {
+                  if (realId && authUserId) void listMyScheduledPosts(authUserId).then(setScheduledPosts);
+                });
+                if (activeDraftId && authUserId) void handleDeleteDraft(activeDraftId);
+                setEditingDraft(null);
+                setComposeQuickOpts(null);
+                showToast('Reel scheduled');
+                return;
+              }
               void handlePost('reel', {
                 body: caption,
                 sound_title: soundTitle,
                 media_json: posterUrl ? [{ url: posterUrl, type: 'video' }] : [],
                 is_live_pk: Boolean(isLivePk),
               }).then((realId) => {
+                if (activeDraftId && authUserId) void handleDeleteDraft(activeDraftId);
                 if (realId) setReels((prev) => prev.map((r) => (r.id === tempId ? { ...r, id: realId } : r)));
               });
               setReels((prev) => [
@@ -5269,12 +5821,34 @@ export function App() {
                 },
                 ...prev,
               ]);
+              setEditingDraft(null);
+              setComposeQuickOpts(null);
               setProfileViewUser(null);
               setActiveTab('reels');
               showToast('Reel published');
             }}
-            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[]) => {
+            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[], scheduledForIso?: string | null) => {
               const tempId = `sq-${Date.now()}`;
+              const activeDraftId = editingDraft?.id;
+              if (scheduledForIso) {
+                void handlePost('squad', {
+                  community_slug: community,
+                  title,
+                  body,
+                  flair,
+                  anonymous_mask: maskMode,
+                  scheduled_for: scheduledForIso,
+                  status: 'scheduled',
+                  media_json: mediaItems ?? (imageUrl ? [{ url: imageUrl, type: 'image' }] : []),
+                }).then((realId) => {
+                  if (realId && authUserId) void listMyScheduledPosts(authUserId).then(setScheduledPosts);
+                });
+                if (activeDraftId && authUserId) void handleDeleteDraft(activeDraftId);
+                setEditingDraft(null);
+                setComposeQuickOpts(null);
+                showToast('Squad post scheduled');
+                return;
+              }
               void handlePost('squad', {
                 community_slug: community,
                 title,
@@ -5283,6 +5857,7 @@ export function App() {
                 anonymous_mask: maskMode,
                 media_json: mediaItems ?? (imageUrl ? [{ url: imageUrl, type: 'image' }] : []),
               }).then((realId) => {
+                if (activeDraftId && authUserId) void handleDeleteDraft(activeDraftId);
                 if (realId) setSquadPosts((prev) => prev.map((s) => (s.id === tempId ? { ...s, id: realId } : s)));
               });
               const commNorm = community.toLowerCase();
@@ -5318,11 +5893,19 @@ export function App() {
                 },
                 ...prev,
               ]);
+              setEditingDraft(null);
+              setComposeQuickOpts(null);
               setProfileViewUser(null);
               setActiveTab('squads');
               showToast(`Posted in ${community}`);
             }}
-            onClose={() => { setQuotedPostForCompose(null); setSheet(null); }}
+            onClose={() => {
+              setQuotedPostForCompose(null);
+              setEditingDraft(null);
+              setEditingScheduledPost(null);
+              setComposeQuickOpts(null);
+              setSheet(null);
+            }}
             onToast={showToast}
           />
         )}
@@ -5988,6 +6571,7 @@ export function App() {
             </div>
           </div>
         )}
+        </Suspense>
         </>
         )}
       </div>
@@ -6027,6 +6611,66 @@ export function App() {
                 Hosted by @{activeLiveSpace.hostHandle || 'kruz'} · {activeLiveSpace.listeners || 0} listening
               </span>
             </button>
+          )}
+
+          {desktopTrending.length > 0 && (
+            <div className="desktop-side-card">
+              <div className="desktop-side-title">Campus Trending</div>
+              {desktopTrending.map((tr) => (
+                <button
+                  key={tr.label}
+                  type="button"
+                  className="desktop-trending-row"
+                  onClick={() => submitDesktopSearch(tr.query)}
+                >
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{tr.sub}</span>
+                  <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{tr.label}</strong>
+                  <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{tr.count} {tr.count === 1 ? 'post' : 'posts'}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {topMarketMovers.length > 0 && (
+            <div className="desktop-side-card">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span className="desktop-side-title">Post Market Movers</span>
+                <button
+                  type="button"
+                  onClick={() => setSheet('post-market')}
+                  style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--brand)' }}
+                >
+                  View all
+                </button>
+              </div>
+              {topMarketMovers.map((asset) => {
+                const spot = kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
+                const up = asset.change24hPct >= 0;
+                return (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    className="desktop-market-row"
+                    onClick={() => setOpenMarketAssetId(asset.id)}
+                  >
+                    <span style={{ minWidth: 0, textAlign: 'left', flex: 1 }}>
+                      <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        ${asset.ticker}
+                      </strong>
+                      <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        @{asset.authorHandle}
+                      </span>
+                    </span>
+                    <span style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <strong style={{ display: 'block', fontSize: 13, color: 'var(--ink-primary)' }}>{spot.toFixed(2)} KZ</strong>
+                      <span style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: up ? 'var(--emerald)' : 'var(--danger)' }}>
+                        {up ? '+' : ''}{asset.change24hPct.toFixed(1)}%
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           {whoToFollow.length > 0 && (
@@ -6105,7 +6749,7 @@ export function App() {
             {communities.length === 0 ? (
               <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>No communities yet. Create one in Squads.</div>
             ) : (
-              communities.slice(0, 4).map((c) => (
+              communities.slice(0, 3).map((c) => (
                 <button
                   key={c.slug}
                   type="button"
@@ -6160,44 +6804,48 @@ export function App() {
         </aside>
       )}
       {authUserId && ownerModeration?.accountStatus === 'suspended' && (
-        <SuspendedAccountGate
-          handle={user.handle || 'kruz_user'}
-          moderation={ownerModeration}
-          onSubmitAppeal={async (msg) => {
-            const res = await submitAccountAppeal(msg);
-            if (res.ok && res.appeal) {
-              setOwnerModeration((cur) => (cur ? { ...cur, latestAppeal: res.appeal } : cur));
-              showToast('Appeal submitted');
-            }
-            return res;
-          }}
-          onSwitchAccount={savedAccounts.length > 1 ? () => setShowAccountSwitcher(true) : undefined}
-          onSignOut={() => {
-            clearUserCache(authUserId);
-            void supabase.auth.signOut();
-            setAuthUserId(null);
-            resetAccountUiState();
-            setPosts([]);
-            setSquadPosts([]);
-            setReels([]);
-            setMarketAssets([]);
-            setAuthStage('welcome');
-          }}
-        />
+        <Suspense fallback={null}>
+          <SuspendedAccountGate
+            handle={user.handle || 'kruz_user'}
+            moderation={ownerModeration}
+            onSubmitAppeal={async (msg) => {
+              const res = await submitAccountAppeal(msg);
+              if (res.ok && res.appeal) {
+                setOwnerModeration((cur) => (cur ? { ...cur, latestAppeal: res.appeal } : cur));
+                showToast('Appeal submitted');
+              }
+              return res;
+            }}
+            onSwitchAccount={savedAccounts.length > 1 ? () => setShowAccountSwitcher(true) : undefined}
+            onSignOut={() => {
+              clearUserCache(authUserId);
+              void supabase.auth.signOut();
+              setAuthUserId(null);
+              resetAccountUiState();
+              setPosts([]);
+              setSquadPosts([]);
+              setReels([]);
+              setMarketAssets([]);
+              setAuthStage('welcome');
+            }}
+          />
+        </Suspense>
       )}
       {showAppealModal && ownerModeration && (
-        <AccountAppealModal
-          moderation={ownerModeration}
-          onSubmit={async (msg) => {
-            const res = await submitAccountAppeal(msg);
-            if (res.ok && res.appeal) {
-              setOwnerModeration((cur) => (cur ? { ...cur, latestAppeal: res.appeal } : cur));
-              showToast('Appeal submitted');
-            }
-            return res;
-          }}
-          onClose={() => setShowAppealModal(false)}
-        />
+        <Suspense fallback={null}>
+          <AccountAppealModal
+            moderation={ownerModeration}
+            onSubmit={async (msg) => {
+              const res = await submitAccountAppeal(msg);
+              if (res.ok && res.appeal) {
+                setOwnerModeration((cur) => (cur ? { ...cur, latestAppeal: res.appeal } : cur));
+                showToast('Appeal submitted');
+              }
+              return res;
+            }}
+            onClose={() => setShowAppealModal(false)}
+          />
+        </Suspense>
       )}
       {liveNotifBanner && (
         <button

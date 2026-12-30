@@ -18,6 +18,10 @@ public final class KruzRealtimeService: NSObject {
     private var reconnectWorkItem: DispatchWorkItem?
     private var isStopped = false
     private var refSeq = 1
+    private let refLock = NSLock()
+    private let stateLock = NSLock()
+    private var allowedConversationIds: Set<String> = []
+    private var activeVibeSessionId: String? = nil
     private var backoffSec: TimeInterval = 1.5
 
     public init(
@@ -39,6 +43,13 @@ public final class KruzRealtimeService: NSObject {
         self.onVibeSessionChange = onVibeSessionChange
         self.onVibeMessageInsert = onVibeMessageInsert
         super.init()
+    }
+
+    public func updateSubscriptions(conversationIds: Set<String>, vibeSessionId: String? = nil) {
+        stateLock.lock()
+        allowedConversationIds = conversationIds
+        activeVibeSessionId = vibeSessionId
+        stateLock.unlock()
     }
 
     public func start() {
@@ -143,6 +154,39 @@ public final class KruzRealtimeService: NSObject {
               let table = changeData["table"] as? String,
               let record = changeData["record"] as? [String: Any] else { return }
 
+        stateLock.lock()
+        let convFilter = allowedConversationIds
+        let vibeSessFilter = activeVibeSessionId
+        stateLock.unlock()
+
+        switch table {
+        case "notifications":
+            if let targetUid = record["user_id"] as? String, !targetUid.isEmpty, targetUid != userId { return }
+        case "messages":
+            let senderId = (record["sender_id"] as? String) ?? ""
+            if senderId == userId { return }
+            if !convFilter.isEmpty, let cid = record["conversation_id"] as? String, !convFilter.contains(cid) {
+                return
+            }
+        case "call_participants":
+            if let targetUid = record["user_id"] as? String, !targetUid.isEmpty, targetUid != userId { return }
+        case "profiles":
+            if let pid = record["id"] as? String, !pid.isEmpty, pid != userId { return }
+        case "vibe_sessions":
+            let userA = (record["user_a"] as? String) ?? ""
+            let userB = (record["user_b"] as? String) ?? ""
+            guard userA == userId || userB == userId else { return }
+        case "vibe_messages":
+            let senderId = (record["sender_id"] as? String) ?? ""
+            if senderId == userId { return }
+            if let activeSid = vibeSessFilter, !activeSid.isEmpty,
+               let sid = record["session_id"] as? String, sid != activeSid {
+                return
+            }
+        default:
+            return
+        }
+
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             switch table {
@@ -186,6 +230,8 @@ public final class KruzRealtimeService: NSObject {
     }
 
     private func nextRef() -> Int {
+        refLock.lock()
+        defer { refLock.unlock() }
         let cur = refSeq
         refSeq += 1
         return cur

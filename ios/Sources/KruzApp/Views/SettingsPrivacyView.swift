@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Full-Screen X-Style Settings & Privacy Page matching Android `SettingsPrivacySheet.kt`:
-/// Account, Org Affiliates, Privacy & AI Permissions, 14-Key Notification Prefs + Test Push,
+/// Account, Org Affiliates, Privacy & AI Permissions, 16-Key Notification Prefs + Test Push,
 /// Display / Theme / Data Saver / Avatar Shape, Account Switcher, and Log out.
 struct SettingsPrivacyView: View {
     let palette: KruzPalette
@@ -61,12 +61,12 @@ struct SettingsPrivacyView: View {
                     }
                 }
 
-                // Notifications (14-Key Prefs)
+                // Notifications (16-Key Prefs)
                 Section("Notifications & Privacy") {
                     NavigationLink("Direct Messages") {
                         dmPrivacyView
                     }
-                    NavigationLink("Notifications (14 controls)") {
+                    NavigationLink("Notifications (16 controls)") {
                         notificationsPrefsView
                     }
                     NavigationLink("Privacy & AI Permissions") {
@@ -222,12 +222,13 @@ struct SettingsPrivacyView: View {
                 .disabled(testingPush)
             }
 
-            Section("Master & Feeds (14 Keys)") {
+            Section("Master & Feeds (16 Keys)") {
                 prefToggle("Push Notifications", $notifPrefs.pushEnabled)
                 prefToggle("Posts from Followed Accounts", $notifPrefs.posts)
                 prefToggle("Suggested Posts", $notifPrefs.suggestedPosts)
                 prefToggle("Community Posts", $notifPrefs.communityPosts)
                 prefToggle("Campus Highlights", $notifPrefs.campusHighlights)
+                prefToggle("Draft & Scheduled Reminders", $notifPrefs.draftReminders)
             }
 
             Section("Social & Visits") {

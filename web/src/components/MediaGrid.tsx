@@ -210,7 +210,7 @@ export function MediaGrid({
       {item.type === 'video' ? (
         <video src={item.url} muted playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000', display: 'block' }} />
       ) : (
-        <img src={item.url} alt={item.alt || `Photo ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+        <img src={item.url} alt={item.alt || `Photo ${idx + 1}`} loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       )}
       {item.type === 'video' && (
         <span style={{ position: 'absolute', left: 6, bottom: 6, borderRadius: 5, background: 'rgba(0,0,0,0.8)', color: '#fff', padding: '2px 6px', fontSize: 10, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}>

@@ -20,6 +20,8 @@ export interface RankingSignals {
   homeHub: string;
   followingHandles: Set<string>;
   joinedSquads: Set<string>;
+  blockedUserIds?: Set<string>;
+  hiddenPostIds?: Set<string>;
   topicWeights: Record<string, number>;
   authorSignals: Record<string, AuthorSignal>;
 }
@@ -44,6 +46,8 @@ export function createEmptyRankingSignals(campus = ''): RankingSignals {
     homeHub: '',
     followingHandles: new Set(),
     joinedSquads: new Set(),
+    blockedUserIds: new Set(),
+    hiddenPostIds: new Set(),
     topicWeights: {},
     authorSignals: {},
   };
@@ -227,6 +231,16 @@ class KruzFeedTelemetryManager {
       _authorHandle: entry.authorHandle,
       _topics: entry.topics,
     });
+  }
+
+  onLearn(
+    authorHandle: string | undefined,
+    topics: string[],
+    dwellMs: number,
+    skipped: boolean,
+    engaged: boolean,
+  ) {
+    this.onLearnCb?.(authorHandle, topics, dwellMs, skipped, engaged);
   }
 
   onDetailOpen(postId: string, authorHandle?: string, topics: string[] = []) {

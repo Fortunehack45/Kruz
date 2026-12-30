@@ -689,7 +689,10 @@ export function ReelsView({
             <strong style={{ fontSize: 17, color: '#FFFFFF' }}>No reels yet</strong>
             <span style={{ fontSize: 13.5 }}>Share the first short clip to light up this feed.</span>
           </div>
-        ) : visible.map((reel) => {
+        ) : (() => {
+          const activeIdx = Math.max(0, visible.findIndex((r) => r.id === focusedReelId));
+          return visible.map((reel, idx) => {
+          const mountVideo = Math.abs(idx - activeIdx) <= 1;
           const paused = pausedIds.includes(reel.id);
           const totalPk = (reel.pkHostScore ?? 0) + (reel.pkOpponent?.score ?? 0);
           const hostPct = totalPk ? Math.round(((reel.pkHostScore ?? 0) / totalPk) * 100) : 50;
@@ -703,15 +706,21 @@ export function ReelsView({
             <section key={reel.id} data-reel-id={reel.id} className="reel-slide" onClick={(e) => handleStageTap(reel, e)} style={{ background: '#000' }}>
               {reel.isLivePk && reel.pkOpponent ? (
                 <div className="pk-split-grid">
-                  <video src={reel.videoPosterUrl} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
+                  {mountVideo ? (
+                    <video src={reel.videoPosterUrl} autoPlay loop muted playsInline style={{ width: '100%', height: '100%', objectFit: 'contain', background: '#000' }} />
+                  ) : (
+                    <div style={{ width: '100%', height: '100%', background: '#000' }} />
+                  )}
                   {reel.pkOpponent.avatarUrl ? <img src={reel.pkOpponent.avatarUrl} alt={reel.pkOpponent.name} style={{ objectFit: 'contain', background: '#000' }} /> : <span>{reel.pkOpponent.name.slice(0, 2).toUpperCase()}</span>}
                 </div>
-              ) : (
+              ) : mountVideo ? (
                 <video
-                  src={reel.videoPosterUrl}
-                  autoPlay={!paused}
+                  src={reel.videoUrl || reel.videoPosterUrl}
+                  poster={reel.thumbnailUrl || reel.videoPosterUrl || undefined}
+                  autoPlay={!paused && idx === activeIdx}
                   loop
                   playsInline
+                  preload={idx === activeIdx ? 'auto' : 'metadata'}
                   onTimeUpdate={(e) => {
                     const v = e.currentTarget;
                     if (!v || paused) return;
@@ -723,11 +732,24 @@ export function ReelsView({
                   }}
                   ref={(el) => {
                     if (!el) return;
-                    if (paused && !el.paused) el.pause();
-                    else if (!paused && el.paused) el.play().catch(() => {});
+                    if (paused || idx !== activeIdx) {
+                      if (!el.paused) el.pause();
+                    } else if (el.paused) {
+                      el.play().catch(() => {});
+                    }
                   }}
                   style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
                 />
+              ) : (reel.thumbnailUrl || reel.videoPosterUrl) ? (
+                <img
+                  src={reel.thumbnailUrl || reel.videoPosterUrl}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#000' }}
+                />
+              ) : (
+                <div style={{ position: 'absolute', inset: 0, background: '#000' }} />
               )}
 
               <div className="reel-scrim-top" />
@@ -980,7 +1002,8 @@ export function ReelsView({
               </div>
             </section>
           );
-        })}
+        });
+        })()}
       </div>
 
       {/* Authentic TikTok Draggable Comment Bottom Sheet (mobile/tablet < 1024px) */}

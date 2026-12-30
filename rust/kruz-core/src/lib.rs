@@ -27,8 +27,30 @@ const NEG_LN2_DIV_24: f64 = -core::f64::consts::LN_2 / 24.0;
 const DEFAULT_FEE_FRAC: f64 = 0.03;
 const SCRATCH_LEN: usize = 4096;
 
-/// Static 4096-slot (32 KB) f64 scratch buffer for zero-allocation WASM/FFI batch I/O.
+#[cfg(target_arch = "wasm32")]
+/// Static 4096-slot (32 KB) f64 scratch buffer for zero-allocation WASM batch I/O.
 static mut SCRATCH_F64: [f64; SCRATCH_LEN] = [0.0; SCRATCH_LEN];
+
+#[cfg(not(target_arch = "wasm32"))]
+std::thread_local! {
+    static TLS_SCRATCH_F64: core::cell::RefCell<[f64; SCRATCH_LEN]> =
+        const { core::cell::RefCell::new([0.0; SCRATCH_LEN]) };
+}
+
+#[inline]
+fn with_scratch_mut<R>(f: impl FnOnce(&mut [f64; SCRATCH_LEN]) -> R) -> R {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        f(&mut *core::ptr::addr_of_mut!(SCRATCH_F64))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        TLS_SCRATCH_F64.with(|cell| {
+            let mut guard = cell.borrow_mut();
+            f(&mut *guard)
+        })
+    }
+}
 
 #[inline(always)]
 fn sanitize_nonneg(x: f64) -> f64 {
@@ -46,10 +68,17 @@ pub extern "C" fn kruz_engine_version() -> u32 {
     160
 }
 
-/// Returns pointer to the 4096-element static `f64` scratch buffer.
+/// Returns pointer to the 4096-element `f64` scratch buffer (thread-local on native C-FFI/JNI, static on wasm32).
 #[no_mangle]
 pub extern "C" fn kruz_scratch_f64_ptr() -> *mut f64 {
-    core::ptr::addr_of_mut!(SCRATCH_F64) as *mut f64
+    #[cfg(target_arch = "wasm32")]
+    {
+        core::ptr::addr_of_mut!(SCRATCH_F64) as *mut f64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        TLS_SCRATCH_F64.with(|cell| cell.borrow_mut().as_mut_ptr())
+    }
 }
 
 #[inline(always)]
@@ -224,36 +253,36 @@ pub extern "C" fn kruz_kz_quote_bundle(
     let roi_pct = if cost_basis > 1e-6 { (pnl / cost_basis) * 100.0 } else { 0.0 };
     let mcap = s0 * spot;
 
-    unsafe {
-        SCRATCH_F64[0] = spot;
-        SCRATCH_F64[1] = buy_shares;
-        SCRATCH_F64[2] = new_spot;
-        SCRATCH_F64[3] = sell_proceeds;
-        SCRATCH_F64[4] = pos_val;
-        SCRATCH_F64[5] = pnl;
-        SCRATCH_F64[6] = roi_pct;
-        SCRATCH_F64[7] = mcap;
-    }
+    with_scratch_mut(|scratch| {
+        scratch[0] = spot;
+        scratch[1] = buy_shares;
+        scratch[2] = new_spot;
+        scratch[3] = sell_proceeds;
+        scratch[4] = pos_val;
+        scratch[5] = pnl;
+        scratch[6] = roi_pct;
+        scratch[7] = mcap;
+    });
     8
 }
 
 /// Batch Pulse ranking via `SCRATCH_F64`.
-/// Caller packs `n = min(count, 170)` items × 6 floats at `SCRATCH_F64[0..6*n]`:
+/// Caller packs `n = min(count, 682)` items × 6 floats at `SCRATCH_F64[0..6*n]`:
 /// `[likes, replies, reposts, age_hours, verified_flag, campus_match_flag]`.
 /// Writes `n` scores back to `SCRATCH_F64[0..n]` and returns `n`.
 #[no_mangle]
 pub extern "C" fn kruz_rank_pulse_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 6);
     let mut out = [0.0_f64; SCRATCH_LEN / 6];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let base = i * 6;
-            let likes = sanitize_nonneg(SCRATCH_F64[base]);
-            let replies = sanitize_nonneg(SCRATCH_F64[base + 1]);
-            let reposts = sanitize_nonneg(SCRATCH_F64[base + 2]);
-            let age_hours = sanitize_nonneg(SCRATCH_F64[base + 3]);
-            let verified_flag = sanitize_finite(SCRATCH_F64[base + 4]);
-            let campus_flag = sanitize_finite(SCRATCH_F64[base + 5]);
+            let likes = sanitize_nonneg(scratch[base]);
+            let replies = sanitize_nonneg(scratch[base + 1]);
+            let reposts = sanitize_nonneg(scratch[base + 2]);
+            let age_hours = sanitize_nonneg(scratch[base + 3]);
+            let verified_flag = sanitize_finite(scratch[base + 4]);
+            let campus_flag = sanitize_finite(scratch[base + 5]);
             let boost_tier = if verified_flag > 0.5 && campus_flag > 0.5 {
                 2
             } else if verified_flag > 0.5 || campus_flag > 0.5 {
@@ -266,8 +295,8 @@ pub extern "C" fn kruz_rank_pulse_batch(count: u32) -> u32 {
             out[i] = rank_pulse_core(likes, reposts, replies, est_views, age_hours * 60.0, boost_tier)
                 * (0.65 + 0.35 * decay);
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -411,31 +440,31 @@ pub extern "C" fn kruz_rank_for_you_v14(
 }
 
 /// Batch X Heavy Ranker v1.4/v1.5 via `SCRATCH_F64`.
-/// Packs `n = min(count, 85)` items × 12 `f64` floats.
+/// Packs `n = min(count, 341)` items × 12 `f64` floats.
 #[no_mangle]
 pub extern "C" fn kruz_rank_for_you_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 12);
     let mut out = [0.0_f64; SCRATCH_LEN / 12];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 12;
             out[i] = kruz_rank_for_you_v14(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
-                SCRATCH_F64[b + 4],
-                SCRATCH_F64[b + 5],
-                SCRATCH_F64[b + 6],
-                SCRATCH_F64[b + 7],
-                SCRATCH_F64[b + 8],
-                SCRATCH_F64[b + 9],
-                SCRATCH_F64[b + 10],
-                SCRATCH_F64[b + 11],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+                scratch[b + 7],
+                scratch[b + 8],
+                scratch[b + 9],
+                scratch[b + 10],
+                scratch[b + 11],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -462,27 +491,27 @@ pub extern "C" fn kruz_rank_reel_v14(
 }
 
 /// Batch TikTok Monolith Reel ranker via `SCRATCH_F64`.
-/// Packs `n = min(count, 128)` items × 8 `f64` floats.
+/// Packs `n = min(count, 512)` items × 8 `f64` floats.
 #[no_mangle]
 pub extern "C" fn kruz_rank_reels_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 8);
     let mut out = [0.0_f64; SCRATCH_LEN / 8];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 8;
             out[i] = kruz_rank_reel_v14(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
-                SCRATCH_F64[b + 4],
-                SCRATCH_F64[b + 5],
-                SCRATCH_F64[b + 6],
-                SCRATCH_F64[b + 7],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+                scratch[b + 7],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -503,24 +532,24 @@ pub extern "C" fn kruz_rank_story_closeness_v14(
 }
 
 /// Batch Instagram Stories closeness ranker via `SCRATCH_F64`.
-/// Packs `n = min(count, 200)` items × 5 `f64` floats.
+/// Packs `n = min(count, 819)` items × 5 `f64` floats.
 #[no_mangle]
 pub extern "C" fn kruz_rank_stories_batch(count: u32) -> u32 {
-    let n = (count as usize).min(200);
-    let mut out = [0.0_f64; 200];
-    unsafe {
+    let n = (count as usize).min(SCRATCH_LEN / 5);
+    let mut out = [0.0_f64; SCRATCH_LEN / 5];
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 5;
             out[i] = kruz_rank_story_closeness_v14(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
-                SCRATCH_F64[b + 4],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -559,23 +588,23 @@ pub extern "C" fn kruz_rank_squad_hot_v14(
 }
 
 /// Batch Reddit Hot + Wilson Squad ranker via `SCRATCH_F64`.
-/// Packs `n = min(count, 256)` items × 4 `f64` floats.
+/// Packs `n = min(count, 1024)` items × 4 `f64` floats.
 #[no_mangle]
 pub extern "C" fn kruz_rank_squads_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 4);
     let mut out = [0.0_f64; SCRATCH_LEN / 4];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 4;
             out[i] = kruz_rank_squad_hot_v14(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -651,10 +680,10 @@ pub extern "C" fn kruz_rank_for_you_v16(
         + bm * 5.0
         + (1.0 + kz).ln() * 3.8;
 
-    let dwell_boost = if dw >= 2.0 {
+    let dwell_boost = if dw >= 1.5 {
         ((dw - 1.5) / 8.0).min(10.0) * 3.2
-    } else if dw < 1.5 && sk > 0.0 {
-        -(sk * 2.2).min(6.0)
+    } else if sk > 0.0 {
+        -(sk * 2.2 * ((1.5 - dw) / 1.5)).min(6.0)
     } else {
         0.0
     };
@@ -683,28 +712,28 @@ pub extern "C" fn kruz_rank_for_you_v16(
 pub extern "C" fn kruz_rank_for_you_v16_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 14);
     let mut out = [0.0_f64; SCRATCH_LEN / 14];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 14;
             out[i] = kruz_rank_for_you_v16(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
-                SCRATCH_F64[b + 4],
-                SCRATCH_F64[b + 5],
-                SCRATCH_F64[b + 6],
-                SCRATCH_F64[b + 7],
-                SCRATCH_F64[b + 8],
-                SCRATCH_F64[b + 9],
-                SCRATCH_F64[b + 10],
-                SCRATCH_F64[b + 11],
-                SCRATCH_F64[b + 12],
-                SCRATCH_F64[b + 13],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+                scratch[b + 7],
+                scratch[b + 8],
+                scratch[b + 9],
+                scratch[b + 10],
+                scratch[b + 11],
+                scratch[b + 12],
+                scratch[b + 13],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -740,24 +769,24 @@ pub extern "C" fn kruz_rank_reel_v16(
 pub extern "C" fn kruz_rank_reels_v16_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 10);
     let mut out = [0.0_f64; SCRATCH_LEN / 10];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 10;
             out[i] = kruz_rank_reel_v16(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
-                SCRATCH_F64[b + 4],
-                SCRATCH_F64[b + 5],
-                SCRATCH_F64[b + 6],
-                SCRATCH_F64[b + 7],
-                SCRATCH_F64[b + 8],
-                SCRATCH_F64[b + 9],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
+                scratch[b + 6],
+                scratch[b + 7],
+                scratch[b + 8],
+                scratch[b + 9],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -782,20 +811,20 @@ pub extern "C" fn kruz_rank_squad_hot_v16(
 pub extern "C" fn kruz_rank_squads_v16_batch(count: u32) -> u32 {
     let n = (count as usize).min(SCRATCH_LEN / 6);
     let mut out = [0.0_f64; SCRATCH_LEN / 6];
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 6;
             out[i] = kruz_rank_squad_hot_v16(
-                SCRATCH_F64[b],
-                SCRATCH_F64[b + 1],
-                SCRATCH_F64[b + 2],
-                SCRATCH_F64[b + 3],
-                SCRATCH_F64[b + 4],
-                SCRATCH_F64[b + 5],
+                scratch[b],
+                scratch[b + 1],
+                scratch[b + 2],
+                scratch[b + 3],
+                scratch[b + 4],
+                scratch[b + 5],
             );
         }
-        SCRATCH_F64[..n].copy_from_slice(&out[..n]);
-    }
+        scratch[..n].copy_from_slice(&out[..n]);
+    });
     n as u32
 }
 
@@ -817,14 +846,14 @@ pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, fl
     let mut order = [0_usize; MAX_N];
     let mut adjusted = [0.0_f64; MAX_N];
 
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
             let b = i * 2;
-            scores[i] = sanitize_finite(SCRATCH_F64[b]);
-            hashes[i] = sanitize_finite(SCRATCH_F64[b + 1]);
+            scores[i] = sanitize_finite(scratch[b]);
+            hashes[i] = sanitize_finite(scratch[b + 1]);
             order[i] = i;
         }
-    }
+    });
 
     // Insertion sort descending by raw score (tie-break by ascending original index)
     for i in 1..n {
@@ -876,11 +905,11 @@ pub extern "C" fn kruz_apply_author_diversity_indices(count: u32, decay: f64, fl
         order[j] = key_idx;
     }
 
-    unsafe {
+    with_scratch_mut(|scratch| {
         for i in 0..n {
-            SCRATCH_F64[i] = order[i] as f64;
+            scratch[i] = order[i] as f64;
         }
-    }
+    });
     n as u32
 }
 
@@ -935,36 +964,50 @@ mod tests {
         let squad_miss = kruz_rank_squad_hot_v16(40.0, 2.0, 10.0, 1.0, -0.5, 2.0);
         assert!(squad_match > squad_miss);
 
-        unsafe {
+        let s149 = kruz_rank_for_you_v16(5.0, 1.0, 0.0, 0.0, 0.0, 0.0, 100.0, 1.49, 0.0, 2.0, 1.0, 0.0, 1.0, 0.0);
+        let s150 = kruz_rank_for_you_v16(5.0, 1.0, 0.0, 0.0, 0.0, 0.0, 100.0, 1.50, 0.0, 2.0, 1.0, 0.0, 1.0, 0.0);
+        let s160 = kruz_rank_for_you_v16(5.0, 1.0, 0.0, 0.0, 0.0, 0.0, 100.0, 1.60, 0.0, 2.0, 1.0, 0.0, 1.0, 0.0);
+        assert!(s160 >= s150 && s150 > s149, "dwell continuity failed: {s149}, {s150}, {s160}");
+        assert!((s150 - s149).abs() < 0.05, "dwell jump at 1.5s boundary: {s149} -> {s150}");
+
+        with_scratch_mut(|scratch| {
             // [score, author_hash]: two posts by author 101 (100, 99) and one by author 202 (85)
-            SCRATCH_F64[0..6].copy_from_slice(&[100.0, 101.0, 99.0, 101.0, 85.0, 202.0]);
-            assert_eq!(kruz_apply_author_diversity_indices(3, 0.62, 0.25), 3);
-            assert_eq!(SCRATCH_F64[0] as usize, 0);
-            assert_eq!(SCRATCH_F64[1] as usize, 2);
-            assert_eq!(SCRATCH_F64[2] as usize, 1);
+            scratch[0..6].copy_from_slice(&[100.0, 101.0, 99.0, 101.0, 85.0, 202.0]);
+        });
+        assert_eq!(kruz_apply_author_diversity_indices(3, 0.62, 0.25), 3);
+        with_scratch_mut(|scratch| {
+            assert_eq!(scratch[0] as usize, 0);
+            assert_eq!(scratch[1] as usize, 2);
+            assert_eq!(scratch[2] as usize, 1);
 
             // Batch v16 smoke tests
-            SCRATCH_F64[..28].copy_from_slice(&[
+            scratch[..28].copy_from_slice(&[
                 20.0, 3.0, 1.0, 4.0, 1.0, 2.0, 150.0, 18.0, 0.0, 1.5, 1.5, 0.0, 0.0, 0.0,
                 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 300.0, 0.7, 0.0, 6.0, 0.6, 1.0, 5.0, 0.0,
             ]);
-            assert_eq!(kruz_rank_for_you_v16_batch(2), 2);
-            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+        });
+        assert_eq!(kruz_rank_for_you_v16_batch(2), 2);
+        with_scratch_mut(|scratch| {
+            assert!(scratch[0] > scratch[1]);
 
-            SCRATCH_F64[..20].copy_from_slice(&[
+            scratch[..20].copy_from_slice(&[
                 1.3, 1.0, 20.0, 15.0, 3.0, 4.0, 3.0, 0.0, 1.4, 1.5,
                 0.2, 0.0, 1.0, 5.0, 0.0, 0.0, 0.0, 4.0, 0.7, 8.0,
             ]);
-            assert_eq!(kruz_rank_reels_v16_batch(2), 2);
-            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+        });
+        assert_eq!(kruz_rank_reels_v16_batch(2), 2);
+        with_scratch_mut(|scratch| {
+            assert!(scratch[0] > scratch[1]);
 
-            SCRATCH_F64[..12].copy_from_slice(&[
+            scratch[..12].copy_from_slice(&[
                 80.0, 4.0, 20.0, 20.0, 1.4, 1.0,
                 10.0, 8.0, 1.0, 1.0, -0.5, 12.0,
             ]);
-            assert_eq!(kruz_rank_squads_v16_batch(2), 2);
-            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
-        }
+        });
+        assert_eq!(kruz_rank_squads_v16_batch(2), 2);
+        with_scratch_mut(|scratch| {
+            assert!(scratch[0] > scratch[1]);
+        });
     }
 
     #[test]
@@ -989,33 +1032,36 @@ mod tests {
 
     #[test]
     fn batch_rankers_execute_cleanly() {
-        unsafe {
-            // Reels: 2 items (8 floats each)
-            let reels: [f64; 16] = [
-                1.4, 2.0, 50.0, 10.0, 8.0, 12.0, 0.0, 1.0,
-                0.2, 0.0, 1.0, 0.0, 0.0, 0.0, 5.0, 12.0,
-            ];
-            SCRATCH_F64[..16].copy_from_slice(&reels);
-            assert_eq!(kruz_rank_reels_batch(2), 2);
-            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+        // Reels: 2 items (8 floats each)
+        let reels: [f64; 16] = [
+            1.4, 2.0, 50.0, 10.0, 8.0, 12.0, 0.0, 1.0,
+            0.2, 0.0, 1.0, 0.0, 0.0, 0.0, 5.0, 12.0,
+        ];
+        with_scratch_mut(|scratch| scratch[..16].copy_from_slice(&reels));
+        assert_eq!(kruz_rank_reels_batch(2), 2);
+        with_scratch_mut(|scratch| assert!(scratch[0] > scratch[1]));
 
-            // Stories: 2 items (5 floats each)
-            let stories: [f64; 10] = [
-                0.5, 10.0, 1.0, 1.0, 0.5,
-                48.0, 0.0, 0.0, 0.0, 18.0,
-            ];
-            SCRATCH_F64[..10].copy_from_slice(&stories);
-            assert_eq!(kruz_rank_stories_batch(2), 2);
-            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
+        // Stories: 250 items (5 floats each — exceeds legacy 200 cap)
+        with_scratch_mut(|scratch| {
+            for i in 0..250 {
+                let b = i * 5;
+                scratch[b] = (i as f64) * 0.1;
+                scratch[b + 1] = 10.0;
+                scratch[b + 2] = if i == 0 { 1.0 } else { 0.0 };
+                scratch[b + 3] = if i < 10 { 1.0 } else { 0.0 };
+                scratch[b + 4] = 0.5;
+            }
+        });
+        assert_eq!(kruz_rank_stories_batch(250), 250);
+        with_scratch_mut(|scratch| assert!(scratch[0] > scratch[249]));
 
-            // Squads: 2 items (4 floats each)
-            let squads: [f64; 8] = [
-                120.0, 4.0, 30.0, 1.0,
-                2.0, 10.0, 0.0, 24.0,
-            ];
-            SCRATCH_F64[..8].copy_from_slice(&squads);
-            assert_eq!(kruz_rank_squads_batch(2), 2);
-            assert!(SCRATCH_F64[0] > SCRATCH_F64[1]);
-        }
+        // Squads: 2 items (4 floats each)
+        let squads: [f64; 8] = [
+            120.0, 4.0, 30.0, 1.0,
+            2.0, 10.0, 0.0, 24.0,
+        ];
+        with_scratch_mut(|scratch| scratch[..8].copy_from_slice(&squads));
+        assert_eq!(kruz_rank_squads_batch(2), 2);
+        with_scratch_mut(|scratch| assert!(scratch[0] > scratch[1]));
     }
 }

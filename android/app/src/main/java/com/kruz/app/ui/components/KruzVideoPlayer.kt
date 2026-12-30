@@ -135,6 +135,48 @@ object KruzVideoDiskCache {
 }
 
 /**
+ * Bounded pool of active MediaPlayer instances so horizontal/vertical feeds never keep >2 native decoders alive.
+ */
+private object KruzVideoPlayerPool {
+    private const val MAX_ACTIVE_PLAYERS = 2
+    private val lock = Any()
+    private val active = LinkedHashMap<MediaPlayer, () -> Unit>(4, 0.75f, true)
+
+    fun register(mp: MediaPlayer, onEvict: () -> Unit) {
+        val evicted = mutableListOf<Pair<MediaPlayer, () -> Unit>>()
+        synchronized(lock) {
+            active[mp] = onEvict
+            while (active.size > MAX_ACTIVE_PLAYERS) {
+                val eldest = active.entries.firstOrNull() ?: break
+                if (eldest.key === mp) break
+                active.remove(eldest.key)
+                evicted.add(eldest.key to eldest.value)
+            }
+        }
+        evicted.forEach { (oldMp, cleanup) ->
+            runCatching {
+                cleanup()
+                oldMp.setSurface(null)
+                if (oldMp.isPlaying) oldMp.stop()
+                oldMp.reset()
+                oldMp.release()
+            }
+        }
+    }
+
+    fun release(mp: MediaPlayer?) {
+        if (mp == null) return
+        synchronized(lock) { active.remove(mp) }
+        runCatching {
+            mp.setSurface(null)
+            if (mp.isPlaying) mp.stop()
+            mp.reset()
+            mp.release()
+        }
+    }
+}
+
+/**
  * Native TextureView + MediaPlayer video renderer that preserves ANY aspect ratio
  * (9:16, 16:9, 1:1, 4:5, ultrawide) using fit-inside matrix scaling without cropping any part.
  * Falls back cleanly to KruzMediaImage under Robolectric JVM tests.
@@ -230,8 +272,8 @@ fun KruzVideoPlayer(
     }
 
     LaunchedEffect(videoUrl, isPlaying, preparedRef.value) {
-        if (onProgress == null && onTimeUpdate == null) return@LaunchedEffect
-        while (true) {
+        if (!isPlaying || !preparedRef.value || (onProgress == null && onTimeUpdate == null)) return@LaunchedEffect
+        while (isPlaying && preparedRef.value) {
             val mp = mediaPlayerRef.value
             if (mp != null && preparedRef.value) {
                 runCatching {
@@ -250,14 +292,7 @@ fun KruzVideoPlayer(
     DisposableEffect(videoUrl) {
         onDispose {
             preparedRef.value = false
-            mediaPlayerRef.value?.let { mp ->
-                runCatching {
-                    mp.setSurface(null)
-                    if (mp.isPlaying) mp.stop()
-                    mp.reset()
-                    mp.release()
-                }
-            }
+            KruzVideoPlayerPool.release(mediaPlayerRef.value)
             mediaPlayerRef.value = null
             surfaceRef.value?.let { s ->
                 runCatching { s.release() }
@@ -311,6 +346,12 @@ fun KruzVideoPlayer(
                             surfaceRef.value = surface
                             val mp = MediaPlayer()
                             mediaPlayerRef.value = mp
+                            KruzVideoPlayerPool.register(mp) {
+                                preparedRef.value = false
+                                if (mediaPlayerRef.value === mp) {
+                                    mediaPlayerRef.value = null
+                                }
+                            }
                             runCatching {
                                 latestBuffering?.invoke(true)
                                 val cachedLocal = if (videoUrl.startsWith("http://") || videoUrl.startsWith("https://")) {
@@ -377,14 +418,7 @@ fun KruzVideoPlayer(
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                             preparedRef.value = false
-                            mediaPlayerRef.value?.let { mp ->
-                                runCatching {
-                                    mp.setSurface(null)
-                                    if (mp.isPlaying) mp.stop()
-                                    mp.reset()
-                                    mp.release()
-                                }
-                            }
+                            KruzVideoPlayerPool.release(mediaPlayerRef.value)
                             mediaPlayerRef.value = null
                             surfaceRef.value?.let { s ->
                                 runCatching { s.release() }

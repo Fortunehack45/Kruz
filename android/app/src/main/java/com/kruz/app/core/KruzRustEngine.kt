@@ -376,8 +376,8 @@ object KruzRustEngine {
 
         val pos = l + rl * 6.5 + ar * 15.0 + rp * 4.5 + q * 6.0 + bm * 5.0 + ln(1.0 + kz) * 3.8
         val dwellBoost = when {
-            dw >= 2.0 -> ((dw - 1.5) / 8.0).coerceAtMost(10.0) * 3.2
-            dw < 1.5 && sk > 0.0 -> -(sk * 2.2).coerceAtMost(6.0)
+            dw >= 1.5 -> ((dw - 1.5) / 8.0).coerceAtMost(10.0) * 3.2
+            dw < 1.5 && sk > 0.0 -> -(sk * 2.2 * ((1.5 - dw) / 1.5)).coerceAtMost(6.0)
             else -> 0.0
         }
         val engRate = (l + rl * 2.0 + rp * 2.0 + bm * 2.0) / v.coerceAtLeast(25.0)

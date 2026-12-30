@@ -249,6 +249,7 @@ fun KruzPulsePostCard(
     onJoinSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
     onStartScheduledSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
     onToggleSpaceReminder: (com.kruz.app.model.SpaceItem) -> Unit = {},
+    viewCountOverride: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalKruzPalette.current
@@ -354,9 +355,10 @@ fun KruzPulsePostCard(
                     Icon(if (part.reposted) KruzIcons.RepeatBold else KruzIcons.Repeat, contentDescription = "Repost or quote", tint = if (part.reposted) p.emerald else p.inkSecondary, modifier = Modifier.size(18.dp))
                     Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
+                val displayViews = if (part.id == post.id && viewCountOverride != null) viewCountOverride else part.views
                 Row(modifier = Modifier.clickable { onOpenPost(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(KruzIcons.ChartBar, contentDescription = "${part.views} views", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
-                    Text(fmtCardCount(part.views), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    Icon(KruzIcons.ChartBar, contentDescription = "$displayViews views", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                    Text(fmtCardCount(displayViews), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

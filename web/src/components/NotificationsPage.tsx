@@ -4,12 +4,14 @@ import {
   At,
   Bell,
   Broadcast,
+  CalendarBlank,
   ChatCircle,
   ChatCircleDots,
   Coins,
   GearSix,
   Heart,
   MapPin,
+  NotePencil,
   PencilSimpleLine,
   PushPin,
   Repeat,
@@ -197,6 +199,8 @@ function getTypeStyle(type: string, iconSize = 10): { bg: string; icon: ReactNod
     verification: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
     affiliate: { bg: '#FF4F04', icon: <ShieldCheck size={iconSize} weight="fill" color="currentColor" /> },
     achievement: { bg: '#F59E0B', icon: <Trophy size={iconSize} weight="fill" color="currentColor" /> },
+    draft_reminder: { bg: '#FF5A36', icon: <NotePencil size={iconSize} weight="fill" color="currentColor" /> },
+    scheduled_published: { bg: '#22C55E', icon: <CalendarBlank size={iconSize} weight="fill" color="currentColor" /> },
     system: { bg: '#64748B', icon: <Bell size={iconSize} weight="fill" color="currentColor" /> },
   };
   return map[type] || map.system;

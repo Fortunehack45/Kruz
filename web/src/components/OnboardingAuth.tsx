@@ -25,7 +25,7 @@ import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { KruzLogoMark, KruzOfficialLogo } from './KruzBrandMotion';
 import { CampusLogoBadge, campusMonoColor, campusMonogram } from './CampusPickerSheet';
-import { NIGERIAN_UNIVERSITIES } from '../data/nigerianUniversities';
+import type { CampusInfo } from '../types';
 import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
 import {
   buildWhoToFollowList,
@@ -67,20 +67,22 @@ const CITY_HUBS: HubItem[] = [
   { id: 'Diaspora', name: 'Diaspora', subtitle: 'Community', kind: 'community', mono: 'NG', bg: '#4338CA' },
 ];
 
-const HOME_HUBS: HubItem[] = [
-  ...CITY_HUBS,
-  ...NIGERIAN_UNIVERSITIES
-    .filter((c) => c.code.toUpperCase() !== 'ALL')
-    .map((c) => ({
-      id: c.code,
-      name: c.code,
-      subtitle: `${c.fullName} · ${c.city}`,
-      kind: (c.institutionType && c.institutionType !== 'All' ? c.institutionType : 'University') as HubItem['kind'],
-      mono: campusMonogram(c.code, c.fullName),
-      bg: campusMonoColor(c.code),
-      logoUrl: c.logoUrl || '',
-    })),
-];
+function buildHomeHubs(universities: CampusInfo[]): HubItem[] {
+  return [
+    ...CITY_HUBS,
+    ...universities
+      .filter((c) => c.code.toUpperCase() !== 'ALL')
+      .map((c) => ({
+        id: c.code,
+        name: c.code,
+        subtitle: `${c.fullName} · ${c.city}`,
+        kind: (c.institutionType && c.institutionType !== 'All' ? c.institutionType : 'University') as HubItem['kind'],
+        mono: campusMonogram(c.code, c.fullName),
+        bg: campusMonoColor(c.code),
+        logoUrl: c.logoUrl || '',
+      })),
+  ];
+}
 
 const INTEREST_CATEGORIES = [
   {
@@ -436,9 +438,19 @@ export function OnboardingAuth({
     };
   }, [stage, starterRetry]);
 
+  const [homeHubs, setHomeHubs] = useState<HubItem[]>(CITY_HUBS);
+  useEffect(() => {
+    if (stage !== 'signup_4' && homeHubs.length > CITY_HUBS.length) return;
+    let active = true;
+    void import('../data/nigerianUniversities').then((mod) => {
+      if (active) setHomeHubs(buildHomeHubs(mod.NIGERIAN_UNIVERSITIES));
+    });
+    return () => { active = false; };
+  }, [stage, homeHubs.length]);
+
   const filteredHubs = useMemo(
     () =>
-      HOME_HUBS.filter((h) => {
+      homeHubs.filter((h) => {
         const kindOk =
           hubFilter === 'Cities' ? h.kind === 'city' || h.kind === 'community'
             : hubFilter === 'Universities' ? h.kind === 'University'
@@ -451,7 +463,7 @@ export function OnboardingAuth({
           h.subtitle.toLowerCase().includes(hubQ.toLowerCase());
         return kindOk && qOk;
       }),
-    [hubQ, hubFilter],
+    [homeHubs, hubQ, hubFilter],
   );
 
   const fieldStyle = (id: string): React.CSSProperties => ({

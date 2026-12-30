@@ -281,7 +281,7 @@ describe('buildFcmMessage', () => {
         caller_avatar_url: 'https://cdn.example.com/amaka.jpg',
       },
     });
-    assertDataOnlyAndroid(directCall, 'kruz_calls_v3');
+    assertDataOnlyAndroid(directCall, 'kruz_calls_v4');
     assert.equal(directCall.android.ttl, '30s');
     assert.equal(directCall.data.call_mode, 'direct');
     assert.equal(directCall.data.caller_avatar_url, 'https://cdn.example.com/amaka.jpg');
@@ -302,7 +302,7 @@ describe('buildFcmMessage', () => {
         group_avatar_url: 'https://cdn.example.com/design.png',
       },
     });
-    assertDataOnlyAndroid(groupCall, 'kruz_calls_v3');
+    assertDataOnlyAndroid(groupCall, 'kruz_calls_v4');
     assert.equal(groupCall.android.ttl, '30s');
     assert.equal(groupCall.data.call_mode, 'group');
     assert.equal(groupCall.data.group_name, 'Design Team');
@@ -326,7 +326,7 @@ describe('buildFcmMessage', () => {
         ],
       },
     });
-    assertDataOnlyAndroid(multiCall, 'kruz_calls_v3');
+    assertDataOnlyAndroid(multiCall, 'kruz_calls_v4');
     assert.equal(multiCall.android.ttl, '30s');
     assert.equal(multiCall.data.call_mode, 'multi');
     assert.equal(multiCall.data.participant_count, '3');

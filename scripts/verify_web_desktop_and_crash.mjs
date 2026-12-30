@@ -11,6 +11,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -366,9 +367,51 @@ function buildMockResponse(urlStr, method, mode) {
       posts: true,
       suggested_posts: true,
       community_posts: true,
+      contact_joined: true,
+      draft_reminders: true,
     },
     ai_preferences: {},
   };
+
+  if (p.includes('/rest/v1/rpc/get_suggested_creators')) {
+    const creators = Array.from({ length: 12 }, (_, idx) => {
+      const isFortune = idx === 5;
+      return {
+        id: isFortune ? 'b388ea86-562a-4059-93e1-a396942860a1' : `99999999-9999-4999-8999-${String(idx).padStart(12, '0')}`,
+        display_name: isFortune ? 'Fortune' : `Campus Creator ${idx + 1}`,
+        handle: isFortune ? 'fortune' : `creator_${idx + 1}`,
+        bio: isFortune ? 'Founder at Kruz' : `UNILAG Creator ${idx + 1}`,
+        campus: 'UNILAG',
+        avatar_url: null,
+        account_tier: isFortune ? 'premium' : 'free',
+        verified: isFortune,
+        avatar_shape: 'circle',
+        followers_count: 100 + idx * 5,
+        is_following: false,
+        is_featured: isFortune,
+      };
+    });
+    return { status: 200, body: creators };
+  }
+
+  if (p.includes('/rest/v1/post_drafts')) {
+    return {
+      status: 200,
+      body: [
+        {
+          id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+          user_id: MOCK_USER_ID,
+          kind: 'pulse',
+          thread_items_json: [{ id: 'd1', text: 'Saved lecture thread draft', mediaItems: [] }],
+          media_json: [],
+          reply_policy: 'everyone',
+          reminder_at: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        },
+      ],
+    };
+  }
 
   if (p.includes('/rest/v1/rpc/get_my_monetization_status') || p.includes('/rest/v1/rpc/get_monetization_status') || p.includes('/v1/monetization/status')) {
     return {
@@ -475,22 +518,68 @@ function buildMockResponse(urlStr, method, mode) {
   }
 
   if (p.includes('/rest/v1/posts')) {
-    return {
-      status: 200,
-      body: [
-        {
-          id: MOCK_POST_ID,
-          author_id: MOCK_USER_ID,
-          body: 'Welcome to Kruz desktop verification run! #UNILAG',
-          campus: 'UNILAG',
-          created_at: nowIso,
-          likes_count: 14,
-          reposts_count: 3,
-          replies_count: 1,
-          author: profileRow,
-        },
-      ],
-    };
+    const isScheduledQuery = (u.searchParams.get('status') || '').includes('scheduled');
+    if (isScheduledQuery || u.searchParams.has('thread_root_id')) {
+      return { status: 200, body: [] };
+    }
+    const pulseItems = Array.from({ length: 12 }, (_, idx) => ({
+      id: idx === 0 ? MOCK_POST_ID : `33333333-3333-4333-8333-${String(idx + 10).padStart(12, '0')}`,
+      kind: 'pulse',
+      status: 'published',
+      deleted_at: null,
+      author_id: MOCK_USER_ID,
+      body: idx === 0
+        ? 'Welcome to Kruz desktop verification run! #UNILAG #CampusTech'
+        : `Campus update #${idx + 1}: smooth 60fps virtualized feed check on #UNILAG #Kruz — testing real multi-line desktop card layout and scroll restoration`,
+      campus: 'UNILAG',
+      topic: idx % 2 === 0 ? 'Campus Life' : 'Tech',
+      created_at: new Date(Date.now() - idx * 60000).toISOString(),
+      likes_count: 14 + idx,
+      reposts_count: 3,
+      replies_count: 1,
+      views_count: 120 + idx * 10,
+      author: profileRow,
+    }));
+    const squadItems = [
+      {
+        id: MOCK_SQUAD_POST_ID,
+        kind: 'squad',
+        status: 'published',
+        deleted_at: null,
+        community_slug: 'k/unilag-tech',
+        flair: 'Discussion',
+        title: 'Desktop verification check',
+        body: 'Squads desktop card check on Kruz',
+        author_id: MOCK_USER_ID,
+        campus: 'UNILAG',
+        upvotes_count: 14,
+        downvotes_count: 2,
+        replies_count: 1,
+        created_at: nowIso,
+        author: profileRow,
+      },
+      {
+        id: '44444444-4444-4444-8444-000000000002',
+        kind: 'squad',
+        status: 'published',
+        deleted_at: null,
+        community_slug: 'k/unilag-tech',
+        flair: 'Resources',
+        title: 'Second squad thread',
+        body: 'Another published squad thread for scroll and layout verification',
+        author_id: MOCK_USER_ID,
+        campus: 'UNILAG',
+        upvotes_count: 8,
+        downvotes_count: 1,
+        replies_count: 0,
+        created_at: new Date(Date.now() - 120000).toISOString(),
+        author: profileRow,
+      },
+    ];
+    const kindParam = u.searchParams.get('kind') || '';
+    if (kindParam.includes('eq.squad')) return { status: 200, body: squadItems };
+    if (kindParam.includes('eq.pulse')) return { status: 200, body: pulseItems };
+    return { status: 200, body: [...pulseItems, ...squadItems] };
   }
 
   if (p.includes('/rest/v1/communities')) {
@@ -504,23 +593,6 @@ function buildMockResponse(urlStr, method, mode) {
           description: 'Builders on campus',
           campus: 'UNILAG',
           members_count: 42,
-        },
-      ],
-    };
-  }
-
-  if (p.includes('/rest/v1/squad_posts')) {
-    return {
-      status: 200,
-      body: [
-        {
-          id: MOCK_SQUAD_POST_ID,
-          community_slug: 'k/unilag-tech',
-          title: 'Desktop verification check',
-          body: 'Squads desktop card check',
-          author_id: MOCK_USER_ID,
-          score: 12,
-          created_at: nowIso,
         },
       ],
     };
@@ -814,6 +886,51 @@ function findTechnicalLeaks(metrics) {
   return hits;
 }
 
+const STATIC_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
+  '.woff2': 'font/woff2',
+};
+
+function startStaticPreviewServer(distDir, port) {
+  return new Promise((resolve, reject) => {
+    const indexHtml = fs.readFileSync(path.join(distDir, 'index.html'));
+    const server = http.createServer((req, res) => {
+      try {
+        const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+        const safeRel = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, '').replace(/^[/\\]+/, '');
+        let filePath = safeRel ? path.join(distDir, safeRel) : path.join(distDir, 'index.html');
+        if (!filePath.startsWith(distDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+          filePath = path.join(distDir, 'index.html');
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+          res.end(indexHtml);
+          return;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        res.writeHead(200, {
+          'Content-Type': STATIC_MIME[ext] || 'application/octet-stream',
+          'Cache-Control': ext === '.wasm' ? 'public, max-age=3600' : 'no-cache',
+        });
+        fs.createReadStream(filePath).pipe(res);
+      } catch {
+        res.writeHead(500);
+        res.end('Internal error');
+      }
+    });
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
+}
+
 async function runTests() {
   const failures = [];
   const warnings = [];
@@ -825,24 +942,13 @@ async function runTests() {
   const browserBin = findBrowserExecutable();
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kruz-web-cdp-'));
 
-  let previewProc = null;
+  let staticServer = null;
   let browserProc = null;
   let cdp = null;
 
   try {
-    console.log(`[verify-web] Starting isolated vite preview at ${baseUrl}`);
-    previewProc =
-      process.platform === 'win32'
-        ? spawn('cmd.exe', ['/c', `npx vite preview --host 127.0.0.1 --port ${previewPort} --strictPort`], {
-            cwd: WEB_DIR,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          })
-        : spawn('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(previewPort), '--strictPort'], {
-            cwd: WEB_DIR,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          });
-
-    await waitForHttpReady(baseUrl, 20000);
+    console.log(`[verify-web] Starting Node HTTP preview server for web/dist at ${baseUrl}`);
+    staticServer = await startStaticPreviewServer(DIST_DIR, previewPort);
 
     const debugPort = await getFreePort();
     console.log(`[verify-web] Launching headless browser (${path.basename(browserBin)}) on CDP port ${debugPort}`);
@@ -1015,6 +1121,105 @@ async function runTests() {
         }
       }
       report.push(`[${vp.name}] All ${DESKTOP_VIEWS.length} authenticated desktop views checked`);
+
+      // Verify 3-column desktop geometry, Who to Follow (up to 10 with @fortune #1), and scroll smoothness
+      await navigateAndWait(cdp, sessionId, `${baseUrl}/?tab=pulse`, 550);
+      const desktopLayoutCheck = await cdp.evaluate(
+        `(() => {
+          const left = document.querySelector('.desktop-rail-left')?.getBoundingClientRect();
+          const center = document.querySelector('.mobile-shell')?.getBoundingClientRect();
+          const right = document.querySelector('.desktop-rail-right')?.getBoundingClientRect();
+          const cards = Array.from(document.querySelectorAll('.desktop-rail-right .desktop-side-card'));
+          const wtfCard = cards.find((c) => /who to follow/i.test(c.innerText || ''));
+          const wtfHandles = wtfCard
+            ? Array.from(wtfCard.querySelectorAll('span')).map((s) => (s.innerText || '').trim()).filter((t) => t.startsWith('@'))
+            : [];
+          const wtfFollowButtons = wtfCard
+            ? Array.from(wtfCard.querySelectorAll('button')).filter((b) => /^(follow|following)$/i.test((b.innerText || '').trim()))
+            : [];
+          return {
+            leftWidth: left ? Math.round(left.width) : 0,
+            centerWidth: center ? Math.round(center.width) : 0,
+            rightWidth: right ? Math.round(right.width) : 0,
+            wtfCount: wtfFollowButtons.length,
+            firstHandle: wtfHandles[0] || null,
+          };
+        })()`,
+        sessionId,
+      );
+      if (desktopLayoutCheck.leftWidth < 240 || desktopLayoutCheck.centerWidth > 620 || desktopLayoutCheck.rightWidth < 300) {
+        failures.push(`[${vp.name}] 3-column desktop geometry invalid: ${JSON.stringify(desktopLayoutCheck)}`);
+      }
+      if (desktopLayoutCheck.wtfCount !== 10 || desktopLayoutCheck.firstHandle !== '@fortune') {
+        failures.push(`[${vp.name}] Who to Follow override failed (expected 10 items with @fortune #1): ${JSON.stringify(desktopLayoutCheck)}`);
+      }
+
+      // Scroll smoothness & window.scrollY preservation across post detail open/close
+      await cdp.evaluate(
+        `(() => {
+          window.__kruzLongTasks = 0;
+          window.__kruzCls = 0;
+          try {
+            if (PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+              const po = new PerformanceObserver((list) => { window.__kruzLongTasks += list.getEntries().length; });
+              po.observe({ type: 'longtask', buffered: false });
+            }
+            if (PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
+              const co = new PerformanceObserver((list) => {
+                for (const e of list.getEntries()) {
+                  if (!e.hadRecentInput) window.__kruzCls += e.value;
+                }
+              });
+              co.observe({ type: 'layout-shift', buffered: false });
+            }
+          } catch {}
+          window.scrollTo(0, 420);
+        })()`,
+        sessionId,
+      );
+      await sleep(220);
+      const scrollCheck = await cdp.evaluate(
+        `(() => ({
+          scrollY: Math.round(window.scrollY),
+          longTasks: window.__kruzLongTasks || 0,
+          cls: Number((window.__kruzCls || 0).toFixed(4)),
+        }))()`,
+        sessionId,
+      );
+      if (scrollCheck.longTasks > 0 || scrollCheck.cls >= 0.02) {
+        failures.push(`[${vp.name}] Scroll jank detected: ${JSON.stringify(scrollCheck)}`);
+      }
+      if (scrollCheck.scrollY <= 50) {
+        failures.push(`[${vp.name}] Feed did not scroll meaningfully (expected scrollY > 50, got ${scrollCheck.scrollY})`);
+      } else {
+        const openedDetail = await cdp.evaluate(
+          `(() => {
+            const firstPost = document.querySelector('article.k-card[data-post-id]');
+            if (firstPost) firstPost.click();
+            return Boolean(firstPost);
+          })()`,
+          sessionId,
+        );
+        await sleep(220);
+        const detailPresent = await cdp.evaluate(`Boolean(document.querySelector('.thread-page'))`, sessionId);
+        if (!openedDetail || !detailPresent) {
+          failures.push(`[${vp.name}] Clicking pulse card did not open .thread-page (opened=${openedDetail}, present=${detailPresent})`);
+        } else {
+          await cdp.evaluate(
+            `(() => {
+              const backBtn = document.querySelector('.thread-page button[aria-label="Back"]');
+              if (backBtn) backBtn.click();
+            })()`,
+            sessionId,
+          );
+          await sleep(260);
+          const restoredY = await cdp.evaluate(`Math.round(window.scrollY)`, sessionId);
+          if (Math.abs(restoredY - scrollCheck.scrollY) > 2) {
+            failures.push(`[${vp.name}] scrollY not preserved on post open/close (delta > 2px): before=${scrollCheck.scrollY}, after=${restoredY}`);
+          }
+        }
+      }
+      report.push(`[${vp.name}] 3-col layout, Who to Follow (10, @fortune #1), and scroll smoothness verified`);
     }
 
     // ------------------------------------------------------------------
@@ -1088,7 +1293,9 @@ async function runTests() {
   } finally {
     cdp?.close();
     killProcessTree(browserProc);
-    killProcessTree(previewProc);
+    if (staticServer) {
+      await new Promise((resolve) => staticServer.close(() => resolve()));
+    }
     try {
       fs.rmSync(userDataDir, { recursive: true, force: true });
     } catch {

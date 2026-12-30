@@ -55,9 +55,12 @@ import com.kruz.app.data.DeviceMediaEntry
 import com.kruz.app.data.DeviceMediaThumb
 import com.kruz.app.data.KruzDeviceGallery
 import com.kruz.app.model.CommunityItem
+import com.kruz.app.model.DraftThreadItemPayload
+import com.kruz.app.model.PostDraftItem
 import com.kruz.app.model.PostMediaItem
 import com.kruz.app.model.PulsePostItem
 import com.kruz.app.model.QuotedPostSnapshot
+import com.kruz.app.model.ScheduledPostItem
 import com.kruz.app.ui.components.KruzAffiliateBadge
 import com.kruz.app.ui.components.KruzAvatar
 import com.kruz.app.ui.components.KruzCameraController
@@ -99,17 +102,73 @@ private val REPLY_POLICY_OPTIONS = listOf(
     ReplyPolicyOption("everyone", "Everyone", "Everyone can reply", KruzIcons.Globe),
     ReplyPolicyOption("following", "Accounts you follow", "Accounts you follow can reply", KruzIcons.Users),
     ReplyPolicyOption("verified", "Verified accounts", "Only verified accounts can reply", KruzIcons.SealCheckFill),
-    ReplyPolicyOption("mentioned", "Only accounts you mention", "Only accounts you mention can reply", KruzIcons.At),
+    ReplyPolicyOption("mentions", "Only accounts you mention", "Only accounts you mention can reply", KruzIcons.At),
 )
 
 private val SCHEDULE_DAYS = listOf("Today", "Tomorrow", "Mon", "Tue", "Wed", "Thu", "Fri")
 private val SCHEDULE_MINUTES = listOf("00", "15", "30", "45")
 
-private data class ScheduledPostEntry(
-    val id: String,
-    val text: String,
-    val whenLabel: String,
-)
+private fun computeScheduleIsoUtc(dayIdx: Int, hour12: Int, minIdx: Int, amPm: String): String {
+    val cal = java.util.Calendar.getInstance()
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    val hour24 = when {
+        amPm == "AM" && hour12 == 12 -> 0
+        amPm == "PM" && hour12 != 12 -> hour12 + 12
+        else -> hour12
+    }
+    val min = SCHEDULE_MINUTES.getOrElse(minIdx) { "00" }.toIntOrNull() ?: 0
+    when (dayIdx) {
+        0 -> Unit
+        1 -> cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        else -> {
+            val targetDow = when (dayIdx) {
+                2 -> java.util.Calendar.MONDAY
+                3 -> java.util.Calendar.TUESDAY
+                4 -> java.util.Calendar.WEDNESDAY
+                5 -> java.util.Calendar.THURSDAY
+                else -> java.util.Calendar.FRIDAY
+            }
+            var delta = (targetDow - cal.get(java.util.Calendar.DAY_OF_WEEK) + 7) % 7
+            if (delta == 0) delta = 7
+            cal.add(java.util.Calendar.DAY_OF_YEAR, delta)
+        }
+    }
+    cal.set(java.util.Calendar.HOUR_OF_DAY, hour24)
+    cal.set(java.util.Calendar.MINUTE, min)
+    if (cal.timeInMillis <= System.currentTimeMillis() + 60_000L) {
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+    }
+    return java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(cal.time)
+}
+
+private fun formatUtcIsoReadable(iso: String?): String {
+    if (iso.isNullOrBlank()) return "Scheduled"
+    val patterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+    )
+    for (pat in patterns) {
+        val parsed = runCatching {
+            java.text.SimpleDateFormat(pat, java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.parse(iso)
+        }.getOrNull()
+        if (parsed != null) {
+            return java.text.SimpleDateFormat("EEE, MMM d · h:mm a", java.util.Locale.US).format(parsed)
+        }
+    }
+    return iso.take(16).replace('T', ' ')
+}
+
+private fun futureHoursIsoUtc(hoursAhead: Int): String =
+    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+    }.format(java.util.Date(System.currentTimeMillis() + hoursAhead * 3_600_000L))
 
 data class ComposeThreadEntry(
     val text: String,
@@ -119,6 +178,44 @@ data class ComposeThreadEntry(
     val resolvedMedia: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else mediaRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()
 }
+
+data class ComposeDraftScheduleConfig(
+    val savedDrafts: List<PostDraftItem> = emptyList(),
+    val scheduledPosts: List<ScheduledPostItem> = emptyList(),
+    val initialDraft: PostDraftItem? = null,
+    val initialShowDraftsSheet: Boolean = false,
+    val initialDraftsTab: Int = 0,
+    val onSaveDraft: (
+        draftId: String?,
+        kind: String,
+        title: String?,
+        body: String,
+        communitySlug: String?,
+        flair: String?,
+        replyPolicy: String,
+        mediaItems: List<PostMediaItem>,
+        threadItems: List<ComposeThreadEntry>,
+        reminderAtIso: String?,
+        onSaved: (PostDraftItem) -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    val onDeleteDraft: (String) -> Unit = {},
+    val onToggleDraftReminder: (PostDraftItem, String?) -> Unit = { _, _ -> },
+    val onSchedulePost: (
+        kind: String,
+        title: String?,
+        body: String,
+        communitySlug: String?,
+        flair: String?,
+        replyPolicy: String,
+        mediaItems: List<PostMediaItem>,
+        threadItems: List<ComposeThreadEntry>,
+        scheduledForIso: String,
+        whenLabel: String,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    val onReschedulePost: (postId: String, scheduledForIso: String, whenLabel: String) -> Unit = { _, _, _ -> },
+    val onPublishScheduledNow: (String) -> Unit = {},
+    val onDeleteScheduledPost: (String) -> Unit = {},
+)
 
 private data class ComposeThreadDraft(
     val id: String,
@@ -173,34 +270,106 @@ fun ComposeScreen(
     onCreateReel: (caption: String, sound: String, isLivePk: Boolean, videoUri: String?) -> Unit = { _, _, _, _ -> },
     onCreateSquad: (String, String, Boolean, List<PostMediaItem>, String) -> Unit = { _, _, _, _, _ -> },
     onOpenCreateSpace: (() -> Unit)? = null,
+    draftConfig: ComposeDraftScheduleConfig = ComposeDraftScheduleConfig(),
     onToast: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
+    val savedDrafts = draftConfig.savedDrafts
+    val scheduledPosts = draftConfig.scheduledPosts
+    val initialDraft = draftConfig.initialDraft
+    val initialShowDraftsSheet = draftConfig.initialShowDraftsSheet
+    val initialDraftsTab = draftConfig.initialDraftsTab
+    val onSaveDraft = draftConfig.onSaveDraft
+    val onDeleteDraft = draftConfig.onDeleteDraft
+    val onToggleDraftReminder = draftConfig.onToggleDraftReminder
+    val onSchedulePost = draftConfig.onSchedulePost
+    val onReschedulePost = draftConfig.onReschedulePost
+    val onPublishScheduledNow = draftConfig.onPublishScheduledNow
+    val onDeleteScheduledPost = draftConfig.onDeleteScheduledPost
+
     val p = LocalKruzPalette.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val selfInitials = userHandle.trim().take(2).uppercase().ifBlank { "K" }
-    var mode by remember { mutableStateOf(if (quotedPost != null) "Post" else initialMode) }
-    var replyPolicyKey by remember { mutableStateOf("everyone") }
-    var showReplyPolicySheet by remember { mutableStateOf(false) }
-
-    var threadItems by remember(initialMediaRes, initialThreadDrafts) {
+    var activeDraftId by remember(initialDraft?.id) { mutableStateOf(initialDraft?.id) }
+    var activeDraftReminderIso by remember(initialDraft?.id) { mutableStateOf(initialDraft?.reminderAt) }
+    var mode by remember(initialDraft?.id, initialMode, quotedPost?.id) {
         mutableStateOf(
-            if (!initialThreadDrafts.isNullOrEmpty()) {
-                initialThreadDrafts.mapIndexed { i, e -> ComposeThreadDraft("t-$i", textFieldValueAtEnd(e.text), e.resolvedMedia) }
-            } else {
-                listOf(ComposeThreadDraft("t-0", TextFieldValue(""), initialMediaRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()))
+            when {
+                quotedPost != null -> "Post"
+                initialDraft != null -> when (initialDraft.kind.lowercase()) {
+                    "squad" -> "Squad"
+                    "reel" -> "Reel"
+                    else -> "Post"
+                }
+                else -> initialMode
             },
         )
     }
-    var activeThreadIdx by remember(initialThreadDrafts) { mutableIntStateOf(0) }
-    var title by remember { mutableStateOf("") }
-    var squadBodyField by remember { mutableStateOf(TextFieldValue("")) }
-    val squadBody = squadBodyField.text
-    var selectedCommunitySlug by remember(communities) {
-        mutableStateOf(communities.firstOrNull()?.slug ?: "k/general")
+    var replyPolicyKey by remember(initialDraft?.id) {
+        mutableStateOf(PostDraftItem.normalizeDraftReplyPolicy(initialDraft?.replyPolicy))
     }
-    var squadMedia by remember { mutableStateOf(listOf<PostMediaItem>()) }
+    var showReplyPolicySheet by remember { mutableStateOf(false) }
+
+    var threadItems by remember(initialMediaRes, initialThreadDrafts, initialDraft?.id) {
+        mutableStateOf(
+            when {
+                initialDraft != null && initialDraft.kind.lowercase() == "pulse" -> {
+                    val items = initialDraft.threadItems
+                    if (items.isNotEmpty()) {
+                        items.mapIndexed { i, item ->
+                            ComposeThreadDraft(
+                                "t-$i",
+                                textFieldValueAtEnd(item.body),
+                                item.mediaUrls.map { PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it)) },
+                            )
+                        }
+                    } else {
+                        listOf(
+                            ComposeThreadDraft(
+                                "t-0",
+                                textFieldValueAtEnd(initialDraft.body),
+                                initialDraft.mediaUrls.map { PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it)) },
+                            ),
+                        )
+                    }
+                }
+                !initialThreadDrafts.isNullOrEmpty() -> {
+                    initialThreadDrafts.mapIndexed { i, e -> ComposeThreadDraft("t-$i", textFieldValueAtEnd(e.text), e.resolvedMedia) }
+                }
+                else -> {
+                    listOf(ComposeThreadDraft("t-0", TextFieldValue(""), initialMediaRes?.let { listOf(PostMediaItem(it)) } ?: emptyList()))
+                }
+            },
+        )
+    }
+    var activeThreadIdx by remember(initialThreadDrafts, initialDraft?.id) { mutableIntStateOf(0) }
+    var title by remember(initialDraft?.id) {
+        mutableStateOf(if (initialDraft?.kind.equals("squad", ignoreCase = true)) initialDraft?.title.orEmpty() else "")
+    }
+    var squadBodyField by remember(initialDraft?.id) {
+        mutableStateOf(
+            if (initialDraft?.kind.equals("squad", ignoreCase = true)) textFieldValueAtEnd(initialDraft?.body.orEmpty())
+            else TextFieldValue(""),
+        )
+    }
+    val squadBody = squadBodyField.text
+    var selectedCommunitySlug by remember(communities, initialDraft?.id) {
+        mutableStateOf(
+            initialDraft?.communitySlug?.takeIf { it.isNotBlank() }
+                ?: communities.firstOrNull()?.slug
+                ?: "k/general",
+        )
+    }
+    var squadMedia by remember(initialDraft?.id) {
+        mutableStateOf<List<PostMediaItem>>(
+            if (initialDraft?.kind.equals("squad", ignoreCase = true)) {
+                initialDraft?.mediaUrls.orEmpty().map {
+                    PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it))
+                }
+            } else emptyList(),
+        )
+    }
     var maskMode by remember { mutableStateOf(false) }
     var showGallery by remember { mutableStateOf(false) }
     var galleryTab by remember { mutableStateOf("photos") } // "photos" | "videos"
@@ -208,7 +377,13 @@ fun ComposeScreen(
     var recentVideos by remember { mutableStateOf<List<DeviceMediaEntry>>(emptyList()) }
     var hasPhotoPerm by remember { mutableStateOf(KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false)) }
     var hasVideoPerm by remember { mutableStateOf(KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = true)) }
-    var reelVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var reelVideoUri by remember(initialDraft?.id) {
+        mutableStateOf(
+            if (initialDraft?.kind.equals("reel", ignoreCase = true)) {
+                initialDraft?.mediaUrls?.firstOrNull()?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            } else null,
+        )
+    }
 
     val mediaPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasPhotoPerm = KruzDeviceGallery.hasMediaReadPermission(ctx, wantVideo = false)
@@ -238,18 +413,24 @@ fun ComposeScreen(
     var schedMinIdx by remember { mutableIntStateOf(0) }
     var schedAmPm by remember { mutableStateOf("AM") }
     var scheduledLabel by remember { mutableStateOf<String?>(null) }
-    var scheduledPosts by remember { mutableStateOf(listOf<ScheduledPostEntry>()) }
+    var scheduledIsoUtc by remember { mutableStateOf<String?>(null) }
+    var reschedulingTargetId by remember { mutableStateOf<String?>(null) }
 
     var locationTag by remember { mutableStateOf<String?>(null) }
-    var drafts by remember { mutableStateOf(listOf<String>()) }
-    var showDrafts by remember { mutableStateOf(false) }
-    var draftsTab by remember { mutableIntStateOf(0) } // 0 = Drafts, 1 = Scheduled
+    var localDrafts by remember(savedDrafts) { mutableStateOf(savedDrafts) }
+    var localScheduledPosts by remember(scheduledPosts) { mutableStateOf(scheduledPosts) }
+    var showDrafts by remember(initialShowDraftsSheet) { mutableStateOf(initialShowDraftsSheet) }
+    var draftsTab by remember(initialDraftsTab) { mutableIntStateOf(initialDraftsTab) } // 0 = Drafts, 1 = Scheduled
 
     // Reel capture & pre-post edit state
     var soundIdx by remember { mutableIntStateOf(0) }
     var frontCamera by remember { mutableStateOf(false) }
-    var reelReady by remember { mutableStateOf(false) }
-    var reelCaption by remember { mutableStateOf("") }
+    var reelReady by remember(initialDraft?.id) {
+        mutableStateOf(initialDraft?.kind.equals("reel", ignoreCase = true) && reelVideoUri != null)
+    }
+    var reelCaption by remember(initialDraft?.id) {
+        mutableStateOf(if (initialDraft?.kind.equals("reel", ignoreCase = true)) initialDraft?.body.orEmpty() else "")
+    }
     var reelLivePk by remember { mutableStateOf(false) }
     val reelCamController = remember { KruzCameraController() }
     var reelRecording by remember { mutableStateOf(false) }
@@ -358,10 +539,155 @@ fun ComposeScreen(
         }
     }
 
+    fun saveCurrentModeAsDraft(reminderIso: String? = activeDraftReminderIso) {
+        val kindStr = when (mode) {
+            "Squad" -> "squad"
+            "Reel" -> "reel"
+            else -> "pulse"
+        }
+        val draftTitle = if (mode == "Squad") title.trim().ifBlank { null } else null
+        val draftBody = when (mode) {
+            "Squad" -> squadBody.trim()
+            "Reel" -> reelCaption.trim()
+            else -> mainText.trim()
+        }
+        val draftMedia = when (mode) {
+            "Squad" -> squadMedia
+            "Reel" -> listOfNotNull(reelVideoUri?.toString()?.let { PostMediaItem(url = it, isVideo = true) })
+            else -> mainItem.mediaItems
+        }
+        val draftThreads = if (mode == "Post") {
+            threadItems.map { ComposeThreadEntry(it.text.trim(), it.mediaItems.firstOrNull()?.resId, it.mediaItems) }
+        } else emptyList()
+
+        val tempId = activeDraftId ?: "draft-${System.currentTimeMillis()}"
+        val optimistic = PostDraftItem(
+            id = tempId,
+            kind = kindStr,
+            title = draftTitle,
+            body = draftBody,
+            communitySlug = if (mode == "Squad") selectedCommunitySlug else null,
+            replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
+            mediaUrls = draftMedia.mapNotNull { it.url },
+            threadItems = draftThreads.map { DraftThreadItemPayload(it.text, it.resolvedMedia.mapNotNull { m -> m.url }) },
+            reminderAt = reminderIso,
+            reminderEnabled = !reminderIso.isNullOrBlank(),
+            updatedAt = futureHoursIsoUtc(0),
+        )
+        localDrafts = listOf(optimistic) + localDrafts.filterNot { it.id == tempId || it.id == activeDraftId }
+        onSaveDraft(
+            activeDraftId,
+            kindStr,
+            draftTitle,
+            draftBody,
+            if (mode == "Squad") selectedCommunitySlug else null,
+            null,
+            PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
+            draftMedia,
+            draftThreads,
+            reminderIso,
+        ) { saved ->
+            activeDraftId = saved.id
+            activeDraftReminderIso = saved.reminderAt
+            localDrafts = listOf(saved) + localDrafts.filterNot { it.id == tempId || it.id == saved.id }
+        }
+        onToast("Saved to Drafts")
+    }
+
+    fun loadDraftIntoComposer(d: PostDraftItem) {
+        activeDraftId = d.id
+        activeDraftReminderIso = d.reminderAt
+        replyPolicyKey = PostDraftItem.normalizeDraftReplyPolicy(d.replyPolicy)
+        scheduledLabel = null
+        scheduledIsoUtc = null
+        when (d.kind.lowercase()) {
+            "squad" -> {
+                mode = "Squad"
+                title = d.title.orEmpty()
+                squadBodyField = textFieldValueAtEnd(d.body)
+                if (!d.communitySlug.isNullOrBlank()) selectedCommunitySlug = d.communitySlug
+                squadMedia = d.mediaUrls.map {
+                    PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it))
+                }
+            }
+            "reel" -> {
+                mode = "Reel"
+                reelCaption = d.body
+                reelVideoUri = d.mediaUrls.firstOrNull()?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                reelReady = reelVideoUri != null
+            }
+            else -> {
+                mode = "Post"
+                val loadedThreads = if (d.threadItems.isNotEmpty()) {
+                    d.threadItems.mapIndexed { i, t ->
+                        ComposeThreadDraft(
+                            "t-d-$i",
+                            textFieldValueAtEnd(t.body),
+                            t.mediaUrls.map { PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it)) },
+                        )
+                    }
+                } else {
+                    listOf(
+                        ComposeThreadDraft(
+                            "t-d-0",
+                            textFieldValueAtEnd(d.body),
+                            d.mediaUrls.map { PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it)) },
+                        ),
+                    )
+                }
+                threadItems = loadedThreads
+                activeThreadIdx = 0
+            }
+        }
+        showDrafts = false
+    }
+
     fun submitAll() {
+        val sched = scheduledLabel
+        val schedIso = scheduledIsoUtc
+        if (sched != null && schedIso != null && mode != "Reel") {
+            val kindStr = if (mode == "Squad") "squad" else "pulse"
+            val sBody = if (mode == "Squad") squadBody.trim() else mainText.trim().ifBlank { "Scheduled post" }
+            val sTitle = if (mode == "Squad") title.trim().ifBlank { null } else null
+            val sMedia = if (mode == "Squad") squadMedia else mainItem.mediaItems
+            val extraReplies = if (mode == "Post") {
+                threadItems.drop(1)
+                    .filter { it.text.isNotBlank() || it.mediaItems.isNotEmpty() }
+                    .map { ComposeThreadEntry(it.text.trim(), it.mediaItems.firstOrNull()?.resId, it.mediaItems) }
+            } else emptyList()
+            localScheduledPosts = listOf(
+                ScheduledPostItem(
+                    id = "sch-${System.currentTimeMillis()}",
+                    kind = kindStr,
+                    title = sTitle,
+                    body = sBody,
+                    communitySlug = if (mode == "Squad") selectedCommunitySlug else null,
+                    replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
+                    mediaUrls = sMedia.mapNotNull { it.url },
+                    scheduledFor = schedIso,
+                ),
+            ) + localScheduledPosts
+            onSchedulePost(
+                kindStr,
+                sTitle,
+                sBody,
+                if (mode == "Squad") selectedCommunitySlug else null,
+                null,
+                PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
+                sMedia,
+                extraReplies,
+                schedIso,
+                sched,
+            )
+            activeDraftId?.let { onDeleteDraft(it) }
+            onToast("Scheduled for $sched")
+            onClose()
+            return
+        }
         when (mode) {
             "Squad" -> {
                 onCreateSquad(title.trim(), squadBody.trim(), maskMode, squadMedia, selectedCommunitySlug.ifBlank { "k/general" })
+                activeDraftId?.let { onDeleteDraft(it) }
                 onClose()
             }
             "Reel" -> {
@@ -371,22 +697,10 @@ fun ComposeScreen(
                     reelLivePk,
                     reelVideoUri?.toString(),
                 )
+                activeDraftId?.let { onDeleteDraft(it) }
                 onClose()
             }
             else -> {
-                val sched = scheduledLabel
-                if (sched != null) {
-                    scheduledPosts = listOf(
-                        ScheduledPostEntry(
-                            id = "sch-${System.currentTimeMillis()}",
-                            text = mainText.trim().ifBlank { "Scheduled post" },
-                            whenLabel = sched,
-                        ),
-                    ) + scheduledPosts
-                    onToast("Scheduled for $sched")
-                    onClose()
-                    return
-                }
                 val validPolls = if (addPoll) pollOpts.map { it.trim() }.filter { it.isNotEmpty() } else emptyList()
                 val extraReplies = threadItems.drop(1)
                     .filter { it.text.isNotBlank() || it.mediaItems.isNotEmpty() }
@@ -422,6 +736,7 @@ fun ComposeScreen(
                     snap,
                     mainItem.mediaItems,
                 )
+                activeDraftId?.let { onDeleteDraft(it) }
                 onClose()
             }
         }
@@ -429,282 +744,103 @@ fun ComposeScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
         if (mode == "Reel") {
-            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0B0E))) {
-                if (reelVideoUri != null) {
-                    KruzVideoPlayer(
-                        videoUrl = reelVideoUri.toString(),
-                        isPlaying = true,
-                        isMuted = reelMute,
-                        looping = true,
-                        playbackSpeed = reelSpeed,
-                        seekToMs = reelSeekMs,
-                        seekNonce = reelSeekNonce,
-                        onTimeUpdate = { posMs, durMs ->
-                            if (durMs > 0L && reelDurMs != durMs) reelDurMs = durMs
-                            if (durMs > 1_000L && reelTrimEnd < 0.99f && posMs >= (durMs * reelTrimEnd).toLong()) {
-                                reelSeekMs = (durMs * reelTrimStart).toLong()
-                                reelSeekNonce += 1
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    val rScrim = kruzFilterScrimColor(reelFilter)
-                    if (rScrim != Color.Transparent) {
-                        Box(modifier = Modifier.fillMaxSize().background(rScrim))
-                    }
-                } else {
-                    KruzLiveCameraView(
-                        frontCamera = frontCamera,
-                        controller = reelCamController,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (reelRecording) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .statusBarsPadding()
-                                .padding(top = 60.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xCC0A0B0E))
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF4F04)))
-                            Text(
-                                "${reelRecSecs / 60}:${(reelRecSecs % 60).toString().padStart(2, '0')}",
-                                color = Color.White,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 22.dp, bottom = 128.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xB8141418))
-                            .clickable(enabled = !reelRecording) {
-                                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text("Gallery", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x90000000)).clickable(onClick = onClose),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0x90000000))
-                            .clickable { soundIdx = (soundIdx + 1) % REEL_SOUNDS.size }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                        Text(REEL_SOUNDS[soundIdx], color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x90000000))
-                            .clickable {
-                                frontCamera = !frontCamera
-                                onToast(if (frontCamera) "Switched to front camera" else "Switched to rear camera")
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.CameraRotateFill, contentDescription = "Flip camera", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().kruzImeNavPadding().padding(horizontal = 18.dp, vertical = 22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    if (reelReady) {
-                        if (reelShowEditor && reelVideoUri != null) {
-                            KruzMediaEditToolbar(
-                                isVideo = true,
-                                selectedFilter = reelFilter,
-                                onSelectFilter = { reelFilter = it },
-                                muteVideo = reelMute,
-                                onToggleMute = { reelMute = !reelMute },
-                                videoSpeed = reelSpeed,
-                                onSelectSpeed = { reelSpeed = it },
-                                videoDurationMs = reelDurMs,
-                                trimStartFrac = reelTrimStart,
-                                trimEndFrac = reelTrimEnd,
-                                onTrimChange = { s, e -> reelTrimStart = s; reelTrimEnd = e },
-                            )
-                        }
-                        val reelMentionQuery = activeMentionQuery(reelCaption)
-                        if (reelMentionQuery != null) {
-                            KruzMentionSuggestions(
-                                query = reelMentionQuery,
-                                onSelect = { handle -> reelCaption = insertMentionHandle(reelCaption, handle) },
-                            )
-                        }
-                        BasicTextField(
-                            value = reelCaption,
-                            onValueChange = { reelCaption = it },
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
-                            cursorBrush = SolidColor(Color.White),
-                            visualTransformation = richTrans,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xD9121216))
-                                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            decorationBox = { inner -> if (reelCaption.isEmpty()) Text("Write a caption for your reel...", color = Color(0x99FFFFFF), fontSize = 14.5.sp); inner() },
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .height(44.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, Color(0x55FFFFFF), CircleShape)
-                                    .clickable(enabled = !reelExporting) {
-                                        reelReady = false
-                                        reelVideoUri = null
-                                        reelShowEditor = false
-                                        reelFilter = "Original"
-                                        reelMute = false
-                                        reelSpeed = 1f
-                                        reelTrimStart = 0f
-                                        reelTrimEnd = 1f
-                                    }
-                                    .padding(horizontal = 18.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { Text("Retake", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-                            if (reelVideoUri != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .clip(CircleShape)
-                                        .background(if (reelShowEditor) p.brand else Color(0x44FFFFFF))
-                                        .clickable(enabled = !reelExporting) { reelShowEditor = !reelShowEditor }
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) { Text("Edit", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(CircleShape)
-                                    .background(if (reelExporting) Color(0x99FFFFFF) else Color.White)
-                                    .clickable(enabled = !reelExporting) {
-                                        val raw = reelVideoUri
-                                        if (raw != null && (reelMute || reelTrimStart > 0.01f || reelTrimEnd < 0.99f)) {
-                                            scope.launch {
-                                                reelExporting = true
-                                                val trimmed = trimMp4Video(
-                                                    ctx,
-                                                    raw,
-                                                    (reelDurMs * reelTrimStart).toLong(),
-                                                    (reelDurMs * reelTrimEnd).toLong(),
-                                                    reelMute,
-                                                ) ?: raw
-                                                reelVideoUri = trimmed
-                                                reelExporting = false
-                                                submitAll()
-                                            }
-                                        } else {
-                                            submitAll()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) { Text(if (reelExporting) "Saving..." else "Publish Reel", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            ComposeReelModeContent(
+                reelVideoUri = reelVideoUri,
+                reelMute = reelMute,
+                reelSpeed = reelSpeed,
+                reelSeekMs = reelSeekMs,
+                reelSeekNonce = reelSeekNonce,
+                reelDurMs = reelDurMs,
+                reelTrimStart = reelTrimStart,
+                reelTrimEnd = reelTrimEnd,
+                reelFilter = reelFilter,
+                frontCamera = frontCamera,
+                reelCamController = reelCamController,
+                reelRecording = reelRecording,
+                reelRecSecs = reelRecSecs,
+                soundIdx = soundIdx,
+                reelReady = reelReady,
+                reelShowEditor = reelShowEditor,
+                reelCaption = reelCaption,
+                reelExporting = reelExporting,
+                reelLivePk = reelLivePk,
+                richTrans = richTrans,
+                onUpdateDuration = { durMs -> if (durMs > 0L && reelDurMs != durMs) reelDurMs = durMs },
+                onSeekTo = { ms -> reelSeekMs = ms; reelSeekNonce += 1 },
+                onPickVideo = {
+                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                },
+                onClose = onClose,
+                onCycleSound = { soundIdx = (soundIdx + 1) % REEL_SOUNDS.size },
+                onFlipCamera = {
+                    frontCamera = !frontCamera
+                    onToast(if (frontCamera) "Switched to front camera" else "Switched to rear camera")
+                },
+                onSelectFilter = { reelFilter = it },
+                onToggleMute = { reelMute = !reelMute },
+                onSelectSpeed = { reelSpeed = it },
+                onTrimChange = { s, e -> reelTrimStart = s; reelTrimEnd = e },
+                onCaptionChange = { reelCaption = it },
+                onRetake = {
+                    reelReady = false
+                    reelVideoUri = null
+                    reelShowEditor = false
+                    reelFilter = "Original"
+                    reelMute = false
+                    reelSpeed = 1f
+                    reelTrimStart = 0f
+                    reelTrimEnd = 1f
+                },
+                onToggleEditor = { reelShowEditor = !reelShowEditor },
+                onPublishReel = {
+                    val raw = reelVideoUri
+                    if (raw != null && (reelMute || reelTrimStart > 0.01f || reelTrimEnd < 0.99f)) {
+                        scope.launch {
+                            reelExporting = true
+                            val trimmed = trimMp4Video(
+                                ctx,
+                                raw,
+                                (reelDurMs * reelTrimStart).toLong(),
+                                (reelDurMs * reelTrimEnd).toLong(),
+                                reelMute,
+                            ) ?: raw
+                            reelVideoUri = trimmed
+                            reelExporting = false
+                            submitAll()
                         }
                     } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            listOf(false to "15s", true to "Live").forEach { (isLive, label) ->
-                                Text(
-                                    label,
-                                    color = if (reelLivePk == isLive) Color.White else Color(0x8AFFFFFF),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (reelLivePk == isLive) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier.clickable(enabled = !reelRecording) { reelLivePk = isLive },
-                                )
+                        submitAll()
+                    }
+                },
+                onSelectLivePk = { reelLivePk = it },
+                onToggleRecord = {
+                    if (reelRecording) {
+                        reelRecording = false
+                        reelCamController.stopVideoRecording { file ->
+                            if (file != null) {
+                                reelVideoUri = Uri.fromFile(file)
+                                reelReady = true
                             }
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "Post",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable(enabled = !reelRecording) { mode = "Post" },
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(74.dp)
-                                    .border(4.dp, if (reelRecording) p.brand else Color.White, CircleShape)
-                                    .clickable {
-                                        if (reelRecording) {
-                                            reelRecording = false
-                                            reelCamController.stopVideoRecording { file ->
-                                                if (file != null) {
-                                                    reelVideoUri = Uri.fromFile(file)
-                                                    reelReady = true
-                                                }
-                                            }
-                                        } else {
-                                            val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
-                                                ctx,
-                                                android.Manifest.permission.RECORD_AUDIO,
-                                            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                                            if (!hasMic) {
-                                                reelMicLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
-                                            } else {
-                                                reelCamController.startVideoRecording(
-                                                    ctx,
-                                                    onStarted = { reelRecording = true },
-                                                    onError = { onToast(it) },
-                                                )
-                                            }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(if (reelRecording) 28.dp else 58.dp)
-                                        .clip(if (reelRecording) RoundedCornerShape(7.dp) else CircleShape)
-                                        .background(p.brand),
-                                )
-                            }
-                            Text(
-                                "Squad",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable { mode = "Squad" },
+                    } else {
+                        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                            ctx,
+                            android.Manifest.permission.RECORD_AUDIO,
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (!hasMic) {
+                            reelMicLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            reelCamController.startVideoRecording(
+                                ctx,
+                                onStarted = { reelRecording = true },
+                                onError = { onToast(it) },
                             )
                         }
                     }
-                }
-            }
+                },
+                onSwitchMode = { mode = it },
+                onSaveDraft = { saveCurrentModeAsDraft() },
+            )
         } else {
             Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
                 // Clean X-style header: Cancel left · Drafts + Post/Schedule right
@@ -722,24 +858,31 @@ fun ComposeScreen(
                             modifier = Modifier.clickable(onClick = onClose),
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            if (mode == "Post") {
-                                val count = drafts.size + scheduledPosts.size
+                            val hasContentToSave = when (mode) {
+                                "Squad" -> title.isNotBlank() || squadBody.isNotBlank() || squadMedia.isNotEmpty()
+                                "Reel" -> reelCaption.isNotBlank() || reelVideoUri != null
+                                else -> threadItems.any { it.text.isNotBlank() || it.mediaItems.isNotEmpty() }
+                            }
+                            if (hasContentToSave) {
                                 Text(
-                                    if (count > 0) "Drafts ($count)" else "Drafts",
-                                    color = p.inkSecondary,
+                                    if (activeDraftId != null) "Update" else "Save",
+                                    color = p.brand,
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.clickable {
-                                        if (mainText.isNotBlank()) {
-                                            drafts = listOf(mainText.trim()) + drafts.filter { it != mainText.trim() }
-                                            onToast("Saved to Drafts")
-                                        } else {
-                                            draftsTab = if (scheduledPosts.isNotEmpty() && drafts.isEmpty()) 1 else 0
-                                            showDrafts = true
-                                        }
-                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { saveCurrentModeAsDraft() },
                                 )
                             }
+                            val count = localDrafts.size + localScheduledPosts.size
+                            Text(
+                                if (count > 0) "Drafts ($count)" else "Drafts",
+                                color = p.inkSecondary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable {
+                                    draftsTab = if (localScheduledPosts.isNotEmpty() && localDrafts.isEmpty()) 1 else 0
+                                    showDrafts = true
+                                },
+                            )
                             Text(
                                 when {
                                     quotedPost != null -> "Quote"
@@ -1556,6 +1699,17 @@ fun ComposeScreen(
                                 }
                             },
                         )
+                        if (mode == "Squad") {
+                            Icon(
+                                KruzIcons.CalendarBlank,
+                                contentDescription = "Schedule Squad post",
+                                tint = if (scheduledLabel != null) p.brand else p.inkSecondary,
+                                modifier = Modifier.size(20.dp).clickable {
+                                    reschedulingTargetId = null
+                                    showScheduleSheet = true
+                                },
+                            )
+                        }
                         if (mode == "Post") {
                             Icon(
                                 KruzIcons.ChartBar,
@@ -1584,6 +1738,7 @@ fun ComposeScreen(
                                     if (addPoll) {
                                         onToast("Polls publish immediately — remove poll to schedule")
                                     } else {
+                                        reschedulingTargetId = null
                                         showScheduleSheet = true
                                     }
                                 },
@@ -1651,232 +1806,463 @@ fun ComposeScreen(
 
         // X-style "Who can reply?" Draggable Bottom Sheet
         if (showReplyPolicySheet) {
-            KruzDraggableSheet(
-                defaultHeightFraction = null,
-                allowExpand = false,
-                scrimMaxAlpha = 0.56f,
-                sheetBg = p.sheetBg,
-                topCornerRadius = 24.dp,
+            ComposeReplyPolicySheet(
+                replyPolicyKey = replyPolicyKey,
+                onSelectPolicy = {
+                    replyPolicyKey = it
+                    showReplyPolicySheet = false
+                },
                 onDismiss = { showReplyPolicySheet = false },
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text("Who can reply?", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(
-                        "Choose who can reply to this post. Anyone mentioned can always reply.",
-                        color = p.inkMuted,
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
-                        modifier = Modifier.padding(bottom = 10.dp),
-                    )
-                    REPLY_POLICY_OPTIONS.forEach { opt ->
-                        val active = replyPolicyKey == opt.key
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    replyPolicyKey = opt.key
-                                    showReplyPolicySheet = false
-                                }
-                                .padding(vertical = 11.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier.size(40.dp).clip(CircleShape).background(p.brand),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(opt.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
-                            Text(opt.title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            if (active) {
-                                Icon(KruzIcons.CheckBold, contentDescription = "Selected", tint = p.brand, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
+            )
         }
 
         // X-style "Schedule post" Draggable Bottom Sheet
         if (showScheduleSheet) {
-            val preview = "${SCHEDULE_DAYS[schedDayIdx]}, $schedHour:${SCHEDULE_MINUTES[schedMinIdx]} $schedAmPm"
-            KruzDraggableSheet(
-                defaultHeightFraction = null,
-                allowExpand = false,
-                scrimMaxAlpha = 0.56f,
-                sheetBg = p.sheetBg,
-                topCornerRadius = 24.dp,
-                onDismiss = { showScheduleSheet = false },
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 22.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+            ComposeScheduleSheet(
+                isRescheduling = reschedulingTargetId != null,
+                hasExistingSchedule = scheduledLabel != null,
+                schedDayIdx = schedDayIdx,
+                schedHour = schedHour,
+                schedMinIdx = schedMinIdx,
+                schedAmPm = schedAmPm,
+                onChangeDay = { schedDayIdx = it },
+                onChangeHour = { schedHour = it },
+                onChangeMin = { schedMinIdx = it },
+                onToggleAmPm = { schedAmPm = if (schedAmPm == "AM") "PM" else "AM" },
+                onClear = {
+                    scheduledLabel = null
+                    scheduledIsoUtc = null
+                    showScheduleSheet = false
+                },
+                onConfirm = { preview, computedIso ->
+                    val targetId = reschedulingTargetId
+                    if (targetId != null) {
+                        localScheduledPosts = localScheduledPosts.map {
+                            if (it.id == targetId) it.copy(scheduledFor = computedIso) else it
+                        }
+                        onReschedulePost(targetId, computedIso, preview)
+                        reschedulingTargetId = null
+                        showScheduleSheet = false
+                        onToast("Rescheduled for $preview")
+                    } else {
+                        scheduledLabel = preview
+                        scheduledIsoUtc = computedIso
+                        showScheduleSheet = false
+                        onToast("Post scheduled for $preview")
+                    }
+                },
+                onDismiss = {
+                    reschedulingTargetId = null
+                    showScheduleSheet = false
+                },
+            )
+        }
+
+        // Two-tab Drafts & Scheduled Posts Manager Sheet
+        if (showDrafts) {
+            ComposeDraftsManagerSheet(
+                drafts = localDrafts,
+                scheduledPosts = localScheduledPosts,
+                draftsTab = draftsTab,
+                onSelectTab = { draftsTab = it },
+                onLoadDraft = ::loadDraftIntoComposer,
+                onToggleDraftReminder = { d ->
+                    val hasReminder = d.reminderEnabled && !d.reminderAt.isNullOrBlank()
+                    val nextIso = if (hasReminder) null else futureHoursIsoUtc(2)
+                    localDrafts = localDrafts.map {
+                        if (it.id == d.id) it.copy(reminderAt = nextIso, reminderEnabled = nextIso != null) else it
+                    }
+                    onToggleDraftReminder(d, nextIso)
+                },
+                onDeleteDraft = { d ->
+                    localDrafts = localDrafts.filterNot { it.id == d.id }
+                    if (activeDraftId == d.id) activeDraftId = null
+                    onDeleteDraft(d.id)
+                },
+                onRescheduleScheduled = { sp ->
+                    reschedulingTargetId = sp.id
+                    showDrafts = false
+                    showScheduleSheet = true
+                },
+                onPublishScheduledNow = { sp ->
+                    localScheduledPosts = localScheduledPosts.filterNot { it.id == sp.id }
+                    onPublishScheduledNow(sp.id)
+                    onToast("Published scheduled post")
+                },
+                onDeleteScheduled = { sp ->
+                    localScheduledPosts = localScheduledPosts.filterNot { it.id == sp.id }
+                    onDeleteScheduledPost(sp.id)
+                },
+                onDismiss = { showDrafts = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComposeReplyPolicySheet(
+    replyPolicyKey: String,
+    onSelectPolicy: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    KruzDraggableSheet(
+        defaultHeightFraction = null,
+        allowExpand = false,
+        scrimMaxAlpha = 0.56f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Who can reply?", color = p.inkPrimary, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                "Choose who can reply to this post. Anyone mentioned can always reply.",
+                color = p.inkMuted,
+                fontSize = 13.5.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            REPLY_POLICY_OPTIONS.forEach { opt ->
+                val active = replyPolicyKey == opt.key
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectPolicy(opt.key) }
+                        .padding(vertical = 11.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Schedule post", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                        if (scheduledLabel != null) {
-                            Text(
-                                "Clear",
-                                color = p.crimson,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clickable {
-                                    scheduledLabel = null
-                                    showScheduleSheet = false
-                                },
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(17.dp))
-                        Text("Will send on $preview", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Day", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SCHEDULE_DAYS.forEachIndexed { idx, label ->
-                                val active = schedDayIdx == idx
-                                Text(
-                                    label,
-                                    color = if (active) p.btnSolidInk else p.inkSecondary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (active) p.btnSolidBg else p.bgCard)
-                                        .clickable { schedDayIdx = idx }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PollDurationStepper("Hour", schedHour, 1, 12, Modifier.weight(1f)) { schedHour = it }
-                        Column(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text("Min", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                Text("−", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { schedMinIdx = (schedMinIdx + 3) % 4 }.padding(horizontal = 6.dp))
-                                Text(SCHEDULE_MINUTES[schedMinIdx], color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                                Text("+", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { schedMinIdx = (schedMinIdx + 1) % 4 }.padding(horizontal = 6.dp))
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(0.9f).clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).clickable { schedAmPm = if (schedAmPm == "AM") "PM" else "AM" }.padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text("Period", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Text(schedAmPm, color = p.brand, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 2.dp))
-                        }
-                    }
-
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .clip(CircleShape)
-                            .background(p.btnSolidBg)
-                            .clickable {
-                                scheduledLabel = preview
-                                showScheduleSheet = false
-                                onToast("Post scheduled for $preview")
-                            },
+                        modifier = Modifier.size(40.dp).clip(CircleShape).background(p.brand),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("Confirm", color = p.btnSolidInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Icon(opt.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    Text(opt.title, color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (active) {
+                        Icon(KruzIcons.CheckBold, contentDescription = "Selected", tint = p.brand, modifier = Modifier.size(18.dp))
                     }
                 }
             }
         }
+    }
+}
 
-        // Drafts + Scheduled Posts Sheet
-        if (showDrafts) {
-            KruzDraggableSheet(
-                defaultHeightFraction = null,
-                allowExpand = false,
-                scrimMaxAlpha = 0.56f,
-                sheetBg = p.sheetBg,
-                topCornerRadius = 24.dp,
-                onDismiss = { showDrafts = false },
+@Composable
+private fun ComposeScheduleSheet(
+    isRescheduling: Boolean,
+    hasExistingSchedule: Boolean,
+    schedDayIdx: Int,
+    schedHour: Int,
+    schedMinIdx: Int,
+    schedAmPm: String,
+    onChangeDay: (Int) -> Unit,
+    onChangeHour: (Int) -> Unit,
+    onChangeMin: (Int) -> Unit,
+    onToggleAmPm: () -> Unit,
+    onClear: () -> Unit,
+    onConfirm: (preview: String, isoUtc: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val preview = "${SCHEDULE_DAYS[schedDayIdx]}, $schedHour:${SCHEDULE_MINUTES[schedMinIdx]} $schedAmPm"
+    val computedIso = computeScheduleIsoUtc(schedDayIdx, schedHour, schedMinIdx, schedAmPm)
+    KruzDraggableSheet(
+        defaultHeightFraction = null,
+        allowExpand = false,
+        scrimMaxAlpha = 0.56f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (isRescheduling) "Reschedule post" else "Schedule post",
+                    color = p.inkPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                if (hasExistingSchedule && !isRescheduling) {
+                    Text(
+                        "Clear",
+                        color = p.crimson,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(onClick = onClear),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            listOf("Drafts (${drafts.size})", "Scheduled (${scheduledPosts.size})").forEachIndexed { idx, label ->
-                                val active = draftsTab == idx
-                                Text(
-                                    label,
-                                    color = if (active) p.inkPrimary else p.inkMuted,
-                                    fontSize = 15.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    modifier = Modifier.clickable { draftsTab = idx },
-                                )
-                            }
-                        }
-                        Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable { showDrafts = false })
+                Icon(KruzIcons.CalendarBlank, contentDescription = null, tint = p.brand, modifier = Modifier.size(17.dp))
+                Text("Will send on $preview", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Day", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SCHEDULE_DAYS.forEachIndexed { idx, label ->
+                        val active = schedDayIdx == idx
+                        Text(
+                            label,
+                            color = if (active) p.btnSolidInk else p.inkSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (active) p.btnSolidBg else p.bgCard)
+                                .clickable { onChangeDay(idx) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
                     }
-                    HorizontalDivider(color = p.borderHairline)
-                    if (draftsTab == 0) {
-                        if (drafts.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                                Text("No saved drafts yet.", color = p.inkMuted, fontSize = 13.5.sp)
-                            }
-                        } else {
-                            drafts.forEach { d ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable {
-                                        threadItems = listOf(ComposeThreadDraft("t-draft", textFieldValueAtEnd(d)))
-                                        activeThreadIdx = 0
-                                        showDrafts = false
-                                    }.padding(horizontal = 18.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(d, color = p.inkPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
-                                    Icon(KruzIcons.XBold, contentDescription = "Delete draft", tint = p.inkMuted, modifier = Modifier.size(14.dp).clickable { drafts = drafts.filter { it != d } })
-                                }
-                                HorizontalDivider(color = p.borderHairline)
-                            }
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PollDurationStepper("Hour", schedHour, 1, 12, Modifier.weight(1f), onChangeHour)
+                Column(
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("Min", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("−", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onChangeMin((schedMinIdx + 3) % 4) }.padding(horizontal = 6.dp))
+                        Text(SCHEDULE_MINUTES[schedMinIdx], color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("+", color = p.inkPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onChangeMin((schedMinIdx + 1) % 4) }.padding(horizontal = 6.dp))
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(0.9f).clip(RoundedCornerShape(12.dp)).background(p.bgSubtle).clickable(onClick = onToggleAmPm).padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("Period", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(schedAmPm, color = p.brand, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(vertical = 2.dp))
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(CircleShape)
+                    .background(p.btnSolidBg)
+                    .clickable { onConfirm(preview, computedIso) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Confirm", color = p.btnSolidInk, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposeDraftsManagerSheet(
+    drafts: List<PostDraftItem>,
+    scheduledPosts: List<ScheduledPostItem>,
+    draftsTab: Int,
+    onSelectTab: (Int) -> Unit,
+    onLoadDraft: (PostDraftItem) -> Unit,
+    onToggleDraftReminder: (PostDraftItem) -> Unit,
+    onDeleteDraft: (PostDraftItem) -> Unit,
+    onRescheduleScheduled: (ScheduledPostItem) -> Unit,
+    onPublishScheduledNow: (ScheduledPostItem) -> Unit,
+    onDeleteScheduled: (ScheduledPostItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    KruzDraggableSheet(
+        defaultHeightFraction = 0.72f,
+        allowExpand = true,
+        scrimMaxAlpha = 0.56f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    listOf("Drafts (${drafts.size})", "Scheduled (${scheduledPosts.size})").forEachIndexed { idx, label ->
+                        val active = draftsTab == idx
+                        Text(
+                            label,
+                            color = if (active) p.inkPrimary else p.inkMuted,
+                            fontSize = 15.sp,
+                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onSelectTab(idx) },
+                        )
+                    }
+                }
+                Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
+            }
+            HorizontalDivider(color = p.borderHairline)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (draftsTab == 0) {
+                    if (drafts.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                            Text("No saved drafts yet.", color = p.inkMuted, fontSize = 13.5.sp)
                         }
                     } else {
-                        if (scheduledPosts.isEmpty()) {
-                            Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                                Text("No scheduled posts yet.", color = p.inkMuted, fontSize = 13.5.sp)
+                        drafts.forEach { d ->
+                            val previewTitle = d.title?.takeIf { it.isNotBlank() }
+                            val previewBody = d.body.ifBlank {
+                                if (d.mediaUrls.isNotEmpty()) "${d.mediaUrls.size} media attachment(s)" else "(Empty draft)"
                             }
-                        } else {
-                            scheduledPosts.forEach { sp ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onLoadDraft(d) }
+                                    .padding(horizontal = 18.dp, vertical = 13.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(sp.whenLabel, color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        Text(sp.text, color = p.inkPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            d.kind.replaceFirstChar { it.uppercase() },
+                                            color = p.brand,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.brand.copy(alpha = 0.14f))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                        if (d.threadItems.size > 1) {
+                                            Text("${d.threadItems.size} posts", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (!d.communitySlug.isNullOrBlank()) {
+                                            Text(d.communitySlug, color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
-                                    Icon(KruzIcons.XBold, contentDescription = "Cancel scheduled", tint = p.inkMuted, modifier = Modifier.size(14.dp).clickable { scheduledPosts = scheduledPosts.filterNot { it.id == sp.id } })
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        val hasReminder = d.reminderEnabled && !d.reminderAt.isNullOrBlank()
+                                        Text(
+                                            if (hasReminder) "Reminder On" else "Remind me",
+                                            color = if (hasReminder) p.emerald else p.brand,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable { onToggleDraftReminder(d) },
+                                        )
+                                        Text(
+                                            "Edit",
+                                            color = p.inkPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable { onLoadDraft(d) },
+                                        )
+                                        Icon(
+                                            KruzIcons.XBold,
+                                            contentDescription = "Delete draft",
+                                            tint = p.inkMuted,
+                                            modifier = Modifier.size(14.dp).clickable { onDeleteDraft(d) },
+                                        )
+                                    }
                                 }
-                                HorizontalDivider(color = p.borderHairline)
+                                if (previewTitle != null) {
+                                    Text(previewTitle, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(previewBody, color = p.inkSecondary, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (!d.reminderAt.isNullOrBlank()) {
+                                    Text(
+                                        "Reminder: ${formatUtcIsoReadable(d.reminderAt)}",
+                                        color = p.emerald,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
                             }
+                            HorizontalDivider(color = p.borderHairline)
+                        }
+                    }
+                } else {
+                    if (scheduledPosts.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                            Text("No scheduled posts yet.", color = p.inkMuted, fontSize = 13.5.sp)
+                        }
+                    } else {
+                        scheduledPosts.forEach { sp ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            sp.kind.replaceFirstChar { it.uppercase() },
+                                            color = p.brand,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.brand.copy(alpha = 0.14f))
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                        Text(
+                                            formatUtcIsoReadable(sp.scheduledFor),
+                                            color = p.brand,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Icon(
+                                        KruzIcons.XBold,
+                                        contentDescription = "Delete scheduled",
+                                        tint = p.inkMuted,
+                                        modifier = Modifier.size(14.dp).clickable { onDeleteScheduled(sp) },
+                                    )
+                                }
+                                if (!sp.title.isNullOrBlank()) {
+                                    Text(sp.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(sp.body, color = p.inkPrimary, fontSize = 13.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Reschedule",
+                                        color = p.brand,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { onRescheduleScheduled(sp) },
+                                    )
+                                    Text(
+                                        "Publish now",
+                                        color = p.emerald,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { onPublishScheduledNow(sp) },
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = p.borderHairline)
                         }
                     }
                 }
@@ -1924,6 +2310,283 @@ private fun PollDurationStepper(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable(enabled = value < max) { onChange((value + 1).coerceAtMost(max)) }.padding(horizontal = 6.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun ComposeReelModeContent(
+    reelVideoUri: Uri?,
+    reelMute: Boolean,
+    reelSpeed: Float,
+    reelSeekMs: Long?,
+    reelSeekNonce: Int,
+    reelDurMs: Long,
+    reelTrimStart: Float,
+    reelTrimEnd: Float,
+    reelFilter: String,
+    frontCamera: Boolean,
+    reelCamController: KruzCameraController,
+    reelRecording: Boolean,
+    reelRecSecs: Int,
+    soundIdx: Int,
+    reelReady: Boolean,
+    reelShowEditor: Boolean,
+    reelCaption: String,
+    reelExporting: Boolean,
+    reelLivePk: Boolean,
+    richTrans: VisualTransformation,
+    onUpdateDuration: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onPickVideo: () -> Unit,
+    onClose: () -> Unit,
+    onCycleSound: () -> Unit,
+    onFlipCamera: () -> Unit,
+    onSelectFilter: (String) -> Unit,
+    onToggleMute: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onTrimChange: (Float, Float) -> Unit,
+    onCaptionChange: (String) -> Unit,
+    onRetake: () -> Unit,
+    onToggleEditor: () -> Unit,
+    onPublishReel: () -> Unit,
+    onSelectLivePk: (Boolean) -> Unit,
+    onToggleRecord: () -> Unit,
+    onSwitchMode: (String) -> Unit,
+    onSaveDraft: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0B0E))) {
+        if (reelVideoUri != null) {
+            KruzVideoPlayer(
+                videoUrl = reelVideoUri.toString(),
+                isPlaying = true,
+                isMuted = reelMute,
+                looping = true,
+                playbackSpeed = reelSpeed,
+                seekToMs = reelSeekMs,
+                seekNonce = reelSeekNonce,
+                onTimeUpdate = { posMs, durMs ->
+                    onUpdateDuration(durMs)
+                    if (durMs > 1_000L && reelTrimEnd < 0.99f && posMs >= (durMs * reelTrimEnd).toLong()) {
+                        onSeekTo((durMs * reelTrimStart).toLong())
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            val rScrim = kruzFilterScrimColor(reelFilter)
+            if (rScrim != Color.Transparent) {
+                Box(modifier = Modifier.fillMaxSize().background(rScrim))
+            }
+        } else {
+            KruzLiveCameraView(
+                frontCamera = frontCamera,
+                controller = reelCamController,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (reelRecording) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 60.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC0A0B0E))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF4F04)))
+                    Text(
+                        "${reelRecSecs / 60}:${(reelRecSecs % 60).toString().padStart(2, '0')}",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 22.dp, bottom = 128.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xB8141418))
+                    .clickable(enabled = !reelRecording) { onPickVideo() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text("Gallery", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0x90000000)).clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0x90000000))
+                    .clickable(onClick = onCycleSound)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(KruzIcons.MusicNotesFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                Text(REEL_SOUNDS[soundIdx], color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (reelCaption.isNotBlank() || reelVideoUri != null) {
+                    Text(
+                        "Draft",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x90000000))
+                            .clickable(onClick = onSaveDraft)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x90000000))
+                        .clickable(onClick = onFlipCamera),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(KruzIcons.CameraRotateFill, contentDescription = "Flip camera", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().kruzImeNavPadding().padding(horizontal = 18.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (reelReady) {
+                if (reelShowEditor && reelVideoUri != null) {
+                    KruzMediaEditToolbar(
+                        isVideo = true,
+                        selectedFilter = reelFilter,
+                        onSelectFilter = onSelectFilter,
+                        muteVideo = reelMute,
+                        onToggleMute = onToggleMute,
+                        videoSpeed = reelSpeed,
+                        onSelectSpeed = onSelectSpeed,
+                        videoDurationMs = reelDurMs,
+                        trimStartFrac = reelTrimStart,
+                        trimEndFrac = reelTrimEnd,
+                        onTrimChange = onTrimChange,
+                    )
+                }
+                val reelMentionQuery = activeMentionQuery(reelCaption)
+                if (reelMentionQuery != null) {
+                    KruzMentionSuggestions(
+                        query = reelMentionQuery,
+                        onSelect = { handle -> onCaptionChange(insertMentionHandle(reelCaption, handle)) },
+                    )
+                }
+                BasicTextField(
+                    value = reelCaption,
+                    onValueChange = onCaptionChange,
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.5.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    visualTransformation = richTrans,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xD9121216))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    decorationBox = { inner -> if (reelCaption.isEmpty()) Text("Write a caption for your reel...", color = Color(0x99FFFFFF), fontSize = 14.5.sp); inner() },
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, Color(0x55FFFFFF), CircleShape)
+                            .clickable(enabled = !reelExporting, onClick = onRetake)
+                            .padding(horizontal = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Retake", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    if (reelVideoUri != null) {
+                        Box(
+                            modifier = Modifier
+                                .height(44.dp)
+                                .clip(CircleShape)
+                                .background(if (reelShowEditor) p.brand else Color(0x44FFFFFF))
+                                .clickable(enabled = !reelExporting, onClick = onToggleEditor)
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("Edit", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(CircleShape)
+                            .background(if (reelExporting) Color(0x99FFFFFF) else Color.White)
+                            .clickable(enabled = !reelExporting, onClick = onPublishReel),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(if (reelExporting) "Saving..." else "Publish Reel", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    listOf(false to "15s", true to "Live").forEach { (isLive, label) ->
+                        Text(
+                            label,
+                            color = if (reelLivePk == isLive) Color.White else Color(0x8AFFFFFF),
+                            fontSize = 13.5.sp,
+                            fontWeight = if (reelLivePk == isLive) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.clickable(enabled = !reelRecording) { onSelectLivePk(isLive) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Post",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable(enabled = !reelRecording) { onSwitchMode("Post") },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(74.dp)
+                            .border(4.dp, if (reelRecording) p.brand else Color.White, CircleShape)
+                            .clickable(onClick = onToggleRecord),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (reelRecording) 28.dp else 58.dp)
+                                .clip(if (reelRecording) RoundedCornerShape(7.dp) else CircleShape)
+                                .background(p.brand),
+                        )
+                    }
+                    Text(
+                        "Squad",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { onSwitchMode("Squad") },
+                    )
+                }
+            }
         }
     }
 }

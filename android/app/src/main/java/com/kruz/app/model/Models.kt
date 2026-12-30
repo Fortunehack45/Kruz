@@ -828,22 +828,24 @@ data class NotificationPrefs(
     val campusHighlights: Boolean = true,
     val walletMonetization: Boolean = true,
     val accountAlerts: Boolean = true,
+    val draftReminders: Boolean = true,
 ) {
     fun allowsKind(kind: String): Boolean = when (kind.lowercase()) {
         "profile_visit" -> profileVisits
         "mention", "reply", "comment", "comment_reply" -> mentionsReplies
         "like", "repost", "quote", "story_like", "comment_like" -> likesReposts
         "follow" -> newFollowers
-        "contact_joined" -> contactJoined && newFollowers
+        "contact_joined" -> contactJoined
         "message", "message_reaction", "pinned_message", "group_join" -> directMessages
         "vibe", "call" -> vibeCalls
         "live", "space" -> liveSpaces
-        "post" -> posts && campusHighlights
+        "post", "scheduled_published" -> posts
         "suggested_post", "suggested" -> suggestedPosts
-        "community_post" -> communityPosts && campusHighlights
+        "community_post" -> communityPosts
         "campus", "community_join" -> campusHighlights
         "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward" -> walletMonetization
         "verification", "affiliate", "account" -> accountAlerts
+        "draft_reminder" -> draftReminders
         else -> true
     }
 
@@ -855,6 +857,7 @@ data class NotificationPrefs(
         .put("mentions_replies", mentionsReplies)
         .put("likes_reposts", likesReposts)
         .put("new_followers", newFollowers)
+        .put("contact_joined", contactJoined)
         .put("profile_visits", profileVisits)
         .put("direct_messages", directMessages)
         .put("vibe_calls", vibeCalls)
@@ -862,6 +865,7 @@ data class NotificationPrefs(
         .put("campus_highlights", campusHighlights)
         .put("wallet_monetization", walletMonetization)
         .put("account_alerts", accountAlerts)
+        .put("draft_reminders", draftReminders)
 
     companion object {
         fun fromJson(obj: org.json.JSONObject?): NotificationPrefs {
@@ -877,6 +881,7 @@ data class NotificationPrefs(
                 mentionsReplies = obj.optBoolean("mentions_replies", true),
                 likesReposts = obj.optBoolean("likes_reposts", true),
                 newFollowers = obj.optBoolean("new_followers", true),
+                contactJoined = obj.optBoolean("contact_joined", true),
                 profileVisits = obj.optBoolean("profile_visits", true),
                 directMessages = obj.optBoolean("direct_messages", true),
                 vibeCalls = obj.optBoolean("vibe_calls", true),
@@ -884,6 +889,7 @@ data class NotificationPrefs(
                 campusHighlights = obj.optBoolean("campus_highlights", true),
                 walletMonetization = obj.optBoolean("wallet_monetization", true),
                 accountAlerts = obj.optBoolean("account_alerts", true),
+                draftReminders = obj.optBoolean("draft_reminders", true),
             )
         }
     }
@@ -914,7 +920,211 @@ data class NotificationItem(
     val targetCommentId: String? = null,
     val targetConversationId: String? = null,
     val targetCommunitySlug: String? = null,
+    val targetDraftId: String? = null,
 )
+
+data class DraftThreadItemPayload(
+    val body: String = "",
+    val mediaUrls: List<String> = emptyList(),
+) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject()
+        .put("text", body)
+        .put(
+            "media_items",
+            org.json.JSONArray().apply {
+                mediaUrls.forEach { u ->
+                    val isVid = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(u)
+                    put(
+                        org.json.JSONObject()
+                            .put("url", u)
+                            .put("type", if (isVid) "video" else "image"),
+                    )
+                }
+            },
+        )
+
+    companion object {
+        fun fromJson(obj: org.json.JSONObject?): DraftThreadItemPayload {
+            if (obj == null) return DraftThreadItemPayload()
+            val arr = obj.optJSONArray("media_items")
+                ?: obj.optJSONArray("media_urls")
+                ?: obj.optJSONArray("media_json")
+            val urls = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val entry = arr.opt(i)
+                        val s = when (entry) {
+                            is org.json.JSONObject -> entry.optString("url").orEmpty().trim()
+                            is String -> entry.trim()
+                            else -> ""
+                        }
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val textVal = obj.optString("text", "").ifBlank { obj.optString("body", "") }
+            return DraftThreadItemPayload(
+                body = textVal,
+                mediaUrls = urls,
+            )
+        }
+    }
+}
+
+data class PostDraftItem(
+    val id: String,
+    val kind: String = "pulse",
+    val title: String? = null,
+    val body: String = "",
+    val communitySlug: String? = null,
+    val flair: String? = null,
+    val replyPolicy: String = "everyone",
+    val mediaUrls: List<String> = emptyList(),
+    val threadItems: List<DraftThreadItemPayload> = emptyList(),
+    val pollJson: org.json.JSONObject? = null,
+    val reminderAt: String? = null,
+    val reminderEnabled: Boolean = false,
+    val updatedAt: String = "",
+) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("id", id)
+        put("kind", kind)
+        if (!title.isNullOrBlank()) put("title", title)
+        put("body", body)
+        if (!communitySlug.isNullOrBlank()) put("community_slug", communitySlug)
+        if (!flair.isNullOrBlank()) put("flair", flair)
+        put("reply_policy", normalizeDraftReplyPolicy(replyPolicy))
+        put("media_urls", org.json.JSONArray(mediaUrls))
+        put("thread_items", org.json.JSONArray().apply { threadItems.forEach { put(it.toJson()) } })
+        if (pollJson != null) put("poll_json", pollJson)
+        if (!reminderAt.isNullOrBlank()) put("reminder_at", reminderAt)
+        put("reminder_enabled", reminderEnabled)
+        if (updatedAt.isNotBlank()) put("updated_at", updatedAt)
+    }
+
+    companion object {
+        fun normalizeDraftReplyPolicy(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "following" -> "following"
+            "verified" -> "verified"
+            "mentioned", "mentions" -> "mentions"
+            else -> "everyone"
+        }
+
+        fun fromJson(obj: org.json.JSONObject): PostDraftItem {
+            val mediaArr = obj.optJSONArray("media_urls") ?: obj.optJSONArray("media_json")
+            val media = buildList {
+                if (mediaArr != null) {
+                    for (i in 0 until mediaArr.length()) {
+                        val entry = mediaArr.opt(i)
+                        val s = when (entry) {
+                            is org.json.JSONObject -> entry.optString("url").orEmpty().trim()
+                            is String -> entry.trim()
+                            else -> ""
+                        }
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+            val threadArr = obj.optJSONArray("thread_items") ?: obj.optJSONArray("thread_items_json")
+            val threads = buildList {
+                if (threadArr != null) {
+                    for (i in 0 until threadArr.length()) {
+                        threadArr.optJSONObject(i)?.let { add(DraftThreadItemPayload.fromJson(it)) }
+                    }
+                }
+            }
+            val reminderAtRaw = obj.optString("reminder_at").takeIf { it.isNotBlank() && it != "null" }
+            val titleRaw = obj.optString("title").takeIf { it.isNotBlank() && it != "null" }
+            val slugRaw = obj.optString("community_slug").takeIf { it.isNotBlank() && it != "null" }
+            val flairRaw = obj.optString("flair").takeIf { it.isNotBlank() && it != "null" }
+            val primaryBody = obj.optString("body", "").ifBlank {
+                threads.firstOrNull()?.body.orEmpty()
+            }
+            val primaryMedia = if (media.isNotEmpty()) media else threads.firstOrNull()?.mediaUrls.orEmpty()
+            return PostDraftItem(
+                id = obj.optString("id"),
+                kind = obj.optString("kind", "pulse").ifBlank { "pulse" },
+                title = titleRaw,
+                body = primaryBody,
+                communitySlug = slugRaw,
+                flair = flairRaw,
+                replyPolicy = normalizeDraftReplyPolicy(obj.optString("reply_policy", "everyone")),
+                mediaUrls = primaryMedia,
+                threadItems = threads,
+                pollJson = obj.optJSONObject("poll_json"),
+                reminderAt = reminderAtRaw,
+                reminderEnabled = obj.optBoolean("reminder_enabled", reminderAtRaw != null),
+                updatedAt = obj.optString("updated_at", ""),
+            )
+        }
+    }
+}
+
+data class ScheduledPostItem(
+    val id: String,
+    val kind: String = "pulse",
+    val title: String? = null,
+    val body: String = "",
+    val communitySlug: String? = null,
+    val flair: String? = null,
+    val replyPolicy: String = "everyone",
+    val mediaUrls: List<String> = emptyList(),
+    val pollJson: org.json.JSONObject? = null,
+    val scheduledFor: String = "",
+    val status: String = "scheduled",
+    val createdAt: String = "",
+) {
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("id", id)
+        put("kind", kind)
+        if (!title.isNullOrBlank()) put("title", title)
+        put("body", body)
+        if (!communitySlug.isNullOrBlank()) put("community_slug", communitySlug)
+        if (!flair.isNullOrBlank()) put("flair", flair)
+        put("reply_policy", PostDraftItem.normalizeDraftReplyPolicy(replyPolicy))
+        put("media_urls", org.json.JSONArray(mediaUrls))
+        if (pollJson != null) put("poll_json", pollJson)
+        put("scheduled_for", scheduledFor)
+        put("status", status)
+        if (createdAt.isNotBlank()) put("created_at", createdAt)
+    }
+
+    companion object {
+        fun fromJson(obj: org.json.JSONObject): ScheduledPostItem {
+            val mediaArr = obj.optJSONArray("media_json") ?: obj.optJSONArray("media_urls")
+            val media = buildList {
+                if (mediaArr != null) {
+                    for (i in 0 until mediaArr.length()) {
+                        val entry = mediaArr.opt(i)
+                        val url = when (entry) {
+                            is org.json.JSONObject -> entry.optString("url").orEmpty().trim()
+                            is String -> entry.trim()
+                            else -> ""
+                        }
+                        if (url.isNotEmpty()) add(url)
+                    }
+                }
+            }
+            val titleRaw = obj.optString("title").takeIf { it.isNotBlank() && it != "null" }
+            val slugRaw = obj.optString("community_slug").takeIf { it.isNotBlank() && it != "null" }
+            val flairRaw = obj.optString("flair").takeIf { it.isNotBlank() && it != "null" }
+            return ScheduledPostItem(
+                id = obj.optString("id"),
+                kind = obj.optString("kind", "pulse").ifBlank { "pulse" },
+                title = titleRaw,
+                body = obj.optString("body", ""),
+                communitySlug = slugRaw,
+                flair = flairRaw,
+                replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(obj.optString("reply_policy", "everyone")),
+                mediaUrls = media,
+                pollJson = obj.optJSONObject("poll_json"),
+                scheduledFor = obj.optString("scheduled_for", ""),
+                status = obj.optString("status", "scheduled").ifBlank { "scheduled" },
+                createdAt = obj.optString("created_at", ""),
+            )
+        }
+    }
+}
 
 /**
  * Real non-mock runtime configuration & preview container for Kruz Android.

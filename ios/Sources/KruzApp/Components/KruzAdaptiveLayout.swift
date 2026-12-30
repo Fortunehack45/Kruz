@@ -38,6 +38,7 @@ struct KruzAdaptiveNavigationRail: View {
     let campus: String
     let unreadChats: Int
     let unreadNotifs: Int
+    var draftsCount: Int = 0
     let kzBalance: Double
     let onSelectTab: (KruzTab) -> Void
     let onCompose: () -> Void
@@ -46,6 +47,7 @@ struct KruzAdaptiveNavigationRail: View {
     let onOpenCalls: () -> Void
     let onOpenWallet: () -> Void
     let onOpenBookmarks: () -> Void
+    var onOpenDraftsScheduled: () -> Void = {}
     let onOpenCreatorStudio: () -> Void
     let onOpenPremium: () -> Void
     let onOpenPostMarket: () -> Void
@@ -101,6 +103,7 @@ struct KruzAdaptiveNavigationRail: View {
                     railItem(icon: "wallet.pass", title: "Wallet", active: false) { onOpenWallet() }
                     railItem(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio", active: false) { onOpenCreatorStudio() }
                     railItem(icon: "chart.bar", title: "Post Market", active: false) { onOpenPostMarket() }
+                    railItem(icon: "doc.text", title: "Drafts & Scheduled", active: false, badge: draftsCount) { onOpenDraftsScheduled() }
                     railItem(icon: "bookmark", title: "Bookmarks", active: false) { onOpenBookmarks() }
                     railItem(icon: "checkmark.seal", title: "Premium", active: false) { onOpenPremium() }
                     railItem(icon: "gearshape", title: "Settings", active: false) { onOpenSettings() }

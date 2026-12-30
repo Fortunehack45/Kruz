@@ -526,6 +526,8 @@ struct NotificationsView: View {
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward": return "nairasign"
         case "verification", "affiliate", "account": return "checkmark.shield.fill"
         case "achievement": return "trophy.fill"
+        case "draft_reminder": return "doc.text.fill"
+        case "scheduled_published": return "calendar.badge.checkmark"
         default: return "bell.fill"
         }
     }
@@ -533,12 +535,13 @@ struct NotificationsView: View {
     private func badgeColorForType(_ type: String) -> Color {
         switch type.lowercased() {
         case "like", "story_like", "comment_like": return Color(hex: 0xF91880)
-        case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward", "repost", "quote": return palette.emerald
+        case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward", "repost", "quote", "scheduled_published": return palette.emerald
         case "vibe", "call": return palette.downvote
         case "follow": return Color(hex: 0x1D9BF0)
         case "contact_joined": return Color(hex: 0x10B981)
         case "profile_visit": return Color(hex: 0x8B5CF6)
         case "suggested_post", "suggested", "achievement": return palette.amber
+        case "draft_reminder": return palette.brand
         default: return palette.brand
         }
     }

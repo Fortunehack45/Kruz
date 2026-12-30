@@ -1,5 +1,46 @@
 import SwiftUI
 
+/// Account ID registered with fortunedomination@gmail.com — always pinned #1 in Who to Follow.
+let KRUZ_PINNED_WHO_TO_FOLLOW_ID = "b388ea86-562a-4059-93e1-a396942860a1"
+let MAX_WHO_TO_FOLLOW = 10
+
+func orderWhoToFollow<T>(
+    _ items: [T],
+    maxCount: Int = MAX_WHO_TO_FOLLOW,
+    idOf: (T) -> String? = { _ in nil },
+    handleOf: (T) -> String,
+    isFeatured: (T) -> Bool = { _ in false }
+) -> [T] {
+    var seen = Set<String>()
+    var unique: [T] = []
+    for item in items {
+        let h = handleOf(item).trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        guard !h.isEmpty, seen.insert(h).inserted else { continue }
+        unique.append(item)
+    }
+    let pinnedIdx = unique.firstIndex { item in
+        idOf(item) == KRUZ_PINNED_WHO_TO_FOLLOW_ID ||
+        isFeatured(item) ||
+        handleOf(item).trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).caseInsensitiveCompare("fortune") == .orderedSame
+    }
+    let pinned = pinnedIdx.map { unique[$0] }
+    var others: [T] = unique.enumerated().compactMap { idx, item in
+        idx == pinnedIdx ? nil : item
+    }
+    if unique.sizeOrCount > maxCount {
+        others.shuffle()
+    }
+    let restLimit = max(0, maxCount - (pinned != nil ? 1 : 0))
+    if let p = pinned {
+        return [p] + Array(others.prefix(restLimit))
+    }
+    return Array(others.prefix(maxCount))
+}
+
+private extension Array {
+    var sizeOrCount: Int { count }
+}
+
 /// Full-screen Unified Multi-Vertical Search: Top · Posts · Reels · Squads · People (with live Supabase People search).
 struct SearchView: View {
     let palette: KruzPalette
@@ -16,7 +57,7 @@ struct SearchView: View {
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var query = ""
     @State private var activeTab = 0
-    @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool)] = []
+    @State private var peopleResults: [(id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool, isFeatured: Bool)] = []
     @State private var followedHandles: Set<String> = []
     private let tabs = ["Top", "Posts", "Reels", "Squads", "People"]
 
@@ -117,7 +158,7 @@ struct SearchView: View {
                                     .padding(.horizontal, 16)
                                     .padding(.top, 2)
                             }
-                            let shownPeople = Array(peopleResults.prefix(q.isEmpty ? 10 : 20))
+                            let shownPeople = Array(peopleResults.prefix(q.isEmpty ? MAX_WHO_TO_FOLLOW : 20))
                             ForEach(shownPeople, id: \.id) { person in
                                 let key = person.handle.lowercased()
                                 let isFol = followedHandles.contains(key)
@@ -237,13 +278,13 @@ struct SearchView: View {
             if q.isEmpty {
                 rows = await KruzBackendClient.shared.fetchSuggestedCreators(limit: 10)
             } else {
-                let cols = "id,handle,display_name,campus,avatar_url,account_tier,avatar_shape"
-                let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-                let queryStr = "select=\(cols)&or=(handle.ilike.*\(enc)*,display_name.ilike.*\(enc)*)&order=followers_count.desc&limit=20"
-                rows = await KruzBackendClient.shared.fetchTable("profiles", query: queryStr)
+                rows = await KruzBackendClient.shared.callRPCArray(
+                    "search_profiles_with_follow_state",
+                    body: ["p_query": q, "p_limit": 20]
+                )
             }
             var preFollowed: Set<String> = []
-            let parsed = rows.compactMap { r -> (String, String, String, String, String?, Bool, Bool, Bool, Bool)? in
+            let parsed = rows.compactMap { r -> (id: String, name: String, handle: String, campus: String, avatarUrl: String?, verified: Bool, isOrg: Bool, isGov: Bool, isSquare: Bool, isFeatured: Bool)? in
                 guard let id = r["id"] as? String else { return nil }
                 let h = (r["handle"] as? String) ?? "user"
                 let n = (r["display_name"] as? String) ?? h
@@ -251,11 +292,15 @@ struct SearchView: View {
                 let av = r["avatar_url"] as? String
                 let tier = SubscriptionTier.parse(r["account_tier"] as? String)
                 let shape = ((r["avatar_shape"] as? String) ?? (tier.isOrg ? "square" : "circle")).lowercased()
+                let feat = (r["is_featured"] as? Bool) ?? false
                 if (r["is_following"] as? Bool) == true { preFollowed.insert(h.lowercased()) }
-                return (id, n, h, c, av, tier.isVerified, tier.isOrg, tier.isGov, tier.isOrg && shape == "square")
+                return (id, n, h, c, av, tier.isVerified, tier.isOrg, tier.isGov, tier.isOrg && shape == "square", feat)
             }
+            let ordered = q.isEmpty
+                ? orderWhoToFollow(parsed, maxCount: MAX_WHO_TO_FOLLOW, idOf: { $0.id }, handleOf: { $0.handle }, isFeatured: { $0.isFeatured })
+                : parsed
             await MainActor.run {
-                peopleResults = parsed
+                peopleResults = ordered
                 if !preFollowed.isEmpty { followedHandles.formUnion(preFollowed) }
             }
         }

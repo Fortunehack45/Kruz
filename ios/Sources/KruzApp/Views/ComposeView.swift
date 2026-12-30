@@ -6,13 +6,15 @@ struct ComposeThreadDraft: Identifiable {
     let id = UUID()
     var text: String = ""
     var photoData: Data? = nil
+    var remoteMediaUrl: String? = nil
     var altText: String = ""
 }
 
 /// Full-Screen Multi-Mode Create Studio — 1:1 parity with Android `ComposeScreen.kt`:
 /// Multi-item threads, real Supabase `posts` insert, `kruz-media` upload, poll options,
 /// quote post, community picker, anonymous mask, reply policy, `@mention` autocomplete,
-/// scheduled posts, drafts, and Reels video upload.
+/// scheduled posts (`posts.status = 'scheduled'`), Supabase `post_drafts` sync + local reminders,
+/// two-tab Drafts | Scheduled manager, and Reels video upload.
 struct ComposeView: View {
     let palette: KruzPalette
     let campus: String
@@ -22,6 +24,11 @@ struct ComposeView: View {
     var userHandle: String = ""
     var userAvatarUrl: String? = nil
     var isSelfSquare: Bool = false
+    @Binding var drafts: [PostDraftItem]
+    @Binding var scheduledPosts: [ScheduledPostItem]
+    var editingDraft: PostDraftItem? = nil
+    var editingScheduledPost: ScheduledPostItem? = nil
+    var draftRemindersEnabled: Bool = true
     var onPublished: (() -> Void)? = nil
     var onOpenCreateSpace: (() -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
@@ -36,6 +43,7 @@ struct ComposeView: View {
     @State private var selectedCommunitySlug = "k/general"
     @State private var anonymousMask = false
     @State private var squadPhotoData: Data? = nil
+    @State private var squadRemoteMediaUrl: String? = nil
 
     @State private var replyPolicyKey = "everyone"
     @State private var showReplyPolicySheet = false
@@ -47,12 +55,18 @@ struct ComposeView: View {
     @State private var showScheduleSheet = false
     @State private var scheduledDate: Date? = nil
     @State private var draftDate = Date().addingTimeInterval(3600)
-    @State private var drafts: [String] = UserDefaults.standard.stringArray(forKey: "kruz_compose_drafts_v1") ?? []
+    @State private var reminderDate: Date? = nil
+    @State private var showReminderSheet = false
+    @State private var reminderPickerDate = Date().addingTimeInterval(3600)
+    @State private var activeDraftId: String? = nil
+    @State private var activeScheduledPostId: String? = nil
     @State private var showDraftsSheet = false
+    @State private var savingDraft = false
 
     @State private var pickerItem: PhotosPickerItem? = nil
     @State private var reelPickerItem: PhotosPickerItem? = nil
     @State private var reelVideoData: Data? = nil
+    @State private var reelRemoteVideoUrl: String? = nil
     @State private var reelCaption = ""
     @State private var reelSound = "Original audio"
 
@@ -71,6 +85,11 @@ struct ComposeView: View {
         userHandle: String = "",
         userAvatarUrl: String? = nil,
         isSelfSquare: Bool = false,
+        drafts: Binding<[PostDraftItem]> = .constant([]),
+        scheduledPosts: Binding<[ScheduledPostItem]> = .constant([]),
+        editingDraft: PostDraftItem? = nil,
+        editingScheduledPost: ScheduledPostItem? = nil,
+        draftRemindersEnabled: Bool = true,
         onPublished: (() -> Void)? = nil,
         onOpenCreateSpace: (() -> Void)? = nil,
         onToast: ((String) -> Void)? = nil
@@ -83,11 +102,25 @@ struct ComposeView: View {
         self.userHandle = userHandle
         self.userAvatarUrl = userAvatarUrl
         self.isSelfSquare = isSelfSquare
+        self._drafts = drafts
+        self._scheduledPosts = scheduledPosts
+        self.editingDraft = editingDraft
+        self.editingScheduledPost = editingScheduledPost
+        self.draftRemindersEnabled = draftRemindersEnabled
         self.onPublished = onPublished
         self.onOpenCreateSpace = onOpenCreateSpace
         self.onToast = onToast
-        _mode = State(initialValue: quotedPost != nil ? "Post" : initialMode)
-        _selectedCommunitySlug = State(initialValue: communities.first?.slug ?? "k/general")
+        let resolvedMode: String = {
+            if let d = editingDraft {
+                return d.kind == "squad" ? "Squad" : (d.kind == "reel" ? "Reel" : "Post")
+            }
+            if let s = editingScheduledPost {
+                return s.kind == "squad" ? "Squad" : (s.kind == "reel" ? "Reel" : "Post")
+            }
+            return quotedPost != nil ? "Post" : initialMode
+        }()
+        _mode = State(initialValue: resolvedMode)
+        _selectedCommunitySlug = State(initialValue: editingDraft?.communitySlug ?? editingScheduledPost?.communitySlug ?? communities.first?.slug ?? "k/general")
     }
 
     private var safeActiveIdx: Int { min(max(activeThreadIdx, 0), max(0, threadItems.count - 1)) }
@@ -103,15 +136,26 @@ struct ComposeView: View {
     }
 
     private var canSubmit: Bool {
-        if publishing { return false }
+        if publishing || savingDraft { return false }
         if mode == "Squad" {
             return !title.trimmingCharacters(in: .whitespaces).isEmpty
         }
         if mode == "Reel" {
-            return reelVideoData != nil || !reelCaption.trimmingCharacters(in: .whitespaces).isEmpty
+            return reelVideoData != nil || !(reelRemoteVideoUrl ?? "").isEmpty || !reelCaption.trimmingCharacters(in: .whitespaces).isEmpty
         }
-        let hasContent = threadItems.contains { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty || $0.photoData != nil }
+        let hasContent = threadItems.contains { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty || $0.photoData != nil || !($0.remoteMediaUrl ?? "").isEmpty }
         return hasContent || quotedPost != nil
+    }
+
+    private var canSaveDraft: Bool {
+        if savingDraft || publishing { return false }
+        if mode == "Squad" {
+            return !title.trimmingCharacters(in: .whitespaces).isEmpty || !squadBody.trimmingCharacters(in: .whitespaces).isEmpty || squadPhotoData != nil || !(squadRemoteMediaUrl ?? "").isEmpty
+        }
+        if mode == "Reel" {
+            return reelVideoData != nil || !(reelRemoteVideoUrl ?? "").isEmpty || !reelCaption.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        return threadItems.contains { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty || $0.photoData != nil || !($0.remoteMediaUrl ?? "").isEmpty }
     }
 
     var body: some View {
@@ -128,12 +172,17 @@ struct ComposeView: View {
                         .foregroundColor(palette.inkPrimary)
                     Spacer()
                     HStack(spacing: 10) {
-                        if mode == "Post" && !drafts.isEmpty {
-                            Button("Drafts (\(drafts.count))") { showDraftsSheet = true }
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(palette.brand)
-                        }
-                        Button(publishing ? "Posting..." : (scheduledDate != nil ? "Schedule" : "Post")) {
+                        Button("Drafts (\(drafts.count + scheduledPosts.count))") { showDraftsSheet = true }
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(palette.brand)
+                        let submitLabel: String = {
+                            if publishing { return "Saving..." }
+                            if activeScheduledPostId != nil {
+                                return scheduledDate != nil ? "Update" : "Publish"
+                            }
+                            return scheduledDate != nil ? "Schedule" : "Post"
+                        }()
+                        Button(submitLabel) {
                             publishContent()
                         }
                         .disabled(!canSubmit)
@@ -221,19 +270,32 @@ struct ComposeView: View {
                         .background(palette.bgCanvas)
                     }
 
-                    // Reply Policy & Schedule indicators
-                    if mode == "Post" {
-                        HStack {
-                            Button { showReplyPolicySheet = true } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "globe")
-                                    Text(replyPolicyLabel)
-                                        .font(.system(size: 13, weight: .bold))
+                    // Reply Policy, Schedule & Reminder indicators
+                    if mode == "Post" || scheduledDate != nil || reminderDate != nil {
+                        HStack(spacing: 10) {
+                            if mode == "Post" {
+                                Button { showReplyPolicySheet = true } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "globe")
+                                        Text(replyPolicyLabel)
+                                            .font(.system(size: 13, weight: .bold))
+                                    }
+                                    .foregroundColor(palette.brand)
                                 }
+                                .buttonStyle(.plain)
+                            }
+                            Spacer()
+                            if let rem = reminderDate {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bell.fill")
+                                    Text(rem.formatted(date: .abbreviated, time: .shortened))
+                                    Button { reminderDate = nil } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                    }
+                                }
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundColor(palette.brand)
                             }
-                            .buttonStyle(.plain)
-                            Spacer()
                             if let sched = scheduledDate {
                                 HStack(spacing: 5) {
                                     Image(systemName: "calendar")
@@ -262,18 +324,29 @@ struct ComposeView: View {
                             } label: {
                                 Image(systemName: "chart.bar.xaxis").foregroundColor(addPoll ? palette.brand : palette.inkSecondary)
                             }
-                            Button { showScheduleSheet = true } label: {
-                                Image(systemName: "calendar").foregroundColor(scheduledDate != nil ? palette.emerald : palette.inkSecondary)
-                            }
                             Button { subscriberOnly.toggle() } label: {
                                 Image(systemName: subscriberOnly ? "lock.fill" : "lock.open")
                                     .foregroundColor(subscriberOnly ? palette.brand : palette.inkSecondary)
                             }
+                        }
+                        Button { showScheduleSheet = true } label: {
+                            Image(systemName: "calendar").foregroundColor(scheduledDate != nil ? palette.emerald : palette.inkSecondary)
+                        }
+                        if activeScheduledPostId == nil {
+                            Button {
+                                reminderPickerDate = reminderDate ?? Date().addingTimeInterval(3600)
+                                showReminderSheet = true
+                            } label: {
+                                Image(systemName: reminderDate != nil ? "bell.badge.fill" : "bell")
+                                    .foregroundColor(reminderDate != nil ? palette.brand : palette.inkSecondary)
+                            }
                             Button {
                                 saveCurrentDraft()
                             } label: {
-                                Image(systemName: "square.and.arrow.down").foregroundColor(palette.inkSecondary)
+                                Image(systemName: "square.and.arrow.down")
+                                    .foregroundColor(canSaveDraft ? palette.brand : palette.inkMuted)
                             }
+                            .disabled(!canSaveDraft)
                         }
                         Spacer()
                         if mode == "Post" {
@@ -341,28 +414,70 @@ struct ComposeView: View {
             }
             .presentationDetents([.medium])
         }
-        .sheet(isPresented: $showDraftsSheet) {
+        .sheet(isPresented: $showReminderSheet) {
             NavigationStack {
-                List {
-                    ForEach(Array(drafts.enumerated()), id: \.offset) { idx, text in
-                        Button {
-                            threadItems[safeActiveIdx].text = text
-                            showDraftsSheet = false
-                        } label: {
-                            Text(text).lineLimit(2).foregroundColor(palette.inkPrimary)
-                        }
-                        .swipeActions {
-                            Button("Delete", role: .destructive) {
-                                drafts.remove(at: idx)
-                                UserDefaults.standard.set(drafts, forKey: "kruz_compose_drafts_v1")
-                            }
+                Form {
+                    DatePicker("Draft reminder", selection: $reminderPickerDate, in: Date().addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
+                    if reminderDate != nil {
+                        Button("Clear reminder", role: .destructive) {
+                            reminderDate = nil
+                            showReminderSheet = false
                         }
                     }
                 }
-                .navigationTitle("Drafts")
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsSheet = false } } }
+                .navigationTitle("Set Draft Reminder")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showReminderSheet = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Set") {
+                            reminderDate = reminderPickerDate
+                            showReminderSheet = false
+                        }
+                    }
+                }
             }
             .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $showDraftsSheet) {
+            NavigationStack {
+                DraftsScheduledView(
+                    palette: palette,
+                    drafts: $drafts,
+                    scheduledPosts: $scheduledPosts,
+                    draftRemindersEnabled: draftRemindersEnabled,
+                    onEditDraft: { draft in
+                        loadDraftIntoComposer(draft)
+                        showDraftsSheet = false
+                    },
+                    onEditScheduled: { sched in
+                        loadScheduledIntoComposer(sched)
+                        showDraftsSheet = false
+                    },
+                    onRefresh: { onPublished?() },
+                    onToast: onToast
+                )
+                .navigationTitle("Drafts & Scheduled")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsSheet = false } } }
+            }
+            .presentationDetents([.large])
+        }
+        .onAppear {
+            if let d = editingDraft, activeDraftId == nil {
+                loadDraftIntoComposer(d)
+            } else if let s = editingScheduledPost, activeScheduledPostId == nil {
+                loadScheduledIntoComposer(s)
+            }
+            Task {
+                async let dList = KruzBackendClient.shared.fetchMyDrafts()
+                async let sList = KruzBackendClient.shared.fetchMyScheduledPosts()
+                let (nextD, nextS) = await (dList, sList)
+                await MainActor.run {
+                    if !nextD.isEmpty || drafts.isEmpty { drafts = nextD }
+                    if !nextS.isEmpty || scheduledPosts.isEmpty { scheduledPosts = nextS }
+                }
+            }
         }
         .fullScreenCover(isPresented: Binding(
             get: { editingMediaIdx != nil },
@@ -476,6 +591,21 @@ struct ComposeView: View {
                                             .background(Color.black.opacity(0.76))
                                             .clipShape(Circle())
                                     }
+                                }
+                                .padding(8)
+                            }
+                        } else if let remoteUrl = threadItems[idx].remoteMediaUrl, !remoteUrl.isEmpty {
+                            ZStack(alignment: .topTrailing) {
+                                KruzMediaFrame(imageName: nil, urlString: remoteUrl, isVideo: false, durationLabel: nil)
+                                Button {
+                                    threadItems[idx].remoteMediaUrl = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .frame(width: 26, height: 26)
+                                        .background(Color.black.opacity(0.76))
+                                        .clipShape(Circle())
                                 }
                                 .padding(8)
                             }
@@ -613,6 +743,18 @@ struct ComposeView: View {
                     }
                     .padding(8)
                 }
+            } else if let remoteUrl = squadRemoteMediaUrl, !remoteUrl.isEmpty {
+                ZStack(alignment: .topTrailing) {
+                    KruzMediaFrame(imageName: nil, urlString: remoteUrl, isVideo: false, durationLabel: nil)
+                    Button { squadRemoteMediaUrl = nil } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Color.black.opacity(0.76)))
+                    }
+                    .padding(8)
+                }
             }
             #endif
         }
@@ -634,13 +776,17 @@ struct ComposeView: View {
                             Text("Video selected (\(data.count / 1024) KB)")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(.white)
+                        } else if !(reelRemoteVideoUrl ?? "").isEmpty {
+                            Text("Saved reel video attached")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
                         } else {
                             Text("Pick a video for your Reel")
                                 .font(.system(size: 15, weight: .bold))
                                 .foregroundColor(.white)
                         }
                         PhotosPicker(selection: $reelPickerItem, matching: .videos) {
-                            Text(reelVideoData != nil ? "Change video" : "Open Gallery")
+                            Text((reelVideoData != nil || !(reelRemoteVideoUrl ?? "").isEmpty) ? "Change video" : "Open Gallery")
                                 .font(.system(size: 13.5, weight: .bold))
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 18)
@@ -655,7 +801,10 @@ struct ComposeView: View {
                 .onChange(of: reelPickerItem) { item in
                     Task {
                         if let data = try? await item?.loadTransferable(type: Data.self) {
-                            await MainActor.run { reelVideoData = data }
+                            await MainActor.run {
+                                reelVideoData = data
+                                reelRemoteVideoUrl = nil
+                            }
                         }
                     }
                 }
@@ -668,6 +817,48 @@ struct ComposeView: View {
                     ForEach(reelSounds, id: \.self) { s in Text(s).tag(s) }
                 }
                 .pickerStyle(.segmented)
+
+                HStack(spacing: 12) {
+                    Button { showScheduleSheet = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "calendar")
+                            Text(scheduledDate != nil ? "Scheduled" : "Schedule")
+                        }
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(scheduledDate != nil ? palette.emerald : palette.inkPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(palette.bgSubtle))
+                    }
+                    .buttonStyle(.plain)
+
+                    if activeScheduledPostId == nil {
+                        Button {
+                            reminderPickerDate = reminderDate ?? Date().addingTimeInterval(3600)
+                            showReminderSheet = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: reminderDate != nil ? "bell.badge.fill" : "bell")
+                                Text(reminderDate != nil ? "Reminder set" : "Remind me")
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(reminderDate != nil ? palette.brand : palette.inkPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(palette.bgSubtle))
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        Button { saveCurrentDraft() } label: {
+                            Text(savingDraft ? "Saving..." : "Save Draft")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(canSaveDraft ? palette.brand : palette.inkMuted)
+                        }
+                        .disabled(!canSaveDraft)
+                    }
+                }
             }
             .padding(16)
         }
@@ -708,13 +899,194 @@ struct ComposeView: View {
         mentionSuggestions = []
     }
 
+    private func parseIso(_ iso: String?) -> Date? {
+        guard let iso = iso?.trimmingCharacters(in: .whitespacesAndNewlines), !iso.isEmpty else { return nil }
+        let f1 = ISO8601DateFormatter()
+        f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let f2 = ISO8601DateFormatter()
+        f2.formatOptions = [.withInternetDateTime]
+        return f1.date(from: iso) ?? f2.date(from: iso)
+    }
+
+    private func loadDraftIntoComposer(_ draft: PostDraftItem) {
+        activeDraftId = draft.id
+        activeScheduledPostId = nil
+        subscriberOnly = draft.subscriberOnly
+        replyPolicyKey = draft.replyPolicy == "mentions" ? "mentioned" : draft.replyPolicy
+        scheduledDate = parseIso(draft.scheduledForIso)
+        reminderDate = parseIso(draft.reminderAtIso)
+        if !draft.pollOptions.isEmpty {
+            addPoll = true
+            pollOptions = draft.pollOptions.count >= 2 ? draft.pollOptions : (draft.pollOptions + ["", ""]).prefix(2).map { $0 }
+            pollDays = max(1, draft.pollDays)
+        } else {
+            addPoll = false
+            pollOptions = ["", ""]
+        }
+        if draft.kind == "squad" {
+            mode = "Squad"
+            title = draft.title ?? ""
+            squadBody = draft.threadItems.first?.text ?? ""
+            selectedCommunitySlug = draft.communitySlug ?? (communities.first?.slug ?? "k/general")
+            anonymousMask = draft.anonymousMask
+            squadPhotoData = nil
+            squadRemoteMediaUrl = draft.mediaItems.first?.url ?? draft.threadItems.first?.mediaItems.first?.url
+        } else if draft.kind == "reel" {
+            mode = "Reel"
+            reelCaption = draft.threadItems.first?.text ?? ""
+            reelSound = draft.soundTitle ?? "Original audio"
+            reelVideoData = nil
+            reelRemoteVideoUrl = draft.mediaItems.first?.url ?? draft.threadItems.first?.mediaItems.first?.url
+        } else {
+            mode = "Post"
+            if draft.threadItems.isEmpty {
+                threadItems = [ComposeThreadDraft()]
+            } else {
+                threadItems = draft.threadItems.map { item in
+                    ComposeThreadDraft(
+                        text: item.text,
+                        photoData: nil,
+                        remoteMediaUrl: item.mediaItems.first?.url,
+                        altText: item.mediaItems.first?.altText ?? ""
+                    )
+                }
+            }
+            activeThreadIdx = 0
+        }
+    }
+
+    private func loadScheduledIntoComposer(_ item: ScheduledPostItem) {
+        activeScheduledPostId = item.id
+        activeDraftId = nil
+        reminderDate = nil
+        scheduledDate = parseIso(item.scheduledForIso) ?? Date().addingTimeInterval(3600)
+        subscriberOnly = item.subscriberOnly
+        replyPolicyKey = item.replyPolicy == "mentions" ? "mentioned" : item.replyPolicy
+        if !item.pollOptions.isEmpty {
+            addPoll = true
+            pollOptions = item.pollOptions.count >= 2 ? item.pollOptions : ["", ""]
+            pollDays = max(1, item.pollDays)
+        } else {
+            addPoll = false
+            pollOptions = ["", ""]
+        }
+        if item.kind == "squad" {
+            mode = "Squad"
+            title = item.title ?? ""
+            squadBody = item.body
+            selectedCommunitySlug = item.communitySlug ?? (communities.first?.slug ?? "k/general")
+            anonymousMask = item.anonymousMask
+            squadPhotoData = nil
+            squadRemoteMediaUrl = item.mediaItems.first?.url
+        } else if item.kind == "reel" {
+            mode = "Reel"
+            reelCaption = item.body
+            reelSound = item.soundTitle ?? "Original audio"
+            reelVideoData = nil
+            reelRemoteVideoUrl = item.mediaItems.first(where: { $0.isVideo })?.url ?? item.mediaItems.first?.url
+        } else {
+            mode = "Post"
+            threadItems = [ComposeThreadDraft(
+                text: item.body,
+                photoData: nil,
+                remoteMediaUrl: item.mediaItems.first?.url,
+                altText: item.mediaItems.first?.altText ?? ""
+            )]
+            activeThreadIdx = 0
+        }
+    }
+
     private func saveCurrentDraft() {
-        let text = threadItems[safeActiveIdx].text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        drafts.insert(text, at: 0)
-        drafts = Array(drafts.prefix(15))
-        UserDefaults.standard.set(drafts, forKey: "kruz_compose_drafts_v1")
-        onToast?("Saved to drafts")
+        guard canSaveDraft, let uid = KruzBackendClient.shared.currentUserId, !uid.isEmpty else {
+            onToast?("Sign in to save drafts")
+            return
+        }
+        savingDraft = true
+        let currentKind = mode == "Squad" ? "squad" : (mode == "Reel" ? "reel" : "pulse")
+        let schedIso = scheduledDate.map { ISO8601DateFormatter().string(from: $0) }
+        let remIso = reminderDate.map { ISO8601DateFormatter().string(from: $0) }
+        let cleanPoll = addPoll ? pollOptions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } : []
+
+        Task {
+            var draftThreads: [DraftThreadItem] = []
+            var topMedia: [DraftMediaRef] = []
+
+            if currentKind == "squad" {
+                if let data = squadPhotoData,
+                   let url = await KruzBackendClient.shared.uploadMedia(folder: "drafts", fileName: "squad_draft.jpg", data: data, contentType: "image/jpeg") {
+                    topMedia.append(DraftMediaRef(url: url, type: "image"))
+                } else if let remote = squadRemoteMediaUrl, !remote.isEmpty {
+                    topMedia.append(DraftMediaRef(url: remote, type: "image"))
+                }
+                draftThreads = [DraftThreadItem(text: squadBody.trimmingCharacters(in: .whitespacesAndNewlines), mediaItems: topMedia)]
+            } else if currentKind == "reel" {
+                if let vData = reelVideoData,
+                   let url = await KruzBackendClient.shared.uploadMedia(folder: "drafts", fileName: "reel_draft.mp4", data: vData, contentType: "video/mp4") {
+                    topMedia.append(DraftMediaRef(url: url, type: "video"))
+                } else if let remote = reelRemoteVideoUrl, !remote.isEmpty {
+                    topMedia.append(DraftMediaRef(url: remote, type: "video"))
+                }
+                draftThreads = [DraftThreadItem(text: reelCaption.trimmingCharacters(in: .whitespacesAndNewlines), mediaItems: topMedia)]
+            } else {
+                for (idx, item) in threadItems.enumerated() {
+                    var refs: [DraftMediaRef] = []
+                    if let data = item.photoData,
+                       let url = await KruzBackendClient.shared.uploadMedia(folder: "drafts", fileName: "draft_\(idx).jpg", data: data, contentType: "image/jpeg") {
+                        refs.append(DraftMediaRef(url: url, type: "image", altText: item.altText))
+                    } else if let remote = item.remoteMediaUrl, !remote.isEmpty {
+                        refs.append(DraftMediaRef(url: remote, type: "image", altText: item.altText))
+                    }
+                    if idx == 0 { topMedia = refs }
+                    draftThreads.append(DraftThreadItem(text: item.text.trimmingCharacters(in: .whitespacesAndNewlines), mediaItems: refs))
+                }
+            }
+
+            let draftModel = PostDraftItem(
+                id: activeDraftId ?? "",
+                userId: uid,
+                kind: currentKind,
+                threadItems: draftThreads,
+                title: currentKind == "squad" ? title.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+                communitySlug: currentKind == "squad" ? selectedCommunitySlug : nil,
+                flair: currentKind == "squad" ? (anonymousMask ? "Anonymous" : "Discussion") : nil,
+                anonymousMask: currentKind == "squad" ? anonymousMask : false,
+                pollOptions: cleanPoll,
+                pollDays: pollDays,
+                replyPolicy: replyPolicyKey == "mentioned" ? "mentions" : replyPolicyKey,
+                quotedPostId: quotedPost?.id,
+                subscriberOnly: subscriberOnly,
+                soundTitle: currentKind == "reel" ? reelSound : nil,
+                mediaItems: topMedia,
+                scheduledForIso: schedIso,
+                reminderAtIso: remIso
+            )
+
+            let saved = await KruzBackendClient.shared.upsertDraft(draftModel)
+            await MainActor.run {
+                savingDraft = false
+                if let saved {
+                    activeDraftId = saved.id
+                    if let idx = drafts.firstIndex(where: { $0.id == saved.id }) {
+                        drafts[idx] = saved
+                    } else {
+                        drafts.insert(saved, at: 0)
+                    }
+                    if let rem = reminderDate {
+                        KruzPushManager.shared.scheduleDraftReminder(
+                            draftId: saved.id,
+                            body: saved.previewText,
+                            fireDate: rem,
+                            enabled: draftRemindersEnabled
+                        )
+                    } else {
+                        KruzPushManager.shared.cancelDraftReminder(draftId: saved.id)
+                    }
+                    onToast?(reminderDate != nil ? "Draft & reminder saved" : "Saved to drafts")
+                } else {
+                    onToast?("Could not save draft right now.")
+                }
+            }
+        }
     }
 
     private func publishContent() {
@@ -724,43 +1096,70 @@ struct ComposeView: View {
         }
         publishing = true
         let uploadId = "post-\(UUID().uuidString)"
-        KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: mode, statusLabel: "Publishing \(mode.lowercased())...", progress: 0.25)
+        let isScheduled = scheduledDate != nil
+        let schedIso = scheduledDate.map { ISO8601DateFormatter().string(from: $0) }
+        KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: mode, statusLabel: isScheduled ? "Scheduling \(mode.lowercased())..." : "Publishing \(mode.lowercased())...", progress: 0.25)
 
         Task {
             var success = false
-            if mode == "Squad" {
+            if let existingSchedId = activeScheduledPostId {
+                let normPolicy = replyPolicyKey == "mentioned" ? "mentions" : replyPolicyKey
+                if let schedIso {
+                    let nextBody = mode == "Squad"
+                        ? squadBody.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : (mode == "Reel" ? reelCaption.trimmingCharacters(in: .whitespacesAndNewlines) : (threadItems.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""))
+                    let res = await KruzBackendClient.shared.updateOwnScheduledPost(
+                        postId: existingSchedId,
+                        body: nextBody,
+                        title: mode == "Squad" ? title.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
+                        scheduledForIso: schedIso,
+                        replyPolicy: normPolicy,
+                        communitySlug: mode == "Squad" ? selectedCommunitySlug : nil,
+                        flair: mode == "Squad" ? (anonymousMask ? "Anonymous" : "Discussion") : nil
+                    )
+                    if case .success = res { success = true }
+                } else {
+                    let res = await KruzBackendClient.shared.publishScheduledPostNow(postId: existingSchedId)
+                    if case .success = res { success = true }
+                }
+            } else if mode == "Squad" {
                 var mediaItems: [[String: Any]] = []
                 if let data = squadPhotoData,
                    let url = await KruzBackendClient.shared.uploadMedia(folder: "squads", fileName: "squad.jpg", data: data, contentType: "image/jpeg") {
                     mediaItems.append(["url": url, "type": "image", "is_video": false])
+                } else if let remote = squadRemoteMediaUrl, !remote.isEmpty {
+                    mediaItems.append(["url": remote, "type": "image", "is_video": false])
                 }
-                let payload: [String: Any] = [
+                var payload: [String: Any] = [
                     "author_id": uid,
                     "kind": "squad",
+                    "status": isScheduled ? "scheduled" : "published",
                     "community_slug": selectedCommunitySlug,
                     "title": title.trimmingCharacters(in: .whitespacesAndNewlines),
                     "body": squadBody.trimmingCharacters(in: .whitespacesAndNewlines),
                     "campus": campus,
                     "anonymous_mask": anonymousMask,
                     "flair": anonymousMask ? "Anonymous" : "Discussion",
-                    "media_items": mediaItems,
+                    "media_json": mediaItems,
                 ]
+                if let schedIso { payload["scheduled_for"] = schedIso }
                 success = await KruzBackendClient.shared.insertRow("posts", payload: payload) != nil
             } else if mode == "Reel" {
-                var vidUrl: String? = nil
+                var vidUrl: String? = reelRemoteVideoUrl
                 if let vData = reelVideoData {
                     KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: "Reel", statusLabel: "Uploading reel video...", progress: 0.55)
                     vidUrl = await KruzBackendClient.shared.uploadMedia(folder: "reels", fileName: "reel.mp4", data: vData, contentType: "video/mp4")
                 }
-                let payload: [String: Any] = [
+                var payload: [String: Any] = [
                     "author_id": uid,
                     "kind": "reel",
+                    "status": isScheduled ? "scheduled" : "published",
                     "body": reelCaption.trimmingCharacters(in: .whitespacesAndNewlines),
                     "sound_title": reelSound,
                     "campus": campus,
-                    "video_url": vidUrl ?? NSNull(),
-                    "media_items": vidUrl.map { [["url": $0, "type": "video", "is_video": true]] } ?? [],
+                    "media_json": vidUrl.map { [["url": $0, "type": "video", "is_video": true]] } ?? [],
                 ]
+                if let schedIso { payload["scheduled_for"] = schedIso }
                 success = await KruzBackendClient.shared.insertRow("posts", payload: payload) != nil
             } else {
                 // Pulse Post (or real X-style multi-post thread saved as linked `posts` rows)
@@ -768,35 +1167,44 @@ struct ComposeView: View {
                 var prevPostId: String? = nil
                 for (idx, item) in threadItems.enumerated() {
                     let cleanBody = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if cleanBody.isEmpty && item.photoData == nil && quotedPost == nil { continue }
+                    if cleanBody.isEmpty && item.photoData == nil && (item.remoteMediaUrl ?? "").isEmpty && quotedPost == nil { continue }
                     var mediaItems: [[String: Any]] = []
                     if let data = item.photoData {
                         KruzLiveActivityManager.shared.startOrUpdateUpload(uploadId: uploadId, mediaKind: "Post", statusLabel: "Uploading photo...", progress: 0.55)
                         if let url = await KruzBackendClient.shared.uploadMedia(folder: "posts", fileName: "post_\(idx).jpg", data: data, contentType: "image/jpeg") {
                             mediaItems.append(["url": url, "type": "image", "is_video": false, "alt_text": item.altText])
                         }
+                    } else if let remote = item.remoteMediaUrl, !remote.isEmpty {
+                        mediaItems.append(["url": remote, "type": "image", "is_video": false, "alt_text": item.altText])
                     }
                     if idx == 0 {
                         var payload: [String: Any] = [
                             "author_id": uid,
                             "kind": "pulse",
+                            "status": isScheduled ? "scheduled" : "published",
                             "body": cleanBody,
                             "campus": campus,
-                            "reply_policy": replyPolicyKey,
+                            "reply_policy": replyPolicyKey == "mentioned" ? "mentions" : replyPolicyKey,
                             "subscriber_only": subscriberOnly,
-                            "media_items": mediaItems,
+                            "media_json": mediaItems,
                             "thread_position": 0,
                         ]
                         if let q = quotedPost {
                             payload["quoted_post_id"] = q.id
                         }
-                        if let sched = scheduledDate {
-                            payload["scheduled_for"] = ISO8601DateFormatter().string(from: sched)
+                        if let schedIso {
+                            payload["scheduled_for"] = schedIso
                         }
                         let cleanPoll = pollOptions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                         if addPoll && cleanPoll.count >= 2 {
-                            payload["poll_options"] = cleanPoll.enumerated().map { ["id": "opt_\($0.offset)", "label": $0.element, "votes": 0] }
-                            payload["poll_ends_in"] = "\(pollDays)d left"
+                            let builtOpts = cleanPoll.enumerated().map {
+                                ["id": "opt_\($0.offset)", "label": $0.element, "votes": 0] as [String: Any]
+                            }
+                            payload["poll_json"] = [
+                                "total_votes": 0,
+                                "ends_in": "\(pollDays)d left",
+                                "options": builtOpts,
+                            ]
                         }
                         if let inserted = await KruzBackendClient.shared.insertRow("posts", payload: payload),
                            let pid = inserted["id"] as? String {
@@ -805,18 +1213,22 @@ struct ComposeView: View {
                             success = true
                         }
                     } else if let rId = rootPostId, let pId = prevPostId {
-                        let childPayload: [String: Any] = [
+                        var childPayload: [String: Any] = [
                             "author_id": uid,
                             "kind": "pulse",
+                            "status": isScheduled ? "scheduled" : "published",
                             "body": cleanBody,
                             "campus": campus,
-                            "reply_policy": replyPolicyKey,
+                            "reply_policy": replyPolicyKey == "mentioned" ? "mentions" : replyPolicyKey,
                             "subscriber_only": subscriberOnly,
-                            "media_items": mediaItems,
+                            "media_json": mediaItems,
                             "parent_post_id": pId,
                             "thread_root_id": rId,
                             "thread_position": idx,
                         ]
+                        if let schedIso {
+                            childPayload["scheduled_for"] = schedIso
+                        }
                         if let inserted = await KruzBackendClient.shared.insertRow("posts", payload: childPayload),
                            let childPid = inserted["id"] as? String {
                             prevPostId = childPid
@@ -825,11 +1237,18 @@ struct ComposeView: View {
                 }
             }
 
-            KruzLiveActivityManager.shared.finishUpload(uploadId: uploadId, label: success ? "Published" : "Failed")
+            if success, let did = activeDraftId, !did.isEmpty {
+                _ = await KruzBackendClient.shared.deleteDraft(did)
+                await MainActor.run {
+                    drafts.removeAll { $0.id == did }
+                }
+            }
+
+            KruzLiveActivityManager.shared.finishUpload(uploadId: uploadId, label: success ? (isScheduled ? "Scheduled" : "Published") : "Failed")
             await MainActor.run {
                 publishing = false
                 if success {
-                    onToast?(scheduledDate != nil ? "Post scheduled!" : "Published!")
+                    onToast?(activeScheduledPostId != nil ? (isScheduled ? "Schedule updated!" : "Published now!") : (isScheduled ? "Post scheduled!" : "Published!"))
                     onPublished?()
                     dismiss()
                 } else {

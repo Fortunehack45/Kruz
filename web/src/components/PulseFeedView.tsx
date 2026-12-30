@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualList } from '../hooks/useVirtualList';
 import { applyAuthorDiversityFast, computeAffinityV16, rankForYouV16Batch } from '../engine/rustCore';
 import {
   computeTopicAffinityInputs,
@@ -12,6 +13,8 @@ import {
   ArrowLeft,
   ArrowUp,
   At,
+  CalendarBlank,
+  ChartBar,
   Check,
   CheckCircle,
   Export,
@@ -19,6 +22,8 @@ import {
   Flag,
   Globe,
   Image as ImageIcon,
+  MapPin,
+  NotePencil,
   PushPin,
   PencilSimpleLine,
   Repeat,
@@ -26,7 +31,7 @@ import {
   User,
   X,
 } from '@phosphor-icons/react';
-import type { AudioSpace, PostReply, PulsePost, StoryGroup, UserProfile } from '../types';
+import type { AudioSpace, PostMarketAsset, PostReply, PulsePost, StoryGroup, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
@@ -49,7 +54,15 @@ import { EmbeddedSpaceCard } from './CreateSpaceModal';
 
 interface PulseFeedViewProps {
   posts: PulsePost[];
+  marketAssets?: PostMarketAsset[];
   isLoading?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  draftsCount?: number;
+  scheduledCount?: number;
+  onOpenDraftsManager?: () => void;
+  onOpenFullComposerWithOptions?: (opts: { text?: string; openSchedule?: boolean; openPoll?: boolean; location?: string }) => void;
   spaces: AudioSpace[];
   stories?: StoryGroup[];
   selfStory?: StoryGroup | null;
@@ -130,7 +143,15 @@ type ReplySort = 'relevant' | 'recent' | 'likes';
 
 export function PulseFeedView({
   posts,
+  marketAssets = [],
   isLoading = false,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  draftsCount = 0,
+  scheduledCount = 0,
+  onOpenDraftsManager,
+  onOpenFullComposerWithOptions,
   spaces,
   stories = [],
   selfStory = null,
@@ -286,6 +307,7 @@ export function PulseFeedView({
         label: 'Not interested',
         icon: <EyeSlash size={17} />,
         onClick: () => {
+          kruzFeedTelemetry.onLearn(post.author.handle, inferPostTopics(post.topic, undefined, post.body), 400, true, false);
           setHiddenPostIds((prev) => [...prev, post.id]);
           if (openPostId === post.id) onOpenPost(null);
           onToast('Showing less like this');
@@ -361,7 +383,7 @@ export function PulseFeedView({
           onOpenQuotedPost(qp);
         } else {
           const targetId = qp.parentPostId || qp.id;
-          if (targetId) onOpenPost(targetId);
+          if (targetId) handleOpenPost(targetId);
         }
       }}
     />
@@ -395,13 +417,57 @@ export function PulseFeedView({
   }, [posts]);
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const savedDesktopScrollYRef = useRef<number>(0);
+  const wasPostOpenRef = useRef<boolean>(false);
   const postIdsKey = useMemo(() => posts.map((p) => p.id).join(','), [posts]);
+  const followingKey = useMemo(
+    () => Object.keys(followingAuthor).filter((k) => followingAuthor[k]).sort().join(','),
+    [followingAuthor],
+  );
+  const marketVolumeByPostId = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const a of marketAssets) {
+      const pid = a.id.startsWith('pm-') ? a.id.slice(3) : a.id;
+      m.set(pid, a.volumeKz || 0);
+    }
+    return m;
+  }, [marketAssets]);
+
+  const handleOpenPost = (id: string | null) => {
+    if (id && !openPostId && typeof window !== 'undefined' && window.innerWidth >= 768) {
+      savedDesktopScrollYRef.current = window.scrollY || 0;
+    }
+    onOpenPost(id);
+  };
+
+  // Preserve window.scrollY on desktop when opening and closing a post detail view.
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 768) return;
+    if (openPostId && !wasPostOpenRef.current) {
+      if (savedDesktopScrollYRef.current === 0 && window.scrollY > 0) {
+        savedDesktopScrollYRef.current = window.scrollY;
+      }
+      wasPostOpenRef.current = true;
+    } else if (!openPostId && wasPostOpenRef.current) {
+      wasPostOpenRef.current = false;
+      const y = savedDesktopScrollYRef.current;
+      savedDesktopScrollYRef.current = 0;
+      window.scrollTo({ top: y, behavior: 'auto' });
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: y, behavior: 'auto' });
+        });
+      });
+    }
+  }, [openPostId]);
 
   // Keep card order stable while scrolling so optimistic view/like updates never reorder mid-read.
   const orderedIds = useMemo(() => {
     const base = posts.filter((p) => {
       if (p.author.accountStatus === 'suspended' || p.author.isBanned) return false;
       if (hiddenPostIds.includes(p.id) || mutedHandles.includes(p.author.handle)) return false;
+      if (rankingSignals?.hiddenPostIds?.has(p.id)) return false;
+      if (p.author.id && rankingSignals?.blockedUserIds?.has(p.author.id)) return false;
       if (subTab === 'for-you') return true;
       if (subTab === 'campus') return p.category === 'campus' || p.author.campus === campus;
       const authorKey = p.author.handle.replace(/^@/, '').toLowerCase();
@@ -446,6 +512,7 @@ export function PulseFeedView({
           bookmarks: post.bookmarks ?? 0,
           views: post.views,
           dwellSecs,
+          kzVolume: marketVolumeByPostId.get(post.id) ?? 0,
           ageHours,
           affinity,
           negSignals,
@@ -456,7 +523,7 @@ export function PulseFeedView({
     );
     return [...fresh, ...applyAuthorDiversityFast(rest, scores, (p) => p.author.handle)].map((p) => p.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [postIdsKey, hiddenPostIds, mutedHandles, subTab, campus, rankingEpoch]);
+  }, [postIdsKey, hiddenPostIds, mutedHandles, subTab, campus, rankingEpoch, followingKey, marketVolumeByPostId]);
 
   const filteredPosts = useMemo(() => {
     const byId = new Map(posts.map((p) => [p.id, p]));
@@ -467,6 +534,13 @@ export function PulseFeedView({
     }
     return out;
   }, [orderedIds, posts]);
+
+  const pulseVirtual = useVirtualList({
+    count: filteredPosts.length,
+    estimateSize: 250,
+    overscan: 6,
+    enabled: !openPostId,
+  });
 
   // Track thread detail open/close dwell for qualified views & positive affinity.
   useEffect(() => {
@@ -507,7 +581,7 @@ export function PulseFeedView({
       });
       obs.disconnect();
     };
-  }, [orderedIds, openPostId]);
+  }, [orderedIds, openPostId, pulseVirtual.startIndex, pulseVirtual.endIndex]);
 
   const activePost = openPostId
     ? posts.find((p) => p.id === openPostId || p.threadChildren?.some((c) => c.id === openPostId)) || null
@@ -1534,16 +1608,66 @@ export function PulseFeedView({
                 padding: '6px 0',
               }}
             />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid var(--border-hairline)', paddingTop: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderTop: '1px solid var(--border-hairline)', paddingTop: 10, gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
                   type="button"
-                  onClick={() => onOpenFullComposer?.()}
-                  aria-label="Add media"
+                  onClick={() => (onOpenFullComposerWithOptions ? onOpenFullComposerWithOptions({ text: quickDraft }) : onOpenFullComposer?.())}
+                  aria-label="Image"
+                  title="Add image or video"
                   style={{ width: 32, height: 32, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand)' }}
                 >
                   <ImageIcon size={19} weight="bold" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => (onOpenFullComposerWithOptions ? onOpenFullComposerWithOptions({ text: quickDraft, openPoll: true }) : onOpenFullComposer?.())}
+                  aria-label="Poll"
+                  title="Create poll"
+                  style={{ width: 32, height: 32, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand)' }}
+                >
+                  <ChartBar size={19} weight="bold" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onOpenFullComposerWithOptions ? onOpenFullComposerWithOptions({ text: quickDraft, openSchedule: true }) : onOpenFullComposer?.())}
+                  aria-label="Schedule"
+                  title="Schedule post"
+                  style={{ width: 32, height: 32, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand)' }}
+                >
+                  <CalendarBlank size={18} weight="bold" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onOpenFullComposerWithOptions ? onOpenFullComposerWithOptions({ text: quickDraft, location: campus }) : onOpenFullComposer?.())}
+                  aria-label="Location"
+                  title="Tag campus location"
+                  style={{ width: 32, height: 32, borderRadius: '50%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--brand)' }}
+                >
+                  <MapPin size={18} weight="bold" />
+                </button>
+                {onOpenDraftsManager && (
+                  <button
+                    type="button"
+                    onClick={onOpenDraftsManager}
+                    style={{
+                      height: 28,
+                      padding: '0 10px',
+                      borderRadius: 999,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      color: 'var(--ink-secondary)',
+                      background: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-hairline)',
+                    }}
+                  >
+                    <NotePencil size={13} weight="bold" color="var(--brand)" />
+                    <span>Drafts ({draftsCount + scheduledCount})</span>
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -1565,6 +1689,7 @@ export function PulseFeedView({
                   color: '#FFFFFF',
                   fontSize: 14,
                   fontWeight: 800,
+                  flexShrink: 0,
                 }}
               >
                 Post
@@ -1645,36 +1770,68 @@ export function PulseFeedView({
             Be the first to share something with your crowd on Kruz.
           </span>
         </div>
-      ) : filteredPosts.map((post) => (
-        <PulsePostCard
-          key={post.id}
-          post={post}
-          allPosts={posts}
-          currentUserHandle={currentUser.handle}
-          isPinned={post.id === pinnedPostId}
-          menuItems={buildPostMenuItems(post)}
-          onOpenPost={(id) => onOpenPost(id)}
-          onOpenQuotedPost={onOpenQuotedPost}
-          onOpenProfile={onOpenProfile}
-          onSearchHashtag={(t) => onToast(t)}
-          onOpenUrl={onOpenUrl}
-          onToggleLike={onToggleLike}
-          onToggleRepost={onToggleRepost}
-          onOpenRepostMenu={onOpenRepostMenu}
-          onToggleBookmark={onToggleBookmark}
-          onOpenPostMarket={onOpenPostMarket}
-          onOpenShareSheet={onOpenShareSheet}
-          onVotePoll={onVotePoll}
-          currentUserId={currentUserId}
-          activeSpaceId={activeSpaceId}
-          onJoinSpace={onJoinSpace}
-          onStartScheduledSpace={onStartScheduledSpace}
-          onToggleSpaceReminder={onToggleSpaceReminder}
-          onPlaySpaceReplay={onPlaySpaceReplay}
-          onOpenMedia={onOpenMedia}
-          onToast={onToast}
-        />
-      ))}
+      ) : (
+        <div ref={pulseVirtual.containerRef}>
+          {pulseVirtual.paddingTop > 0 && <div style={{ height: pulseVirtual.paddingTop }} aria-hidden="true" />}
+          {filteredPosts.slice(pulseVirtual.startIndex, pulseVirtual.endIndex).map((post, sliceIdx) => {
+            const realIdx = pulseVirtual.startIndex + sliceIdx;
+            return (
+              <div key={post.id} ref={pulseVirtual.measureElement(realIdx)}>
+                <PulsePostCard
+                  post={post}
+                  allPosts={posts}
+                  currentUserHandle={currentUser.handle}
+                  isPinned={post.id === pinnedPostId}
+                  menuItems={buildPostMenuItems(post)}
+                  onOpenPost={(id) => handleOpenPost(id)}
+                  onOpenQuotedPost={onOpenQuotedPost}
+                  onOpenProfile={onOpenProfile}
+                  onSearchHashtag={(t) => onToast(t)}
+                  onOpenUrl={onOpenUrl}
+                  onToggleLike={(id) => {
+                    kruzFeedTelemetry.onLearn(post.author.handle, inferPostTopics(post.topic, undefined, post.body), 5000, false, true);
+                    onToggleLike(id);
+                  }}
+                  onToggleRepost={(id) => {
+                    kruzFeedTelemetry.onLearn(post.author.handle, inferPostTopics(post.topic, undefined, post.body), 6000, false, true);
+                    onToggleRepost(id);
+                  }}
+                  onOpenRepostMenu={onOpenRepostMenu}
+                  onToggleBookmark={(id) => {
+                    kruzFeedTelemetry.onLearn(post.author.handle, inferPostTopics(post.topic, undefined, post.body), 6000, false, true);
+                    onToggleBookmark(id);
+                  }}
+                  onOpenPostMarket={onOpenPostMarket}
+                  onOpenShareSheet={onOpenShareSheet}
+                  onVotePoll={onVotePoll}
+                  currentUserId={currentUserId}
+                  activeSpaceId={activeSpaceId}
+                  onJoinSpace={onJoinSpace}
+                  onStartScheduledSpace={onStartScheduledSpace}
+                  onToggleSpaceReminder={onToggleSpaceReminder}
+                  onPlaySpaceReplay={onPlaySpaceReplay}
+                  onOpenMedia={onOpenMedia}
+                  onToast={onToast}
+                />
+              </div>
+            );
+          })}
+          {pulseVirtual.paddingBottom > 0 && <div style={{ height: pulseVirtual.paddingBottom }} aria-hidden="true" />}
+          {hasMore && onLoadMore && (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '14px 16px 24px' }}>
+              <button
+                type="button"
+                className="r-chip"
+                disabled={loadingMore}
+                onClick={onLoadMore}
+                style={{ height: 36, padding: '0 20px', fontSize: 13.5, fontWeight: 700 }}
+              >
+                {loadingMore ? 'Loading…' : 'Load more posts'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

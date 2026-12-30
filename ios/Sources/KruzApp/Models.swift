@@ -1254,7 +1254,7 @@ public struct KruzReceiptData: Identifiable, Hashable {
     public let note: String
 }
 
-// MARK: - Notifications, 14-Key Prefs & AI Privacy
+// MARK: - Notifications, 16-Key Prefs & AI Privacy
 
 public struct AiAgentSwitchItem: Identifiable, Hashable {
     public var id: String { key }
@@ -1280,6 +1280,7 @@ public struct NotificationPrefs: Codable, Hashable {
     public var campusHighlights: Bool = true
     public var walletMonetization: Bool = true
     public var accountAlerts: Bool = true
+    public var draftReminders: Bool = true
 
     public init(
         pushEnabled: Bool = true,
@@ -1296,7 +1297,8 @@ public struct NotificationPrefs: Codable, Hashable {
         liveSpaces: Bool = true,
         campusHighlights: Bool = true,
         walletMonetization: Bool = true,
-        accountAlerts: Bool = true
+        accountAlerts: Bool = true,
+        draftReminders: Bool = true
     ) {
         self.pushEnabled = pushEnabled
         self.posts = posts
@@ -1313,6 +1315,7 @@ public struct NotificationPrefs: Codable, Hashable {
         self.campusHighlights = campusHighlights
         self.walletMonetization = walletMonetization
         self.accountAlerts = accountAlerts
+        self.draftReminders = draftReminders
     }
 
     public func allowsKind(_ kind: String) -> Bool {
@@ -1321,16 +1324,17 @@ public struct NotificationPrefs: Codable, Hashable {
         case "mention", "reply", "comment", "comment_reply": return mentionsReplies
         case "like", "repost", "quote", "story_like", "comment_like": return likesReposts
         case "follow": return newFollowers
-        case "contact_joined": return contactJoined && newFollowers
+        case "contact_joined": return contactJoined
         case "message", "message_reaction", "pinned_message", "group_join": return directMessages
         case "vibe", "call": return vibeCalls
         case "live", "space": return liveSpaces
-        case "post": return posts && campusHighlights
+        case "post", "scheduled_published": return posts
         case "suggested_post", "suggested": return suggestedPosts
-        case "community_post": return communityPosts && campusHighlights
+        case "community_post": return communityPosts
         case "campus", "community_join": return campusHighlights
         case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward": return walletMonetization
-        case "verification", "affiliate", "account": return accountAlerts
+        case "verification", "affiliate", "account", "achievement": return accountAlerts
+        case "draft_reminder": return draftReminders
         default: return true
         }
     }
@@ -1352,6 +1356,7 @@ public struct NotificationPrefs: Codable, Hashable {
             "campus_highlights": campusHighlights,
             "wallet_monetization": walletMonetization,
             "account_alerts": accountAlerts,
+            "draft_reminders": draftReminders,
         ]
     }
 
@@ -1372,8 +1377,110 @@ public struct NotificationPrefs: Codable, Hashable {
             liveSpaces: (d["live_spaces"] as? Bool) ?? true,
             campusHighlights: (d["campus_highlights"] as? Bool) ?? true,
             walletMonetization: (d["wallet_monetization"] as? Bool) ?? true,
-            accountAlerts: (d["account_alerts"] as? Bool) ?? true
+            accountAlerts: (d["account_alerts"] as? Bool) ?? true,
+            draftReminders: (d["draft_reminders"] as? Bool) ?? true
         )
+    }
+}
+
+// MARK: - Drafts & Scheduled Posts
+
+public struct DraftMediaRef: Codable, Hashable {
+    public var url: String
+    public var type: String = "image"
+    public var altText: String = ""
+    public var thumbnailUrl: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case url, type
+        case altText = "alt_text"
+        case thumbnailUrl = "thumbnail_url"
+    }
+
+    public init(url: String, type: String = "image", altText: String = "", thumbnailUrl: String? = nil) {
+        self.url = url
+        self.type = type
+        self.altText = altText
+        self.thumbnailUrl = thumbnailUrl
+    }
+}
+
+public struct DraftThreadItem: Codable, Identifiable, Hashable {
+    public var id: String
+    public var text: String
+    public var mediaItems: [DraftMediaRef]
+
+    enum CodingKeys: String, CodingKey {
+        case id, text
+        case mediaItems = "media_items"
+    }
+
+    public init(id: String = UUID().uuidString, text: String = "", mediaItems: [DraftMediaRef] = []) {
+        self.id = id
+        self.text = text
+        self.mediaItems = mediaItems
+    }
+}
+
+public struct PostDraftItem: Identifiable, Hashable {
+    public let id: String
+    public var userId: String = ""
+    public var kind: String = "pulse" // "pulse" | "squad" | "reel"
+    public var threadItems: [DraftThreadItem] = []
+    public var title: String? = nil
+    public var communitySlug: String? = nil
+    public var flair: String? = nil
+    public var anonymousMask: Bool = false
+    public var pollOptions: [String] = []
+    public var pollDays: Int = 1
+    public var replyPolicy: String = "everyone"
+    public var locationTag: String? = nil
+    public var quotedPostId: String? = nil
+    public var quotedCommentId: String? = nil
+    public var subscriberOnly: Bool = false
+    public var soundTitle: String? = nil
+    public var durationSec: Int = 0
+    public var isLivePk: Bool = false
+    public var mediaItems: [DraftMediaRef] = []
+    public var scheduledForIso: String? = nil
+    public var reminderAtIso: String? = nil
+    public var lastRemindedAtIso: String? = nil
+    public var reminderCount: Int = 0
+    public var createdAtIso: String = ""
+    public var updatedAtIso: String = ""
+
+    public var previewText: String {
+        if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+        if let first = threadItems.first?.text.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty { return first }
+        if !mediaItems.isEmpty || threadItems.contains(where: { !$0.mediaItems.isEmpty }) { return "Media draft" }
+        return "Untitled draft"
+    }
+}
+
+public struct ScheduledPostItem: Identifiable, Hashable {
+    public let id: String
+    public var kind: String = "pulse" // "pulse" | "squad" | "reel"
+    public var title: String? = nil
+    public var body: String = ""
+    public var campus: String = DesignTokens.defaultCampus
+    public var communitySlug: String? = nil
+    public var flair: String? = nil
+    public var anonymousMask: Bool = false
+    public var replyPolicy: String = "everyone"
+    public var subscriberOnly: Bool = false
+    public var mediaItems: [PostMediaItem] = []
+    public var pollOptions: [String] = []
+    public var pollDays: Int = 1
+    public var soundTitle: String? = nil
+    public var scheduledForIso: String = ""
+    public var createdAtIso: String = ""
+    public var threadItemsCount: Int = 1
+
+    public var previewText: String {
+        let t = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { return t }
+        let b = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return b.isEmpty ? "Scheduled \(kind)" : b
     }
 }
 
@@ -1401,6 +1508,7 @@ public struct NotificationItem: Identifiable, Hashable {
     public var targetCommentId: String? = nil
     public var targetConversationId: String? = nil
     public var targetCommunitySlug: String? = nil
+    public var targetDraftId: String? = nil
     public var txType: String? = nil
 }
 

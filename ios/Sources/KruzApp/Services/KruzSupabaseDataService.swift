@@ -21,6 +21,8 @@ public struct KruzHydrationBundle {
     public var aiSwitches: [AiAgentSwitchItem] = KruzConfig.defaultAiSwitches
     public var bookmarkedComments: [BookmarkedCommentItem] = []
     public var moderationStatus: KruzAccountModerationModel? = nil
+    public var drafts: [PostDraftItem] = []
+    public var scheduledPosts: [ScheduledPostItem] = []
 }
 
 public enum KruzSupabaseDataService {
@@ -107,7 +109,7 @@ public enum KruzSupabaseDataService {
         }
 
         async let profRows = client.fetchTable("profiles", query: "select=*&id=eq.\(uid)&limit=1")
-        async let postsRows = client.fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&order=created_at.desc&limit=80")
+        async let postsRows = client.fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&order=published_at.desc.nullslast,created_at.desc&limit=80")
         async let myEngRows = client.fetchTable("post_engagements", query: "select=post_id,kind,note&user_id=eq.\(uid)")
         async let squadVoteRows = client.fetchTable("squad_votes", query: "select=post_id,vote&user_id=eq.\(uid)")
         async let pollVoteRows = client.fetchTable("poll_votes", query: "select=post_id,option_id&user_id=eq.\(uid)")
@@ -126,12 +128,17 @@ public enum KruzSupabaseDataService {
         async let bookmarkedCommentRows = client.callRPCArray("list_bookmarked_comments", body: ["p_limit": 50])
         async let marketPosRows = client.fetchTable("market_positions", query: "select=market_id,shares,avg_entry_kz,post_markets(post_id)&user_id=eq.\(uid)")
         async let modStatus = client.getMyModerationStatus()
+        async let draftsList = client.fetchMyDrafts()
+        async let scheduledList = client.fetchMyScheduledPosts()
 
         let (pArr, postsArr, engArr, svArr, pvArr, stArr, stViewArr, spArr, spRemArr, cArr, jcArr, nArr, callsArr, mutArr, txArr, monRes, chatsList, bcArr, mpArr, modRes) = await (
             profRows, postsRows, myEngRows, squadVoteRows, pollVoteRows, storiesRows, myStoryViewRows, spacesRows, spaceRemRows, commRows, joinedCommRows, notifRows, callsRows, mutualRows, txRows, monObj, chatsHydrated, bookmarkedCommentRows, marketPosRows, modStatus
         )
+        let (hydratedDrafts, hydratedScheduled) = await (draftsList, scheduledList)
         var bundle = KruzHydrationBundle()
         bundle.moderationStatus = modRes
+        bundle.drafts = hydratedDrafts
+        bundle.scheduledPosts = hydratedScheduled
         if let pRow = pArr.first {
             bundle.profile = parseProfile(pRow)
             if let np = pRow["notification_preferences"] as? [String: Any] {
@@ -150,11 +157,13 @@ public enum KruzSupabaseDataService {
         var likedIds = Set<String>()
         var repostedIds = Set<String>()
         var bookmarkedIds = Set<String>()
+        var hiddenIds = Set<String>()
         for row in engArr {
             guard let pid = optStr(row, "post_id"), let kind = optStr(row, "kind")?.lowercased() else { continue }
             if kind == "like" { likedIds.insert(pid) }
             else if kind == "repost" { repostedIds.insert(pid) }
             else if kind == "bookmark" { bookmarkedIds.insert(pid) }
+            else if kind == "hide" { hiddenIds.insert(pid) }
         }
         var squadVotes: [String: Int] = [:]
         for row in svArr {
@@ -191,7 +200,7 @@ public enum KruzSupabaseDataService {
             let rootIn = missingRootIds.prefix(50).joined(separator: ",")
             let extraRoots = await client.fetchTable(
                 "posts",
-                query: "select=*,author:profiles!posts_author_id_fkey(*)&id=in.(\(rootIn))"
+                query: "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&id=in.(\(rootIn))"
             )
             mergedPostsArr.append(contentsOf: extraRoots)
             pulseRootIds.append(contentsOf: extraRoots.compactMap { optStr($0, "id") })
@@ -201,7 +210,7 @@ public enum KruzSupabaseDataService {
             let childIn = uniqueRootIds.joined(separator: ",")
             threadChildRows = await client.fetchTable(
                 "posts",
-                query: "select=*,author:profiles!posts_author_id_fkey(*)&thread_root_id=in.(\(childIn))&order=thread_position.asc,created_at.asc"
+                query: "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&thread_root_id=in.(\(childIn))&order=thread_position.asc,created_at.asc"
             )
             let knownIds = Set(mergedPostsArr.compactMap { optStr($0, "id") })
             for child in threadChildRows {
@@ -242,13 +251,14 @@ public enum KruzSupabaseDataService {
         var squadList: [SquadThreadItem] = []
         var reelList: [ReelCardItem] = []
         for row in mergedPostsArr {
+            let pid = optStr(row, "id") ?? ""
+            if hiddenIds.contains(pid) { continue }
             if let authorDict = row["author"] as? [String: Any] {
                 if resolveEffectiveAccountStatus(authorDict) == "suspended" { continue }
                 let parsedAuthor = parseProfile(authorDict)
                 if !parsedAuthor.handle.isEmpty { KruzFastCache.shared.store(profile: parsedAuthor) }
             }
             let kind = (optStr(row, "kind") ?? "pulse").lowercased()
-            let pid = optStr(row, "id") ?? ""
             let cRows = commentsByPostId[pid] ?? []
             if kind == "squad" {
                 squadList.append(parseSquadThread(row, comments: cRows, squadVotes: squadVotes, bookmarkedIds: bookmarkedIds, repostedIds: repostedIds, joinedSlugs: joinedSlugs))
@@ -372,9 +382,9 @@ public enum KruzSupabaseDataService {
                 case "reply", "comment", "comment_reply": return "reply"
                 case "follow": return "follow"
                 case "space", "live": return "space"
-                case "post", "suggested_post", "suggested", "community_post", "campus", "community_join": return "campus"
+                case "post", "suggested_post", "suggested", "community_post", "campus", "community_join", "scheduled_published": return "campus"
                 case "tip", "transfer", "subscribe", "market_trade", "withdrawal", "kz_reward": return "wallet"
-                case "verification", "affiliate", "account", "system": return "account"
+                case "verification", "affiliate", "account", "system", "draft_reminder": return "account"
                 case "message", "message_reaction", "pinned_message", "group_join", "call", "vibe": return "chat"
                 default: return "social"
                 }
@@ -403,6 +413,7 @@ public enum KruzSupabaseDataService {
                 targetCommentId: optStr(row["metadata"] as? [String: Any], "comment_id") ?? optStr(extra, "comment_id"),
                 targetConversationId: optStr(row, "target_conversation_id"),
                 targetCommunitySlug: optStr(row, "target_community_slug"),
+                targetDraftId: optStr(row["metadata"] as? [String: Any], "draft_id") ?? optStr(extra, "draft_id"),
                 txType: optStr(extra, "tx_type") ?? optStr(row, "tx_type")
             )
         }
@@ -431,7 +442,22 @@ public enum KruzSupabaseDataService {
         let mediaItems = parseMediaArray(row)
 
         var poll: PulsePoll? = nil
-        if let pollArr = row["poll_options"] as? [[String: Any]], !pollArr.isEmpty {
+        if let pj = row["poll_json"] as? [String: Any],
+           let pollArr = pj["options"] as? [[String: Any]], !pollArr.isEmpty {
+            let opts = pollArr.enumerated().map { idx, o in
+                PulsePollOption(
+                    id: optStr(o, "id") ?? "opt_\(idx)",
+                    label: optStr(o, "label") ?? "Option \(idx + 1)",
+                    votes: optInt(o, "votes")
+                )
+            }
+            poll = PulsePoll(
+                id: id,
+                options: opts,
+                endsIn: optStr(pj, "ends_in") ?? optStr(row, "poll_ends_in") ?? "24h left",
+                selectedId: pollVotes[id]
+            )
+        } else if let pollArr = row["poll_options"] as? [[String: Any]], !pollArr.isEmpty {
             let opts = pollArr.enumerated().map { idx, o in
                 PulsePollOption(
                     id: optStr(o, "id") ?? "opt_\(idx)",
@@ -915,7 +941,7 @@ public enum KruzSupabaseDataService {
 
     private static func parseMediaArray(_ row: [String: Any]) -> [PostMediaItem] {
         var out: [PostMediaItem] = []
-        if let arr = row["media_items"] as? [[String: Any]] {
+        if let arr = (row["media_json"] as? [[String: Any]]) ?? (row["media_items"] as? [[String: Any]]) {
             for m in arr {
                 let u = optStr(m, "url")
                 let thumb = optStr(m, "thumbnail_url") ?? optStr(m, "thumbnailUrl")
@@ -1554,6 +1580,104 @@ public enum KruzSupabaseDataService {
             liked: optBool(o, "viewer_liked"),
             reposted: optBool(o, "viewer_reposted"),
             bookmarked: optBool(o, "viewer_bookmarked")
+        )
+    }
+
+    public static func parsePostDraft(_ row: [String: Any]) -> PostDraftItem? {
+        guard let id = optStr(row, "id") else { return nil }
+        var threadItems: [DraftThreadItem] = []
+        if let rawItems = row["thread_items_json"] as? [[String: Any]] {
+            threadItems = rawItems.map { item in
+                let mediaArr = ((item["media_items"] as? [[String: Any]]) ?? []).compactMap { m -> DraftMediaRef? in
+                    guard let u = optStr(m, "url") else { return nil }
+                    return DraftMediaRef(
+                        url: u,
+                        type: optStr(m, "type") ?? "image",
+                        altText: optStr(m, "alt_text") ?? "",
+                        thumbnailUrl: optStr(m, "thumbnail_url")
+                    )
+                }
+                return DraftThreadItem(
+                    id: optStr(item, "id") ?? UUID().uuidString,
+                    text: optStr(item, "text") ?? "",
+                    mediaItems: mediaArr
+                )
+            }
+        }
+        let mediaRefs: [DraftMediaRef] = ((row["media_json"] as? [[String: Any]]) ?? []).compactMap { m in
+            guard let u = optStr(m, "url") else { return nil }
+            return DraftMediaRef(
+                url: u,
+                type: optStr(m, "type") ?? "image",
+                altText: optStr(m, "alt_text") ?? "",
+                thumbnailUrl: optStr(m, "thumbnail_url")
+            )
+        }
+        var pollOpts: [String] = []
+        var pollDays = 1
+        if let pj = row["poll_json"] as? [String: Any] {
+            pollOpts = (pj["options"] as? [String]) ?? []
+            pollDays = optInt(pj, "days", fallback: 1)
+        }
+        return PostDraftItem(
+            id: id,
+            userId: optStr(row, "user_id") ?? "",
+            kind: (optStr(row, "kind") ?? "pulse").lowercased(),
+            threadItems: threadItems,
+            title: optStr(row, "title"),
+            communitySlug: optStr(row, "community_slug"),
+            flair: optStr(row, "flair"),
+            anonymousMask: optBool(row, "anonymous_mask"),
+            pollOptions: pollOpts,
+            pollDays: pollDays,
+            replyPolicy: optStr(row, "reply_policy") ?? "everyone",
+            locationTag: optStr(row, "location_tag"),
+            quotedPostId: optStr(row, "quoted_post_id"),
+            quotedCommentId: optStr(row, "quoted_comment_id"),
+            subscriberOnly: optBool(row, "subscriber_only"),
+            soundTitle: optStr(row, "sound_title"),
+            durationSec: optInt(row, "duration_sec"),
+            isLivePk: optBool(row, "is_live_pk"),
+            mediaItems: mediaRefs,
+            scheduledForIso: optStr(row, "scheduled_for"),
+            reminderAtIso: optStr(row, "reminder_at"),
+            lastRemindedAtIso: optStr(row, "last_reminded_at"),
+            reminderCount: optInt(row, "reminder_count"),
+            createdAtIso: optStr(row, "created_at") ?? "",
+            updatedAtIso: optStr(row, "updated_at") ?? ""
+        )
+    }
+
+    public static func parseScheduledPost(_ row: [String: Any]) -> ScheduledPostItem? {
+        guard let id = optStr(row, "id") else { return nil }
+        var pollOpts: [String] = []
+        if let pj = row["poll_json"] as? [String: Any] {
+            if let objArr = pj["options"] as? [[String: Any]] {
+                pollOpts = objArr.compactMap { optStr($0, "label") }
+            } else if let strArr = pj["options"] as? [String] {
+                pollOpts = strArr
+            }
+        } else if let arr = row["poll_options"] as? [[String: Any]] {
+            pollOpts = arr.compactMap { optStr($0, "label") }
+        }
+        return ScheduledPostItem(
+            id: id,
+            kind: (optStr(row, "kind") ?? "pulse").lowercased(),
+            title: optStr(row, "title"),
+            body: optStr(row, "body") ?? "",
+            campus: optStr(row, "campus") ?? DesignTokens.defaultCampus,
+            communitySlug: optStr(row, "community_slug"),
+            flair: optStr(row, "flair"),
+            anonymousMask: optBool(row, "anonymous_mask"),
+            replyPolicy: optStr(row, "reply_policy") ?? "everyone",
+            subscriberOnly: optBool(row, "subscriber_only"),
+            mediaItems: parseMediaArray(row),
+            pollOptions: pollOpts,
+            pollDays: 1,
+            soundTitle: optStr(row, "sound_title"),
+            scheduledForIso: optStr(row, "scheduled_for") ?? "",
+            createdAtIso: optStr(row, "created_at") ?? "",
+            threadItemsCount: 1
         )
     }
 

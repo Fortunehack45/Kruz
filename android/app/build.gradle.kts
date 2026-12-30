@@ -111,7 +111,7 @@ android {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
             all {
-                it.forkEvery = 1L
+                it.forkEvery = 16L
             }
         }
     }

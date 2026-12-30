@@ -3,11 +3,18 @@ package com.kruz.app.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
 
 /**
  * Production Supabase REST + Auth + RPC + Storage client for Kruz Android.
@@ -16,6 +23,29 @@ import java.net.URLEncoder
 object KruzSupabaseClient {
     const val SUPABASE_URL = "https://zdtajtdueppkadhjqvgb.supabase.co"
     const val PUBLISHABLE_KEY = "sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy"
+
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val uploadHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(180, TimeUnit.SECONDS)
+            .readTimeout(180, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+    }
 
     fun optClean(obj: JSONObject?, key: String): String? {
         if (obj == null || !obj.has(key) || obj.isNull(key)) return null
@@ -850,40 +880,30 @@ object KruzSupabaseClient {
             rawMime.startsWith("image/") -> "image/jpeg"
             else -> "image/jpeg"
         }
-        val url = URL("$SUPABASE_URL/storage/v1/object/kruz-media/$path")
+        val uploadUrl = "$SUPABASE_URL/storage/v1/object/kruz-media/$path"
+        val mediaType = cleanMime.toMediaType()
         runCatching {
             val stream = openStream() ?: return@runCatching null
             stream.use { input ->
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 20_000
-                    readTimeout = 180_000
-                    setRequestProperty("apikey", PUBLISHABLE_KEY)
-                    setRequestProperty("Authorization", "Bearer ${accessToken ?: PUBLISHABLE_KEY}")
-                    setRequestProperty("Content-Type", cleanMime)
-                    setRequestProperty("x-upsert", "true")
-                    if (contentLength in 1L..(100L * 1024L * 1024L)) {
-                        setFixedLengthStreamingMode(contentLength)
-                    } else {
-                        setChunkedStreamingMode(64 * 1024)
-                    }
-                }
-                try {
-                    var sentBytes = 0L
-                    var lastReportedPct = 0
-                    conn.outputStream.use { out ->
+                val body = object : RequestBody() {
+                    override fun contentType() = mediaType
+                    override fun contentLength(): Long =
+                        if (contentLength in 1L..(100L * 1024L * 1024L)) contentLength else -1L
+
+                    override fun writeTo(sink: BufferedSink) {
+                        var sentBytes = 0L
+                        var lastReportedPct = 0
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = input.read(buf)
                             if (n <= 0) break
-                            out.write(buf, 0, n)
+                            sink.write(buf, 0, n)
                             sentBytes += n
                             if (onProgress != null) {
                                 val pct = if (contentLength > 0L) {
                                     ((sentBytes * 95L) / contentLength).toInt().coerceIn(5, 95)
                                 } else {
-                                    ((lastReportedPct + 12).coerceAtMost(90))
+                                    (lastReportedPct + 12).coerceAtMost(90)
                                 }
                                 if (pct >= lastReportedPct + 8 || (lastReportedPct == 0 && pct > 0)) {
                                     lastReportedPct = pct
@@ -891,14 +911,20 @@ object KruzSupabaseClient {
                                 }
                             }
                         }
-                        out.flush()
                     }
+                }
+                val req = Request.Builder()
+                    .url(uploadUrl)
+                    .post(body)
+                    .header("apikey", PUBLISHABLE_KEY)
+                    .header("Authorization", "Bearer ${accessToken ?: PUBLISHABLE_KEY}")
+                    .header("x-upsert", "true")
+                    .build()
+                uploadHttpClient.newCall(req).execute().use { resp ->
                     onProgress?.invoke(98)
-                    if (conn.responseCode in 200..299) {
+                    if (resp.isSuccessful) {
                         "$SUPABASE_URL/storage/v1/object/public/kruz-media/$path"
                     } else null
-                } finally {
-                    conn.disconnect()
                 }
             }
         }.getOrNull()
@@ -995,6 +1021,210 @@ object KruzSupabaseClient {
             "delete_own_comment",
             JSONObject().put("p_comment_id", commentId),
         ).mapCatching { JSONObject(it) }
+
+    data class FeedPageResult(
+        val items: JSONArray,
+        val nextCursorTs: String?,
+        val nextCursorId: String?,
+        val hasMore: Boolean,
+    )
+
+    suspend fun fetchFeedPage(
+        kind: String = "pulse",
+        tab: String = "for-you",
+        campus: String = "ALL",
+        cursorTs: String? = null,
+        cursorId: String? = null,
+        limit: Int = 30,
+    ): Result<FeedPageResult> = rpc(
+        "fetch_feed_page",
+        JSONObject().apply {
+            put("p_kind", kind)
+            put("p_tab", tab)
+            put("p_campus", campus)
+            put("p_cursor_ts", cursorTs ?: JSONObject.NULL)
+            put("p_cursor_id", cursorId ?: JSONObject.NULL)
+            put("p_limit", limit.coerceIn(1, 60))
+        },
+    ).mapCatching { raw ->
+        val obj = JSONObject(raw)
+        FeedPageResult(
+            items = obj.optJSONArray("items") ?: JSONArray(),
+            nextCursorTs = optClean(obj, "next_cursor_ts"),
+            nextCursorId = optClean(obj, "next_cursor_id"),
+            hasMore = obj.optBoolean("has_more", false),
+        )
+    }
+
+    suspend fun fetchPublishedPosts(limit: Int = 80): JSONArray = fetchTable(
+        "posts",
+        "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&order=created_at.desc&limit=${limit.coerceIn(1, 150)}",
+    )
+
+    suspend fun fetchPostDrafts(limit: Int = 50): List<com.kruz.app.model.PostDraftItem> = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext emptyList()
+        val arr = fetchTable(
+            "post_drafts",
+            "select=*&user_id=eq.$uid&order=updated_at.desc&limit=${limit.coerceIn(1, 100)}",
+        )
+        buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(com.kruz.app.model.PostDraftItem.fromJson(it)) }
+            }
+        }
+    }
+
+    suspend fun fetchPostDraftById(draftId: String): com.kruz.app.model.PostDraftItem? = withContext(Dispatchers.IO) {
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(draftId)) return@withContext null
+        val arr = fetchTable("post_drafts", "select=*&id=eq.$draftId&limit=1")
+        arr.optJSONObject(0)?.let { com.kruz.app.model.PostDraftItem.fromJson(it) }
+    }
+
+    suspend fun savePostDraft(
+        draftId: String? = null,
+        kind: String = "pulse",
+        title: String? = null,
+        body: String = "",
+        communitySlug: String? = null,
+        flair: String? = null,
+        replyPolicy: String = "everyone",
+        mediaUrls: List<String> = emptyList(),
+        threadItems: List<com.kruz.app.model.DraftThreadItemPayload> = emptyList(),
+        pollJson: JSONObject? = null,
+        reminderAt: String? = null,
+    ): Result<com.kruz.app.model.PostDraftItem> = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext Result.failure(IllegalStateException("Sign in required"))
+        runCatching {
+            val cleanKind = when (kind.trim().lowercase()) {
+                "squad", "reel" -> kind.trim().lowercase()
+                else -> "pulse"
+            }
+            val effectiveThreadItems = if (threadItems.isNotEmpty()) {
+                threadItems
+            } else {
+                listOf(com.kruz.app.model.DraftThreadItemPayload(body = body, mediaUrls = mediaUrls))
+            }
+            val threadJsonArr = JSONArray().apply {
+                effectiveThreadItems.forEach { item ->
+                    val mediaItemsArr = JSONArray().apply {
+                        item.mediaUrls.forEach { url ->
+                            val isVid = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)
+                            put(
+                                JSONObject()
+                                    .put("url", url)
+                                    .put("type", if (isVid) "video" else "image")
+                                    .put("alt_text", JSONObject.NULL),
+                            )
+                        }
+                    }
+                    put(
+                        JSONObject()
+                            .put("text", item.body)
+                            .put("media_items", mediaItemsArr),
+                    )
+                }
+            }
+            val mediaJsonArr = JSONArray().apply {
+                mediaUrls.forEach { url ->
+                    val isVid = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(url)
+                    put(
+                        JSONObject()
+                            .put("url", url)
+                            .put("type", if (isVid) "video" else "image"),
+                    )
+                }
+            }
+            val payload = JSONObject()
+                .put("user_id", uid)
+                .put("kind", cleanKind)
+                .put("thread_items_json", threadJsonArr)
+                .put("title", title?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                .put("community_slug", communitySlug?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                .put("flair", flair?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                .put("reply_policy", com.kruz.app.model.PostDraftItem.normalizeDraftReplyPolicy(replyPolicy))
+                .put("media_json", mediaJsonArr)
+                .put("poll_json", pollJson ?: JSONObject.NULL)
+                .put("reminder_at", reminderAt?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                .put("updated_at", isoNowUtc())
+
+            val headers = mapOf("Prefer" to "return=representation")
+            val validId = draftId?.takeIf { Regex("^[0-9a-fA-F-]{36}$").matches(it) }
+            val savedObj = if (validId != null) {
+                val res = request(
+                    "PATCH",
+                    "$SUPABASE_URL/rest/v1/post_drafts?id=eq.$validId&user_id=eq.$uid",
+                    payload.toString(),
+                    accessToken,
+                    headers,
+                )
+                if (res.first !in 200..299) {
+                    throw IllegalStateException(parseErrorMessage(res.second, "Could not update draft."))
+                }
+                JSONArray(res.second).optJSONObject(0)
+                    ?: insertRow("post_drafts", payload)
+                    ?: throw IllegalStateException("Could not save draft.")
+            } else {
+                val res = request("POST", "$SUPABASE_URL/rest/v1/post_drafts", payload.toString(), accessToken, headers)
+                if (res.first !in 200..299) {
+                    throw IllegalStateException(parseErrorMessage(res.second, "Could not save draft."))
+                }
+                JSONArray(res.second).optJSONObject(0) ?: throw IllegalStateException("Could not save draft.")
+            }
+            com.kruz.app.model.PostDraftItem.fromJson(savedObj)
+        }
+    }
+
+    suspend fun deletePostDraft(draftId: String): Boolean = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext false
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(draftId)) return@withContext false
+        deleteRow("post_drafts", "id=eq.$draftId&user_id=eq.$uid")
+    }
+
+    suspend fun fetchMyScheduledPosts(limit: Int = 50): List<com.kruz.app.model.ScheduledPostItem> = withContext(Dispatchers.IO) {
+        val uid = currentUserId ?: return@withContext emptyList()
+        val arr = fetchTable(
+            "posts",
+            "select=id,kind,title,body,community_slug,flair,reply_policy,media_json,poll_json,scheduled_for,status,created_at&author_id=eq.$uid&status=eq.scheduled&deleted_at=is.null&order=scheduled_for.asc&limit=${limit.coerceIn(1, 100)}",
+        )
+        buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(com.kruz.app.model.ScheduledPostItem.fromJson(it)) }
+            }
+        }
+    }
+
+    suspend fun updateOwnScheduledPost(
+        postId: String,
+        body: String? = null,
+        title: String? = null,
+        scheduledForIso: String? = null,
+        mediaJson: JSONArray? = null,
+        pollJson: JSONObject? = null,
+        replyPolicy: String? = null,
+        communitySlug: String? = null,
+        flair: String? = null,
+    ): Result<JSONObject> = rpc(
+        "update_own_scheduled_post",
+        JSONObject().apply {
+            put("p_post_id", postId)
+            put("p_body", body ?: JSONObject.NULL)
+            put("p_title", title ?: JSONObject.NULL)
+            put("p_scheduled_for", scheduledForIso ?: JSONObject.NULL)
+            put("p_media_json", mediaJson ?: JSONObject.NULL)
+            put("p_poll_json", pollJson ?: JSONObject.NULL)
+            put(
+                "p_reply_policy",
+                replyPolicy?.let { com.kruz.app.model.PostDraftItem.normalizeDraftReplyPolicy(it) } ?: JSONObject.NULL,
+            )
+            put("p_community_slug", communitySlug ?: JSONObject.NULL)
+            put("p_flair", flair ?: JSONObject.NULL)
+        },
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun publishScheduledPostNow(postId: String): Result<JSONObject> = rpc(
+        "publish_scheduled_post_now",
+        JSONObject().put("p_post_id", postId),
+    ).mapCatching { JSONObject(it) }
 
     suspend fun fetchJoinedCommunitySlugs(): Set<String> = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext emptySet()
@@ -1437,7 +1667,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "posts",
-            "select=*,author:profiles!posts_author_id_fkey(*)&id=in.($inList)",
+            "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&id=in.($inList)",
         )
     }
 
@@ -1447,7 +1677,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "posts",
-            "select=*,author:profiles!posts_author_id_fkey(*)&thread_root_id=in.($inList)&order=thread_position.asc,created_at.asc",
+            "select=*,author:profiles!posts_author_id_fkey(*)&status=eq.published&deleted_at=is.null&thread_root_id=in.($inList)&order=thread_position.asc,created_at.asc",
         )
     }
 
@@ -1527,6 +1757,18 @@ object KruzSupabaseClient {
                         )
                     }
                 }
+                val blockedUsers = buildSet {
+                    val arr = obj.optJSONArray("blocked_user_ids")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
+                val hiddenPosts = buildSet {
+                    val arr = obj.optJSONArray("hidden_post_ids")
+                    if (arr != null) for (i in 0 until arr.length()) {
+                        arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                    }
+                }
                 com.kruz.app.core.KruzRankingSignals(
                     interests = ints,
                     campus = obj.optString("campus", ""),
@@ -1535,6 +1777,8 @@ object KruzSupabaseClient {
                     joinedSquads = squads,
                     topicWeights = topics,
                     authorSignals = authors,
+                    blockedUserIds = blockedUsers,
+                    hiddenPostIds = hiddenPosts,
                 )
             }
             .getOrNull()
@@ -2581,37 +2825,36 @@ object KruzSupabaseClient {
         body: JSONObject? = null,
     ): Result<JSONObject> = withContext(Dispatchers.IO) {
         val token = accessToken ?: return@withContext Result.failure(IllegalStateException("Sign in required"))
-        val conn = (URL("$RAILWAY_API_URL$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 20_000
-            setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("Content-Type", "application/json")
-            if (body != null) doOutput = true
-        }
         try {
-            if (body != null) {
-                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val reqBody = when {
+                body != null -> body.toString().toRequestBody(JSON_MEDIA_TYPE)
+                method.equals("POST", true) || method.equals("PUT", true) || method.equals("PATCH", true) ->
+                    "".toRequestBody(JSON_MEDIA_TYPE)
+                else -> null
             }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
-            if (code !in 200..299 || !json.optBoolean("ok", true)) {
-                return@withContext Result.failure(
-                    IllegalStateException(
-                        com.kruz.app.util.KruzErrorFormatter.friendly(
-                            json.optString("error"),
-                            "Something went wrong. Please try again.",
+            val req = Request.Builder()
+                .url("$RAILWAY_API_URL$path")
+                .method(method, reqBody)
+                .header("Authorization", "Bearer $token")
+                .header("Content-Type", "application/json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+                if (!resp.isSuccessful || !json.optBoolean("ok", true)) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            com.kruz.app.util.KruzErrorFormatter.friendly(
+                                json.optString("error"),
+                                "Something went wrong. Please try again.",
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
+                Result.success(json)
             }
-            Result.success(json)
         } catch (e: Exception) {
             Result.failure(e)
-        } finally {
-            runCatching { conn.disconnect() }
         }
     }
 
@@ -2793,56 +3036,46 @@ object KruzSupabaseClient {
         jsonBody: String?,
         bearerToken: String?,
     ): Pair<Int, String> {
-        val conn = (URL("$RAILWAY_API_URL$path").openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 10_000
-            readTimeout = 15_000
-            setRequestProperty("Content-Type", "application/json")
-            if (!bearerToken.isNullOrBlank()) {
-                setRequestProperty("Authorization", "Bearer $bearerToken")
-            }
-            if (jsonBody != null) doOutput = true
+        val reqBody = when {
+            jsonBody != null -> jsonBody.toRequestBody(JSON_MEDIA_TYPE)
+            method.equals("POST", true) || method.equals("PUT", true) || method.equals("PATCH", true) ->
+                "".toRequestBody(JSON_MEDIA_TYPE)
+            else -> null
         }
-        return try {
-            if (jsonBody != null) {
-                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
-            }
-            val code = conn.responseCode
-            val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = runCatching { rawStream?.use { it.readBytes().toString(Charsets.UTF_8) } }.getOrNull().orEmpty()
-            code to text
-        } finally {
-            runCatching { conn.disconnect() }
+        val builder = Request.Builder()
+            .url("$RAILWAY_API_URL$path")
+            .method(method, reqBody)
+            .header("Content-Type", "application/json")
+        if (!bearerToken.isNullOrBlank()) {
+            builder.header("Authorization", "Bearer $bearerToken")
+        }
+        httpClient.newCall(builder.build()).execute().use { resp ->
+            return resp.code to resp.body?.string().orEmpty()
         }
     }
 
     private fun tryRefreshSessionBlocking(): Boolean = synchronized(refreshLock) {
         val ctx = appContextRef ?: return@synchronized false
         val rt = refreshToken ?: return@synchronized false
-        val conn = runCatching {
-            (URL("$SUPABASE_URL/auth/v1/token?grant_type=refresh_token").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 10_000
-                doOutput = true
-                setRequestProperty("apikey", PUBLISHABLE_KEY)
-                setRequestProperty("Content-Type", "application/json")
-            }
-        }.getOrNull() ?: return@synchronized false
+        val payload = JSONObject().put("refresh_token", rt).toString()
+        val req = Request.Builder()
+            .url("$SUPABASE_URL/auth/v1/token?grant_type=refresh_token")
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .header("apikey", PUBLISHABLE_KEY)
+            .header("Content-Type", "application/json")
+            .build()
         return@synchronized try {
-            val payload = JSONObject().put("refresh_token", rt).toString()
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-                val json = JSONObject(text)
-                saveSession(ctx, json)
-                upsertSavedAccount(ctx)
-                isSignedIn
-            } else false
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val text = resp.body?.string().orEmpty()
+                    val json = JSONObject(text)
+                    saveSession(ctx, json)
+                    upsertSavedAccount(ctx)
+                    isSignedIn
+                } else false
+            }
         } catch (_: Exception) {
             false
-        } finally {
-            runCatching { conn.disconnect() }
         }
     }
 
@@ -2857,45 +3090,41 @@ object KruzSupabaseClient {
         var activeBearer = bearerToken
         val maxAttempts = 2
         for (attempt in 1..maxAttempts) {
-            val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 10_000
-                readTimeout = 14_000
-                setRequestProperty("apikey", PUBLISHABLE_KEY)
-                setRequestProperty("Authorization", "Bearer ${activeBearer ?: PUBLISHABLE_KEY}")
-                setRequestProperty("Content-Type", "application/json")
-                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
-                if (jsonBody != null) doOutput = true
+            val reqBody = when {
+                jsonBody != null -> jsonBody.toRequestBody(JSON_MEDIA_TYPE)
+                method.equals("POST", true) || method.equals("PUT", true) || method.equals("PATCH", true) ->
+                    "".toRequestBody(JSON_MEDIA_TYPE)
+                else -> null
             }
+            val builder = Request.Builder()
+                .url(urlString)
+                .method(method, reqBody)
+                .header("apikey", PUBLISHABLE_KEY)
+                .header("Authorization", "Bearer ${activeBearer ?: PUBLISHABLE_KEY}")
+                .header("Content-Type", "application/json")
+            extraHeaders.forEach { (k, v) -> builder.header(k, v) }
             try {
-                if (jsonBody != null) {
-                    conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
-                }
-                val code = conn.responseCode
-                val rawStream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val rawBytes = runCatching { rawStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
-                if (
-                    code == 401 &&
-                    attempt == 1 &&
-                    !activeBearer.isNullOrBlank() &&
-                    activeBearer != PUBLISHABLE_KEY &&
-                    !urlString.contains("/auth/v1/")
-                ) {
-                    conn.disconnect()
-                    if (tryRefreshSessionBlocking()) {
-                        activeBearer = accessToken
-                        continue
+                var retryAfterRefresh = false
+                val resultPair = httpClient.newCall(builder.build()).execute().use { resp ->
+                    val code = resp.code
+                    val text = resp.body?.string().orEmpty()
+                    if (
+                        code == 401 &&
+                        attempt == 1 &&
+                        !activeBearer.isNullOrBlank() &&
+                        activeBearer != PUBLISHABLE_KEY &&
+                        !urlString.contains("/auth/v1/")
+                    ) {
+                        if (tryRefreshSessionBlocking()) {
+                            activeBearer = accessToken
+                            retryAfterRefresh = true
+                            return@use null
+                        }
                     }
+                    code to text
                 }
-                val isGzip = rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()
-                val text = if (isGzip) {
-                    runCatching {
-                        java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(rawBytes)).use { it.readBytes().toString(Charsets.UTF_8) }
-                    }.getOrElse { String(rawBytes, Charsets.UTF_8) }
-                } else {
-                    String(rawBytes, Charsets.UTF_8)
-                }
-                return code to text
+                if (retryAfterRefresh) continue
+                if (resultPair != null) return resultPair
             } catch (e: Exception) {
                 lastError = e
                 if (attempt < maxAttempts && isNetworkError(e)) {
@@ -2903,8 +3132,6 @@ object KruzSupabaseClient {
                     continue
                 }
                 throw e
-            } finally {
-                runCatching { conn.disconnect() }
             }
         }
         throw lastError ?: java.io.IOException("Network request failed")

@@ -140,6 +140,28 @@ class KruzRustEngineTest {
     }
 
     @Test
+    fun v16_dwell_secs_15_smoothing_is_continuous() {
+        val baseInput = ForYouRankInputV16(
+            likes = 20.0,
+            replies = 4.0,
+            reposts = 2.0,
+            views = 150.0,
+            ageHours = 3.0,
+            affinity = 1.0,
+            skips = 3.0,
+        )
+        val at149 = KruzRustEngine.rankForYouV16(baseInput.copy(dwellSecs = 1.49))
+        val at150 = KruzRustEngine.rankForYouV16(baseInput.copy(dwellSecs = 1.5))
+        val at151 = KruzRustEngine.rankForYouV16(baseInput.copy(dwellSecs = 1.51))
+        val at200 = KruzRustEngine.rankForYouV16(baseInput.copy(dwellSecs = 2.0))
+        val at050 = KruzRustEngine.rankForYouV16(baseInput.copy(dwellSecs = 0.5))
+
+        assertTrue("Dwell boost at 1.49 must be close to 1.5 (smooth): $at149 vs $at150", abs(at150 - at149) < 0.25)
+        assertTrue("Dwell boost at 1.51 must be close to 1.5 (smooth): $at151 vs $at150", abs(at151 - at150) < 0.25)
+        assertTrue("Monotonic increase from 0.5s skip -> 1.5s neutral -> 2.0s dwell", at050 < at149 && at149 <= at150 && at150 <= at151 && at151 < at200)
+    }
+
+    @Test
     fun leap_year_and_month_days_are_exact() {
         assertTrue(isGregorianLeapYear(2000))
         assertFalse(isGregorianLeapYear(1900))

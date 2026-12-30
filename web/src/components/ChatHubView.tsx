@@ -227,6 +227,7 @@ interface ChatHubViewProps {
   onOpenSharedPost?: (postId: string, postKind: string) => void;
   onSendMoneyInChat?: (thread: ChatThread) => void;
   onStartConversationCall?: (thread: ChatThread, callType: 'voice' | 'video') => void;
+  onLoadOlderMessages?: (threadId: string) => Promise<boolean>;
   onOpenWallet?: () => void;
   onToast?: (msg: string) => void;
 }
@@ -275,9 +276,21 @@ export function ChatHubView({
   onOpenSharedPost,
   onSendMoneyInChat,
   onStartConversationCall,
+  onLoadOlderMessages,
   onOpenWallet,
   onToast,
 }: ChatHubViewProps) {
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [noMoreOlderMap, setNoMoreOlderMap] = useState<Record<string, boolean>>({});
+  const stagedPreviewUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    return () => {
+      if (stagedPreviewUrlRef.current) {
+        URL.revokeObjectURL(stagedPreviewUrlRef.current);
+        stagedPreviewUrlRef.current = null;
+      }
+    };
+  }, []);
   const [selectedServerId, setSelectedServerId] = useState<string>('dm');
   const [openThreadId, setOpenThreadId] = useState<string | null>(initialThreadId);
   useEffect(() => {
@@ -396,8 +409,10 @@ export function ChatHubView({
 
   const handleChatFilePick = (file: File | undefined, kind: 'image' | 'video') => {
     if (!file || !openThread || !onSendRichMessage) return;
-    if (stagedMedia) URL.revokeObjectURL(stagedMedia.previewUrl);
-    setStagedMedia({ file, previewUrl: URL.createObjectURL(file), kind });
+    if (stagedPreviewUrlRef.current) URL.revokeObjectURL(stagedPreviewUrlRef.current);
+    const previewUrl = URL.createObjectURL(file);
+    stagedPreviewUrlRef.current = previewUrl;
+    setStagedMedia({ file, previewUrl, kind });
     setShowAttach(false);
   };
 
@@ -1142,6 +1157,35 @@ export function ChatHubView({
             <div className="kchat-day-pill-wrap">
               <span className="kchat-day-pill">Today</span>
             </div>
+
+            {openThread && onLoadOlderMessages && messages.length >= 40 && !noMoreOlderMap[openThread.id] && (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 10px' }}>
+                <button
+                  type="button"
+                  disabled={loadingOlder}
+                  onClick={async () => {
+                    setLoadingOlder(true);
+                    const hasMore = await onLoadOlderMessages(openThread.id);
+                    setLoadingOlder(false);
+                    if (!hasMore) {
+                      setNoMoreOlderMap((prev) => ({ ...prev, [openThread.id]: true }));
+                    }
+                  }}
+                  style={{
+                    height: 30,
+                    padding: '0 14px',
+                    borderRadius: 999,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  {loadingOlder ? 'Loading…' : 'Load older messages'}
+                </button>
+              </div>
+            )}
 
             {messages.map((m, idx) => {
               if (m.sender === 'system') {

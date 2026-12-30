@@ -741,6 +741,11 @@ fun SettingsPrivacySheet(
                             "Account status, verification & organization badges",
                             notifPrefs.accountAlerts,
                         ) { onUpdateNotifPrefs(notifPrefs.copy(accountAlerts = it)) }
+                        SettingsToggleItem(
+                            "Draft reminders",
+                            "Reminders for saved drafts you scheduled to finish later",
+                            notifPrefs.draftReminders,
+                        ) { onUpdateNotifPrefs(notifPrefs.copy(draftReminders = it)) }
 
                         SectionHeading("Contacts & Discovery")
                         val contactsCtx = androidx.compose.ui.platform.LocalContext.current

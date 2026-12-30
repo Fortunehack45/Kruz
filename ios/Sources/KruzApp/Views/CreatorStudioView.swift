@@ -9,19 +9,63 @@ struct CreatorStudioView: View {
     let followersCount: Int
     @Binding var marketAssets: [PostMarketAssetItem]
     @Binding var kzBalance: Double
+    @Binding var drafts: [PostDraftItem]
+    @Binding var scheduledPosts: [ScheduledPostItem]
+    var draftRemindersEnabled: Bool = true
     let monetizationStatus: MonetizationStatusModel
     let onOpenWallet: () -> Void
     let onOpenPremium: () -> Void
     let onOpenMarketAsset: (PostMarketAssetItem) -> Void
+    var onEditDraft: (PostDraftItem) -> Void = { _ in }
+    var onEditScheduled: (ScheduledPostItem) -> Void = { _ in }
+    var onRefreshHydration: () -> Void = {}
     let onToast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.kruzLayoutMode) private var layoutMode
 
-    @State private var section = "analytics" // "analytics" | "market" | "academy" | "payouts"
+    @State private var section = "analytics" // "analytics" | "drafts" | "market" | "academy" | "payouts"
     @State private var range = "28D"
     @State private var remoteTotals: [String: Any]? = nil
     @State private var seriesPoints: [Double] = []
     @State private var loading = false
+
+    init(
+        palette: KruzPalette,
+        currentTier: SubscriptionTier,
+        posts: [PulsePostItem],
+        followersCount: Int,
+        marketAssets: Binding<[PostMarketAssetItem]>,
+        kzBalance: Binding<Double>,
+        drafts: Binding<[PostDraftItem]> = .constant([]),
+        scheduledPosts: Binding<[ScheduledPostItem]> = .constant([]),
+        draftRemindersEnabled: Bool = true,
+        monetizationStatus: MonetizationStatusModel,
+        onOpenWallet: @escaping () -> Void,
+        onOpenPremium: @escaping () -> Void,
+        onOpenMarketAsset: @escaping (PostMarketAssetItem) -> Void,
+        onEditDraft: @escaping (PostDraftItem) -> Void = { _ in },
+        onEditScheduled: @escaping (ScheduledPostItem) -> Void = { _ in },
+        onRefreshHydration: @escaping () -> Void = {},
+        onToast: @escaping (String) -> Void
+    ) {
+        self.palette = palette
+        self.currentTier = currentTier
+        self.posts = posts
+        self.followersCount = followersCount
+        self._marketAssets = marketAssets
+        self._kzBalance = kzBalance
+        self._drafts = drafts
+        self._scheduledPosts = scheduledPosts
+        self.draftRemindersEnabled = draftRemindersEnabled
+        self.monetizationStatus = monetizationStatus
+        self.onOpenWallet = onOpenWallet
+        self.onOpenPremium = onOpenPremium
+        self.onOpenMarketAsset = onOpenMarketAsset
+        self.onEditDraft = onEditDraft
+        self.onEditScheduled = onEditScheduled
+        self.onRefreshHydration = onRefreshHydration
+        self.onToast = onToast
+    }
 
     private var viewsCount: Int { (remoteTotals?["views"] as? Int) ?? posts.reduce(0) { $0 + $1.views } }
     private var likesCount: Int { (remoteTotals?["likes"] as? Int) ?? posts.reduce(0) { $0 + $1.likes } }
@@ -37,7 +81,8 @@ struct CreatorStudioView: View {
             VStack(spacing: 0) {
                 Picker("Studio section", selection: $section) {
                     Text("Analytics").tag("analytics")
-                    Text("Post Market").tag("market")
+                    Text("Drafts").tag("drafts")
+                    Text("Market").tag("market")
                     Text("Payouts").tag("payouts")
                     Text("Academy").tag("academy")
                 }
@@ -45,15 +90,34 @@ struct CreatorStudioView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
-                ScrollView {
-                    if section == "analytics" {
-                        analyticsSection
-                    } else if section == "market" {
-                        marketSection
-                    } else if section == "payouts" {
-                        payoutsSection
-                    } else {
-                        academySection
+                if section == "drafts" {
+                    DraftsScheduledView(
+                        palette: palette,
+                        drafts: $drafts,
+                        scheduledPosts: $scheduledPosts,
+                        draftRemindersEnabled: draftRemindersEnabled,
+                        onEditDraft: { draft in
+                            dismiss()
+                            onEditDraft(draft)
+                        },
+                        onEditScheduled: { sched in
+                            dismiss()
+                            onEditScheduled(sched)
+                        },
+                        onRefresh: onRefreshHydration,
+                        onToast: onToast
+                    )
+                } else {
+                    ScrollView {
+                        if section == "analytics" {
+                            analyticsSection
+                        } else if section == "market" {
+                            marketSection
+                        } else if section == "payouts" {
+                            payoutsSection
+                        } else {
+                            academySection
+                        }
                     }
                 }
             }

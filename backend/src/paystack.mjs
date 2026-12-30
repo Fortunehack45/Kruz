@@ -94,6 +94,7 @@ async function paystackRequest(method, path, body) {
       'Content-Type': 'application/json',
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(5000),
   });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.status === false) {

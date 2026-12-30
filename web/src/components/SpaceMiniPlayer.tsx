@@ -9,6 +9,7 @@ import {
   Waveform,
   X,
 } from '@phosphor-icons/react';
+import { supabase } from '../services/supabase';
 import {
   getSpaceRoomState,
   moderateSpaceParticipant,
@@ -216,7 +217,7 @@ export function SpaceMiniPlayer({
   useEffect(() => {
     if (!isUuidSpace || !expanded) return;
     let active = true;
-    const poll = async () => {
+    const refreshState = async () => {
       const res = await getSpaceRoomState(space.id);
       if (!active || !res || !res.ok) return;
       if (res.status === 'ended' && !isHost) {
@@ -243,11 +244,47 @@ export function SpaceMiniPlayer({
       }
       firstPollRef.current = false;
     };
-    void poll();
-    const t = window.setInterval(() => { void poll(); }, 2500);
+    void refreshState();
+
+    const channel = supabase
+      .channel(`space-room-${space.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'space_participants', filter: `space_id=eq.${space.id}` },
+        () => { void refreshState(); },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'space_messages', filter: `space_id=eq.${space.id}` },
+        () => { void refreshState(); },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'space_reactions', filter: `space_id=eq.${space.id}` },
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          if (row?.id && !seenRxRef.current.has(String(row.id))) {
+            seenRxRef.current.add(String(row.id));
+            spawnFloatingEmoji(String(row.emoji || '🔥'), row.user_id ? String(row.user_id) : undefined);
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'audio_spaces', filter: `id=eq.${space.id}` },
+        (payload) => {
+          const row = payload.new as Record<string, any> | undefined;
+          if (row && (row.status === 'ended' || row.is_live === false) && !isHost) {
+            onToast('This Space has ended');
+            onLeave();
+          }
+        },
+      )
+      .subscribe();
+
     return () => {
       active = false;
-      window.clearInterval(t);
+      void supabase.removeChannel(channel);
     };
   }, [space.id, isUuidSpace, expanded, currentUserId, isHost]);
 

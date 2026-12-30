@@ -1,7 +1,11 @@
 import type { AiAgentSwitch, CampusInfo, UserProfile } from '../types';
-import { NIGERIAN_UNIVERSITIES } from '../data/nigerianUniversities';
 
-export const CAMPUS_DIRECTORY: CampusInfo[] = NIGERIAN_UNIVERSITIES;
+export const CAMPUS_DIRECTORY: CampusInfo[] = [];
+
+export async function loadCampusDirectory(): Promise<CampusInfo[]> {
+  const mod = await import('../data/nigerianUniversities');
+  return mod.NIGERIAN_UNIVERSITIES;
+}
 
 export const SEVEN_DAY_KZ_REWARDS = [
   { day: 1, reward: 10 },

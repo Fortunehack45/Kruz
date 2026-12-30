@@ -204,7 +204,7 @@ object TestFixtures {
             anonymousMask = true,
             title = "Accidentally matched with my coursemate on VibeMatch at 2am",
             body = "We talked about our strict lecturer for 20 minutes before he spotted my faculty lanyard.",
-            score = 842, joined = false, reposts = 112, commentCount = 80,
+            score = 842, joined = true, reposts = 112, commentCount = 80,
             comments = listOf(
                 SquadCommentItem(
                     id = "sc1", author = "Masked Hawk #119", campus = "OAU", timeAgo = "14m",

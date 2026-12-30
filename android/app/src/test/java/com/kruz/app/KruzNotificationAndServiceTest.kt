@@ -16,6 +16,8 @@ import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import com.kruz.app.model.ChatThreadItem
 import com.kruz.app.model.NotificationPrefs
+import com.kruz.app.model.PostDraftItem
+import com.kruz.app.model.ScheduledPostItem
 import com.kruz.app.push.KruzIncomingCallService
 import com.kruz.app.push.KruzNotificationActionReceiver
 import com.kruz.app.push.KruzNotificationHelper
@@ -101,28 +103,49 @@ class KruzNotificationAndServiceTest {
             posts = false,
             suggestedPosts = false,
             communityPosts = true,
-            campusHighlights = true,
+            campusHighlights = false,
             profileVisits = false,
+            newFollowers = false,
+            contactJoined = true,
+            draftReminders = false,
         )
         assertFalse(prefs.allowsKind("post"))
+        assertFalse(prefs.allowsKind("scheduled_published"))
         assertFalse(prefs.allowsKind("suggested_post"))
         assertFalse(prefs.allowsKind("suggested"))
-        assertTrue(prefs.allowsKind("community_post"))
-        assertTrue(prefs.allowsKind("campus"))
+        assertTrue("community_posts should be decoupled from campus_highlights", prefs.allowsKind("community_post"))
+        assertFalse(prefs.allowsKind("campus"))
         assertFalse(prefs.allowsKind("profile_visit"))
+        assertFalse(prefs.allowsKind("follow"))
+        assertTrue("contact_joined should be decoupled from new_followers", prefs.allowsKind("contact_joined"))
+        assertFalse(prefs.allowsKind("draft_reminder"))
         assertTrue(prefs.allowsKind("call"))
         assertTrue(prefs.allowsKind("message"))
 
-        val roundtrip = NotificationPrefs.fromJson(prefs.toJson())
+        val json = prefs.toJson()
+        val expectedKeys = setOf(
+            "push_enabled", "posts", "suggested_posts", "community_posts",
+            "mentions_replies", "likes_reposts", "new_followers", "contact_joined",
+            "profile_visits", "direct_messages", "vibe_calls", "live_spaces",
+            "campus_highlights", "wallet_monetization", "account_alerts", "draft_reminders",
+        )
+        assertEquals(16, expectedKeys.size)
+        for (k in expectedKeys) {
+            assertTrue("Missing notification_preferences key: $k", json.has(k))
+        }
+
+        val roundtrip = NotificationPrefs.fromJson(json)
         assertEquals(prefs, roundtrip)
 
-        // Legacy JSON without new keys defaults posts/suggestedPosts/communityPosts to true
+        // Legacy JSON without new keys defaults posts/suggestedPosts/communityPosts/contactJoined/draftReminders to true
         val legacy = NotificationPrefs.fromJson(
             JSONObject().put("push_enabled", true).put("likes_reposts", false),
         )
         assertTrue(legacy.posts)
         assertTrue(legacy.suggestedPosts)
         assertTrue(legacy.communityPosts)
+        assertTrue(legacy.contactJoined)
+        assertTrue(legacy.draftReminders)
         assertFalse(legacy.likesReposts)
 
         // ChatThreadItem default muted is false for backward compatibility
@@ -725,5 +748,105 @@ class KruzNotificationAndServiceTest {
         assertEquals("uid-1", com.kruz.app.data.KruzSupabaseClient.currentUserId)
         assertEquals("tok-1", com.kruz.app.data.KruzSupabaseClient.accessToken)
         assertEquals("ref-1", com.kruz.app.data.KruzSupabaseClient.refreshToken)
+    }
+
+    @Test
+    fun draftReminderAndScheduledPublishedNotifications_buildExpectedIntentsAndActions() {
+        val draftId = "99999999-9999-4999-8999-999999999999"
+        val draftNotif = KruzNotificationHelper.buildRichNotification(
+            context = context,
+            data = mapOf(
+                "notification_id" to "n-draft-1",
+                "kind" to "draft_reminder",
+                "draft_id" to draftId,
+                "draft_kind" to "squad",
+                "title" to "Draft reminder",
+                "body" to "Finish your k/tech-ng thread",
+            ),
+        )
+        val draftShadow = shadowOf(draftNotif.contentIntent)
+        assertTrue(draftShadow.isActivityIntent)
+        assertEquals("draft_reminder", draftShadow.savedIntent.getStringExtra(KruzNotificationHelper.EXTRA_NOTIF_KIND))
+        assertEquals(draftId, draftShadow.savedIntent.getStringExtra(KruzNotificationHelper.EXTRA_DRAFT_ID))
+        assertEquals("squad", draftShadow.savedIntent.getStringExtra(KruzNotificationHelper.EXTRA_DRAFT_KIND))
+        assertEquals(listOf("Resume Draft"), draftNotif.actions.map { it.title.toString() })
+
+        val draftUri = buildNotificationLaunchUri(
+            kind = "draft_reminder",
+            draftId = draftId,
+            draftKind = "squad",
+            recipientUserId = "uid-acct-b",
+        )
+        assertEquals("kruz://shortcut/draft/$draftId?kind=squad&acct=uid-acct-b", draftUri?.toString())
+
+        val postId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        val schedNotif = KruzNotificationHelper.buildRichNotification(
+            context = context,
+            data = mapOf(
+                "notification_id" to "n-sched-1",
+                "kind" to "scheduled_published",
+                "post_id" to postId,
+                "post_kind" to "pulse",
+                "title" to "Scheduled post published",
+                "body" to "Your scheduled post is now live",
+            ),
+        )
+        assertEquals(listOf("View Post"), schedNotif.actions.map { it.title.toString() })
+        val schedShadow = shadowOf(schedNotif.contentIntent)
+        assertEquals(postId, schedShadow.savedIntent.getStringExtra(KruzNotificationHelper.EXTRA_TARGET_POST_ID))
+    }
+
+    @Test
+    fun postDraftAndScheduledPostSerialization_handlesSupabaseJsonShapes() {
+        val rawDraft = JSONObject()
+            .put("id", "d-1")
+            .put("kind", "squad")
+            .put("title", "Weekend hackathon")
+            .put("community_slug", "k/tech-ng")
+            .put("reply_policy", "mentioned")
+            .put("reminder_at", "2026-12-30T10:00:00Z")
+            .put(
+                "thread_items_json",
+                JSONArray().put(
+                    JSONObject()
+                        .put("text", "Sign up before Friday")
+                        .put("media_items", JSONArray().put(JSONObject().put("url", "https://cdn.example/a.jpg").put("type", "image"))),
+                ),
+            )
+        val parsedDraft = PostDraftItem.fromJson(rawDraft)
+        assertEquals("squad", parsedDraft.kind)
+        assertEquals("Weekend hackathon", parsedDraft.title)
+        assertEquals("Sign up before Friday", parsedDraft.body)
+        assertEquals("mentions", parsedDraft.replyPolicy)
+        assertEquals(listOf("https://cdn.example/a.jpg"), parsedDraft.mediaUrls)
+        assertTrue(parsedDraft.reminderEnabled)
+
+        val draftRoundtrip = PostDraftItem.fromJson(parsedDraft.toJson())
+        assertEquals(parsedDraft, draftRoundtrip)
+
+        // Verify canonical DraftThreadItemPayload serialization uses "text" + "media_items"
+        val itemJson = parsedDraft.threadItems.first().toJson()
+        assertEquals("Sign up before Friday", itemJson.getString("text"))
+        assertEquals("https://cdn.example/a.jpg", itemJson.getJSONArray("media_items").getJSONObject(0).getString("url"))
+        assertEquals("image", itemJson.getJSONArray("media_items").getJSONObject(0).getString("type"))
+
+        // Verify KruzRankingSignals tracks blockedUserIds and hiddenPostIds
+        val sig = com.kruz.app.core.KruzRankingSignals(
+            blockedUserIds = setOf("blk-u1"),
+            hiddenPostIds = setOf("hid-p1"),
+        )
+        assertTrue("blk-u1" in sig.blockedUserIds)
+        assertTrue("hid-p1" in sig.hiddenPostIds)
+
+        val rawSched = JSONObject()
+            .put("id", "s-1")
+            .put("kind", "pulse")
+            .put("body", "Morning update")
+            .put("reply_policy", "mentions")
+            .put("scheduled_for", "2026-12-31T09:00:00Z")
+            .put("status", "scheduled")
+            .put("media_json", JSONArray().put(JSONObject().put("url", "https://cdn.example/b.jpg")))
+        val parsedSched = ScheduledPostItem.fromJson(rawSched)
+        assertEquals(parsedSched, ScheduledPostItem.fromJson(parsedSched.toJson()))
     }
 }

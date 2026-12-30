@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualList } from '../hooks/useVirtualList';
 import { rankSquadsV16Batch } from '../engine/rustCore';
 import {
   computeTopicAffinityInputs,
@@ -638,9 +639,39 @@ export function SquadsView({
   ];
 
   const squadIdsKey = useMemo(() => posts.map((p) => p.id).join(','), [posts]);
+  const savedDesktopScrollYRef = useRef<number>(0);
+  const wasPostOpenRef = useRef<boolean>(false);
+  const handleOpenPost = (id: string | null) => {
+    if (id && !openPostId && typeof window !== 'undefined' && window.innerWidth >= 768) {
+      savedDesktopScrollYRef.current = window.scrollY || 0;
+    }
+    onOpenPost(id);
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 768) return;
+    if (openPostId && !wasPostOpenRef.current) {
+      if (savedDesktopScrollYRef.current === 0 && window.scrollY > 0) {
+        savedDesktopScrollYRef.current = window.scrollY;
+      }
+      wasPostOpenRef.current = true;
+    } else if (!openPostId && wasPostOpenRef.current) {
+      wasPostOpenRef.current = false;
+      const y = savedDesktopScrollYRef.current;
+      savedDesktopScrollYRef.current = 0;
+      window.scrollTo({ top: y, behavior: 'auto' });
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: y, behavior: 'auto' });
+        });
+      });
+    }
+  }, [openPostId]);
+
   const orderedSquadIds = useMemo(() => {
     const base = posts.filter((p) => {
       if (hiddenIds.includes(p.id) || mutedCommunities.includes(p.community)) return false;
+      if (rankingSignals?.hiddenPostIds?.has(p.id)) return false;
       const boardOk = selectedBoard === 'Popular' || p.community === selectedBoard;
       const qOk =
         !query.trim() ||
@@ -702,6 +733,50 @@ export function SquadsView({
     const byId = new Map(posts.map((p) => [p.id, p]));
     return orderedSquadIds.map((id) => byId.get(id)).filter((x): x is SquadPost => Boolean(x));
   }, [orderedSquadIds, posts]);
+
+  const squadFeedVirtual = useVirtualList({
+    count: visible.length,
+    estimateSize: 220,
+    overscan: 6,
+    enabled: !openPostId && !openCommunitySlug,
+  });
+
+  const squadByIdRef = useRef<Map<string, SquadPost>>(new Map());
+  useEffect(() => {
+    const m = new Map<string, SquadPost>();
+    for (const p of posts) m.set(p.id, p);
+    squadByIdRef.current = m;
+  }, [posts]);
+
+  useEffect(() => {
+    if (openPostId || typeof IntersectionObserver === 'undefined') return undefined;
+    const root = squadFeedVirtual.containerRef.current;
+    if (!root) return undefined;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const sid = (entry.target as HTMLElement).dataset.squadId;
+          if (!sid) continue;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.5) {
+            const sp = squadByIdRef.current.get(sid);
+            kruzFeedTelemetry.onCardEnter(sid, sp?.author, sp ? inferPostTopics(sp.flair, sp.community, `${sp.title} ${sp.body}`) : []);
+          } else {
+            kruzFeedTelemetry.onCardExit(sid);
+          }
+        }
+      },
+      { threshold: [0.5] },
+    );
+    const nodes = root.querySelectorAll('[data-squad-id]');
+    nodes.forEach((n) => obs.observe(n));
+    return () => {
+      nodes.forEach((n) => {
+        const id = (n as HTMLElement).dataset.squadId;
+        if (id) kruzFeedTelemetry.onCardExit(id);
+      });
+      obs.disconnect();
+    };
+  }, [orderedSquadIds, openPostId, squadFeedVirtual.startIndex, squadFeedVirtual.endIndex]);
 
   useEffect(() => {
     if (!openPostId) return undefined;
@@ -1740,28 +1815,41 @@ export function SquadsView({
             </button>
           )}
         </div>
-      ) : visible.map((post) => (
-        <SquadPostCard
-          key={post.id}
-          post={post}
-          allSquads={posts}
-          communities={communities}
-          menuItems={buildSquadMenuItems(post)}
-          onOpenPost={onOpenPost}
-          onOpenCommunity={openCommunityPage}
-          onOpenProfile={onOpenProfile}
-          onSearchHashtag={onSearchHashtag}
-          onOpenUrl={onOpenUrl}
-          onVote={onVote}
-          onToggleJoin={onToggleJoin}
-          onOpenRepostMenu={onOpenRepostMenu}
-          onOpenPostMarket={onOpenPostMarket}
-          onOpenShareSheet={onOpenShareSheet}
-          onUncrosspost={onUncrosspost}
-          onOpenMedia={onOpenMedia}
-          onToast={onToast}
-        />
-      ))}
+      ) : (
+        <div ref={squadFeedVirtual.containerRef}>
+          {squadFeedVirtual.paddingTop > 0 && <div style={{ height: squadFeedVirtual.paddingTop }} aria-hidden="true" />}
+          {visible.slice(squadFeedVirtual.startIndex, squadFeedVirtual.endIndex).map((post, sliceIdx) => {
+            const realIdx = squadFeedVirtual.startIndex + sliceIdx;
+            return (
+              <div key={post.id} data-squad-id={post.id} ref={squadFeedVirtual.measureElement(realIdx)}>
+                <SquadPostCard
+                  post={post}
+                  allSquads={posts}
+                  communities={communities}
+                  menuItems={buildSquadMenuItems(post)}
+                  onOpenPost={handleOpenPost}
+                  onOpenCommunity={openCommunityPage}
+                  onOpenProfile={onOpenProfile}
+                  onSearchHashtag={onSearchHashtag}
+                  onOpenUrl={onOpenUrl}
+                  onVote={(pid, dir) => {
+                    kruzFeedTelemetry.onLearn(post.author, inferPostTopics(post.flair, post.community, `${post.title} ${post.body}`), dir > 0 ? 4000 : 800, dir < 0, dir > 0);
+                    onVote(pid, dir);
+                  }}
+                  onToggleJoin={onToggleJoin}
+                  onOpenRepostMenu={onOpenRepostMenu}
+                  onOpenPostMarket={onOpenPostMarket}
+                  onOpenShareSheet={onOpenShareSheet}
+                  onUncrosspost={onUncrosspost}
+                  onOpenMedia={onOpenMedia}
+                  onToast={onToast}
+                />
+              </div>
+            );
+          })}
+          {squadFeedVirtual.paddingBottom > 0 && <div style={{ height: squadFeedVirtual.paddingBottom }} aria-hidden="true" />}
+        </div>
+      )}
     </div>
   );
 }

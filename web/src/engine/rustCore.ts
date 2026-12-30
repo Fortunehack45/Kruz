@@ -129,9 +129,12 @@ const KZ_FLOOR = 0.1;
 const NEG_LN2_DIV_24 = -Math.LN2 / 24;
 const SCRATCH_SLOTS = 4096;
 
+function sanitizeFinite(x: number): number {
+  return Number.isFinite(x) ? x : 0;
+}
 function clamp(x: number, lo: number, hi: number): number {
-  if (!Number.isFinite(x)) return lo;
-  return x < lo ? lo : x > hi ? hi : x;
+  const s = sanitizeFinite(x);
+  return s < lo ? lo : s > hi ? hi : s;
 }
 function nonNeg(x: number): number {
   return Number.isFinite(x) && x > 0 ? x : 0;
@@ -302,20 +305,28 @@ export function rankPulseBatch(items: PulseRankInput[]): number[] {
     for (let i = 0; i < n; i++) out[i] = view[i];
     for (let i = n; i < items.length; i++) {
       const it = items[i];
-      const eng = it.likes * 1.5 + it.reposts * 3 + it.replies * 2.4;
-      const views = Math.max(100, it.likes * 18 + it.replies * 30 + it.reposts * 24);
-      const base = (eng + Math.log(views) * 2) / Math.pow(nonNeg(it.ageHours) + 2, 1.35);
+      const l = nonNeg(it.likes);
+      const rl = nonNeg(it.replies);
+      const rp = nonNeg(it.reposts);
+      const age = nonNeg(it.ageHours);
+      const eng = l * 1.5 + rp * 3 + rl * 2.4;
+      const views = Math.max(100, l * 18 + rl * 30 + rp * 24);
+      const base = (eng + Math.log(views) * 2) / Math.pow(age + 2, 1.35);
       const mult = it.verified && it.campusMatch ? 1.55 : it.verified || it.campusMatch ? 1.25 : 1;
-      out[i] = base * mult * (0.65 + 0.35 * Math.exp(nonNeg(it.ageHours) * NEG_LN2_DIV_24));
+      out[i] = base * mult * (0.65 + 0.35 * Math.exp(age * NEG_LN2_DIV_24));
     }
     return out;
   }
   return items.map((it) => {
-    const eng = it.likes * 1.5 + it.reposts * 3 + it.replies * 2.4;
-    const views = Math.max(100, it.likes * 18 + it.replies * 30 + it.reposts * 24);
-    const base = (eng + Math.log(views) * 2) / Math.pow(nonNeg(it.ageHours) + 2, 1.35);
+    const l = nonNeg(it.likes);
+    const rl = nonNeg(it.replies);
+    const rp = nonNeg(it.reposts);
+    const age = nonNeg(it.ageHours);
+    const eng = l * 1.5 + rp * 3 + rl * 2.4;
+    const views = Math.max(100, l * 18 + rl * 30 + rp * 24);
+    const base = (eng + Math.log(views) * 2) / Math.pow(age + 2, 1.35);
     const mult = it.verified && it.campusMatch ? 1.55 : it.verified || it.campusMatch ? 1.25 : 1;
-    return base * mult * (0.65 + 0.35 * Math.exp(nonNeg(it.ageHours) * NEG_LN2_DIV_24));
+    return base * mult * (0.65 + 0.35 * Math.exp(age * NEG_LN2_DIV_24));
   });
 }
 
@@ -449,7 +460,9 @@ export function rankForYouV16(x: ForYouRankInputV16): number {
   const s = nonNeg(sk);
   const age = nonNeg(x.ageHours);
   const pos = l + rl * 6.5 + nonNeg(ar) * 15 + rp * 4.5 + nonNeg(q) * 6 + nonNeg(bm) * 5 + Math.log(1 + nonNeg(kz)) * 3.8;
-  const dwellBoost = d >= 2 ? Math.min(10, (d - 1.5) / 8) * 3.2 : (d < 1.5 && s > 0 ? -Math.min(6, s * 2.2) : 0);
+  const dwellBoost = d >= 1.5
+    ? Math.min(10, (d - 1.5) / 8) * 3.2
+    : (s > 0 ? -Math.min(6, s * 2.2 * ((1.5 - d) / 1.5)) : 0);
   const engRateBonus = Math.min(0.45, (l + rl * 2 + rp * 2 + nonNeg(bm) * 2) / Math.max(25, v)) * 18;
   const exploreLift = exp > 0.5 && v < 50 && age < 6 ? 4.5 * (1 - v / 50) : 0;
   const prior = Math.log(1 + v) * 0.85;
@@ -528,7 +541,7 @@ export function rankStoryClosenessV14(dmRecencyHours: number, mutualInteractions
 }
 
 export function rankStoriesBatch(items: Array<{ dmRecencyHours: number; mutualInteractions: number; closeFriends: boolean; unseen: boolean; ageHours: number }>): number[] {
-  const n = Math.min(items.length, 200);
+  const n = Math.min(items.length, Math.floor(SCRATCH_SLOTS / 5));
   const view = getScratch();
   if (wasmExports && view && typeof wasmExports.kruz_rank_stories_batch === 'function' && n > 0) {
     for (let i = 0; i < n; i++) {
@@ -553,15 +566,17 @@ export function rankSquadHotV14(upvotes: number, downvotes: number, comments: nu
   if (wasmExports && typeof wasmExports.kruz_rank_squad_hot_v14 === 'function') {
     return wasmExports.kruz_rank_squad_hot_v14(upvotes, downvotes, comments, ageHours);
   }
-  const net = upvotes - downvotes;
+  const up = nonNeg(upvotes);
+  const down = nonNeg(downvotes);
+  const net = up - down;
   const order = Math.log10(Math.max(1, Math.abs(net)));
   const sign = net > 0 ? 1 : net < 0 ? -1 : 0;
-  const n = nonNeg(upvotes) + nonNeg(downvotes);
+  const n = up + down;
   let wilson = 0;
   if (n > 0) {
     const z = 1.96;
     const z2 = z * z;
-    const p = nonNeg(upvotes) / n;
+    const p = up / n;
     wilson = clamp((p + z2 / (2 * n) - z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / (1 + z2 / n), 0, 1);
   }
   return sign * order * 3 + wilson * 4.5 + Math.log(1 + nonNeg(comments)) * 0.85 - (nonNeg(ageHours) / 12.5) * 2.2;
@@ -571,9 +586,11 @@ export function rankSquadHotV16(x: SquadRankInputV16): number {
   if (wasmExports && typeof wasmExports.kruz_rank_squad_hot_v16 === 'function') {
     return wasmExports.kruz_rank_squad_hot_v16(x.upvotes, x.downvotes, x.comments, x.dwellSecs, x.interestMatch, x.ageHours);
   }
-  return rankSquadHotV14(x.upvotes, x.downvotes, x.comments, x.ageHours) +
-    Math.min(4, nonNeg(x.dwellSecs) / 12) * 0.75 +
-    clamp(x.interestMatch, -1, 2) * 1.45;
+  return sanitizeFinite(
+    rankSquadHotV14(x.upvotes, x.downvotes, x.comments, x.ageHours) +
+      Math.min(4, nonNeg(x.dwellSecs) / 12) * 0.75 +
+      clamp(x.interestMatch, -1, 2) * 1.45,
+  );
 }
 
 export function rankSquadsV16Batch(items: SquadRankInputV16[]): number[] {

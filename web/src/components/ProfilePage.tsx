@@ -45,7 +45,7 @@ import {
   SpeakerSimpleHigh,
   X,
 } from '@phosphor-icons/react';
-import { CAMPUS_DIRECTORY } from '../data/constants';
+import { EMPTY_PROFILE } from '../data/constants';
 import { kzSpotPrice } from '../engine/rustCore';
 import {
   checkHandleAvailableWeb,
@@ -356,7 +356,40 @@ export function ProfilePage({
   }, [connectionsTab, profile.handle]);
 
   const tabsRef = useRef<HTMLDivElement>(null);
+  const tabsSentinelRef = useRef<HTMLDivElement>(null);
   const lastScrollTopRef = useRef(0);
+  useEffect(() => {
+    const sentinel = tabsSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return undefined;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setTabsPinned(!entry.isIntersecting && entry.boundingClientRect.top <= 64);
+      },
+      { threshold: [0, 1], rootMargin: '-58px 0px 0px 0px' },
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, [profile.handle, isSelf]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 768) return undefined;
+    let raf = 0;
+    const onWinScroll = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const st = window.scrollY || 0;
+        setScrollY(st);
+      });
+    };
+    window.addEventListener('scroll', onWinScroll, { passive: true });
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      window.removeEventListener('scroll', onWinScroll);
+    };
+  }, []);
   const collapseProgress = Math.min(1, Math.max(0, scrollY / 100));
   const headerAlpha = Math.min(1, Math.max(0, (collapseProgress - 0.15) / 0.7));
   const titleAlpha = Math.min(1, Math.max(0, (collapseProgress - 0.45) / 0.45));
@@ -704,7 +737,6 @@ export function ProfilePage({
         </div>
         {showEditCampusPicker && (
           <CampusPickerSheet
-            campuses={CAMPUS_DIRECTORY}
             activeCampus={editCampus}
             onSelect={(c) => { setEditCampus(c); setShowEditCampusPicker(false); }}
             onClose={() => setShowEditCampusPicker(false)}
@@ -1146,16 +1178,11 @@ export function ProfilePage({
     <KruzPullToRefresh onRefresh={() => onToast('Profile refreshed')}>
     <div
       ref={scrollRef}
+      className="profile-scroll-shell"
       onScroll={() => {
         const st = scrollRef.current?.scrollTop ?? 0;
         const delta = st - lastScrollTopRef.current;
         setScrollY(st);
-        const tabsEl = tabsRef.current;
-        const scrollEl = scrollRef.current;
-        if (tabsEl && scrollEl) {
-          const deltaTop = tabsEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top;
-          setTabsPinned(deltaTop <= 58);
-        }
         if (onNavScroll) {
           if (st <= 28) {
             onNavScroll(false);
@@ -1167,7 +1194,6 @@ export function ProfilePage({
         }
         lastScrollTopRef.current = st;
       }}
-      style={{ display: 'flex', flexDirection: 'column', height: '100%', overflowY: 'auto', background: 'var(--bg-canvas)', scrollbarWidth: 'none', position: 'relative' }}
     >
       {/* Sticky X-style collapsing top header (borderless, fades softly beneath pill tabs) */}
       <div
@@ -1591,6 +1617,7 @@ export function ProfilePage({
         ] as const;
         return (
           <>
+            <div ref={tabsSentinelRef} style={{ height: 1, width: '100%', pointerEvents: 'none' }} aria-hidden="true" />
             <div ref={tabsRef} className={`profile-pill-tabs ${tabsPinned ? 'faded' : ''}`}>
               {profileTabs.map((t) => (
                 <button

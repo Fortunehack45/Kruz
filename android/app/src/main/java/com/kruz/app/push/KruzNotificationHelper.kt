@@ -82,6 +82,8 @@ object KruzNotificationHelper {
     const val EXTRA_RECIPIENT_USER_ID = "kruz_recipient_user_id"
     const val EXTRA_RECIPIENT_HANDLE = "kruz_recipient_handle"
     const val EXTRA_NOTIF_INT_ID = "kruz_notif_int_id"
+    const val EXTRA_DRAFT_ID = "kruz_draft_id"
+    const val EXTRA_DRAFT_KIND = "kruz_draft_kind"
 
     const val ACTION_CALL_ACCEPT = "com.kruz.app.action.CALL_ACCEPT"
     const val ACTION_CALL_DECLINE = "com.kruz.app.action.CALL_DECLINE"
@@ -154,6 +156,10 @@ object KruzNotificationHelper {
                 firstNonBlank(data["target_conversation_id"], data["conversation_id"])
             lower == "call" ->
                 firstNonBlank(data["call_id"], data["notification_id"])
+            lower == "draft_reminder" ->
+                firstNonBlank(data["draft_id"], data["target_draft_id"], data["notification_id"], "draft_reminder")
+            lower == "scheduled_published" ->
+                firstNonBlank(data["target_post_id"], data["post_id"], data["notification_id"], "scheduled_published")
             else ->
                 firstNonBlank(
                     data["notification_id"],
@@ -591,7 +597,9 @@ object KruzNotificationHelper {
             rawTitle,
         )
         val isSquare = data["actor_is_square"].equals("true", ignoreCase = true)
-        val postKind = data["post_kind"].orEmpty()
+        val postKind = firstNonBlank(data["post_kind"], data["draft_kind"])
+        val draftId = firstNonBlank(data["draft_id"], data["target_draft_id"])
+        val draftKind = firstNonBlank(data["draft_kind"], data["post_kind"])
         val txType = data["tx_type"].orEmpty()
         val recipientUid = firstNonBlank(data["recipient_user_id"], data["user_id"])
         val recipientHandle = firstNonBlank(data["recipient_handle"]).removePrefix("@")
@@ -628,6 +636,8 @@ object KruzNotificationHelper {
             txType = txType,
             recipientUserId = recipientUid,
             recipientHandle = recipientHandle,
+            draftId = draftId,
+            draftKind = draftKind,
         )
 
         val builder = NotificationCompat.Builder(context, resolvedChannel)
@@ -986,6 +996,70 @@ object KruzNotificationHelper {
                 )
             }
 
+            "draft_reminder" -> {
+                val reminderBody = rawBody.ifBlank { "Your saved draft is ready to finish and post." }
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(reminderBody))
+                builder.setCategory(NotificationCompat.CATEGORY_REMINDER)
+                val resumePi = buildMainActivityPendingIntent(
+                    context = context,
+                    requestCode = ("resume_draft_${draftId.ifBlank { notifId.toString() }}$acctSuffix").hashCode(),
+                    kind = "draft_reminder",
+                    targetTab = "compose",
+                    postId = postId,
+                    commentId = commentId,
+                    convId = convId,
+                    commSlug = commSlug,
+                    actorHandle = actorHandle,
+                    postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
+                    draftId = draftId,
+                    draftKind = draftKind,
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_menu_edit,
+                        "Resume Draft",
+                        resumePi,
+                    ).build(),
+                )
+            }
+
+            "scheduled_published" -> {
+                val pubBody = rawBody.ifBlank { "Your scheduled post is now live." }
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(pubBody))
+                builder.setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                val viewPi = buildMainActivityPendingIntent(
+                    context = context,
+                    requestCode = ("view_sched_${postId.ifBlank { notifId.toString() }}$acctSuffix").hashCode(),
+                    kind = "scheduled_published",
+                    targetTab = targetTab.ifBlank {
+                        when (postKind.lowercase()) {
+                            "squad" -> "squads"
+                            "reel" -> "reels"
+                            else -> "pulse"
+                        }
+                    },
+                    postId = postId,
+                    commentId = commentId,
+                    convId = convId,
+                    commSlug = commSlug,
+                    actorHandle = actorHandle,
+                    postKind = postKind,
+                    txType = txType,
+                    recipientUserId = recipientUid,
+                    recipientHandle = recipientHandle,
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_menu_view,
+                        "View Post",
+                        viewPi,
+                    ).build(),
+                )
+            }
+
             else -> {
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText(rawBody))
             }
@@ -1008,6 +1082,8 @@ object KruzNotificationHelper {
         txType: String,
         recipientUserId: String,
         recipientHandle: String,
+        draftId: String = "",
+        draftKind: String = "",
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -1022,6 +1098,8 @@ object KruzNotificationHelper {
             if (txType.isNotBlank()) putExtra(EXTRA_TX_TYPE, txType)
             if (recipientUserId.isNotBlank()) putExtra(EXTRA_RECIPIENT_USER_ID, recipientUserId)
             if (recipientHandle.isNotBlank()) putExtra(EXTRA_RECIPIENT_HANDLE, recipientHandle)
+            if (draftId.isNotBlank()) putExtra(EXTRA_DRAFT_ID, draftId)
+            if (draftKind.isNotBlank()) putExtra(EXTRA_DRAFT_KIND, draftKind)
         }
         return PendingIntent.getActivity(
             context,

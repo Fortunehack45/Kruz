@@ -10,6 +10,7 @@ public struct KruzDeepLinkTarget: Equatable {
     public var postId: String? = nil
     public var commentId: String? = nil
     public var postKind: String? = nil
+    public var draftId: String? = nil
     public var conversationId: String? = nil
     public var communitySlug: String? = nil
     public var profileHandle: String? = nil
@@ -145,6 +146,7 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
         let commSlug = str("target_community_slug", "community_slug", "kruz_target_comm_slug")
         let commentId = str("comment_id", "target_comment_id", "kruz_target_comment_id")
         let postKind = str("post_kind", "kruz_post_kind")
+        let draftId = str("draft_id", "kruz_draft_id")
         let actorHandle = str("actor_handle", "visitor_handle", "follower_handle", "kruz_actor_handle")
         let recipientUid = str("recipient_user_id", "user_id", "kruz_recipient_user_id")
         let recipientHandle = str("recipient_handle", "kruz_recipient_handle").replacingOccurrences(of: "@", with: "")
@@ -154,6 +156,15 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
         target.recipientHandle = recipientHandle.isEmpty ? nil : recipientHandle
         if !commentId.isEmpty { target.commentId = commentId }
         if !postKind.isEmpty { target.postKind = postKind }
+        if kind == "draft_reminder" || !draftId.isEmpty {
+            target.draftId = draftId.isEmpty ? nil : draftId
+            return target
+        }
+        if kind == "scheduled_published" && !postId.isEmpty {
+            target.tab = postKind == "squad" ? .squads : (postKind == "reel" ? .reels : .pulse)
+            target.postId = postId
+            return target
+        }
         if !callId.isEmpty || kind == "call" || targetTab == "calls" {
             target.callId = callId.isEmpty ? nil : callId
             target.openCallsHub = true
@@ -262,6 +273,11 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
             return target
         }
 
+        if let composeDraft = queryItems["composedraft"] ?? queryItems["draft_id"] {
+            target.draftId = composeDraft
+            return target
+        }
+
         if scheme == "kruz" && host == "shortcut" {
             let first = pathParts.first?.lowercased() ?? ""
             let second = pathParts.dropFirst().first
@@ -310,9 +326,52 @@ public final class KruzPushManager: NSObject, ObservableObject, UNUserNotificati
         case "g":
             target.tab = .chat
             target.conversationId = routeVal
+        case "compose":
+            if let did = queryItems["draft_id"] ?? queryItems["composedraft"] ?? routeVal {
+                target.draftId = did
+            }
         default:
             break
         }
         return target
+    }
+
+    // MARK: - Local Draft Reminder Notifications (UNCalendarNotificationTrigger)
+
+    public func scheduleDraftReminder(
+        draftId: String,
+        title: String = "Draft waiting on Kruz",
+        body: String,
+        fireDate: Date,
+        enabled: Bool = true
+    ) {
+        let cleanId = draftId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty else { return }
+        cancelDraftReminder(draftId: cleanId)
+        guard enabled, fireDate > Date() else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(90))
+        if content.body.isEmpty {
+            content.body = "Finish and publish your saved draft on Kruz."
+        }
+        content.sound = .default
+        content.userInfo = [
+            "kind": "draft_reminder",
+            "draft_id": cleanId,
+            "target_tab": "compose",
+        ]
+
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let request = UNNotificationRequest(identifier: "kruz-draft-\(cleanId)", content: content, trigger: trigger)
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+
+    public func cancelDraftReminder(draftId: String) {
+        let cleanId = draftId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty else { return }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["kruz-draft-\(cleanId)"])
     }
 }

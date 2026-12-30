@@ -1,37 +1,237 @@
 import crypto from 'node:crypto';
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co').replace(/\/+$/, '');
-const SUPABASE_ANON_KEY =
-  process.env.SUPABASE_PUBLISHABLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  'sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy';
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+export function getSupabaseUrl() {
+  return (process.env.SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co').replace(/\/+$/, '');
+}
+
+function getAnonKey() {
+  return (
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    'sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy'
+  );
+}
+
+function getServiceKey() {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+}
+
+function getJwtSecret() {
+  return String(process.env.SUPABASE_JWT_SECRET || '').trim();
+}
+
+const FETCH_TIMEOUT_MS = Math.max(1000, Number(process.env.KRUZ_SUPABASE_TIMEOUT_MS || 5000));
+const AUTH_CACHE_MAX = 2000;
+const AUTH_CACHE_TTL_MS = Math.max(0, Number(process.env.KRUZ_AUTH_CACHE_TTL_MS || 30_000));
+const JWKS_TTL_MS = 15 * 60_000;
+const JWKS_KID_REFRESH_COOLDOWN_MS = 30_000;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** @type {Map<string, { user: any, exp: number }>} */
+const authLruCache = new Map();
+/** @type {Map<string, Promise<any>>} */
+const inflightAuthLookups = new Map();
+
+let jwksKeys = [];
+let jwksKeyObjects = new Map();
+let jwksFetchedAt = 0;
+let jwksLastKidRefreshAt = 0;
+let inflightJwksPromise = null;
+
+function base64UrlDecode(str) {
+  const normalized = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+  return Buffer.from(`${normalized}${pad}`, 'base64');
+}
+
+function setAuthCache(tokenHash, user, ttlMs) {
+  if (AUTH_CACHE_TTL_MS <= 0 || ttlMs <= 0 || !user) return;
+  if (authLruCache.has(tokenHash)) {
+    authLruCache.delete(tokenHash);
+  } else if (authLruCache.size >= AUTH_CACHE_MAX) {
+    const oldestKey = authLruCache.keys().next().value;
+    if (oldestKey !== undefined) authLruCache.delete(oldestKey);
+  }
+  authLruCache.set(tokenHash, { user, exp: Date.now() + ttlMs });
+}
+
+function getAuthCache(tokenHash) {
+  const entry = authLruCache.get(tokenHash);
+  if (!entry) return null;
+  if (Date.now() >= entry.exp) {
+    authLruCache.delete(tokenHash);
+    return null;
+  }
+  // Refresh LRU recency
+  authLruCache.delete(tokenHash);
+  authLruCache.set(tokenHash, entry);
+  return entry.user;
+}
+
+export function evictBearerCache(authHeaderOrToken) {
+  const raw = String(authHeaderOrToken || '').trim();
+  const token = raw.startsWith('Bearer ') ? raw.slice(7).trim() : raw;
+  if (!token) return;
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  authLruCache.delete(tokenHash);
+}
+
+export function clearBearerCache() {
+  authLruCache.clear();
+}
+
+async function fetchJwks(force = false) {
+  const now = Date.now();
+  if (!force && jwksKeys.length > 0 && now - jwksFetchedAt < JWKS_TTL_MS) {
+    return jwksKeys;
+  }
+  if (inflightJwksPromise) return inflightJwksPromise;
+  inflightJwksPromise = (async () => {
+    try {
+      const res = await fetch(`${getSupabaseUrl()}/auth/v1/.well-known/jwks.json`, {
+        headers: {
+          apikey: getAnonKey() || getServiceKey(),
+        },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if (!res.ok) return jwksKeys;
+      const body = await res.json().catch(() => null);
+      const keys = Array.isArray(body?.keys) ? body.keys : [];
+      if (keys.length > 0) {
+        jwksKeys = keys;
+        jwksKeyObjects = new Map();
+        jwksFetchedAt = Date.now();
+      }
+      return jwksKeys;
+    } catch {
+      return jwksKeys;
+    } finally {
+      inflightJwksPromise = null;
+    }
+  })();
+  return inflightJwksPromise;
+}
+
+function getKeyObjectForJwk(jwk) {
+  const cacheId = `${jwk.kid || ''}:${jwk.kty || ''}:${jwk.x || jwk.n || ''}`;
+  let keyObj = jwksKeyObjects.get(cacheId);
+  if (!keyObj) {
+    keyObj = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    jwksKeyObjects.set(cacheId, keyObj);
+  }
+  return keyObj;
+}
+
+async function tryVerifyJwtLocally(token) {
+  const parts = token.split('.');
+  if (parts.length !== 3) return { handled: false, user: null };
+
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(base64UrlDecode(parts[0]).toString('utf8'));
+    payload = JSON.parse(base64UrlDecode(parts[1]).toString('utf8'));
+  } catch {
+    return { handled: false, user: null };
+  }
+  if (!header || typeof header !== 'object' || !payload || typeof payload !== 'object') {
+    return { handled: false, user: null };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp === 'number' && payload.exp <= nowSec) {
+    return { handled: true, user: null };
+  }
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) {
+    return { handled: true, user: null };
+  }
+  if (!payload.sub) {
+    return { handled: false, user: null };
+  }
+
+  const alg = String(header.alg || '');
+  const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
+  let sigBuf;
+  try {
+    sigBuf = base64UrlDecode(parts[2]);
+  } catch {
+    return { handled: true, user: null };
+  }
+
+  const buildUser = () => ({
+    id: String(payload.sub),
+    email: typeof payload.email === 'string' ? payload.email : '',
+    phone: typeof payload.phone === 'string' ? payload.phone : '',
+    role: typeof payload.role === 'string' ? payload.role : 'authenticated',
+    aud: typeof payload.aud === 'string' ? payload.aud : 'authenticated',
+    app_metadata: payload.app_metadata && typeof payload.app_metadata === 'object' ? payload.app_metadata : {},
+    user_metadata: payload.user_metadata && typeof payload.user_metadata === 'object' ? payload.user_metadata : {},
+  });
+
+  const jwtSecret = getJwtSecret();
+  if (alg === 'HS256' && jwtSecret) {
+    const expected = crypto.createHmac('sha256', jwtSecret).update(signingInput).digest();
+    if (expected.length !== sigBuf.length || !crypto.timingSafeEqual(expected, sigBuf)) {
+      return { handled: true, user: null };
+    }
+    const ttlMs = typeof payload.exp === 'number'
+      ? Math.min(AUTH_CACHE_TTL_MS, Math.max(0, payload.exp * 1000 - Date.now()))
+      : AUTH_CACHE_TTL_MS;
+    return { handled: true, user: buildUser(), ttlMs };
+  }
+
+  if (alg === 'ES256' || alg === 'RS256') {
+    let keys = await fetchJwks(false);
+    const kid = header.kid ? String(header.kid) : '';
+    let match = kid ? keys.find((k) => k?.kid === kid) : (keys.length === 1 ? keys[0] : null);
+    if (!match && kid && Date.now() - jwksLastKidRefreshAt > JWKS_KID_REFRESH_COOLDOWN_MS) {
+      jwksLastKidRefreshAt = Date.now();
+      keys = await fetchJwks(true);
+      match = keys.find((k) => k?.kid === kid) || null;
+    }
+    if (!match) {
+      return { handled: false, user: null };
+    }
+    try {
+      const pubKey = getKeyObjectForJwk(match);
+      const ok = alg === 'ES256'
+        ? crypto.verify('sha256', signingInput, { key: pubKey, dsaEncoding: 'ieee-p1363' }, sigBuf)
+        : crypto.verify('RSA-SHA256', signingInput, pubKey, sigBuf);
+      if (!ok) {
+        return { handled: true, user: null };
+      }
+      const ttlMs = typeof payload.exp === 'number'
+        ? Math.min(AUTH_CACHE_TTL_MS, Math.max(0, payload.exp * 1000 - Date.now()))
+        : AUTH_CACHE_TTL_MS;
+      return { handled: true, user: buildUser(), ttlMs };
+    } catch {
+      return { handled: false, user: null };
+    }
+  }
+
+  return { handled: false, user: null };
+}
 
 export function isUuid(val) {
   return UUID_RE.test(String(val || '').trim());
 }
 
 export function isSupabaseConfigured() {
-  return Boolean(SUPABASE_URL && (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY));
+  return Boolean(getSupabaseUrl() && (getAnonKey() || getServiceKey()));
 }
 
 export function hasServiceRoleKey() {
-  return Boolean(SUPABASE_URL && SUPABASE_SERVICE_KEY);
-}
-
-export function getSupabaseUrl() {
-  return SUPABASE_URL;
+  return Boolean(getSupabaseUrl() && getServiceKey());
 }
 
 export async function signUpWithPassword(email, password, metadata = {}, redirectTo = 'https://app.kruzsocial.xyz') {
   if (!isSupabaseConfigured()) {
     return { ok: false, status: 503, error: 'Supabase not configured on server' };
   }
-  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
+  const key = getAnonKey() || getServiceKey();
   const qs = redirectTo ? `?redirect_to=${encodeURIComponent(redirectTo)}` : '';
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/signup${qs}`, {
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/signup${qs}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -43,6 +243,7 @@ export async function signUpWithPassword(email, password, metadata = {}, redirec
       password: String(password || ''),
       data: metadata && typeof metadata === 'object' ? metadata : {},
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -59,8 +260,8 @@ export async function signInWithPassword(email, password) {
   if (!isSupabaseConfigured()) {
     return { ok: false, status: 503, error: 'Supabase not configured on server' };
   }
-  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+  const key = getAnonKey() || getServiceKey();
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/token?grant_type=password`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -68,6 +269,7 @@ export async function signInWithPassword(email, password) {
       Authorization: `Bearer ${key}`,
     },
     body: JSON.stringify({ email: String(email || '').trim(), password: String(password || '') }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -84,8 +286,8 @@ export async function refreshAccessToken(refreshToken) {
   if (!isSupabaseConfigured()) {
     return { ok: false, status: 503, error: 'Supabase not configured on server' };
   }
-  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+  const key = getAnonKey() || getServiceKey();
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/token?grant_type=refresh_token`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -93,6 +295,7 @@ export async function refreshAccessToken(refreshToken) {
       Authorization: `Bearer ${key}`,
     },
     body: JSON.stringify({ refresh_token: String(refreshToken || '').trim() }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -110,22 +313,60 @@ export async function verifyBearerUser(authHeader) {
   if (!isSupabaseConfigured()) return null;
   const token = authHeader.slice(7).trim();
   if (!token) return null;
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      apikey: SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY,
-    },
-  });
-  if (!res.ok) return null;
-  return res.json();
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const cached = getAuthCache(tokenHash);
+  if (cached) return cached;
+
+  const localRes = await tryVerifyJwtLocally(token);
+  if (localRes.handled) {
+    if (localRes.user) {
+      setAuthCache(tokenHash, localRes.user, localRes.ttlMs ?? AUTH_CACHE_TTL_MS);
+    } else {
+      authLruCache.delete(tokenHash);
+    }
+    return localRes.user;
+  }
+
+  let inflight = inflightAuthLookups.get(tokenHash);
+  if (!inflight) {
+    inflight = (async () => {
+      try {
+        const res = await fetch(`${getSupabaseUrl()}/auth/v1/user`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: getAnonKey() || getServiceKey(),
+          },
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          authLruCache.delete(tokenHash);
+          return null;
+        }
+        const user = await res.json().catch(() => null);
+        if (!user || !user.id) {
+          authLruCache.delete(tokenHash);
+          return null;
+        }
+        setAuthCache(tokenHash, user, AUTH_CACHE_TTL_MS);
+        return user;
+      } catch {
+        return null;
+      } finally {
+        inflightAuthLookups.delete(tokenHash);
+      }
+    })();
+    inflightAuthLookups.set(tokenHash, inflight);
+  }
+  return inflight;
 }
 
 export async function callSupabaseRpc(fnName, params, userBearerToken) {
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
-  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+  const key = userBearerToken ? (getAnonKey() || getServiceKey()) : (getServiceKey() || getAnonKey());
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -133,6 +374,7 @@ export async function callSupabaseRpc(fnName, params, userBearerToken) {
       Authorization: `Bearer ${userBearerToken || key}`,
     },
     body: JSON.stringify(params || {}),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const text = await res.text();
   let data = null;
@@ -145,22 +387,24 @@ function isJwtLike(token) {
   return s.startsWith('eyJ') && s.split('.').length === 3;
 }
 
-export async function callSupabaseRpcService(fnName, params) {
+export async function callSupabaseRpcService(fnName, params, { timeoutMs = FETCH_TIMEOUT_MS } = {}) {
   if (!hasServiceRoleKey()) {
     return { ok: false, configured: false, status: 503, error: 'SUPABASE_SERVICE_ROLE_KEY not configured on server' };
   }
+  const serviceKey = getServiceKey();
   const headers = {
     'Content-Type': 'application/json',
-    apikey: SUPABASE_SERVICE_KEY,
+    apikey: serviceKey,
   };
   // Legacy service_role JWTs work in Authorization: Bearer; new sb_secret_... keys must use apikey only.
-  if (isJwtLike(SUPABASE_SERVICE_KEY)) {
-    headers.Authorization = `Bearer ${SUPABASE_SERVICE_KEY}`;
+  if (isJwtLike(serviceKey)) {
+    headers.Authorization = `Bearer ${serviceKey}`;
   }
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
     method: 'POST',
     headers,
     body: JSON.stringify(params || {}),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const text = await res.text();
   let data = null;
@@ -173,13 +417,14 @@ export async function callSupabaseRpcService(fnName, params) {
 
 export async function fetchSupabaseTable(table, queryString = '', userBearerToken = '') {
   if (!isSupabaseConfigured()) return [];
-  const key = SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY;
+  const key = getAnonKey() || getServiceKey();
   const qs = queryString ? `?${queryString.replace(/^\?/, '')}` : '';
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${encodeURIComponent(table)}${qs}`, {
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/${encodeURIComponent(table)}${qs}`, {
     headers: {
       apikey: key,
       Authorization: `Bearer ${userBearerToken || key}`,
     },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return [];
   return res.json().catch(() => []);
@@ -239,7 +484,7 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
-  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
+  const key = userBearerToken ? (getAnonKey() || getServiceKey()) : (getServiceKey() || getAnonKey());
   const payload = {
     id,
     handle: String(handle || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24),
@@ -259,7 +504,7 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
   if (Array.isArray(interests)) payload.interests = interests.slice(0, 20).map((s) => String(s));
   if (typeof avatarUrl === 'string' && /^https?:\/\//i.test(avatarUrl)) payload.avatar_url = avatarUrl;
 
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles`, {
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/profiles`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -268,6 +513,7 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
       Authorization: `Bearer ${userBearerToken || key}`,
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, data };
@@ -307,8 +553,8 @@ export async function updateProfile({ id, fields, userBearerToken }) {
     allowed.theme_mode = fields.theme_mode;
   }
 
-  const key = userBearerToken ? (SUPABASE_ANON_KEY || SUPABASE_SERVICE_KEY) : (SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY);
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/profiles?id=eq.${encodeURIComponent(id)}`, {
+  const key = userBearerToken ? (getAnonKey() || getServiceKey()) : (getServiceKey() || getAnonKey());
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/profiles?id=eq.${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
@@ -317,6 +563,7 @@ export async function updateProfile({ id, fields, userBearerToken }) {
       Authorization: `Bearer ${userBearerToken || key}`,
     },
     body: JSON.stringify(allowed),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, data };
@@ -354,13 +601,14 @@ export function phoneSyntheticEmail(e164) {
 }
 
 function serviceHeaders(extra = {}) {
+  const serviceKey = getServiceKey();
   const headers = {
     'Content-Type': 'application/json',
-    apikey: SUPABASE_SERVICE_KEY,
+    apikey: serviceKey,
     ...extra,
   };
-  if (isJwtLike(SUPABASE_SERVICE_KEY)) {
-    headers.Authorization = `Bearer ${SUPABASE_SERVICE_KEY}`;
+  if (isJwtLike(serviceKey)) {
+    headers.Authorization = `Bearer ${serviceKey}`;
   }
   return headers;
 }
@@ -368,8 +616,9 @@ function serviceHeaders(extra = {}) {
 export async function fetchServiceTable(table, queryString = '') {
   if (!hasServiceRoleKey()) return [];
   const qs = queryString ? `?${queryString.replace(/^\?/, '')}` : '';
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${encodeURIComponent(table)}${qs}`, {
+  const res = await fetch(`${getSupabaseUrl()}/rest/v1/${encodeURIComponent(table)}${qs}`, {
     headers: serviceHeaders(),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return [];
   return res.json().catch(() => []);
@@ -379,7 +628,7 @@ export async function createAuthUserAdmin({ email, password, metadata = {} }) {
   if (!hasServiceRoleKey()) {
     return { ok: false, status: 503, error: 'Phone signup is temporarily unavailable.' };
   }
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/admin/users`, {
     method: 'POST',
     headers: serviceHeaders(),
     body: JSON.stringify({
@@ -388,6 +637,7 @@ export async function createAuthUserAdmin({ email, password, metadata = {} }) {
       email_confirm: true,
       user_metadata: metadata && typeof metadata === 'object' ? metadata : {},
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -402,8 +652,9 @@ export async function createAuthUserAdmin({ email, password, metadata = {} }) {
 
 export async function getAuthUserByIdAdmin(userId) {
   if (!hasServiceRoleKey() || !isUuid(userId)) return null;
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+  const res = await fetch(`${getSupabaseUrl()}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
     headers: serviceHeaders(),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) return null;
   return res.json().catch(() => null);

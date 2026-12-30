@@ -427,7 +427,7 @@ fun OnboardingAuthScreen(
                     )
                 }
             }
-            starterCreators = buildList {
+            val rawCreators = buildList {
                 for (i in 0 until crArr.length()) {
                     val o = crArr.optJSONObject(i) ?: continue
                     val id = KruzSupabaseClient.optClean(o, "id") ?: continue
@@ -460,6 +460,13 @@ fun OnboardingAuthScreen(
                     )
                 }
             }
+            starterCreators = orderWhoToFollow(
+                items = rawCreators,
+                maxCount = 10,
+                idOf = { it.id },
+                handleOf = { it.handle },
+                isFeatured = { it.isFeatured },
+            )
         }.onFailure { err ->
             starterError = KruzSupabaseClient.toFriendlyErrorMessage(err, "Could not load favorites right now.")
         }

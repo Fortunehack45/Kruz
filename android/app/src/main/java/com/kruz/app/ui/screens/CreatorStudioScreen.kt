@@ -39,8 +39,10 @@ import com.kruz.app.core.KruzRustEngine
 import com.kruz.app.data.KruzSupabaseClient
 import com.kruz.app.model.InspirationTrendItem
 import com.kruz.app.model.MonetizationStatusModel
+import com.kruz.app.model.PostDraftItem
 import com.kruz.app.model.PostMarketAssetItem
 import com.kruz.app.model.PulsePostItem
+import com.kruz.app.model.ScheduledPostItem
 import com.kruz.app.model.SubscriptionTier
 import com.kruz.app.ui.components.KruzAreaLineChart
 import com.kruz.app.ui.components.KruzAvatar
@@ -144,12 +146,21 @@ fun CreatorStudioScreen(
     onOpenWallet: () -> Unit,
     onOpenPremium: () -> Unit,
     onUseIdea: (String) -> Unit,
+    drafts: List<PostDraftItem> = emptyList(),
+    scheduledPosts: List<ScheduledPostItem> = emptyList(),
+    onOpenDraft: (PostDraftItem) -> Unit = {},
+    onDeleteDraft: (String) -> Unit = {},
+    onToggleDraftReminder: (PostDraftItem, String?) -> Unit = { _, _ -> },
+    onReschedulePost: (postId: String, scheduledForIso: String, whenLabel: String) -> Unit = { _, _, _ -> },
+    onPublishScheduledNow: (String) -> Unit = {},
+    onDeleteScheduledPost: (String) -> Unit = {},
     onClose: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     LaunchedEffect(Unit) { onRefreshMonetization() }
     val p = LocalKruzPalette.current
-    var view by remember { mutableStateOf(initialView) }
+    var view by remember(initialView) { mutableStateOf(initialView) }
+    var draftsTab by remember { mutableIntStateOf(0) }
     var range by remember { mutableStateOf("28D") }
     var analyticsMetric by remember { mutableStateOf("impressions") }
     var chartMode by remember { mutableStateOf("line") }
@@ -289,6 +300,7 @@ fun CreatorStudioScreen(
         "academy" -> "Creator Academy"
         "payouts" -> "Content Rewards"
         "subscriptions" -> "Subscriptions"
+        "drafts" -> "Drafts & Scheduled"
         else -> "Creator Studio"
     }
 
@@ -437,6 +449,13 @@ fun CreatorStudioScreen(
                                     .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp)),
                             ) {
                                 StudioCompactRow(
+                                    icon = KruzIcons.CalendarBlank,
+                                    title = "Drafts & Scheduled",
+                                    badge = "${drafts.size + scheduledPosts.size}",
+                                    onClick = { view = "drafts" },
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = p.borderHairline, modifier = Modifier.padding(horizontal = 14.dp))
+                                StudioCompactRow(
                                     icon = KruzIcons.BookOpen,
                                     title = "Creator Academy",
                                     badge = "${completedLessons.size}/${ACADEMY_LESSONS.size}",
@@ -469,6 +488,172 @@ fun CreatorStudioScreen(
     val studioDetailItems: androidx.compose.foundation.lazy.LazyListScope.(String) -> Unit = { activeDetail ->
                 when (activeDetail) {
                     "home" -> studioHomeItems()
+
+                    "drafts" -> {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(p.bgSubtle)
+                                    .border(1.dp, p.borderHairline, CircleShape)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                listOf("Drafts (${drafts.size})", "Scheduled (${scheduledPosts.size})").forEachIndexed { idx, label ->
+                                    val active = draftsTab == idx
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) p.btnSolidBg else Color.Transparent)
+                                            .clickable { draftsTab = idx },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            label,
+                                            color = if (active) p.btnSolidInk else p.inkMuted,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (draftsTab == 0) {
+                            if (drafts.isEmpty()) {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text("No saved drafts", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text("Save a Pulse, Squad post, or Reel draft from the composer to resume it anytime.", color = p.inkMuted, fontSize = 12.5.sp)
+                                    }
+                                }
+                            } else {
+                                items(drafts, key = { it.id }) { d ->
+                                    val hasReminder = d.reminderEnabled && !d.reminderAt.isNullOrBlank()
+                                    val reminderIso2h = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }.format(java.util.Date(System.currentTimeMillis() + 2 * 3_600_000L))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                            .clickable { onOpenDraft(d) }
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    d.kind.replaceFirstChar { it.uppercase() },
+                                                    color = p.brand,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.clip(CircleShape).background(p.brand.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp),
+                                                )
+                                                if (d.threadItems.size > 1) {
+                                                    Text("${d.threadItems.size} posts", color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                if (!d.communitySlug.isNullOrBlank()) {
+                                                    Text(d.communitySlug, color = p.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                            Text(
+                                                if (hasReminder) "Reminder On" else "Set reminder",
+                                                color = if (hasReminder) p.emerald else p.brand,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.clickable {
+                                                    onToggleDraftReminder(d, if (hasReminder) null else reminderIso2h)
+                                                },
+                                            )
+                                        }
+                                        if (!d.title.isNullOrBlank()) {
+                                            Text(d.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Text(
+                                            d.body.ifBlank { "(Media draft)" },
+                                            color = p.inkSecondary,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Edit & Resume", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onOpenDraft(d) })
+                                            Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDeleteDraft(d.id) })
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if (scheduledPosts.isEmpty()) {
+                                item {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text("No scheduled posts", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text("Use the calendar icon in the composer to schedule posts ahead of time.", color = p.inkMuted, fontSize = 12.5.sp)
+                                    }
+                                }
+                            } else {
+                                items(scheduledPosts, key = { it.id }) { sp ->
+                                    val plus1hIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }.format(java.util.Date(System.currentTimeMillis() + 3_600_000L))
+                                    val plus24hIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }.format(java.util.Date(System.currentTimeMillis() + 24 * 3_600_000L))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(p.bgSubtle)
+                                            .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                "${sp.kind.replaceFirstChar { it.uppercase() }} · ${sp.scheduledFor.take(16).replace('T', ' ')} UTC",
+                                                color = p.brand,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        if (!sp.title.isNullOrBlank()) {
+                                            Text(sp.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Text(sp.body, color = p.inkPrimary, fontSize = 13.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text("+1h", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onReschedulePost(sp.id, plus1hIso, "in 1 hour") })
+                                            Text("+24h", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onReschedulePost(sp.id, plus24hIso, "tomorrow") })
+                                            Text("Publish now", color = p.emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onPublishScheduledNow(sp.id) })
+                                            Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDeleteScheduledPost(sp.id) })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     "analytics" -> {
                         // Segmented Range Pill Bar

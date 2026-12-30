@@ -119,6 +119,7 @@ fun ReelsScreen(
     onOpenCommunity: (String) -> Unit = {},
     onDeleteReel: (String) -> Unit = {},
     onCommentSheetOpenChange: (Boolean) -> Unit = {},
+    liveViewCounts: Map<String, Int> = emptyMap(),
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
@@ -149,8 +150,8 @@ fun ReelsScreen(
     var feedTab by remember { mutableIntStateOf(1) }
     val quickEmojis = listOf("😂", "❤️", "🔥", "😭", "💀", "👏", "😍")
 
-    val reelOrderKey = remember(reels) { reels.joinToString(",") { it.id } }
-    val orderedReelIds = remember(reelOrderKey, feedTab, followedReels, rankingEpoch) {
+    val reelIdsKey = remember(reels) { reels.map { it.id } }
+    val orderedReelIds = remember(reelIdsKey, feedTab, followedReels, rankingEpoch, rankingSignals.followingHandles) {
         val base = when (feedTab) {
             0 -> reels.filter { followedReels.contains(it.id) || rankingSignals.followingHandles.contains(it.creatorHandle.lowercase()) }.ifEmpty { reels }
             2 -> reels.filter { it.isLivePk }.ifEmpty { reels }
@@ -676,10 +677,11 @@ fun ReelsScreen(
                                             Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(22.dp))
                                             Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
-                                        if (reel.views > 0) {
+                                        val reelViewsDisplay = liveViewCounts[reel.id] ?: reel.views
+                                        if (reelViewsDisplay > 0) {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Icon(KruzIcons.Eye, contentDescription = "${reel.views} views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
-                                                Text(fmtReel(reel.views), color = Color.White.copy(alpha = 0.9f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                                Icon(KruzIcons.Eye, contentDescription = "$reelViewsDisplay views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
+                                                Text(fmtReel(reelViewsDisplay), color = Color.White.copy(alpha = 0.9f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
                                     }
@@ -942,10 +944,11 @@ fun ReelsScreen(
                         Icon(KruzIcons.ShareFatFill, contentDescription = "Share", tint = if (rReposted) Color(0xFFFF4F04) else Color.White, modifier = Modifier.size(26.dp))
                         Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (reel.views > 0) {
+                    val reelViewsDisplayFull = liveViewCounts[reel.id] ?: reel.views
+                    if (reelViewsDisplayFull > 0) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(KruzIcons.Eye, contentDescription = "${reel.views} views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
-                            Text(fmtReel(reel.views), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(KruzIcons.Eye, contentDescription = "$reelViewsDisplayFull views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
+                            Text(fmtReel(reelViewsDisplayFull), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     KruzSpinningAudioDisc(

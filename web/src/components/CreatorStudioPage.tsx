@@ -11,6 +11,7 @@ import {
   Headset,
   Lightbulb,
   MagnifyingGlass,
+  NotePencil,
   Wallet,
   X,
 } from '@phosphor-icons/react';
@@ -47,6 +48,8 @@ interface CreatorStudioPageProps {
   onSendTraderChat: (assetId: string, text: string) => void;
   onOpenWallet: () => void;
   onOpenPremium: () => void;
+  onOpenDraftsScheduled?: () => void;
+  draftsScheduledCount?: number;
   onUseIdea: (prompt: string) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -137,6 +140,8 @@ export function CreatorStudioPage({
   onSendTraderChat,
   onOpenWallet,
   onOpenPremium,
+  onOpenDraftsScheduled,
+  draftsScheduledCount = 0,
   onUseIdea,
   onClose,
   onToast,
@@ -463,6 +468,12 @@ export function CreatorStudioPage({
                 TOOLS &amp; PROGRAMS
               </div>
               <div style={{ borderRadius: 18, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', overflow: 'hidden' }}>
+                {onOpenDraftsScheduled && (
+                  <>
+                    <CompactRow icon={<NotePencil size={19} />} title="Drafts & Scheduled" badge={draftsScheduledCount > 0 ? String(draftsScheduledCount) : undefined} onClick={onOpenDraftsScheduled} />
+                    <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
+                  </>
+                )}
                 <CompactRow icon={<BookOpen size={19} />} title="Creator Academy" badge={`${completedLessons.length}/${ACADEMY_LESSONS.length}`} onClick={() => setView('academy')} />
                 <div style={{ height: 1, background: 'var(--border-hairline)', margin: '0 14px' }} />
                 <CompactRow icon={<Coins size={19} />} title="Content Rewards" badge={monetizationStatus?.enrollment.rewards_enabled ? 'Live' : 'Enroll'} onClick={() => setView('payouts')} />

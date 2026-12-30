@@ -115,6 +115,7 @@ const friendlyErrorMod = loadModule('utils/friendlyError.ts');
 const typesMod = loadModule('types/index.ts');
 const kruzApiMod = loadModule('services/kruzApi.ts');
 const notificationsPageMod = loadModule('components/NotificationsPage.tsx');
+const rustCoreMod = loadModule('engine/rustCore.ts');
 
 const { friendlyError, sanitizeToastMessage } = friendlyErrorMod;
 const { DEFAULT_NOTIFICATION_PREFS } = typesMod;
@@ -127,7 +128,10 @@ const {
   filterInvitableFriends,
   mapVibePeerPayload,
   parseJoinVibeQueueResult,
+  MAX_WHO_TO_FOLLOW,
+  buildWhoToFollowList,
 } = kruzApiMod;
+const { rankForYouV16 } = rustCoreMod;
 
 test('friendlyError & sanitizeToastMessage scrub backend leaks and preserve user messages', () => {
   assert.equal(
@@ -173,7 +177,7 @@ test('friendlyError & sanitizeToastMessage scrub backend leaks and preserve user
   assert.equal(friendlyError(null, 'Custom fallback'), 'Custom fallback');
 });
 
-test('DEFAULT_NOTIFICATION_PREFS includes all 14 keys and allowsNotificationKind enforces every category', () => {
+test('DEFAULT_NOTIFICATION_PREFS includes all 16 keys and allowsNotificationKind enforces every category', () => {
   const expectedKeys = [
     'push_enabled',
     'posts',
@@ -182,6 +186,7 @@ test('DEFAULT_NOTIFICATION_PREFS includes all 14 keys and allowsNotificationKind
     'mentions_replies',
     'likes_reposts',
     'new_followers',
+    'contact_joined',
     'profile_visits',
     'direct_messages',
     'vibe_calls',
@@ -189,6 +194,7 @@ test('DEFAULT_NOTIFICATION_PREFS includes all 14 keys and allowsNotificationKind
     'campus_highlights',
     'wallet_monetization',
     'account_alerts',
+    'draft_reminders',
   ];
   assert.deepEqual(Object.keys(DEFAULT_NOTIFICATION_PREFS).sort(), expectedKeys.sort());
   for (const key of expectedKeys) {
@@ -230,6 +236,9 @@ test('DEFAULT_NOTIFICATION_PREFS includes all 14 keys and allowsNotificationKind
   assert.equal(allowsNotificationKind('mention', { ...DEFAULT_NOTIFICATION_PREFS, mentions_replies: false }), false);
   assert.equal(allowsNotificationKind('like', { ...DEFAULT_NOTIFICATION_PREFS, likes_reposts: false }), false);
   assert.equal(allowsNotificationKind('follow', { ...DEFAULT_NOTIFICATION_PREFS, new_followers: false }), false);
+  assert.equal(allowsNotificationKind('contact_joined', { ...DEFAULT_NOTIFICATION_PREFS, contact_joined: false }), false);
+  assert.equal(allowsNotificationKind('draft_reminder', { ...DEFAULT_NOTIFICATION_PREFS, draft_reminders: false }), false);
+  assert.equal(allowsNotificationKind('scheduled_published', { ...DEFAULT_NOTIFICATION_PREFS, draft_reminders: false }), false);
   assert.equal(allowsNotificationKind('profile_visit', { ...DEFAULT_NOTIFICATION_PREFS, profile_visits: false }), false);
   assert.equal(allowsNotificationKind('message', { ...DEFAULT_NOTIFICATION_PREFS, direct_messages: false }), false);
   assert.equal(allowsNotificationKind('call', { ...DEFAULT_NOTIFICATION_PREFS, vibe_calls: false }), false);
@@ -625,4 +634,89 @@ test('v71 wallet hide balance toggle persists preference and masks values', () =
   assert.ok(walletSrc.includes('Show balance'));
   const drawerSrc = fs.readFileSync(path.join(webRoot, 'src/components/SideDrawer.tsx'), 'utf8');
   assert.ok(!drawerSrc.includes('₦{(availableNgnKobo'));
+});
+
+test('M3 Who to Follow 10-user rule with @fortune pinned #1, draft_reminder routing, and dwell 1.5s continuity', () => {
+  assert.equal(MAX_WHO_TO_FOLLOW, 10);
+
+  const candidates = Array.from({ length: 14 }, (_, idx) => ({
+    id: idx === 7 ? 'b388ea86-562a-4059-93e1-a396942860a1' : `u-${idx}`,
+    name: idx === 7 ? 'Fortune' : `Creator ${idx}`,
+    handle: idx === 7 ? 'fortune' : `creator_${idx}`,
+    campus: 'UNILAG',
+    department: '',
+    level: '',
+    initials: 'KR',
+    accentColor: '#FF5A36',
+    verified: false,
+    bio: '',
+    followers: 10 + idx,
+    following: 5,
+    isFeatured: idx === 7,
+  }));
+
+  const capped = buildWhoToFollowList(candidates, 'me_user', MAX_WHO_TO_FOLLOW);
+  assert.equal(capped.length, 10);
+  assert.equal(capped[0].id, 'b388ea86-562a-4059-93e1-a396942860a1');
+  assert.equal(capped[0].handle, 'fortune');
+
+  const small = buildWhoToFollowList(candidates.slice(5, 11), 'me_user', MAX_WHO_TO_FOLLOW);
+  assert.equal(small.length, 6);
+  assert.equal(small[0].handle, 'fortune');
+
+  // Draft reminder & scheduled published notification routing + mapping
+  const mappedDraftRows = mapNotificationRows([
+    {
+      id: 'n-draft-1',
+      kind: 'draft_reminder',
+      title: 'Draft reminder',
+      body: 'Ready to post your draft?',
+      created_at: new Date().toISOString(),
+      metadata: { draft_id: 'draft-abc' },
+    },
+    {
+      id: 'n-sched-1',
+      kind: 'scheduled_published',
+      title: 'Scheduled post live',
+      body: 'Your scheduled post was published.',
+      target_tab: 'pulse',
+      target_post_id: 'post-sched-1',
+      created_at: new Date().toISOString(),
+    },
+  ]);
+  assert.equal(mappedDraftRows.length, 2);
+  assert.deepEqual(resolveNotificationRoute(mappedDraftRows[0]), {
+    kind: 'compose_draft',
+    draftId: 'draft-abc',
+  });
+  assert.deepEqual(resolveNotificationRoute(mappedDraftRows[1]), {
+    kind: 'pulse',
+    postId: 'post-sched-1',
+  });
+
+  // Rust core fallback dwell_secs == 1.5 boundary continuity
+  const basePost = {
+    likes: 10,
+    replies: 2,
+    reposts: 2,
+    quotes: 1,
+    bookmarks: 1,
+    views: 100,
+    ageHours: 1,
+    authorVerified: false,
+    followingAuthor: false,
+    sameCampus: true,
+    hasMedia: false,
+    hasVideo: false,
+    threadRepliesCount: 0,
+    topicAffinity: 0.5,
+    authorAffinity: 0.5,
+    negativeSignal: 0,
+    kzVolume: 0,
+    skips: 1,
+  };
+  const s14 = rankForYouV16({ ...basePost, dwellSecs: 1.4 });
+  const s15 = rankForYouV16({ ...basePost, dwellSecs: 1.5 });
+  const s16 = rankForYouV16({ ...basePost, dwellSecs: 1.6 });
+  assert.ok(s16 >= s15 && s15 > s14, `Expected monotonic dwell transition around 1.5s: ${s14}, ${s15}, ${s16}`);
 });

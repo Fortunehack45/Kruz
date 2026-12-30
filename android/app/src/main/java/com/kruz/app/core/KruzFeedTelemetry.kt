@@ -29,6 +29,8 @@ data class KruzRankingSignals(
     val joinedSquads: Set<String> = emptySet(),
     val topicWeights: Map<String, Double> = emptyMap(),
     val authorSignals: Map<String, AuthorAffinitySignal> = emptyMap(),
+    val blockedUserIds: Set<String> = emptySet(),
+    val hiddenPostIds: Set<String> = emptySet(),
 )
 
 private val INTEREST_KEYWORDS: List<Pair<String, List<String>>> = listOf(

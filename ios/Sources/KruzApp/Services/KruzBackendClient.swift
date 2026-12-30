@@ -832,12 +832,187 @@ public final class KruzBackendClient {
         return await callRPC("edit_own_post", body: payload) != nil
     }
 
+    public func updateOwnScheduledPost(
+        postId: String,
+        body: String? = nil,
+        title: String? = nil,
+        scheduledForIso: String? = nil,
+        mediaJson: [[String: Any]]? = nil,
+        pollJson: [String: Any]? = nil,
+        replyPolicy: String? = nil,
+        communitySlug: String? = nil,
+        flair: String? = nil
+    ) async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = ["p_post_id": postId]
+        if let body { payload["p_body"] = body }
+        if let title { payload["p_title"] = title }
+        if let scheduledForIso { payload["p_scheduled_for"] = scheduledForIso }
+        if let mediaJson { payload["p_media_json"] = mediaJson }
+        if let pollJson { payload["p_poll_json"] = pollJson }
+        if let replyPolicy { payload["p_reply_policy"] = replyPolicy }
+        if let communitySlug { payload["p_community_slug"] = communitySlug }
+        if let flair { payload["p_flair"] = flair }
+        return await callRPCResult("update_own_scheduled_post", body: payload)
+    }
+
+    public func publishScheduledPostNow(postId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("publish_scheduled_post_now", body: ["p_post_id": postId])
+    }
+
+    public func fetchFeedPage(
+        kind: String = "pulse",
+        tab: String = "for-you",
+        campus: String = "ALL",
+        cursorTs: String? = nil,
+        cursorId: String? = nil,
+        limit: Int = 30
+    ) async -> (items: [[String: Any]], nextCursorTs: String?, nextCursorId: String?, hasMore: Bool) {
+        var payload: [String: Any] = [
+            "p_kind": kind,
+            "p_tab": tab,
+            "p_campus": campus,
+            "p_limit": max(1, min(limit, 100)),
+        ]
+        if let cursorTs, !cursorTs.isEmpty { payload["p_cursor_ts"] = cursorTs }
+        if let cursorId, !cursorId.isEmpty { payload["p_cursor_id"] = cursorId }
+        guard let res = await callRPC("fetch_feed_page", body: payload) else {
+            return ([], nil, nil, false)
+        }
+        let items = (res["items"] as? [[String: Any]]) ?? []
+        let nextTs = res["next_cursor_ts"] as? String
+        let nextId = res["next_cursor_id"] as? String
+        let hasMore = (res["has_more"] as? Bool) ?? false
+        return (items, nextTs, nextId, hasMore)
+    }
+
+    // MARK: - Post Drafts & Scheduled Posts
+
+    public func fetchMyDrafts() async -> [PostDraftItem] {
+        guard let uid = currentUserId, !uid.isEmpty else { return [] }
+        let rows = await fetchTable(
+            "post_drafts",
+            query: "select=*&user_id=eq.\(uid)&order=updated_at.desc&limit=50"
+        )
+        return rows.compactMap { KruzSupabaseDataService.parsePostDraft($0) }
+    }
+
+    public func fetchDraftById(_ draftId: String) async -> PostDraftItem? {
+        guard let uid = currentUserId, !uid.isEmpty, !draftId.isEmpty else { return nil }
+        let rows = await fetchTable(
+            "post_drafts",
+            query: "select=*&id=eq.\(draftId)&user_id=eq.\(uid)&limit=1"
+        )
+        return rows.first.flatMap { KruzSupabaseDataService.parsePostDraft($0) }
+    }
+
+    public func upsertDraft(_ draft: PostDraftItem) async -> PostDraftItem? {
+        guard let uid = currentUserId, !uid.isEmpty else { return nil }
+        let normPolicy = draft.replyPolicy == "mentioned" ? "mentions" : draft.replyPolicy
+        let threadPayload: [[String: Any]] = draft.threadItems.map { item in
+            let mediaArr: [[String: Any]] = item.mediaItems.map { m in
+                var dict: [String: Any] = [
+                    "url": m.url,
+                    "type": m.type,
+                    "alt_text": m.altText,
+                ]
+                if let thumb = m.thumbnailUrl { dict["thumbnail_url"] = thumb }
+                return dict
+            }
+            return [
+                "id": item.id,
+                "text": item.text,
+                "media_items": mediaArr,
+            ]
+        }
+        let mediaPayload: [[String: Any]] = draft.mediaItems.map { m in
+            var dict: [String: Any] = [
+                "url": m.url,
+                "type": m.type,
+                "alt_text": m.altText,
+            ]
+            if let thumb = m.thumbnailUrl { dict["thumbnail_url"] = thumb }
+            return dict
+        }
+        var payload: [String: Any] = [
+            "user_id": uid,
+            "kind": draft.kind,
+            "thread_items_json": threadPayload,
+            "title": draft.title ?? NSNull(),
+            "community_slug": draft.communitySlug ?? NSNull(),
+            "flair": draft.flair ?? NSNull(),
+            "anonymous_mask": draft.anonymousMask,
+            "reply_policy": ["everyone", "following", "verified", "mentions"].contains(normPolicy) ? normPolicy : "everyone",
+            "location_tag": draft.locationTag ?? NSNull(),
+            "quoted_post_id": draft.quotedPostId ?? NSNull(),
+            "quoted_comment_id": draft.quotedCommentId ?? NSNull(),
+            "subscriber_only": draft.subscriberOnly,
+            "sound_title": draft.soundTitle ?? NSNull(),
+            "duration_sec": max(0, draft.durationSec),
+            "is_live_pk": draft.isLivePk,
+            "media_json": mediaPayload,
+            "scheduled_for": draft.scheduledForIso ?? NSNull(),
+            "reminder_at": draft.reminderAtIso ?? NSNull(),
+            "updated_at": ISO8601DateFormatter().string(from: Date()),
+        ]
+        if !draft.pollOptions.filter({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }).isEmpty {
+            payload["poll_json"] = [
+                "options": draft.pollOptions,
+                "days": draft.pollDays,
+            ]
+        } else {
+            payload["poll_json"] = NSNull()
+        }
+
+        let isUuid = draft.id.count == 36 && draft.id.filter({ $0 == "-" }).count == 4
+        if isUuid {
+            guard let req = buildRequest(
+                method: "PATCH",
+                urlString: "\(supabaseURL)/rest/v1/post_drafts?id=eq.\(draft.id)&user_id=eq.\(uid)",
+                body: payload,
+                extraHeaders: ["Prefer": "return=representation"]
+            ) else { return nil }
+            if let (data, http) = try? await performWithRefresh(req),
+               (200...299).contains(http.statusCode),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+               let first = arr.first {
+                return KruzSupabaseDataService.parsePostDraft(first)
+            }
+        }
+        if let inserted = await insertRow("post_drafts", payload: payload) {
+            return KruzSupabaseDataService.parsePostDraft(inserted)
+        }
+        return nil
+    }
+
+    public func deleteDraft(_ draftId: String) async -> Bool {
+        guard let uid = currentUserId, !uid.isEmpty, !draftId.isEmpty else { return false }
+        KruzPushManager.shared.cancelDraftReminder(draftId: draftId)
+        return await deleteRow("post_drafts", query: "id=eq.\(draftId)&user_id=eq.\(uid)")
+    }
+
+    public func fetchMyScheduledPosts() async -> [ScheduledPostItem] {
+        guard let uid = currentUserId, !uid.isEmpty else { return [] }
+        let rows = await fetchTable(
+            "posts",
+            query: "select=*&author_id=eq.\(uid)&status=eq.scheduled&deleted_at=is.null&thread_root_id=is.null&order=scheduled_for.asc&limit=50"
+        )
+        return rows.compactMap { KruzSupabaseDataService.parseScheduledPost($0) }
+    }
+
     public func setPinnedPost(_ postId: String?) async -> Bool {
         await updateProfile(["pinned_post_id": postId ?? NSNull()])
     }
 
     public func setPostReplyPolicy(postId: String, policy: String) async -> Bool {
         await patchTable("posts", query: "id=eq.\(postId)", payload: ["reply_policy": policy])
+    }
+
+    public func togglePostEngagementRPC(postId: String, kind: String, note: String? = nil) async -> [String: Any]? {
+        var body: [String: Any] = ["p_post_id": postId, "p_kind": kind]
+        if let note {
+            body["p_note"] = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(280))
+        }
+        return await callRPC("toggle_post_engagement", body: body)
     }
 
     public func togglePostEngagement(postId: String, kind: String, active: Bool, note: String? = nil) async -> Bool {
@@ -975,6 +1150,8 @@ public final class KruzBackendClient {
         let homeHub = (res["home_hub"] as? String) ?? ""
         let following = Set(((res["following_handles"] as? [String]) ?? []).map { $0.lowercased() })
         let squads = Set(((res["joined_squads"] as? [String]) ?? []).map { $0.lowercased() })
+        let blocked = Set(((res["blocked_user_ids"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
+        let hidden = Set(((res["hidden_post_ids"] as? [String]) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         var topics: [String: Double] = [:]
         if let tw = res["topic_weights"] as? [String: Any] {
             for (k, v) in tw {
@@ -999,6 +1176,8 @@ public final class KruzBackendClient {
             homeHub: homeHub,
             followingHandles: following,
             joinedSquads: squads,
+            blockedUserIds: blocked,
+            hiddenPostIds: hidden,
             topicWeights: topics,
             authorSignals: authors
         )
@@ -1068,10 +1247,10 @@ public final class KruzBackendClient {
 
     public func fetchSinglePostRowWithComments(postId: String) async -> ([String: Any]?, [[String: Any]]) {
         guard postId.count == 36 else { return (nil, []) }
-        async let pRows = fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&id=eq.\(postId)&limit=1")
+        async let pRows = fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&id=eq.\(postId)&status=eq.published&deleted_at=is.null&limit=1")
         async let cRows = fetchTable(
             "post_comments",
-            query: "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=eq.\(postId)&order=created_at.asc"
+            query: "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=eq.\(postId)&deleted_at=is.null&order=created_at.asc"
         )
         let fetchedPosts = await pRows
         let fetchedComments = await cRows
@@ -1398,13 +1577,9 @@ public final class KruzBackendClient {
     // MARK: - Follow, Profile, Analytics, Notifications & Push
 
     public func fetchMyFollowingHandles() async -> [String] {
-        guard let url = URL(string: "\(KruzConfig.supabaseURL)/rest/v1/rpc/get_my_following_handles") else { return [] }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.httpBody = "{}".data(using: .utf8)
-        applyAuthHeaders(&req)
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+        guard let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/rest/v1/rpc/get_my_following_handles", body: [:]) else { return [] }
+        guard let (data, http) = try? await performWithRefresh(req),
+              (200...299).contains(http.statusCode),
               let list = try? JSONSerialization.jsonObject(with: data) as? [String] else { return [] }
         KruzFastCache.shared.setFollowingHandles(list)
         return list

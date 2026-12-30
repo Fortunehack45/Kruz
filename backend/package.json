@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node --test test/fcmPush.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2"

@@ -71,6 +71,7 @@ const NOTIF_TOGGLE_ITEMS: Array<{ key: keyof NotificationPrefs; title: string; s
   { key: 'live_spaces', title: 'Live Spaces', sub: 'When people you follow start hosting audio' },
   { key: 'campus_highlights', title: 'Campus highlights', sub: 'Campus news & community joins' },
   { key: 'wallet_monetization', title: 'Wallet, tips & subscriptions', sub: 'Deposits, withdrawals, P2P transfers, tips, subs & KZ rewards' },
+  { key: 'draft_reminders', title: 'Draft & schedule reminders', sub: 'Gentle reminders for saved drafts and scheduled posts' },
   { key: 'account_alerts', title: 'Account & verification', sub: 'Verification updates, affiliations & security alerts' },
 ];
 

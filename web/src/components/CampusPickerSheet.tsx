@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, MagnifyingGlass, MapPin, X } from '@phosphor-icons/react';
 import type { CampusInfo } from '../types';
 import { useDraggableSheet } from './useDraggableSheet';
 
 interface CampusPickerSheetProps {
-  campuses: CampusInfo[];
+  campuses?: CampusInfo[];
   activeCampus: string;
   onSelect: (code: string) => void;
   onClose: () => void;
@@ -80,7 +80,20 @@ export function CampusLogoBadge({
 }
 
 /** Complete searchable Nigerian tertiary institutions directory (Universities, Polytechnics & Colleges of Education). */
-export function CampusPickerSheet({ campuses, activeCampus, onSelect, onClose }: CampusPickerSheetProps) {
+export function CampusPickerSheet({ campuses: providedCampuses, activeCampus, onSelect, onClose }: CampusPickerSheetProps) {
+  const [loadedCampuses, setLoadedCampuses] = useState<CampusInfo[]>(providedCampuses && providedCampuses.length > 0 ? providedCampuses : []);
+  useEffect(() => {
+    if (providedCampuses && providedCampuses.length > 0) {
+      setLoadedCampuses(providedCampuses);
+      return;
+    }
+    let active = true;
+    void import('../data/nigerianUniversities').then((mod) => {
+      if (active) setLoadedCampuses(mod.NIGERIAN_UNIVERSITIES);
+    });
+    return () => { active = false; };
+  }, [providedCampuses]);
+  const campuses = loadedCampuses;
   const [query, setQuery] = useState('');
   const [instType, setInstType] = useState<(typeof INST_TYPES)[number]>('All');
   const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');

@@ -22,6 +22,9 @@ public struct KruzRootView: View {
     @State private var showWallet = false
     @State private var walletInitialSection = "cash"
     @State private var showCreatorStudio = false
+    @State private var showDraftsManager = false
+    @State private var composeDraftTarget: PostDraftItem? = nil
+    @State private var composeScheduledTarget: ScheduledPostItem? = nil
     @State private var showBookmarks = false
     @State private var showNotifications = false
     @State private var showCallsHub = false
@@ -56,6 +59,10 @@ public struct KruzRootView: View {
     @State private var bookmarkedComments: [BookmarkedCommentItem] = []
     @State private var notifPrefs: NotificationPrefs = NotificationPrefs()
     @State private var aiSwitches: [AiAgentSwitchItem] = KruzConfig.defaultAiSwitches
+    @State private var drafts: [PostDraftItem] = []
+    @State private var scheduledPosts: [ScheduledPostItem] = []
+    @State private var postViewCounts: [String: Int] = [:]
+    @State private var rootSize: CGSize = CGSize(width: 393, height: 852)
 
     @State private var kzBalance: Double = 0.0
     @State private var streakCount: Int = 0
@@ -137,45 +144,62 @@ public struct KruzRootView: View {
     }
 
     public var body: some View {
-        GeometryReader { geo in
-            let layoutMode = resolveKruzLayoutMode(width: geo.size.width, horizontalSizeClass: horizontalSizeClass)
-            rootContent(layoutMode: layoutMode)
-                .environment(\.kruzLayoutMode, layoutMode)
-        }
-        .onOpenURL { url in
-            handleIncomingURL(url)
-        }
-        .task {
-            KruzMemoryManager.shared.configure()
-            KruzPushManager.shared.configure()
-            KruzPushManager.shared.onDeepLink = { target in
-                applyDeepLink(target)
-            }
-            KruzPushManager.shared.onSilentCallDismiss = { callId, _ in
-                if incomingCall?.id == callId { incomingCall = nil }
-                if activeCall?.id == callId { activeCall = nil }
-            }
-            KruzLiveActivityManager.shared.cleanupStaleActivities()
-            if KruzBackendClient.shared.isSignedIn {
-                if let uid = KruzBackendClient.shared.currentUserId,
-                   let snap = KruzFastCache.shared.loadSnapshotJSON(for: uid),
-                   let handle = snap["handle"] as? String, !handle.isEmpty {
-                    profile = KruzUserProfile(
-                        id: uid,
-                        handle: handle,
-                        displayName: (snap["displayName"] as? String) ?? handle,
-                        campus: (snap["campus"] as? String) ?? campus,
-                        avatarUrl: snap["avatarUrl"] as? String
-                    )
-                }
-                let valid = await KruzBackendClient.shared.validateSession()
-                if valid {
-                    await hydrateAndConnect()
-                } else {
-                    authStage = "welcome"
+        let layoutMode = resolveKruzLayoutMode(width: rootSize.width, horizontalSizeClass: horizontalSizeClass)
+        rootContent(layoutMode: layoutMode)
+            .environment(\.kruzLayoutMode, layoutMode)
+            .onGeometryChange(for: CGSize.self) { proxy in
+                proxy.size
+            } action: { newSize in
+                if abs(rootSize.width - newSize.width) > 1 || abs(rootSize.height - newSize.height) > 1 {
+                    rootSize = newSize
                 }
             }
-        }
+            .onOpenURL { url in
+                handleIncomingURL(url)
+            }
+            .task {
+                KruzMemoryManager.shared.configure()
+                KruzPushManager.shared.configure()
+                KruzPushManager.shared.onDeepLink = { target in
+                    applyDeepLink(target)
+                }
+                KruzPushManager.shared.onSilentCallDismiss = { callId, _ in
+                    if incomingCall?.id == callId { incomingCall = nil }
+                    if activeCall?.id == callId { activeCall = nil }
+                }
+                KruzLiveActivityManager.shared.cleanupStaleActivities()
+                if KruzBackendClient.shared.isSignedIn {
+                    if let uid = KruzBackendClient.shared.currentUserId,
+                       let snap = KruzFastCache.shared.loadSnapshotJSON(for: uid),
+                       let handle = snap["handle"] as? String, !handle.isEmpty {
+                        profile = KruzUserProfile(
+                            id: uid,
+                            handle: handle,
+                            displayName: (snap["displayName"] as? String) ?? handle,
+                            campus: (snap["campus"] as? String) ?? campus,
+                            avatarUrl: snap["avatarUrl"] as? String
+                        )
+                    }
+                    // Non-blocking boot: validate session, fetch fast initial feed page, and hydrate concurrently
+                    async let validTask = KruzBackendClient.shared.validateSession()
+                    async let feedPageTask = KruzBackendClient.shared.fetchFeedPage(kind: "pulse", tab: "for-you", campus: campus, limit: 30)
+                    async let hydrateTask: Void = hydrateAndConnect()
+
+                    let page = await feedPageTask
+                    if !page.items.isEmpty && posts.isEmpty {
+                        let parsed = page.items.map {
+                            KruzSupabaseDataService.parsePulsePost($0, comments: [])
+                        }
+                        posts = KruzSupabaseDataService.assemblePulseThreads(parsed)
+                        applySafetyFilters()
+                    }
+                    _ = await hydrateTask
+                    let valid = await validTask
+                    if !valid {
+                        authStage = "welcome"
+                    }
+                }
+            }
     }
 
     @ViewBuilder
@@ -226,6 +250,7 @@ public struct KruzRootView: View {
                             campus: campus,
                             unreadChats: unreadChats,
                             unreadNotifs: unreadNotifs,
+                            draftsCount: drafts.count + scheduledPosts.count,
                             kzBalance: kzBalance,
                             onSelectTab: { tab in
                                 showProfile = false
@@ -236,6 +261,8 @@ public struct KruzRootView: View {
                                 activeTab = tab
                             },
                             onCompose: {
+                                composeDraftTarget = nil
+                                composeScheduledTarget = nil
                                 composeInitialMode = activeTab == .squads ? "Squad" : (activeTab == .reels ? "Reel" : "Post")
                                 showCompose = true
                             },
@@ -244,10 +271,7 @@ public struct KruzRootView: View {
                             onOpenCalls: { showCallsHub = true },
                             onOpenWallet: { walletInitialSection = "cash"; showWallet = true },
                             onOpenBookmarks: { showBookmarks = true },
-                onOpenCommentTarget: { postId, commentId, postKind, commSlug in
-                    showProfile = false
-                    openContentTarget(postId: postId, commentId: commentId, postKind: postKind, communitySlug: commSlug)
-                },
+                            onOpenDraftsScheduled: { showDraftsManager = true },
                             onOpenCreatorStudio: { showCreatorStudio = true },
                             onOpenPremium: { showPremium = true },
                             onOpenPostMarket: {
@@ -418,8 +442,15 @@ public struct KruzRootView: View {
                         userHandle: profile.handle,
                         userAvatarUrl: profile.avatarUrl,
                         isSelfSquare: isSquareAvatar,
+                        drafts: $drafts,
+                        scheduledPosts: $scheduledPosts,
+                        editingDraft: composeDraftTarget,
+                        editingScheduledPost: composeScheduledTarget,
+                        draftRemindersEnabled: notifPrefs.draftReminders,
                         onPublished: {
                             quotedPostTarget = nil
+                            composeDraftTarget = nil
+                            composeScheduledTarget = nil
                             Task { await refreshHydration() }
                         },
                         onOpenCreateSpace: { showCreateSpace = true },
@@ -574,6 +605,9 @@ public struct KruzRootView: View {
                         followersCount: profile.followersCount,
                         marketAssets: $marketAssets,
                         kzBalance: $kzBalance,
+                        drafts: $drafts,
+                        scheduledPosts: $scheduledPosts,
+                        draftRemindersEnabled: notifPrefs.draftReminders,
                         monetizationStatus: monetizationStatus,
                         onOpenWallet: { walletInitialSection = "cash"; showWallet = true },
                         onOpenPremium: { showPremium = true },
@@ -581,8 +615,47 @@ public struct KruzRootView: View {
                             showCreatorStudio = false
                             activeMarketAsset = asset
                         },
+                        onEditDraft: { draft in
+                            composeDraftTarget = draft
+                            composeScheduledTarget = nil
+                            showCompose = true
+                        },
+                        onEditScheduled: { sched in
+                            composeScheduledTarget = sched
+                            composeDraftTarget = nil
+                            showCompose = true
+                        },
+                        onRefreshHydration: { Task { await refreshHydration() } },
                         onToast: showToast
                     )
+                }
+                .sheet(isPresented: $showDraftsManager) {
+                    NavigationStack {
+                        DraftsScheduledView(
+                            palette: palette,
+                            drafts: $drafts,
+                            scheduledPosts: $scheduledPosts,
+                            draftRemindersEnabled: notifPrefs.draftReminders,
+                            onEditDraft: { draft in
+                                showDraftsManager = false
+                                composeDraftTarget = draft
+                                composeScheduledTarget = nil
+                                showCompose = true
+                            },
+                            onEditScheduled: { sched in
+                                showDraftsManager = false
+                                composeScheduledTarget = sched
+                                composeDraftTarget = nil
+                                showCompose = true
+                            },
+                            onRefresh: { Task { await refreshHydration() } },
+                            onToast: showToast
+                        )
+                        .navigationTitle("Drafts & Scheduled")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsManager = false } } }
+                    }
+                    .presentationDetents([.large])
                 }
                 .sheet(item: $activeMarketAsset) { asset in
                     PostMarketSheet(
@@ -810,6 +883,8 @@ public struct KruzRootView: View {
                     stories: $stories,
                     selfStory: selfStory,
                     spaces: spaces,
+                    marketAssets: marketAssets,
+                    viewCountOverrides: postViewCounts,
                     campus: campus,
                     userHandle: profile.handle,
                     userAvatarUrl: profile.avatarUrl,
@@ -1033,6 +1108,9 @@ public struct KruzRootView: View {
                         }
                         drawerRow(icon: "chart.line.uptrend.xyaxis", title: "Creator Studio") {
                             showDrawer = false; showCreatorStudio = true
+                        }
+                        drawerRow(icon: "doc.text", title: "Drafts & Scheduled", trailing: (drafts.count + scheduledPosts.count) > 0 ? "\(drafts.count + scheduledPosts.count)" : nil, trailingColor: palette.brand) {
+                            showDrawer = false; showDraftsManager = true
                         }
                         drawerRow(icon: "chart.bar", title: "Post Market") {
                             showDrawer = false
@@ -1280,13 +1358,14 @@ public struct KruzRootView: View {
             KruzFeedTelemetry.shared.configure(
                 flush: { events in await KruzBackendClient.shared.batchRecordPostViews(events) },
                 onView: { postId, confirmed in
+                    guard let serverCount = confirmed else { return }
                     func nextCount(_ cur: Int) -> Int {
-                        if let c = confirmed { return max(cur, c) }
-                        return cur + 1
+                        return serverCount
                     }
-                    if let idx = posts.firstIndex(where: { $0.id == postId }) {
-                        let nv = nextCount(posts[idx].views)
-                        if nv != posts[idx].views { posts[idx].views = nv }
+                    let curView = postViewCounts[postId] ?? posts.first(where: { $0.id == postId })?.views ?? 0
+                    let nextV = nextCount(curView)
+                    if postViewCounts[postId] != nextV {
+                        postViewCounts[postId] = nextV
                     }
                     if let idx = threads.firstIndex(where: { $0.id == postId }) {
                         let nv = nextCount(threads[idx].views)
@@ -1332,6 +1411,7 @@ public struct KruzRootView: View {
         if let sig = await KruzBackendClient.shared.fetchMyRankingSignals() {
             await MainActor.run {
                 rankingSignals = sig
+                applySafetyFilters()
                 rankingEpoch += 1
             }
         }
@@ -1377,6 +1457,10 @@ public struct KruzRootView: View {
             notifPrefs = bundle.notifPrefs
             aiSwitches = bundle.aiSwitches
             bookmarkedComments = bundle.bookmarkedComments
+            drafts = bundle.drafts
+            scheduledPosts = bundle.scheduledPosts
+            applySafetyFilters()
+            realtimeService?.updateSubscriptions(conversationIds: Set(bundle.chats.map(\.id)), vibeSessionId: activeVibeSession?.id)
             let rcRows = await KruzBackendClient.shared.listFeedRepostedComments(limit: 20)
             feedRepostedComments = rcRows.compactMap { KruzSupabaseDataService.parseRepostedComment($0) }
             let uid = KruzBackendClient.shared.currentUserId ?? ""
@@ -1392,6 +1476,25 @@ public struct KruzRootView: View {
         }
     }
 
+    @MainActor
+    private func applySafetyFilters() {
+        let blocked = rankingSignals.blockedUserIds
+        let hidden = rankingSignals.hiddenPostIds
+        guard !blocked.isEmpty || !hidden.isEmpty else { return }
+        posts = posts.filter { !blocked.contains($0.authorId) && !hidden.contains($0.id) }
+        threads = threads.filter { !blocked.contains($0.authorId) && !hidden.contains($0.id) }
+        reels = reels.filter { !blocked.contains($0.creatorId) && !hidden.contains($0.id) }
+        if !blocked.isEmpty {
+            stories = stories.filter { !blocked.contains($0.id) }
+        }
+        if !hidden.isEmpty {
+            marketAssets = marketAssets.filter { asset in
+                let pid = asset.id.hasPrefix("pm-") ? String(asset.id.dropFirst(3)) : asset.id
+                return !hidden.contains(pid)
+            }
+        }
+    }
+
     private func startRealtime() {
         guard let uid = KruzBackendClient.shared.currentUserId,
               let token = KruzBackendClient.shared.accessToken else { return }
@@ -1400,7 +1503,15 @@ public struct KruzRootView: View {
             userId: uid,
             accessToken: token,
             onNotificationInsert: { _ in Task { await refreshHydration() } },
-            onMessageInsert: { _ in Task { await refreshHydration() } },
+            onMessageInsert: { _ in
+                Task {
+                    let updatedChats = await KruzSupabaseDataService.hydrateChats(uid: uid)
+                    await MainActor.run {
+                        chats = updatedChats
+                        realtimeService?.updateSubscriptions(conversationIds: Set(updatedChats.map(\.id)), vibeSessionId: activeVibeSession?.id)
+                    }
+                }
+            },
             onCallChange: { record in
                 let cid = (record["call_id"] as? String) ?? ""
                 let status = ((record["status"] as? String) ?? "").lowercased()
@@ -1487,6 +1598,7 @@ public struct KruzRootView: View {
                 activeVibeWhispers.append(msg)
             }
         )
+        rt.updateSubscriptions(conversationIds: Set(chats.map(\.id)), vibeSessionId: activeVibeSession?.id)
         rt.start()
         realtimeService = rt
     }
@@ -1702,8 +1814,19 @@ public struct KruzRootView: View {
             openChatThreadId = item.targetConversationId
         case "call":
             showCallsHub = true
-        case "profile_visit", "follow":
+        case "profile_visit", "follow", "contact_joined":
             if !item.actorHandle.isEmpty { openProfileFor(handle: item.actorHandle) }
+        case "draft_reminder":
+            openDraftInComposer(draftId: item.targetDraftId)
+        case "scheduled_published":
+            if let pid = item.targetPostId {
+                openContentTarget(
+                    postId: pid,
+                    commentId: item.targetCommentId,
+                    postKind: item.targetTab,
+                    communitySlug: item.targetCommunitySlug
+                )
+            }
         case "achievement":
             if !profile.handle.isEmpty {
                 achievementsHandle = profile.handle
@@ -1802,6 +1925,10 @@ public struct KruzRootView: View {
             }
             return
         }
+        if let did = target.draftId, !did.isEmpty {
+            openDraftInComposer(draftId: did)
+            return
+        }
         if target.openWallet {
             walletInitialSection = target.walletSection ?? "cash"
             showWallet = true
@@ -1828,6 +1955,36 @@ public struct KruzRootView: View {
             }
             if let cid = target.conversationId {
                 openChatThreadId = cid
+            }
+        }
+    }
+
+    private func openDraftInComposer(draftId: String?) {
+        let cleanId = draftId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if cleanId.isEmpty {
+            showDraftsManager = true
+            return
+        }
+        if let local = drafts.first(where: { $0.id == cleanId }) {
+            composeDraftTarget = local
+            composeScheduledTarget = nil
+            showCompose = true
+            return
+        }
+        Task {
+            let fetched = await KruzBackendClient.shared.fetchDraftById(cleanId)
+            await MainActor.run {
+                if let fetched {
+                    if !drafts.contains(where: { $0.id == fetched.id }) {
+                        drafts.insert(fetched, at: 0)
+                    }
+                    composeDraftTarget = fetched
+                    composeScheduledTarget = nil
+                    showCompose = true
+                } else {
+                    showDraftsManager = true
+                    showToast("Draft opened")
+                }
             }
         }
     }

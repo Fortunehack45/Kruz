@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { attachRtcSignaling, getIceServers } from './rtcSignaling.mjs';
 import {
+  computeAffinityV16,
   getEngineVersion,
   initWasmEngine,
   isWasmLoaded,
@@ -57,13 +58,16 @@ import {
   verifyTransaction,
 } from './paystack.mjs';
 import {
+  fetchWithSafeRedirects,
   renderCommunityOgPng,
   renderDefaultOgPng,
   renderGroupOgPng,
   renderPostOgPng,
   renderProfileOgPng,
+  shutdownOgWorkers,
 } from './ogRenderer.mjs';
 import { drainPushOutboxNow, getPushHealth, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
+import { startSchedulerWorker } from './schedulerWorker.mjs';
 
 const DEV_ERROR_RE = /(rpc\s+\w+|pgrst|postgrest|supabase|paystack|railway|sqlstate|row[- ]level security|\brls\b|postgres|syntax error|invalid input syntax|\buuid\b|null value in column|violates\s+\w+|relation\s+"|function\s+public\.|stack\s*trace|env(?:ironment)?\s+var|service_role|monetization_config|http\s*[45]\d\d|econnrefused|enotfound|etimedout|fetch failed|socket hang up)/i;
 function sanitizeUserError(raw, fallback = 'Something went wrong. Please try again.') {
@@ -118,6 +122,7 @@ function resolveCorsHeaders(req) {
 }
 
 function sendJson(req, res, status, payload) {
+  if (res.headersSent || res.writableEnded) return;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     ...resolveCorsHeaders(req),
@@ -126,12 +131,77 @@ function sendJson(req, res, status, payload) {
 }
 
 function sendPng(res, buf) {
+  if (res.headersSent || res.writableEnded) return;
   res.writeHead(200, {
     'Content-Type': 'image/png',
     'Content-Length': buf.length,
     'Cache-Control': 'public, max-age=300, s-maxage=900',
   });
   res.end(buf);
+}
+
+// ─── Sliding-Window Rate Limiter ──────────────────────────────────────────────
+const rateBuckets = new Map();
+const MAX_RATE_BUCKETS = 20_000;
+const RATE_WINDOW_MS = 60_000;
+
+const ratePruneTimer = setInterval(() => {
+  const cutoff = Date.now() - RATE_WINDOW_MS;
+  for (const [k, timestamps] of rateBuckets.entries()) {
+    while (timestamps.length > 0 && timestamps[0] <= cutoff) {
+      timestamps.shift();
+    }
+    if (timestamps.length === 0) rateBuckets.delete(k);
+  }
+}, 60_000);
+if (typeof ratePruneTimer.unref === 'function') ratePruneTimer.unref();
+
+function getClientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.socket?.remoteAddress || 'unknown';
+}
+
+function resolveRateRule(pathname) {
+  if (pathname.startsWith('/v1/auth/')) return { group: 'auth', limit: Number(process.env.KRUZ_RL_AUTH || 60) };
+  if (pathname.startsWith('/v1/payments/')) return { group: 'pay', limit: Number(process.env.KRUZ_RL_PAYMENTS || 90) };
+  if (pathname === '/v1/link-preview') return { group: 'lp', limit: Number(process.env.KRUZ_RL_LINK_PREVIEW || 600) };
+  if (pathname.startsWith('/og/')) return { group: 'og', limit: Number(process.env.KRUZ_RL_OG || 1200) };
+  if (pathname.startsWith('/v1/feed/')) return { group: 'feed', limit: Number(process.env.KRUZ_RL_FEED || 1500) };
+  return null;
+}
+
+function checkRateLimit(req, pathname) {
+  if (process.env.KRUZ_DISABLE_RATE_LIMIT === '1') return { allowed: true };
+  const rule = resolveRateRule(pathname);
+  if (!rule || rule.limit <= 0) return { allowed: true };
+  const now = Date.now();
+  const cutoff = now - RATE_WINDOW_MS;
+  const key = `${rule.group}:${getClientIp(req)}`;
+  let timestamps = rateBuckets.get(key);
+  if (!timestamps) {
+    if (rateBuckets.size >= MAX_RATE_BUCKETS) {
+      const oldestKey = rateBuckets.keys().next().value;
+      if (oldestKey !== undefined) rateBuckets.delete(oldestKey);
+    }
+    timestamps = [];
+    rateBuckets.set(key, timestamps);
+  }
+  while (timestamps.length > 0 && timestamps[0] <= cutoff) {
+    timestamps.shift();
+  }
+  if (timestamps.length >= rule.limit) {
+    const retryAfterSec = Math.max(1, Math.ceil((timestamps[0] + RATE_WINDOW_MS - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  timestamps.push(now);
+  return { allowed: true };
+}
+
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 function escHtml(raw) {
@@ -145,6 +215,7 @@ function escHtml(raw) {
 }
 
 function sendShareHtml(res, { title, description, canonicalUrl, imageUrl, ogType = 'website' }) {
+  if (res.headersSent || res.writableEnded) return;
   const t = escHtml(title);
   const d = escHtml(description);
   const u = escHtml(canonicalUrl);
@@ -238,17 +309,6 @@ function readJsonBody(req) {
   });
 }
 
-function isPrivateHost(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '::1') return true;
-  if (/^127\./.test(h) || /^10\./.test(h) || /^0\./.test(h) || /^169\.254\./.test(h)) return true;
-  if (/^192\.168\./.test(h)) return true;
-  const m172 = h.match(/^172\.(\d+)\./);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-  if (/^(fc|fd|fe80)/i.test(h)) return true;
-  return false;
-}
-
 function decodeHtml(s) {
   return String(s || '')
     .replace(/&amp;/g, '&')
@@ -265,31 +325,17 @@ function extractMeta(html, pattern) {
 }
 
 async function fetchLinkPreview(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return { ok: false, error: 'Invalid URL' };
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return { ok: false, error: 'Only http and https URLs are supported' };
-  }
-  if (isPrivateHost(parsed.hostname)) {
-    return { ok: false, error: 'Host not permitted' };
-  }
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    const res = await fetch(parsed.toString(), {
+    const fetched = await fetchWithSafeRedirects(rawUrl, {
       signal: controller.signal,
-      redirect: 'follow',
       headers: { 'User-Agent': `KruzLinkPreview/1.0 (+${PUBLIC_APP_URL})` },
     });
-    const finalUrl = new URL(res.url || parsed.toString());
-    if (isPrivateHost(finalUrl.hostname)) {
-      return { ok: false, error: 'Redirect host not permitted' };
+    if (!fetched.ok) {
+      return { ok: false, error: fetched.error || 'Host not permitted' };
     }
+    const { res, finalUrl } = fetched;
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('text/html')) {
       return {
@@ -410,13 +456,19 @@ export async function resolveAndroidUpdateManifest({
     const ghHeaders = { Accept: 'application/vnd.github+json', 'User-Agent': 'kruz-backend' };
     if (env.GITHUB_TOKEN) ghHeaders.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
     try {
-      const ghRes = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, { headers: ghHeaders });
+      const ghRes = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: ghHeaders,
+        signal: AbortSignal.timeout(5000),
+      });
       if (ghRes.ok) {
         const rel = await ghRes.json();
         const assets = Array.isArray(rel?.assets) ? rel.assets : [];
         const jsonAsset = assets.find((a) => String(a?.name || '').toLowerCase() === 'kruz-direct-update.json');
         if (jsonAsset?.browser_download_url) {
-          const mRes = await fetchImpl(jsonAsset.browser_download_url, { headers: { Accept: 'application/json' } });
+          const mRes = await fetchImpl(jsonAsset.browser_download_url, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(5000),
+          });
           if (mRes.ok) {
             const m = await mRes.json();
             const vCode = Number(m?.versionCode || 0);
@@ -445,7 +497,7 @@ export async function resolveAndroidUpdateManifest({
               const shaAsset = assets.find((a) => String(a?.name || '').toLowerCase().endsWith('.sha256'));
               if (shaAsset?.browser_download_url) {
                 try {
-                  const sRes = await fetchImpl(shaAsset.browser_download_url);
+                  const sRes = await fetchImpl(shaAsset.browser_download_url, { signal: AbortSignal.timeout(5000) });
                   if (sRes.ok) sha256 = (await sRes.text()).trim().split(/\s+/)[0] || null;
                 } catch {}
               }
@@ -496,15 +548,107 @@ export async function resolveAndroidUpdateManifest({
 
 await initWasmEngine();
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, resolveCorsHeaders(req));
-    res.end();
-    return;
-  }
+let pulseFeedCache = null;
+let pulseFeedCacheExp = 0;
+let pulseFeedInflight = null;
+const PULSE_FEED_CACHE_MS = Math.max(0, Number(process.env.KRUZ_FEED_CACHE_MS || 500));
+const SIGNALS_CACHE_MAX = 2000;
+const SIGNALS_CACHE_TTL_MS = Math.max(0, Number(process.env.KRUZ_SIGNALS_CACHE_MS || 15_000));
+const rankingSignalsCache = new Map();
+const rankingSignalsInflight = new Map();
 
+function getCachedRankingSignals(userId) {
+  if (SIGNALS_CACHE_TTL_MS <= 0 || !userId) return null;
+  const entry = rankingSignalsCache.get(userId);
+  if (!entry) return null;
+  if (Date.now() >= entry.exp) {
+    rankingSignalsCache.delete(userId);
+    return null;
+  }
+  rankingSignalsCache.delete(userId);
+  rankingSignalsCache.set(userId, entry);
+  return entry.data;
+}
+
+function setCachedRankingSignals(userId, data) {
+  if (SIGNALS_CACHE_TTL_MS <= 0 || !userId || !data) return;
+  if (rankingSignalsCache.has(userId)) {
+    rankingSignalsCache.delete(userId);
+  } else if (rankingSignalsCache.size >= SIGNALS_CACHE_MAX) {
+    const oldest = rankingSignalsCache.keys().next().value;
+    if (oldest !== undefined) rankingSignalsCache.delete(oldest);
+  }
+  rankingSignalsCache.set(userId, { data, exp: Date.now() + SIGNALS_CACHE_TTL_MS });
+}
+
+async function fetchUserRankingSignals(userId, token) {
+  const hit = getCachedRankingSignals(userId);
+  if (hit) return hit;
+  const inflight = rankingSignalsInflight.get(userId);
+  if (inflight) return inflight;
+  const promise = (async () => {
+    try {
+      const sigRes = await callSupabaseRpc('get_my_ranking_signals', {}, token).catch(() => null);
+      if (sigRes?.ok && sigRes.data && typeof sigRes.data === 'object') {
+        setCachedRankingSignals(userId, sigRes.data);
+        return sigRes.data;
+      }
+      return null;
+    } finally {
+      rankingSignalsInflight.delete(userId);
+    }
+  })();
+  rankingSignalsInflight.set(userId, promise);
+  return promise;
+}
+
+async function fetchPublishedPulseFeedCached() {
+  const now = Date.now();
+  if (PULSE_FEED_CACHE_MS > 0 && pulseFeedCache && now < pulseFeedCacheExp) {
+    return pulseFeedCache;
+  }
+  if (pulseFeedInflight) return pulseFeedInflight;
+  pulseFeedInflight = (async () => {
+    try {
+      const rows = await fetchSupabaseTable(
+        'posts',
+        'select=*,author:profiles!posts_author_id_fkey(handle),market:post_markets(volume_kz)&kind=eq.pulse&status=eq.published&deleted_at=is.null&order=published_at.desc.nullslast,created_at.desc&limit=40',
+      );
+      if (PULSE_FEED_CACHE_MS > 0 && Array.isArray(rows)) {
+        pulseFeedCache = rows;
+        pulseFeedCacheExp = Date.now() + PULSE_FEED_CACHE_MS;
+      }
+      return rows;
+    } finally {
+      pulseFeedInflight = null;
+    }
+  })();
+  return pulseFeedInflight;
+}
+
+const server = http.createServer(async (req, res) => {
   try {
+    const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    if (req.method === 'OPTIONS') {
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(204, resolveCorsHeaders(req));
+        res.end();
+      }
+      return;
+    }
+
+    const rl = checkRateLimit(req, url.pathname);
+    if (!rl.allowed) {
+      if (!res.headersSent && !res.writableEnded) {
+        res.writeHead(429, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Retry-After': String(rl.retryAfterSec || 60),
+          ...resolveCorsHeaders(req),
+        });
+        res.end(JSON.stringify({ ok: false, error: 'Too many requests. Please slow down.' }));
+      }
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/') {
       return sendJson(req, res, 200, {
         ok: true,
@@ -542,7 +686,7 @@ const server = http.createServer(async (req, res) => {
 
     // ─── Dynamic Open Graph Preview Images (1200x630 PNG) ──────────────────────
     if (req.method === 'GET' && url.pathname === '/og/default.png') {
-      return sendPng(res, renderDefaultOgPng());
+      return sendPng(res, await renderDefaultOgPng());
     }
     if (req.method === 'GET' && url.pathname.startsWith('/og/post/')) {
       const id = decodeURIComponent(url.pathname.slice('/og/post/'.length)).replace(/\.png$/i, '');
@@ -1041,23 +1185,83 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       let items = Array.isArray(body.items) ? body.items : null;
       if (!items && isSupabaseConfigured()) {
-        const rows = await fetchSupabaseTable('posts', 'kind=eq.pulse&order=created_at.desc&limit=40');
-        items = rows.map((r) => ({
-          id: r.id,
-          authorKey: r.author_id,
-          likes: r.likes_count || 0,
-          replies: r.replies_count || 0,
-          authorReplies: 0,
-          reposts: r.reposts_count || 0,
-          quotes: 0,
-          bookmarks: r.bookmarks_count || 0,
-          views: r.views_count || 0,
-          dwellSecs: 10,
-          kzVolume: 0,
-          ageHours: Math.max(0.1, (Date.now() - Date.parse(r.created_at || '')) / 3_600_000 || 1),
-          affinity: 1,
-          negSignals: 0,
-        }));
+        const rows = await fetchPublishedPulseFeedCached();
+        const nowMs = Date.now();
+        let signals = null;
+        const authHeader = String(req.headers.authorization || '');
+        if (authHeader.startsWith('Bearer ')) {
+          const authUser = await verifyBearerUser(authHeader).catch(() => null);
+          if (authUser?.id) {
+            const token = authHeader.slice(7).trim();
+            signals = await fetchUserRankingSignals(String(authUser.id), token);
+          }
+        }
+        const blockedSet = new Set(Array.isArray(signals?.blocked_user_ids) ? signals.blocked_user_ids.map(String) : []);
+        const hiddenSet = new Set(Array.isArray(signals?.hidden_post_ids) ? signals.hidden_post_ids.map(String) : []);
+        const followingSet = new Set(Array.isArray(signals?.following_handles) ? signals.following_handles.map((h) => String(h).toLowerCase()) : []);
+        const interestSet = new Set(Array.isArray(signals?.interests) ? signals.interests.map((t) => String(t).toLowerCase()) : []);
+        const topicWeights = signals?.topic_weights && typeof signals.topic_weights === 'object' ? signals.topic_weights : {};
+        const authorSignals = signals?.author_signals && typeof signals.author_signals === 'object' ? signals.author_signals : {};
+        const userCampus = String(signals?.campus || '').toUpperCase();
+
+        const filteredRows = (Array.isArray(rows) ? rows : []).filter((r) => {
+          if (!r || typeof r !== 'object') return false;
+          if (r.deleted_at != null) return false;
+          if (r.status && r.status !== 'published') return false;
+          if (r.scheduled_for && Date.parse(r.scheduled_for) > nowMs) return false;
+          if (r.id && hiddenSet.has(String(r.id))) return false;
+          if (r.author_id && blockedSet.has(String(r.author_id))) return false;
+          return true;
+        });
+
+        items = filteredRows.map((r) => {
+          const authorHandle = String(r.author_handle || r.author?.handle || '').replace(/^@+/, '').toLowerCase();
+          const marketRow = Array.isArray(r.market) ? r.market[0] : r.market;
+          const kzVolume = Number(r.kz_volume ?? marketRow?.volume_kz ?? 0);
+          let affinity = 1.0;
+          if (signals) {
+            const topicKey = String(r.topic || r.community_slug || '').trim().toLowerCase();
+            const sig = authorHandle ? authorSignals[authorHandle] : null;
+            const isFollowing = authorHandle ? followingSet.has(authorHandle) : false;
+            const campusMatch = Boolean(userCampus && userCampus !== 'ALL' && String(r.campus || '').toUpperCase() === userCampus);
+            const interestOverlap = topicKey && interestSet.has(topicKey) ? 1.0 : 0.0;
+            const topicWeight = topicKey && typeof topicWeights[topicKey] === 'number' ? Number(topicWeights[topicKey]) : 0.0;
+            affinity = computeAffinityV16({
+              isFollowing,
+              campusMatch,
+              interestOverlap,
+              authorDwellSecs: sig?.dwell_ms ? Number(sig.dwell_ms) / 1000 : 0,
+              authorSkips: Number(sig?.skips || 0),
+              authorEngagements: Number(sig?.engagements || 0),
+              topicWeight,
+            });
+          }
+          const createdTs = Date.parse(r.published_at || r.created_at || '');
+          const ageHours = Number.isFinite(createdTs) ? Math.max(0.1, (nowMs - createdTs) / 3_600_000) : 1;
+          const dwellSecs = typeof r.avg_dwell_ms === 'number' && Number.isFinite(r.avg_dwell_ms)
+            ? r.avg_dwell_ms / 1000
+            : 3.0;
+          return {
+            id: r.id,
+            authorId: r.author_id,
+            authorKey: r.author_id,
+            ...(authorHandle ? { authorHandle } : {}),
+            likes: Number(r.likes_count || 0),
+            replies: Number(r.replies_count || 0),
+            authorReplies: Number(r.author_replies_count || 0),
+            reposts: Number(r.reposts_count || 0),
+            quotes: Number(r.quotes_count || 0),
+            bookmarks: Number(r.bookmarks_count || 0),
+            views: Number(r.views_count || 0),
+            dwellSecs,
+            kzVolume,
+            ageHours,
+            affinity,
+            negSignals: Number(r.neg_signals || 0),
+            skips: Number(r.skips_count || 0),
+            isFreshExplore: Number(r.views_count || 0) < 50,
+          };
+        });
       }
       return sendJson(req, res, 200, {
         engineVersion: getEngineVersion(),
@@ -1139,6 +1343,7 @@ const server = http.createServer(async (req, res) => {
         },
         auth.token,
       );
+      if (rpc?.ok) rankingSignalsCache.delete(String(auth.user.id));
       return sendRpcResult(req, res, rpc, 'Could not update engagement.');
     }
 
@@ -1147,6 +1352,7 @@ const server = http.createServer(async (req, res) => {
       if (!auth) return;
       const body = await readJsonBody(req);
       const rpc = await callSupabaseRpc('set_squad_vote', { p_post_id: body.postId, p_direction: Number(body.direction) }, auth.token);
+      if (rpc?.ok) rankingSignalsCache.delete(String(auth.user.id));
       return sendRpcResult(req, res, rpc, 'Could not record vote.');
     }
 
@@ -1817,11 +2023,13 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/v1/internal/push-dispatch') {
       const expected = String(process.env.KRUZ_PUSH_WEBHOOK_SECRET || '').trim();
+      const provided = String(req.headers['x-kruz-webhook-secret'] || url.searchParams.get('secret') || '').trim();
       if (expected) {
-        const provided = String(req.headers['x-kruz-webhook-secret'] || url.searchParams.get('secret') || '').trim();
-        if (provided !== expected) {
+        if (!timingSafeEqualStr(provided, expected)) {
           return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' });
         }
+      } else if (process.env.NODE_ENV === 'production') {
+        return sendJson(req, res, 401, { ok: false, error: 'Unauthorized' });
       }
       void drainPushOutboxNow();
       return sendJson(req, res, 200, { ok: true, dispatched: true });
@@ -2165,11 +2373,12 @@ const server = http.createServer(async (req, res) => {
       }
       const event = String(payload.event || '').trim();
       const d = payload.data || {};
+      let rpcRes = null;
       if (event === 'charge.success' && d.reference) {
         const ch = String(d.channel || d.authorization?.channel || 'card');
         const acctNum = String(d.authorization?.receiver_bank_account_number || '').trim();
         if (ch === 'dedicated_nuban' && /^[0-9]{10}$/.test(acctNum)) {
-          await callSupabaseRpcService('service_credit_dva_deposit', {
+          rpcRes = await callSupabaseRpcService('service_credit_dva_deposit', {
             p_account_number: acctNum,
             p_reference: String(d.reference),
             p_paystack_tx_id: Number(d.id || 0),
@@ -2179,7 +2388,7 @@ const server = http.createServer(async (req, res) => {
             p_sender_bank: String(d.authorization?.sender_bank || ''),
           });
         } else {
-          await callSupabaseRpcService('service_fulfill_paystack_charge', {
+          rpcRes = await callSupabaseRpcService('service_fulfill_paystack_charge', {
             p_reference: String(d.reference),
             p_paystack_tx_id: Number(d.id || 0),
             p_amount_kobo: Math.floor(Number(d.amount || 0)),
@@ -2190,12 +2399,15 @@ const server = http.createServer(async (req, res) => {
         }
       } else if ((event === 'transfer.success' || event === 'transfer.failed' || event === 'transfer.reversed') && d.reference) {
         const st = event === 'transfer.success' ? 'success' : event === 'transfer.reversed' ? 'reversed' : 'failed';
-        await callSupabaseRpcService('service_finalize_paystack_transfer', {
+        rpcRes = await callSupabaseRpcService('service_finalize_paystack_transfer', {
           p_reference: String(d.reference),
           p_status: st,
           p_transfer_code: d.transfer_code ? String(d.transfer_code) : null,
           p_failure_reason: String(d.reason || d.failures || ''),
         });
+      }
+      if (rpcRes && !rpcRes.ok) {
+        return sendJson(req, res, 500, { ok: false, error: 'Webhook fulfillment failed' });
       }
       return sendJson(req, res, 200, { ok: true, received: event || 'unknown' });
     }
@@ -2693,16 +2905,59 @@ const server = http.createServer(async (req, res) => {
 
     return sendJson(req, res, 404, { ok: false, error: 'Not found' });
   } catch (err) {
-    return sendJson(req, res, 400, {
-      ok: false,
-      error: sanitizeUserError(err instanceof Error ? err.message : '', 'Invalid request.'),
-    });
+    if (!res.headersSent && !res.writableEnded) {
+      return sendJson(req, res, 400, {
+        ok: false,
+        error: sanitizeUserError(err instanceof Error ? err.message : '', 'Invalid request.'),
+      });
+    }
   }
 });
 
-startPushOutboxWorker();
-startExpiredStoriesCleanupWorker();
+server.requestTimeout = 30_000;
+server.headersTimeout = 15_000;
+server.keepAliveTimeout = 65_000;
+
+server.on('clientError', (err, socket) => {
+  if (err?.code === 'ECONNRESET' || !socket.writable) {
+    try { socket.destroy(); } catch {}
+    return;
+  }
+  try {
+    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  } catch {
+    try { socket.destroy(); } catch {}
+  }
+});
+
+const pushOutboxHandle = startPushOutboxWorker();
+const storiesCleanupHandle = startExpiredStoriesCleanupWorker();
+const schedulerHandle = startSchedulerWorker();
 attachRtcSignaling(server, { verifyBearerUser });
+
+let shuttingDown = false;
+function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(ratePruneTimer);
+  pushOutboxHandle?.stop?.();
+  storiesCleanupHandle?.stop?.();
+  schedulerHandle?.stop?.();
+  void shutdownOgWorkers();
+  const forceExit = setTimeout(() => process.exit(0), 5000);
+  if (typeof forceExit.unref === 'function') forceExit.unref();
+  try {
+    server.close(() => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    });
+  } catch {
+    process.exit(0);
+  }
+}
+
+process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.once('SIGINT', () => gracefulShutdown('SIGINT'));
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`kruz-backend listening on http://0.0.0.0:${PORT} (wasm v${getEngineVersion()}, app=${PUBLIC_APP_URL}, supabase=${isSupabaseConfigured()})`);

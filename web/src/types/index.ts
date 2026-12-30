@@ -569,6 +569,7 @@ export interface ChatMessage {
   senderName?: string;
   text: string;
   time: string;
+  createdAtIso?: string;
   isVoiceNote?: boolean;
   voiceDuration?: string;
   mediaUrl?: string;
@@ -802,6 +803,7 @@ export interface NotificationPrefs {
   campus_highlights: boolean;
   wallet_monetization: boolean;
   account_alerts: boolean;
+  draft_reminders: boolean;
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -820,6 +822,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   campus_highlights: true,
   wallet_monetization: true,
   account_alerts: true,
+  draft_reminders: true,
 };
 
 export interface NotificationItem {
@@ -833,6 +836,7 @@ export interface NotificationItem {
     | 'mention'
     | 'quote'
     | 'follow'
+    | 'contact_joined'
     | 'profile_visit'
     | 'story_like'
     | 'message'
@@ -859,6 +863,8 @@ export interface NotificationItem {
     | 'verification'
     | 'affiliate'
     | 'achievement'
+    | 'draft_reminder'
+    | 'scheduled_published'
     | 'system';
   category: 'mention' | 'reply' | 'follow' | 'visit' | 'campus' | 'like' | 'vibe' | 'space' | 'chat' | 'wallet' | 'account' | 'social';
   actorName: string;
@@ -1076,4 +1082,56 @@ export interface AchievementItem {
   unlockedAt?: string;
   isPinned: boolean;
   earnedMeta?: Record<string, string>;
+}
+
+export interface DraftThreadEntry {
+  text: string;
+  media_items: PostMediaItem[];
+}
+
+export interface PostDraftItem {
+  id: string;
+  user_id: string;
+  kind: 'pulse' | 'squad' | 'reel';
+  thread_items_json: DraftThreadEntry[];
+  title?: string | null;
+  community_slug?: string | null;
+  flair?: string | null;
+  anonymous_mask: boolean;
+  poll_json?: {
+    totalVotes?: number;
+    endsIn?: string;
+    options: Array<{ id?: string; label: string; votes?: number }>;
+  } | null;
+  reply_policy: 'everyone' | 'following' | 'verified' | 'mentioned';
+  location_tag?: string | null;
+  quoted_post_id?: string | null;
+  quoted_comment_id?: string | null;
+  subscriber_only: boolean;
+  sound_title?: string | null;
+  duration_sec: number;
+  is_live_pk: boolean;
+  media_json: PostMediaItem[];
+  scheduled_for?: string | null;
+  reminder_at?: string | null;
+  last_reminded_at?: string | null;
+  reminder_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScheduledPostItem {
+  id: string;
+  kind: 'pulse' | 'squad' | 'reel';
+  title?: string | null;
+  body: string;
+  community_slug?: string | null;
+  flair?: string | null;
+  anonymous_mask: boolean;
+  reply_policy?: string | null;
+  media_json: PostMediaItem[];
+  poll_json?: any;
+  scheduled_for: string;
+  created_at: string;
+  status: 'scheduled';
 }

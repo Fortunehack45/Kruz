@@ -59,6 +59,23 @@ class KruzRealtimeClient(
         if (!closed.get()) connectInternal()
     }
 
+    @Volatile private var allowedConversationIds: Set<String> = emptySet()
+    @Volatile private var conversationFilterActive: Boolean = false
+    @Volatile private var activeVibeSessionId: String? = null
+
+    fun updateActiveFilters(conversationIds: Set<String>, vibeSessionId: String? = activeVibeSessionId) {
+        allowedConversationIds = conversationIds.toSet()
+        conversationFilterActive = true
+        activeVibeSessionId = vibeSessionId?.takeIf { it.isNotBlank() }
+    }
+
+    fun addConversationFilter(conversationId: String) {
+        val cid = conversationId.trim()
+        if (cid.isEmpty()) return
+        allowedConversationIds = allowedConversationIds + cid
+        conversationFilterActive = true
+    }
+
     fun start() {
         closed.set(false)
         connectInternal()
@@ -151,11 +168,31 @@ class KruzRealtimeClient(
                         val record = data.optJSONObject("record") ?: return
                         when (table) {
                             "notifications" -> handler.post { onNotificationInsert(record) }
-                            "messages" -> handler.post { onMessageInsert(record) }
+                            "messages" -> {
+                                val cid = record.optString("conversation_id")
+                                val allowed = allowedConversationIds
+                                val relevant = cid.isNotBlank() &&
+                                    (!conversationFilterActive || cid in allowed)
+                                if (relevant) handler.post { onMessageInsert(record) }
+                            }
                             "call_participants" -> handler.post { onCallChange(record) }
                             "profiles" -> handler.post { onProfileChange(record) }
-                            "vibe_sessions" -> handler.post { onVibeSessionChange(record) }
-                            "vibe_messages" -> handler.post { onVibeMessageInsert(record) }
+                            "vibe_sessions" -> {
+                                val sid = record.optString("id")
+                                val userA = record.optString("user_a")
+                                val userB = record.optString("user_b")
+                                val activeVibe = activeVibeSessionId
+                                val relevant = userA == userId || userB == userId ||
+                                    (!activeVibe.isNullOrBlank() && sid == activeVibe)
+                                if (relevant) handler.post { onVibeSessionChange(record) }
+                            }
+                            "vibe_messages" -> {
+                                val sid = record.optString("session_id")
+                                val senderId = record.optString("sender_id")
+                                val activeVibe = activeVibeSessionId
+                                val relevant = (!activeVibe.isNullOrBlank() && sid == activeVibe) || senderId == userId
+                                if (relevant) handler.post { onVibeMessageInsert(record) }
+                            }
                         }
                     }
                 }

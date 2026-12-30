@@ -22,6 +22,8 @@ public struct KruzRankingSignals: Hashable {
     public var homeHub: String
     public var followingHandles: Set<String>
     public var joinedSquads: Set<String>
+    public var blockedUserIds: Set<String>
+    public var hiddenPostIds: Set<String>
     public var topicWeights: [String: Double]
     public var authorSignals: [String: AuthorAffinitySignal]
 
@@ -31,6 +33,8 @@ public struct KruzRankingSignals: Hashable {
         homeHub: String = "",
         followingHandles: Set<String> = [],
         joinedSquads: Set<String> = [],
+        blockedUserIds: Set<String> = [],
+        hiddenPostIds: Set<String> = [],
         topicWeights: [String: Double] = [:],
         authorSignals: [String: AuthorAffinitySignal] = [:]
     ) {
@@ -39,6 +43,8 @@ public struct KruzRankingSignals: Hashable {
         self.homeHub = homeHub
         self.followingHandles = followingHandles
         self.joinedSquads = joinedSquads
+        self.blockedUserIds = blockedUserIds
+        self.hiddenPostIds = hiddenPostIds
         self.topicWeights = topicWeights
         self.authorSignals = authorSignals
     }

@@ -164,35 +164,43 @@ public enum KruzRustEngine {
 
     public static func version() -> Int { 160 }
 
+    private static func sanitizeFinite(_ v: Double) -> Double {
+        v.isFinite ? v : 0.0
+    }
+
+    private static func sanitizeNonneg(_ v: Double) -> Double {
+        v.isFinite ? max(0.0, v) : 0.0
+    }
+
     private static func curvePrice(_ s: Double) -> Double {
-        kzBase + kzK * pow(max(0, s), 1.10)
+        kzBase + kzK * pow(sanitizeNonneg(s), 1.10)
     }
 
     private static func heatMult(heatScore: Double, ageHours: Double) -> Double {
-        let decay = exp(max(0, ageHours) * negLn2Div24)
-        return min(4.0, max(0.25, 1.0 + log(1.0 + max(0, heatScore)) * 0.20 * decay))
+        let decay = exp(sanitizeNonneg(ageHours) * negLn2Div24)
+        return min(4.0, max(0.25, 1.0 + log(1.0 + sanitizeNonneg(heatScore)) * 0.20 * decay))
     }
 
     public static func kzSpotPrice(sharesSupply: Double, heatScore: Double, ageHours: Double) -> Double {
         let raw = max(kzFloor, curvePrice(sharesSupply) * heatMult(heatScore: heatScore, ageHours: ageHours))
-        return (raw * 100.0).rounded() / 100.0
+        return (sanitizeNonneg(raw) * 100.0).rounded() / 100.0
     }
 
     /// X Heavy Ranker inspired "For You" Pulse scorer.
     public static func rankForYouV14(_ x: ForYouRankInput) -> Double {
-        let pos = max(0, x.likes) * 1.0
-            + max(0, x.replies) * 6.5
-            + max(0, x.authorReplies) * 15.0
-            + max(0, x.reposts) * 4.5
-            + max(0, x.quotes) * 6.0
-            + max(0, x.bookmarks) * 5.0
-            + min(8.0, max(0, x.dwellSecs) / 10.0) * 2.2
-            + log(1.0 + max(0, x.kzVolume)) * 3.8
-        let prior = log(1.0 + max(0, x.views)) * 0.9
-        let negAtten = max(0.05, exp(-max(0, x.negSignals) * 0.45))
-        let affinityMult = min(1.95, max(0.65, 0.65 + min(2.0, max(0, x.affinity)) * 0.65))
-        let gravity = pow(max(0, x.ageHours) + 1.8, 1.32)
-        return ((pos + prior) * affinityMult * negAtten) / gravity
+        let pos = sanitizeNonneg(x.likes) * 1.0
+            + sanitizeNonneg(x.replies) * 6.5
+            + sanitizeNonneg(x.authorReplies) * 15.0
+            + sanitizeNonneg(x.reposts) * 4.5
+            + sanitizeNonneg(x.quotes) * 6.0
+            + sanitizeNonneg(x.bookmarks) * 5.0
+            + min(8.0, sanitizeNonneg(x.dwellSecs) / 10.0) * 2.2
+            + log(1.0 + sanitizeNonneg(x.kzVolume)) * 3.8
+        let prior = log(1.0 + sanitizeNonneg(x.views)) * 0.9
+        let negAtten = max(0.05, exp(-sanitizeNonneg(x.negSignals) * 0.45))
+        let affinityMult = min(1.95, max(0.65, 0.65 + min(2.0, sanitizeNonneg(x.affinity)) * 0.65))
+        let gravity = pow(sanitizeNonneg(x.ageHours) + 1.8, 1.32)
+        return sanitizeNonneg(((pos + prior) * affinityMult * negAtten) / gravity)
     }
 
     /// Author diversity decay so one creator cannot flood consecutive feed slots.
@@ -203,15 +211,16 @@ public enum KruzRustEngine {
         floor: Double = 0.25,
         authorKey: (T) -> String
     ) -> [T] {
+        let safeScores = scores.map { sanitizeFinite($0) }
         var counts: [String: Int] = [:]
         var adjusted: [(index: Int, score: Double)] = []
-        let order = items.indices.sorted { scores[$0] > scores[$1] }
+        let order = items.indices.sorted { safeScores[$0] > safeScores[$1] }
         for idx in order {
             let key = authorKey(items[idx])
             let seen = counts[key, default: 0]
             counts[key] = seen + 1
             let mult = max(floor, pow(decayFactor, Double(seen)))
-            adjusted.append((idx, scores[idx] * mult))
+            adjusted.append((idx, safeScores[idx] * mult))
         }
         return adjusted.sorted { $0.score > $1.score || ($0.score == $1.score && $0.index < $1.index) }.map { items[$0.index] }
     }
@@ -227,10 +236,10 @@ public enum KruzRustEngine {
         skips: Double,
         ageHours: Double
     ) -> Double {
-        let completion = min(3.0, max(0, watchRatio)) * 42.0 + max(0, rewatches) * 18.0
-        let social = max(0, likes) * 1.1 + max(0, comments) * 4.5 + max(0, shares) * 7.5 + max(0, saves) * 5.8
-        let base = max(0.05, completion + social - max(0, skips) * 9.0)
-        return base / pow(max(0, ageHours) + 2.0, 1.18)
+        let completion = min(3.0, sanitizeNonneg(watchRatio)) * 42.0 + sanitizeNonneg(rewatches) * 18.0
+        let social = sanitizeNonneg(likes) * 1.1 + sanitizeNonneg(comments) * 4.5 + sanitizeNonneg(shares) * 7.5 + sanitizeNonneg(saves) * 5.8
+        let base = max(0.05, completion + social - sanitizeNonneg(skips) * 9.0)
+        return sanitizeNonneg(base / pow(sanitizeNonneg(ageHours) + 2.0, 1.18))
     }
 
     /// Instagram Stories closeness ranker.
@@ -243,30 +252,32 @@ public enum KruzRustEngine {
     ) -> Double {
         let unseenBoost = unseen ? 100.0 : 0.0
         let cfBoost = closeFriends ? 18.0 : 0.0
-        let dmScore = 32.0 * exp(-max(0, dmRecencyHours) / 36.0)
-        let mutualScore = log(1.0 + max(0, mutualInteractions)) * 9.0
-        let freshness = 14.0 * exp(-max(0, ageHours) / 12.0)
-        return unseenBoost + cfBoost + dmScore + mutualScore + freshness
+        let dmScore = 32.0 * exp(-sanitizeNonneg(dmRecencyHours) / 36.0)
+        let mutualScore = log(1.0 + sanitizeNonneg(mutualInteractions)) * 9.0
+        let freshness = 14.0 * exp(-sanitizeNonneg(ageHours) / 12.0)
+        return sanitizeNonneg(unseenBoost + cfBoost + dmScore + mutualScore + freshness)
     }
 
     /// Reddit Hot + Wilson 95% lower bound hybrid scorer.
     public static func rankSquadHotV14(upvotes: Double, downvotes: Double, comments: Double, ageHours: Double) -> Double {
-        let net = upvotes - downvotes
+        let up = sanitizeNonneg(upvotes)
+        let down = sanitizeNonneg(downvotes)
+        let net = up - down
         let order = log10(max(1.0, abs(net)))
         let sign = net > 0 ? 1.0 : (net < 0 ? -1.0 : 0.0)
-        let n = max(0, upvotes) + max(0, downvotes)
+        let n = up + down
         let wilson: Double
         if n > 0 {
             let z = 1.96
             let z2 = z * z
-            let phat = max(0, upvotes) / n
+            let phat = up / n
             let num = phat + z2 / (2 * n) - z * sqrt((phat * (1 - phat) + z2 / (4 * n)) / n)
             let den = 1 + z2 / n
             wilson = min(1.0, max(0.0, num / den))
         } else {
             wilson = 0
         }
-        return sign * order * 3.0 + wilson * 4.5 + log(1.0 + max(0, comments)) * 0.85 - (max(0, ageHours) / 12.5) * 2.2
+        return sanitizeFinite(sign * order * 3.0 + wilson * 4.5 + log(1.0 + sanitizeNonneg(comments)) * 0.85 - (sanitizeNonneg(ageHours) / 12.5) * 2.2)
     }
 
     /// v1.6 closed-loop affinity scorer combining follows, campus, onboarding interests, dwell, skips & topic weights.
@@ -281,41 +292,41 @@ public enum KruzRustEngine {
     ) -> Double {
         let f = isFollowing ? 1.0 : 0.0
         let c = campusMatch ? 1.0 : 0.0
-        let ov = min(2.5, max(0.0, interestOverlap.isFinite ? interestOverlap : 0.0))
-        let dw = max(0.0, authorDwellSecs.isFinite ? authorDwellSecs : 0.0)
-        let sk = max(0.0, authorSkips.isFinite ? authorSkips : 0.0)
-        let eg = max(0.0, authorEngagements.isFinite ? authorEngagements : 0.0)
-        let tw = min(2.5, max(-1.5, topicWeight.isFinite ? topicWeight : 0.0))
+        let ov = min(2.5, max(0.0, sanitizeFinite(interestOverlap)))
+        let dw = sanitizeNonneg(authorDwellSecs)
+        let sk = sanitizeNonneg(authorSkips)
+        let eg = sanitizeNonneg(authorEngagements)
+        let tw = min(2.5, max(-1.5, sanitizeFinite(topicWeight)))
         let raw = 0.70 + 0.45 * f + 0.25 * c + 0.36 * ov
             + log(1.0 + dw / 6.0) * 0.28
             + log(1.0 + eg) * 0.22
             + tw * 0.28
             - min(0.65, sk * 0.14)
-        return min(2.20, max(0.15, raw.isFinite ? raw : 0.70))
+        return min(2.20, max(0.15, raw.isFinite ? raw : 0.0))
     }
 
     /// v1.6 For You Pulse scorer (dwell boost vs fast-skip penalty, engagement rate, cold-start explore lift).
     public static func rankForYouV16(_ x: ForYouRankInputV16) -> Double {
-        let l = max(0.0, x.likes.isFinite ? x.likes : 0.0)
-        let rl = max(0.0, x.replies.isFinite ? x.replies : 0.0)
-        let ar = max(0.0, x.authorReplies.isFinite ? x.authorReplies : 0.0)
-        let rp = max(0.0, x.reposts.isFinite ? x.reposts : 0.0)
-        let q = max(0.0, x.quotes.isFinite ? x.quotes : 0.0)
-        let bm = max(0.0, x.bookmarks.isFinite ? x.bookmarks : 0.0)
-        let v = max(0.0, x.views.isFinite ? x.views : 0.0)
-        let dw = max(0.0, x.dwellSecs.isFinite ? x.dwellSecs : 0.0)
-        let kz = max(0.0, x.kzVolume.isFinite ? x.kzVolume : 0.0)
-        let age = max(0.0, x.ageHours.isFinite ? x.ageHours : 0.0)
-        let aff = min(2.20, max(0.15, x.affinity.isFinite ? x.affinity : 0.70))
-        let neg = max(0.0, x.negSignals.isFinite ? x.negSignals : 0.0)
-        let sk = max(0.0, x.skips.isFinite ? x.skips : 0.0)
+        let l = sanitizeNonneg(x.likes)
+        let rl = sanitizeNonneg(x.replies)
+        let ar = sanitizeNonneg(x.authorReplies)
+        let rp = sanitizeNonneg(x.reposts)
+        let q = sanitizeNonneg(x.quotes)
+        let bm = sanitizeNonneg(x.bookmarks)
+        let v = sanitizeNonneg(x.views)
+        let dw = sanitizeNonneg(x.dwellSecs)
+        let kz = sanitizeNonneg(x.kzVolume)
+        let age = sanitizeNonneg(x.ageHours)
+        let aff = min(2.20, max(0.15, sanitizeFinite(x.affinity)))
+        let neg = sanitizeNonneg(x.negSignals)
+        let sk = sanitizeNonneg(x.skips)
 
         let pos = l + rl * 6.5 + ar * 15.0 + rp * 4.5 + q * 6.0 + bm * 5.0 + log(1.0 + kz) * 3.8
         let dwellBoost: Double
-        if dw >= 2.0 {
+        if dw >= 1.5 {
             dwellBoost = min(10.0, (dw - 1.5) / 8.0) * 3.2
-        } else if dw < 1.5 && sk > 0.0 {
-            dwellBoost = -min(6.0, sk * 2.2)
+        } else if sk > 0.0 {
+            dwellBoost = -min(6.0, sk * 2.2 * ((1.5 - dw) / 1.5))
         } else {
             dwellBoost = 0.0
         }
@@ -325,33 +336,33 @@ public enum KruzRustEngine {
         let affMult = min(2.15, max(0.35, 0.40 + aff * 0.78))
         let negAtten = max(0.04, exp(-(neg * 0.45 + sk * 0.22)))
         let gravity = pow(age + 1.6, 1.30)
-        return max(0.0, (max(0.01, pos + dwellBoost + engRateBonus + exploreLift + prior) * affMult * negAtten) / gravity)
+        return sanitizeNonneg((max(0.01, pos + dwellBoost + engRateBonus + exploreLift + prior) * affMult * negAtten) / gravity)
     }
 
     /// v1.6 TikTok-style Reel scorer.
     public static func rankReelV16(_ x: ReelRankInputV16) -> Double {
-        let wr = min(3.0, max(0.0, x.watchRatio.isFinite ? x.watchRatio : 0.0))
-        let rw = max(0.0, x.rewatches.isFinite ? x.rewatches : 0.0)
-        let aw = max(0.0, x.avgWatchSecs.isFinite ? x.avgWatchSecs : 0.0)
-        let l = max(0.0, x.likes.isFinite ? x.likes : 0.0)
-        let c = max(0.0, x.comments.isFinite ? x.comments : 0.0)
-        let sh = max(0.0, x.shares.isFinite ? x.shares : 0.0)
-        let sv = max(0.0, x.saves.isFinite ? x.saves : 0.0)
-        let sk = max(0.0, x.skips.isFinite ? x.skips : 0.0)
-        let aff = min(2.20, max(0.15, x.affinity.isFinite ? x.affinity : 0.70))
-        let age = max(0.0, x.ageHours.isFinite ? x.ageHours : 0.0)
+        let wr = min(3.0, sanitizeNonneg(x.watchRatio))
+        let rw = sanitizeNonneg(x.rewatches)
+        let aw = sanitizeNonneg(x.avgWatchSecs)
+        let l = sanitizeNonneg(x.likes)
+        let c = sanitizeNonneg(x.comments)
+        let sh = sanitizeNonneg(x.shares)
+        let sv = sanitizeNonneg(x.saves)
+        let sk = sanitizeNonneg(x.skips)
+        let aff = min(2.20, max(0.15, sanitizeFinite(x.affinity)))
+        let age = sanitizeNonneg(x.ageHours)
         let completion = wr * 44.0 + rw * 20.0 + log(1.0 + aw) * 6.5
         let social = l * 1.1 + c * 4.5 + sh * 8.0 + sv * 6.0
         let affMult = min(2.05, max(0.45, 0.45 + aff * 0.72))
         let base = max(0.05, completion + social - sk * 10.5)
-        return max(0.0, (base * affMult) / pow(age + 1.8, 1.16))
+        return sanitizeNonneg((base * affMult) / pow(age + 1.8, 1.16))
     }
 
     /// v1.6 Reddit-style Squad Hot scorer (+ dwell & interest match).
     public static func rankSquadHotV16(_ x: SquadRankInputV16) -> Double {
         let base = rankSquadHotV14(upvotes: x.upvotes, downvotes: x.downvotes, comments: x.comments, ageHours: x.ageHours)
-        let dw = max(0.0, x.dwellSecs.isFinite ? x.dwellSecs : 0.0)
-        let im = min(2.0, max(-1.0, x.interestMatch.isFinite ? x.interestMatch : 0.0))
-        return base + min(4.0, dw / 12.0) * 0.75 + im * 1.45
+        let dw = sanitizeNonneg(x.dwellSecs)
+        let im = min(2.0, max(-1.0, sanitizeFinite(x.interestMatch)))
+        return sanitizeFinite(base + min(4.0, dw / 12.0) * 0.75 + im * 1.45)
     }
 }

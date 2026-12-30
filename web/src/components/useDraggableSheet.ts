@@ -26,6 +26,7 @@ export function useDraggableSheet({
   const velocityYRef = useRef(0);
   const dismissingRef = useRef(false);
   const panelElRef = useRef<HTMLElement | null>(null);
+  const rafMoveRef = useRef<number | null>(null);
 
   const measureDismissTarget = () => {
     const h = panelElRef.current?.offsetHeight || 0;
@@ -62,10 +63,19 @@ export function useDraggableSheet({
     const raw = e.clientY - startYRef.current;
     const clamped = raw < 0 ? (allowExpand && !expanded ? Math.max(-44, raw) : raw * 0.16) : raw;
     latestYRef.current = clamped;
-    setDragY(clamped);
+    if (rafMoveRef.current === null) {
+      rafMoveRef.current = window.requestAnimationFrame(() => {
+        rafMoveRef.current = null;
+        setDragY(latestYRef.current);
+      });
+    }
   };
 
   const endDrag = () => {
+    if (rafMoveRef.current !== null) {
+      window.cancelAnimationFrame(rafMoveRef.current);
+      rafMoveRef.current = null;
+    }
     if (startYRef.current === null) return;
     const delta = latestYRef.current;
     const vy = velocityYRef.current;

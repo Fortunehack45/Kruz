@@ -620,6 +620,7 @@ fun KruzPermanentNavigationRail(
                 PermRailNavItem(
                     icon = KruzIcons.Wallet,
                     label = "Wallet",
+                    metaPill = walletBalanceLabel.takeIf { it.isNotBlank() },
                     active = activeSheet == "wallet",
                     onClick = onOpenWallet,
                 )

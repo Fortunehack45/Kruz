@@ -75,6 +75,9 @@ import com.kruz.app.ui.components.kruzImeNavPadding
 import com.kruz.app.ui.components.textFieldValueAtEnd
 import com.kruz.app.ui.components.VerifiedBadge
 import com.kruz.app.ui.theme.LocalKruzPalette
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
@@ -158,10 +161,17 @@ fun PulseFeedScreen(
     bottomContentPadding: Dp = 0.dp,
     initialScrollIndex: Int = 0,
     previewPtr: Boolean = false,
+    liveViewCounts: Map<String, Int> = emptyMap(),
+    marketVolumesByPostId: Map<String, Double> = emptyMap(),
     onOpenPremium: () -> Unit = {},
     onToast: (String) -> Unit = {},
 ) {
     val p = LocalKruzPalette.current
+    val feedListState = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.foundation.lazy.LazyListState.Saver,
+    ) {
+        androidx.compose.foundation.lazy.LazyListState(firstVisibleItemIndex = initialScrollIndex)
+    }
     var subTab by remember { mutableIntStateOf(0) }
     var showSpaces by remember { mutableStateOf(false) }
     var replyDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
@@ -1259,8 +1269,22 @@ fun PulseFeedScreen(
         return
     }
 
-    val postOrderKey = remember(posts) { posts.joinToString(",") { it.id } }
-    val orderedIds = remember(postOrderKey, hiddenPostIds, mutedHandles, subTab, campus, rankingEpoch) {
+    val postIdsKey = remember(posts) { posts.map { it.id } }
+    val postTopicsMap = remember(posts) {
+        posts.associate { post ->
+            post.id to com.kruz.app.core.inferPostTopics(post.topic, null, post.body)
+        }
+    }
+    val orderedIds = remember(
+        postIdsKey,
+        hiddenPostIds,
+        mutedHandles,
+        subTab,
+        campus,
+        rankingEpoch,
+        rankingSignals.followingHandles,
+        marketVolumesByPostId,
+    ) {
         val base = posts.filter {
             if (hiddenPostIds.contains(it.id) || mutedHandles.contains(it.handle)) return@filter false
             when (subTab) {
@@ -1281,7 +1305,7 @@ fun PulseFeedScreen(
                     val authorReplies = post.replies.count { it.handle == post.handle }.toDouble()
                     val ageH = com.kruz.app.core.parseRelativeAgeHours(post.timeAgo)
                     val authorKey = post.handle.removePrefix("@").lowercase()
-                    val topics = com.kruz.app.core.inferPostTopics(post.topic, null, post.body)
+                    val topics = postTopicsMap[post.id].orEmpty()
                     val (overlap, topicWeight) = com.kruz.app.core.computeTopicAffinityInputs(rankingSignals, topics)
                     val aSig = rankingSignals.authorSignals[authorKey]
                     val affinity = KruzRustEngine.computeAffinityV16(
@@ -1307,6 +1331,7 @@ fun PulseFeedScreen(
                         bookmarks = post.bookmarks.toDouble(),
                         views = post.views.toDouble(),
                         dwellSecs = dwellSecs,
+                        kzVolume = marketVolumesByPostId[post.id] ?: 0.0,
                         ageHours = ageH,
                         affinity = affinity,
                         negSignals = (aSig?.skips ?: 0) * 0.2,
@@ -1332,7 +1357,7 @@ fun PulseFeedScreen(
             com.kruz.app.core.KruzFeedTelemetry.onDetailOpen(
                 id,
                 target?.handle.orEmpty(),
-                target?.let { com.kruz.app.core.inferPostTopics(it.topic, null, it.body) }.orEmpty(),
+                target?.let { postTopicsMap[it.id] ?: com.kruz.app.core.inferPostTopics(it.topic, null, it.body) }.orEmpty(),
             )
         }
     }
@@ -1345,13 +1370,13 @@ fun PulseFeedScreen(
         }
     }
 
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
-    // Viewport >=50% visibility + dwell/skip tracker (zero-allocation snapshotFlow off main composition)
-    LaunchedEffect(listState, filtered, openPostId) {
+    // Viewport >=50% visibility + dwell/skip tracker (debounced off main composition, precomputed topics)
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(feedListState, filtered, postTopicsMap, openPostId) {
         if (openPostId != null) return@LaunchedEffect
         val postById = filtered.associateBy { it.id }
         snapshotFlow {
-            val layout = listState.layoutInfo
+            val layout = feedListState.layoutInfo
             val vStart = layout.viewportStartOffset
             val vEnd = layout.viewportEndOffset
             buildMap<String, Pair<String, List<String>>> {
@@ -1362,13 +1387,16 @@ fun PulseFeedScreen(
                     val visStart = maxOf(info.offset, vStart)
                     val visEnd = minOf(info.offset + size, vEnd)
                     if ((visEnd - visStart).toFloat() / size.toFloat() >= 0.5f) {
-                        put(key, post.handle to com.kruz.app.core.inferPostTopics(post.topic, null, post.body))
+                        put(key, post.handle to postTopicsMap[key].orEmpty())
                     }
                 }
             }
-        }.collect { visMap ->
-            com.kruz.app.core.KruzFeedTelemetry.updateVisiblePosts(visMap)
         }
+            .debounce(150L)
+            .distinctUntilChanged()
+            .collect { visMap ->
+                com.kruz.app.core.KruzFeedTelemetry.updateVisiblePosts(visMap)
+            }
     }
     val refreshScope = rememberCoroutineScope()
     KruzPullToRefreshOverlay(
@@ -1383,7 +1411,7 @@ fun PulseFeedScreen(
     ) {
     KruzCenteredFeedContainer(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
-        state = listState,
+        state = feedListState,
         modifier = Modifier.fillMaxSize().background(p.bgCanvas),
         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding + 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1584,7 +1612,16 @@ fun PulseFeedScreen(
                 }
             },
         ) { post ->
-            val menuActions = remember(post.id, currentUserHandle, pinnedPostId, post.bookmarked) {
+            val menuActions = remember(
+                post.id,
+                post.handle,
+                currentUserHandle,
+                pinnedPostId,
+                post.bookmarked,
+                following,
+                globalFollowed,
+                replyPermMap[post.id],
+            ) {
                 postMenuActions(post)
             }
             KruzPulsePostCard(
@@ -1592,6 +1629,7 @@ fun PulseFeedScreen(
                 currentUserHandle = currentUserHandle,
                 selfAvatarRes = userAvatarRes,
                 menuActions = menuActions,
+                viewCountOverride = liveViewCounts[post.id],
                 onOpenPost = { onOpenPost(it) },
                 onOpenQuotedPost = onOpenQuotedPost,
                 onOpenProfile = onOpenProfile,

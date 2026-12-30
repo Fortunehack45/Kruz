@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
+import { callSupabaseRpcService } from './supabaseClient.mjs';
+
+const FCM_HTTP_TIMEOUT_MS = 8000;
+const FCM_CONCURRENCY = 10;
 
 let cachedToken = null;
 let cachedTokenExpiry = 0;
+let inflightTokenPromise = null;
 
 function repairJsonControlChars(str) {
   let out = '';
@@ -93,38 +98,51 @@ function base64Url(input) {
 async function getFcmAccessToken(sa) {
   const now = Math.floor(Date.now() / 1000);
   if (cachedToken && cachedTokenExpiry > now + 60) return cachedToken;
+  if (inflightTokenPromise) return inflightTokenPromise;
 
-  const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const claim = base64Url(
-    JSON.stringify({
-      iss: sa.client_email,
-      scope: 'https://www.googleapis.com/auth/firebase.messaging',
-      aud: 'https://oauth2.googleapis.com/token',
-      iat: now,
-      exp: now + 3500,
-    }),
-  );
-  const signer = crypto.createSign('RSA-SHA256');
-  signer.update(`${header}.${claim}`);
-  const sig = signer
-    .sign(sa.private_key, 'base64')
-    .replace(/=/g, '')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_');
-  const jwt = `${header}.${claim}.${sig}`;
+  inflightTokenPromise = (async () => {
+    const reqNow = Math.floor(Date.now() / 1000);
+    if (cachedToken && cachedTokenExpiry > reqNow + 60) return cachedToken;
 
-  const resp = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`,
-  });
-  if (!resp.ok) {
-    throw new Error(`FCM OAuth token exchange failed (${resp.status})`);
+    const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+    const claim = base64Url(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: 'https://oauth2.googleapis.com/token',
+        iat: reqNow,
+        exp: reqNow + 3500,
+      }),
+    );
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(`${header}.${claim}`);
+    const sig = signer
+      .sign(sa.private_key, 'base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    const jwt = `${header}.${claim}.${sig}`;
+
+    const resp = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${encodeURIComponent(jwt)}`,
+      signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS),
+    });
+    if (!resp.ok) {
+      throw new Error(`FCM OAuth token exchange failed (${resp.status})`);
+    }
+    const json = await resp.json();
+    cachedToken = json.access_token;
+    cachedTokenExpiry = reqNow + Number(json.expires_in || 3500);
+    return cachedToken;
+  })();
+
+  try {
+    return await inflightTokenPromise;
+  } finally {
+    inflightTokenPromise = null;
   }
-  const json = await resp.json();
-  cachedToken = json.access_token;
-  cachedTokenExpiry = now + Number(json.expires_in || 3500);
-  return cachedToken;
 }
 
 function normalizeAndroidChannel(channel) {
@@ -396,13 +414,49 @@ export async function sendFcmPush({
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ message }),
+    signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS),
   });
 
   if (!resp.ok) {
+    if (resp.status === 401) {
+      cachedToken = null;
+      cachedTokenExpiry = 0;
+    }
     const errText = await resp.text();
     return { ok: false, status: resp.status, error: errText.slice(0, 240) };
   }
   return { ok: true };
+}
+
+function buildServiceHeaders(serviceKey) {
+  const headers = {
+    apikey: serviceKey,
+    'Content-Type': 'application/json',
+  };
+  if (!String(serviceKey || '').startsWith('sb_secret_')) {
+    headers.Authorization = `Bearer ${serviceKey}`;
+  }
+  return headers;
+}
+
+async function runWithConcurrency(tasks, concurrency = FCM_CONCURRENCY) {
+  const results = new Array(tasks.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
+  await Promise.allSettled(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= tasks.length) break;
+        try {
+          results[idx] = { status: 'fulfilled', value: await tasks[idx]() };
+        } catch (reason) {
+          results[idx] = { status: 'rejected', reason };
+        }
+      }
+    }),
+  );
+  return results;
 }
 
 let outboxRunning = false;
@@ -419,15 +473,11 @@ export async function sendTestPushForUser(userId) {
   if (!supabaseUrl || !serviceKey || !userId) return { ok: false, sent: 0, tokensFound: 0 };
   if (!parseServiceAccount()) return { ok: false, sent: 0, tokensFound: 0, lastError: 'fcm_not_configured' };
 
-  const headers = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    'Content-Type': 'application/json',
-  };
+  const headers = buildServiceHeaders(serviceKey);
   try {
     const tokRes = await fetch(
       `${supabaseUrl}/rest/v1/device_push_tokens?user_id=eq.${encodeURIComponent(userId)}&select=token,platform`,
-      { headers },
+      { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
     );
     const tokens = tokRes.ok ? await tokRes.json() : [];
     if (!Array.isArray(tokens) || tokens.length === 0) {
@@ -452,7 +502,7 @@ export async function sendTestPushForUser(userId) {
         if (isStaleTokenError(r.error, r.status)) {
           await fetch(
             `${supabaseUrl}/rest/v1/device_push_tokens?token=eq.${encodeURIComponent(t.token)}`,
-            { method: 'DELETE', headers },
+            { method: 'DELETE', headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
           ).catch(() => {});
         }
       }
@@ -491,64 +541,116 @@ export async function drainPushOutboxNow() {
   outboxRunning = true;
   let processed = 0;
   try {
-    const headers = {
-      apikey: serviceKey,
-      Authorization: `Bearer ${serviceKey}`,
-      'Content-Type': 'application/json',
-    };
+    const headers = buildServiceHeaders(serviceKey);
     do {
       pendingDrain = false;
-      const outRes = await fetch(
-        `${supabaseUrl}/rest/v1/push_outbox?status=eq.pending&order=created_at.asc&limit=25`,
-        { headers },
-      );
-      if (!outRes.ok) break;
-      const items = await outRes.json();
+      let items = null;
+      const claimed = await callSupabaseRpcService('claim_push_outbox', { p_limit: 25 }, { timeoutMs: FCM_HTTP_TIMEOUT_MS });
+      if (claimed.ok && Array.isArray(claimed.data)) {
+        items = claimed.data;
+      } else if (claimed.status === 404 || String(claimed.error || '').includes('PGRST202')) {
+        const outRes = await fetch(
+          `${supabaseUrl}/rest/v1/push_outbox?status=eq.pending&order=created_at.asc&limit=25`,
+          { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+        );
+        if (!outRes.ok) break;
+        items = await outRes.json();
+      } else {
+        break;
+      }
+
       if (!Array.isArray(items) || items.length === 0) break;
 
-      for (const item of items) {
+      const uniqueUsers = Array.from(new Set(items.map((it) => it?.user_id).filter(Boolean)));
+      const tokensByUser = new Map();
+      if (uniqueUsers.length > 0) {
+        const inList = uniqueUsers.map((u) => encodeURIComponent(String(u))).join(',');
         const tokRes = await fetch(
-          `${supabaseUrl}/rest/v1/device_push_tokens?user_id=eq.${encodeURIComponent(item.user_id)}&select=token,platform`,
-          { headers },
+          `${supabaseUrl}/rest/v1/device_push_tokens?user_id=in.(${inList})&select=user_id,token,platform`,
+          { headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
         );
-        const tokens = tokRes.ok ? await tokRes.json() : [];
-        let delivered = 0;
-        let lastErr = null;
-        for (const t of Array.isArray(tokens) ? tokens : []) {
-          if (!t.token) continue;
-          const r = await sendFcmPush({
-            token: t.token,
-            title: item.title,
-            body: item.body,
-            channel: item.channel || 'kruz_social',
-            data: { ...(item.data_json || {}), recipient_user_id: item.user_id },
-            platform: t.platform || 'android',
-          });
-          if (r.ok) {
-            delivered += 1;
-          } else {
-            lastErr = r.error || r.reason || 'send failed';
-            if (isStaleTokenError(r.error, r.status)) {
-              await fetch(
-                `${supabaseUrl}/rest/v1/device_push_tokens?token=eq.${encodeURIComponent(t.token)}`,
-                { method: 'DELETE', headers },
-              ).catch(() => {});
+        const allTokens = tokRes.ok ? await tokRes.json().catch(() => []) : [];
+        if (Array.isArray(allTokens)) {
+          for (const t of allTokens) {
+            if (!t?.user_id || !t?.token) continue;
+            let list = tokensByUser.get(t.user_id);
+            if (!list) {
+              list = [];
+              tokensByUser.set(t.user_id, list);
             }
+            list.push(t);
           }
         }
-
-        await fetch(`${supabaseUrl}/rest/v1/push_outbox?id=eq.${encodeURIComponent(item.id)}`, {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify({
-            status: delivered > 0 || tokens.length === 0 ? 'sent' : 'failed',
-            attempts: Number(item.attempts || 0) + 1,
-            last_error: delivered > 0 ? null : lastErr,
-            sent_at: new Date().toISOString(),
-          }),
-        });
-        processed += 1;
       }
+
+      const itemStates = items.map((item) => ({
+        item,
+        tokens: tokensByUser.get(item.user_id) || [],
+        delivered: 0,
+        lastErr: null,
+      }));
+
+      const sendTasks = [];
+      const staleTokens = new Set();
+      for (const state of itemStates) {
+        for (const t of state.tokens) {
+          sendTasks.push(async () => {
+            const r = await sendFcmPush({
+              token: t.token,
+              title: state.item.title,
+              body: state.item.body,
+              channel: state.item.channel || 'kruz_social',
+              data: { ...(state.item.data_json || {}), recipient_user_id: state.item.user_id },
+              platform: t.platform || 'android',
+            });
+            if (r.ok) {
+              state.delivered += 1;
+            } else {
+              state.lastErr = r.error || r.reason || 'send failed';
+              if (isStaleTokenError(r.error, r.status)) {
+                staleTokens.add(t.token);
+              }
+            }
+          });
+        }
+      }
+
+      if (sendTasks.length > 0) {
+        await runWithConcurrency(sendTasks, FCM_CONCURRENCY);
+      }
+
+      if (staleTokens.size > 0) {
+        await runWithConcurrency(
+          Array.from(staleTokens).map((tok) => () =>
+            fetch(
+              `${supabaseUrl}/rest/v1/device_push_tokens?token=eq.${encodeURIComponent(tok)}`,
+              { method: 'DELETE', headers, signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS) },
+            ).catch(() => {})),
+          FCM_CONCURRENCY,
+        );
+      }
+
+      await runWithConcurrency(
+        itemStates.map((state) => async () => {
+          const nextAttempts = Number(state.item.attempts || 0) + 1;
+          const isSuccess = state.delivered > 0 || state.tokens.length === 0;
+          const nextStatus = isSuccess ? 'sent' : (nextAttempts < 5 ? 'pending' : 'failed');
+          await fetch(`${supabaseUrl}/rest/v1/push_outbox?id=eq.${encodeURIComponent(state.item.id)}`, {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({
+              status: nextStatus,
+              claimed_at: null,
+              attempts: nextAttempts,
+              last_error: isSuccess ? null : state.lastErr,
+              ...(isSuccess ? { sent_at: new Date().toISOString() } : {}),
+            }),
+            signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS),
+          }).catch(() => {});
+          processed += 1;
+        }),
+        FCM_CONCURRENCY,
+      );
     } while (pendingDrain);
     return { ok: true, processed };
   } catch {
@@ -565,9 +667,14 @@ export async function drainPushOutboxNow() {
 export function startPushOutboxWorker() {
   const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-  if (!supabaseUrl || !serviceKey) return;
+  if (!supabaseUrl || !serviceKey) return { stop() {} };
   const timer = setInterval(() => { void drainPushOutboxNow(); }, 1500);
   if (typeof timer.unref === 'function') timer.unref();
+  return {
+    stop() {
+      clearInterval(timer);
+    },
+  };
 }
 
 /**
@@ -577,22 +684,19 @@ export function startPushOutboxWorker() {
 export function startExpiredStoriesCleanupWorker() {
   const supabaseUrl = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-  if (!supabaseUrl || !serviceKey) return;
+  if (!supabaseUrl || !serviceKey) return { stop() {} };
 
   let running = false;
   const purge = async () => {
     if (running) return;
     running = true;
     try {
-      const headers = {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        'Content-Type': 'application/json',
-      };
+      const headers = buildServiceHeaders(serviceKey);
       const cutoff = encodeURIComponent(new Date().toISOString());
       await fetch(`${supabaseUrl}/rest/v1/stories?expires_at=lte.${cutoff}`, {
         method: 'DELETE',
         headers,
+        signal: AbortSignal.timeout(FCM_HTTP_TIMEOUT_MS),
       });
     } catch {
       // retry on next interval
@@ -601,6 +705,14 @@ export function startExpiredStoriesCleanupWorker() {
     }
   };
 
-  setTimeout(purge, 10_000);
-  setInterval(purge, 5 * 60 * 1000);
+  const initTimer = setTimeout(purge, 10_000);
+  if (typeof initTimer.unref === 'function') initTimer.unref();
+  const loopTimer = setInterval(purge, 5 * 60 * 1000);
+  if (typeof loopTimer.unref === 'function') loopTimer.unref();
+  return {
+    stop() {
+      clearTimeout(initTimer);
+      clearInterval(loopTimer);
+    },
+  };
 }

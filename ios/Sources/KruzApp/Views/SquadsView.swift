@@ -33,6 +33,7 @@ struct SquadsView: View {
     @State private var openCommunitySlug: String? = nil
     @State private var showCreateCommunity = false
     @State private var editingCommunity: CommunityItem? = nil
+    @State private var lastOpenedPostId: String? = nil
 
     private var communitySlugs: [String] {
         var list = ["Popular"]
@@ -54,9 +55,20 @@ struct SquadsView: View {
     }
 
     var body: some View {
-        Group {
-            if let slug = openCommunitySlug,
-               let cIdx = communitiesList.firstIndex(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }) {
+        let commIdx: Int? = openCommunitySlug.flatMap { slug in
+            communitiesList.firstIndex(where: { $0.slug.caseInsensitiveCompare(slug) == .orderedSame })
+        }
+        let detailIdx: Int? = openPostId.flatMap { activeId in
+            threads.firstIndex(where: { $0.id == activeId })
+        }
+        let hasOverlay = commIdx != nil || detailIdx != nil
+        ZStack {
+            listView
+                .opacity(hasOverlay ? 0 : 1)
+                .allowsHitTesting(!hasOverlay)
+                .accessibilityHidden(hasOverlay)
+
+            if let cIdx = commIdx {
                 CommunityDetailView(
                     palette: palette,
                     community: $communitiesList[cIdx],
@@ -69,13 +81,27 @@ struct SquadsView: View {
                     onBack: { openCommunitySlug = nil },
                     onToast: { onToast?($0) }
                 )
-            } else if let activeId = openPostId, let idx = threads.firstIndex(where: { $0.id == activeId }) {
+                .background(palette.bgCanvas)
+            } else if let idx = detailIdx {
                 KruzCenteredFeedContainer {
                     detailView(item: $threads[idx])
+                        .background(palette.bgCanvas)
                 }
-            } else {
-                listView
             }
+        }
+        .onChange(of: openPostId) { newId in
+            if let oldId = lastOpenedPostId, oldId != newId {
+                KruzFeedTelemetry.shared.onDetailClose(postId: oldId)
+            }
+            if let pid = newId, !pid.isEmpty {
+                let target = threads.first(where: { $0.id == pid })
+                KruzFeedTelemetry.shared.onDetailOpen(
+                    postId: pid,
+                    authorHandle: target?.author ?? "",
+                    topics: inferPostTopics(topic: target?.flair, community: target?.community, body: "\(target?.title ?? "") \(target?.body ?? "")")
+                )
+            }
+            lastOpenedPostId = newId
         }
         .sheet(item: $crosspostTarget) { source in
             CrosspostPickerSheet(
@@ -244,6 +270,16 @@ struct SquadsView: View {
                             if let idx = indexById[item.id] {
                                 squadCard(item: $threads[idx])
                                     .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+                                    .onAppear {
+                                        KruzFeedTelemetry.shared.onCardEnter(
+                                            postId: item.id,
+                                            authorHandle: item.author,
+                                            topics: inferPostTopics(topic: item.flair, community: item.community, body: "\(item.title) \(item.body)")
+                                        )
+                                    }
+                                    .onDisappear {
+                                        KruzFeedTelemetry.shared.onCardExit(postId: item.id)
+                                    }
                             }
                         }
                     }
@@ -252,6 +288,16 @@ struct SquadsView: View {
                     ForEach(filtered) { item in
                         if let idx = indexById[item.id] {
                             squadCard(item: $threads[idx])
+                                .onAppear {
+                                    KruzFeedTelemetry.shared.onCardEnter(
+                                        postId: item.id,
+                                        authorHandle: item.author,
+                                        topics: inferPostTopics(topic: item.flair, community: item.community, body: "\(item.title) \(item.body)")
+                                    )
+                                }
+                                .onDisappear {
+                                    KruzFeedTelemetry.shared.onCardExit(postId: item.id)
+                                }
                         }
                     }
                 }

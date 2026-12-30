@@ -7,7 +7,7 @@ enum KruzThemeMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct KruzPalette {
+struct KruzPalette: Equatable {
     let bgOuter: Color
     let bgCanvas: Color
     let bgSubtle: Color

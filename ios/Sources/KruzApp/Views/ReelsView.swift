@@ -124,6 +124,8 @@ struct ReelsView: View {
 
     @Environment(\.kruzLayoutMode) private var layoutMode
     @State private var activeIndex = 0
+    @State private var scrolledReelId: String? = nil
+    @State private var lastTrackedReelId: String? = nil
     @State private var commentReelIndex: Int? = nil
     @State private var highlightedCommentId: String? = nil
     @State private var expandedReplies: Set<String> = []
@@ -213,15 +215,46 @@ struct ReelsView: View {
                         .foregroundColor(.white.opacity(0.68))
                 }
             } else {
-                TabView(selection: $activeIndex) {
-                    ForEach(Array(displayList.enumerated()), id: \.element.id) { idx, reel in
-                        if let boundIdx = reels.firstIndex(where: { $0.id == reel.id }) {
-                            reelStage(reel: reel, boundIdx: boundIdx, isCurrent: idx == activeIndex)
-                                .tag(idx)
+                GeometryReader { stageGeo in
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(displayList.enumerated()), id: \.element.id) { idx, reel in
+                                if let boundIdx = reels.firstIndex(where: { $0.id == reel.id }) {
+                                    reelStage(reel: reel, boundIdx: boundIdx, isCurrent: idx == activeIndex)
+                                        .frame(width: stageGeo.size.width, height: stageGeo.size.height)
+                                        .id(reel.id)
+                                }
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.paging)
+                    .scrollIndicators(.hidden)
+                    .scrollPosition(id: $scrolledReelId)
+                    .ignoresSafeArea()
+                    .onAppear {
+                        if scrolledReelId == nil, let first = displayList.first {
+                            scrolledReelId = first.id
+                            activeIndex = 0
+                            lastTrackedReelId = first.id
+                            KruzFeedTelemetry.shared.onReelEnter(
+                                reelId: first.id,
+                                durationMs: 15_000,
+                                authorHandle: first.creatorHandle,
+                                topics: inferPostTopics(topic: nil, community: nil, body: "\(first.caption) \(first.soundTitle)")
+                            )
+                        }
+                    }
+                    .onChange(of: scrolledReelId) { nextId in
+                        guard let rid = nextId,
+                              let newIdx = displayList.firstIndex(where: { $0.id == rid }) else { return }
+                        if activeIndex != newIdx {
+                            activeIndex = newIdx
+                            videoProgress = 0
+                            isPlaying = true
                         }
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
             }
 
             // Top floating tabs
@@ -250,8 +283,13 @@ struct ReelsView: View {
         }
         .onChange(of: activeIndex) { newIdx in
             let list = filteredReels.isEmpty ? reels : filteredReels
+            if let prevId = lastTrackedReelId, !list.indices.contains(newIdx) || list[newIdx].id != prevId {
+                KruzFeedTelemetry.shared.onReelExit(reelId: prevId)
+            }
             if list.indices.contains(newIdx) {
                 let r = list[newIdx]
+                lastTrackedReelId = r.id
+                if scrolledReelId != r.id { scrolledReelId = r.id }
                 KruzFeedTelemetry.shared.onReelEnter(
                     reelId: r.id,
                     durationMs: 15_000,
@@ -274,8 +312,12 @@ struct ReelsView: View {
         }
         .onChange(of: focusCommentNonce) { _ in
             guard let targetId = initialReelId, !targetId.isEmpty else { return }
+            let list = filteredReels.isEmpty ? reels : filteredReels
+            if let dispIdx = list.firstIndex(where: { $0.id == targetId }) {
+                activeIndex = dispIdx
+                scrolledReelId = targetId
+            }
             if let idx = reels.firstIndex(where: { $0.id == targetId }) {
-                activeIndex = idx
                 if initialOpenComments || !(initialCommentId ?? "").isEmpty {
                     commentReelIndex = idx
                     if let cid = initialCommentId, !cid.isEmpty {

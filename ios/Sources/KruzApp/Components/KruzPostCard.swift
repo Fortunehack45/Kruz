@@ -3,9 +3,11 @@ import SwiftUI
 /// Full 1:1 Pulse Post Card & Squad Post Card matching Android `KruzPostCards.kt`:
 /// Polls, Quote posts, Cashtags -> PostMarket, Link previews, Subscriber-only lock/unlock,
 /// Pin badge, Edited badge, KruzMoreMenu (Pin, Edit 15m, Delete, Report/Share), 5-slot action bar.
-struct KruzPulsePostCard: View {
+/// Uses Equatable value semantics + closures to avoid @Binding array-invalidation on scroll.
+struct KruzPulsePostCard: View, Equatable {
     let palette: KruzPalette
-    @Binding var post: PulsePostItem
+    let post: PulsePostItem
+    var viewCountOverride: Int? = nil
     let currentUserHandle: String
     var onOpenPost: (String) -> Void = { _ in }
     var onOpenQuotedPost: (QuotedPostSnapshot) -> Void = { _ in }
@@ -13,12 +15,21 @@ struct KruzPulsePostCard: View {
     var onOpenPostMarket: (PulsePostItem) -> Void = { _ in }
     var onOpenRepostMenu: (PulsePostItem) -> Void = { _ in }
     var onOpenShareSheet: (PulsePostItem) -> Void = { _ in }
+    var onToggleLike: (PulsePostItem, String?) -> Void = { _, _ in }
+    var onToggleBookmark: (PulsePostItem) -> Void = { _ in }
     var onVotePoll: (String, String) -> Void = { _, _ in }
     var onTogglePin: (PulsePostItem) -> Void = { _ in }
     var onEditPost: (PulsePostItem) -> Void = { _ in }
     var onDeletePost: (PulsePostItem) -> Void = { _ in }
     var onUnlockSubscriber: (PulsePostItem) -> Void = { _ in }
     var onOpenLink: (URL) -> Void = { _ in }
+
+    static func == (lhs: KruzPulsePostCard, rhs: KruzPulsePostCard) -> Bool {
+        lhs.post == rhs.post &&
+        lhs.viewCountOverride == rhs.viewCountOverride &&
+        lhs.currentUserHandle == rhs.currentUserHandle &&
+        lhs.palette == rhs.palette
+    }
 
     private var isMine: Bool {
         !currentUserHandle.isEmpty && post.handle.caseInsensitiveCompare(currentUserHandle) == .orderedSame
@@ -255,11 +266,7 @@ struct KruzPulsePostCard: View {
                         .buttonStyle(.plain)
                         Spacer()
                         Button {
-                            post.liked.toggle()
-                            post.likes = max(0, post.likes + (post.liked ? 1 : -1))
-                            let liked = post.liked
-                            let pid = post.id
-                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: pid, kind: "like", active: liked) }
+                            onToggleLike(post, nil)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: post.liked ? "heart.fill" : "heart")
@@ -272,7 +279,7 @@ struct KruzPulsePostCard: View {
                         Button { onOpenPost(post.id) } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "chart.bar")
-                                Text(fmt(post.views))
+                                Text(fmt(viewCountOverride ?? post.views))
                             }
                             .foregroundColor(palette.inkSecondary)
                         }
@@ -287,10 +294,7 @@ struct KruzPulsePostCard: View {
                         Spacer()
                         HStack(spacing: 12) {
                             Button {
-                                post.bookmarked.toggle()
-                                let bm = post.bookmarked
-                                let pid = post.id
-                                Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: pid, kind: "bookmark", active: bm) }
+                                onToggleBookmark(post)
                             } label: {
                                 Image(systemName: post.bookmarked ? "bookmark.fill" : "bookmark")
                                     .foregroundColor(post.bookmarked ? palette.brand : palette.inkSecondary)
@@ -404,19 +408,7 @@ struct KruzPulsePostCard: View {
                                     }
                                     .foregroundColor(part.liked ? palette.coral : palette.inkSecondary)
                                     .onTapGesture {
-                                        if idx == 0 {
-                                            post.liked.toggle()
-                                            post.likes = max(0, post.likes + (post.liked ? 1 : -1))
-                                            let lk = post.liked
-                                            let pid = post.id
-                                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: pid, kind: "like", active: lk) }
-                                        } else if let ci = post.threadChildren.firstIndex(where: { $0.id == part.id }) {
-                                            post.threadChildren[ci].liked.toggle()
-                                            post.threadChildren[ci].likes = max(0, post.threadChildren[ci].likes + (post.threadChildren[ci].liked ? 1 : -1))
-                                            let lk = post.threadChildren[ci].liked
-                                            let cid = part.id
-                                            Task { _ = await KruzBackendClient.shared.togglePostEngagement(postId: cid, kind: "like", active: lk) }
-                                        }
+                                        onToggleLike(post, idx == 0 ? nil : part.id)
                                     }
                                     Spacer()
                                     Button { onOpenShareSheet(part) } label: {
@@ -492,26 +484,6 @@ struct KruzPulsePostCard: View {
                 let pct = Int(round(Double(opt.votes) * 100.0 / Double(total)))
                 let isSelected = poll.selectedId == opt.id
                 Button {
-                    withAnimation(.easeOut(duration: 0.22)) {
-                        if var p = post.poll {
-                            let prevId = p.selectedId
-                            if prevId == opt.id {
-                                if let oi = p.options.firstIndex(where: { $0.id == opt.id }) {
-                                    p.options[oi].votes = max(0, p.options[oi].votes - 1)
-                                }
-                                p.selectedId = nil
-                            } else {
-                                if let pid = prevId, let pi = p.options.firstIndex(where: { $0.id == pid }) {
-                                    p.options[pi].votes = max(0, p.options[pi].votes - 1)
-                                }
-                                if let oi = p.options.firstIndex(where: { $0.id == opt.id }) {
-                                    p.options[oi].votes += 1
-                                }
-                                p.selectedId = opt.id
-                            }
-                            post.poll = p
-                        }
-                    }
                     onVotePoll(post.id, opt.id)
                 } label: {
                     ZStack(alignment: .leading) {

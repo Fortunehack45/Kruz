@@ -31,11 +31,21 @@ final class KruzParityTests: XCTestCase {
         )
     }
 
-    func testNotificationPrefs14KeysAndTransactionRouting() {
+    func testNotificationPrefs16KeysAndTransactionRouting() {
         var prefs = NotificationPrefs()
-        XCTAssertEqual(prefs.toDictionary().count, 14)
+        XCTAssertEqual(prefs.toDictionary().count, 16)
         XCTAssertTrue(prefs.allowsKind("withdrawal"))
         XCTAssertTrue(prefs.allowsKind("kz_reward"))
+        XCTAssertTrue(prefs.allowsKind("draft_reminder"))
+        XCTAssertTrue(prefs.allowsKind("scheduled_published"))
+        XCTAssertTrue(prefs.allowsKind("contact_joined"))
+        prefs.draftReminders = false
+        XCTAssertFalse(prefs.allowsKind("draft_reminder"))
+        prefs.contactJoined = false
+        XCTAssertFalse(prefs.allowsKind("contact_joined"))
+        XCTAssertTrue(prefs.allowsKind("follow"))
+        prefs.posts = false
+        XCTAssertFalse(prefs.allowsKind("scheduled_published"))
         prefs.walletMonetization = false
         XCTAssertFalse(prefs.allowsKind("withdrawal"))
         XCTAssertFalse(prefs.allowsKind("kz_reward"))

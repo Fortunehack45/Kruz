@@ -8,6 +8,7 @@ import {
   GearSix,
   MapPin,
   Moon,
+  NotePencil,
   Sun,
   TrendUp,
   User,
@@ -24,11 +25,13 @@ interface SideDrawerProps {
   bookmarkedCount: number;
   availableNgnKobo?: number;
   rewardsActive?: boolean;
+  draftsScheduledCount?: number;
   theme: ThemeMode;
   dataSaver: boolean;
   onClose: () => void;
   onOpenProfile: () => void;
   onOpenBookmarks: () => void;
+  onOpenDraftsScheduled?: () => void;
   onOpenSquads: () => void;
   onOpenSpaces: () => void;
   onOpenPremium: () => void;
@@ -47,12 +50,15 @@ export function SideDrawer({
   user,
   campus,
   bookmarkedCount,
+  availableNgnKobo: _availableNgnKobo,
   rewardsActive = false,
+  draftsScheduledCount = 0,
   theme,
   dataSaver,
   onClose,
   onOpenProfile,
   onOpenBookmarks,
+  onOpenDraftsScheduled,
   onOpenSquads,
   onOpenSpaces,
   onOpenPremium,
@@ -136,6 +142,13 @@ export function SideDrawer({
             <span className="drawer-item-left"><BookmarkSimple size={22} weight="regular" /> Bookmarks</span>
             {bookmarkedCount > 0 && <span className="drawer-item-meta">{bookmarkedCount}</span>}
           </button>
+
+          {onOpenDraftsScheduled && (
+            <button className="drawer-item" onClick={() => { onClose(); onOpenDraftsScheduled(); }}>
+              <span className="drawer-item-left"><NotePencil size={22} weight="regular" /> Drafts &amp; Scheduled</span>
+              {draftsScheduledCount > 0 && <span className="drawer-item-meta">{draftsScheduledCount}</span>}
+            </button>
+          )}
 
           <button className="drawer-item" onClick={() => { onClose(); onOpenSquads(); }}>
             <span className="drawer-item-left"><UsersThree size={22} weight="regular" /> Squads</span>

@@ -20,7 +20,7 @@ import {
   VideoCamera,
   X,
 } from '@phosphor-icons/react';
-import type { CommunityItem, PostMediaItem, PulsePost, UserProfile } from '../types';
+import type { CommunityItem, PostDraftItem, PostMediaItem, PulsePost, ScheduledPostItem, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
@@ -48,6 +48,12 @@ interface ComposeThreadDraft {
 interface ComposeModalProps {
   initialMode?: ComposeMode;
   quotedPost?: PulsePost | null;
+  initialDraft?: PostDraftItem | null;
+  editingScheduled?: ScheduledPostItem | null;
+  initialOpenSchedule?: boolean;
+  initialText?: string;
+  draftsCount?: number;
+  scheduledCount?: number;
   communities?: CommunityItem[];
   user: UserProfile;
   campus: string;
@@ -58,76 +64,165 @@ interface ComposeModalProps {
       imageUrl?: string;
       mediaItems?: PostMediaItem[];
       topic?: string;
+      replyPolicy?: 'everyone' | 'following' | 'verified' | 'mentioned';
+      scheduledForIso?: string | null;
       extraThreadReplies?: { text: string; imageUrl?: string; mediaItems?: PostMediaItem[] }[];
       quotedPost?: PulsePost['quotedPost'];
     },
   ) => void;
-  onCreateReel: (caption: string, soundTitle: string, posterUrl: string, isLivePk: boolean) => void;
-  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[]) => void;
+  onCreateReel: (caption: string, soundTitle: string, posterUrl: string, isLivePk: boolean, scheduledForIso?: string | null) => void;
+  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[], scheduledForIso?: string | null) => void;
+  onSaveDraft?: (draft: Partial<PostDraftItem> & { id?: string }) => Promise<PostDraftItem | null> | void;
+  onUpdateScheduled?: (
+    postId: string,
+    patch: {
+      body: string;
+      title?: string | null;
+      scheduledFor?: string | null;
+      mediaJson?: PostMediaItem[];
+      pollJson?: any;
+      replyPolicy?: string;
+      communitySlug?: string | null;
+      flair?: string | null;
+    },
+  ) => Promise<void> | void;
+  onOpenDraftsManager?: () => void;
   onOpenCreateSpace?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
+}
+
+function toLocalDtInput(iso?: string | null): string {
+  const d = iso ? new Date(iso) : new Date(Date.now() + 3600_000);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** Clean X-style Post / Quote / Reel / Squad composer. */
 export function ComposeModal({
   initialMode = 'post',
   quotedPost = null,
+  initialDraft = null,
+  editingScheduled = null,
+  initialOpenSchedule = false,
+  initialText = '',
+  draftsCount = 0,
+  scheduledCount = 0,
   communities = [],
   user,
   campus,
   onCreatePulse,
   onCreateReel,
   onCreateSquad,
+  onSaveDraft,
+  onUpdateScheduled,
+  onOpenDraftsManager,
   onOpenCreateSpace,
   onClose,
   onToast,
 }: ComposeModalProps) {
-  const [mode, setMode] = useState<ComposeMode>(quotedPost ? 'post' : initialMode);
+  const resolvedInitMode: ComposeMode = quotedPost
+    ? 'post'
+    : editingScheduled
+      ? (editingScheduled.kind === 'squad' ? 'squad' : editingScheduled.kind === 'reel' ? 'reel' : 'post')
+      : initialDraft
+        ? (initialDraft.kind === 'squad' ? 'squad' : initialDraft.kind === 'reel' ? 'reel' : 'post')
+        : initialMode;
+  const [mode, setMode] = useState<ComposeMode>(resolvedInitMode);
 
   // Post state
-  const [replyPolicy, setReplyPolicy] = useState<'everyone' | 'following' | 'verified' | 'mentioned'>('everyone');
+  const [replyPolicy, setReplyPolicy] = useState<'everyone' | 'following' | 'verified' | 'mentioned'>(
+    (initialDraft?.reply_policy || editingScheduled?.reply_policy || 'everyone') as 'everyone' | 'following' | 'verified' | 'mentioned',
+  );
   const [showReplyPolicySheet, setShowReplyPolicySheet] = useState(false);
-  const [threadItems, setThreadItems] = useState<ComposeThreadDraft[]>([
-    { id: 't-0', text: '', mediaItems: [] },
-  ]);
+  const [threadItems, setThreadItems] = useState<ComposeThreadDraft[]>(() => {
+    if (initialDraft && initialDraft.kind === 'pulse' && initialDraft.thread_items_json?.length) {
+      return initialDraft.thread_items_json.map((it, idx) => ({
+        id: `t-d-${idx}`,
+        text: it.text || '',
+        mediaItems: Array.isArray(it.media_items) ? it.media_items : [],
+      }));
+    }
+    if (editingScheduled && editingScheduled.kind === 'pulse') {
+      return [{ id: 't-sched-0', text: editingScheduled.body || '', mediaItems: editingScheduled.media_json || [] }];
+    }
+    return [{ id: 't-0', text: initialText || '', mediaItems: [] }];
+  });
   const [activeThreadIdx, setActiveThreadIdx] = useState(0);
   const [showGallery, setShowGallery] = useState(false);
   const [mediaTrayTab, setMediaTrayTab] = useState<'photos' | 'videos'>('photos');
-  const [addPoll, setAddPoll] = useState(false);
-  const [pollOpts, setPollOpts] = useState<string[]>(['', '']);
+  const [addPoll, setAddPoll] = useState(Boolean(initialDraft?.poll_json?.options?.length || editingScheduled?.poll_json?.options?.length));
+  const [pollOpts, setPollOpts] = useState<string[]>(() => {
+    const rawOpts = initialDraft?.poll_json?.options || editingScheduled?.poll_json?.options;
+    if (Array.isArray(rawOpts) && rawOpts.length >= 2) {
+      return rawOpts.map((o: any) => String(o.label || o || ''));
+    }
+    return ['', ''];
+  });
   const [pollDays, setPollDays] = useState(1);
   const [pollHours, setPollHours] = useState(0);
   const [pollMinutes, setPollMinutes] = useState(0);
-  const [locationTag, setLocationTag] = useState<string | null>(null);
-  const [showScheduleSheet, setShowScheduleSheet] = useState(false);
-  const [schedDayIdx, setSchedDayIdx] = useState(1);
-  const [schedHour, setSchedHour] = useState(9);
-  const [schedMinIdx, setSchedMinIdx] = useState(0);
-  const [schedAmPm, setSchedAmPm] = useState<'AM' | 'PM'>('AM');
-  const [scheduled, setScheduled] = useState<string | null>(null);
-  const [scheduledPosts, setScheduledPosts] = useState<{ id: string; text: string; whenLabel: string }[]>([]);
-  const [drafts, setDrafts] = useState<string[]>([]);
-  const [showDrafts, setShowDrafts] = useState(false);
-  const [draftsTab, setDraftsTab] = useState<'drafts' | 'scheduled'>('drafts');
+  const [locationTag, setLocationTag] = useState<string | null>(initialDraft?.location_tag ?? null);
+  const [showScheduleSheet, setShowScheduleSheet] = useState(initialOpenSchedule);
+  const [schedIso, setSchedIso] = useState<string | null>(
+    editingScheduled?.scheduled_for || initialDraft?.scheduled_for || null,
+  );
+  const [schedDtInput, setSchedDtInput] = useState<string>(() =>
+    toLocalDtInput(editingScheduled?.scheduled_for || initialDraft?.scheduled_for),
+  );
+  const [draftReminderIso, setDraftReminderIso] = useState<string | null>(initialDraft?.reminder_at ?? null);
+  const [scheduled, setScheduled] = useState<string | null>(() => {
+    const iso = editingScheduled?.scheduled_for || initialDraft?.scheduled_for;
+    if (!iso) return null;
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? null : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  });
+  const [savingDraft, setSavingDraft] = useState(false);
 
   // Reel state
-  const [soundIdx, setSoundIdx] = useState(0);
-  const [durationMode, setDurationMode] = useState<'15s' | '60s' | 'Photo' | 'Live'>('15s');
+  const [soundIdx, setSoundIdx] = useState(() => {
+    const st = initialDraft?.sound_title;
+    const idx = st ? SOUNDS.indexOf(st) : -1;
+    return idx >= 0 ? idx : 0;
+  });
+  const [durationMode, setDurationMode] = useState<'15s' | '60s' | 'Photo' | 'Live'>(
+    initialDraft?.is_live_pk ? 'Live' : '15s',
+  );
   const [speed, setSpeed] = useState<'1x' | '2x'>('1x');
   const [timerOn, setTimerOn] = useState(false);
   const [filterMode, setFilterMode] = useState<'Natural' | 'Warm' | 'Moody'>('Natural');
   const [frontCamera, setFrontCamera] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recPct, setRecPct] = useState(0);
-  const [reelReady, setReelReady] = useState(false);
-  const [reelCaption, setReelCaption] = useState('');
+  const [reelReady, setReelReady] = useState(Boolean(
+    (initialDraft?.kind === 'reel' && (initialDraft.media_json?.length || initialDraft.thread_items_json?.[0]?.text)) ||
+    (editingScheduled?.kind === 'reel'),
+  ));
+  const [reelCaption, setReelCaption] = useState(
+    initialDraft?.kind === 'reel'
+      ? (initialDraft.thread_items_json?.[0]?.text || '')
+      : editingScheduled?.kind === 'reel'
+        ? (editingScheduled.body || '')
+        : '',
+  );
   const [reelShowEdit, setReelShowEdit] = useState(false);
   const [reelMute, setReelMute] = useState(false);
   const [reelTrimStart, setReelTrimStart] = useState(0);
   const [reelTrimEnd, setReelTrimEnd] = useState(100);
   const [liveCam, setLiveCam] = useState(false);
-  const [reelVideoUrl, setReelVideoUrl] = useState('');
+  const [reelVideoUrl, setReelVideoUrl] = useState(
+    initialDraft?.kind === 'reel'
+      ? (initialDraft.media_json?.[0]?.url || '')
+      : editingScheduled?.kind === 'reel'
+        ? (editingScheduled.media_json?.[0]?.url || '')
+        : '',
+  );
+  const objectUrlsRef = useRef<string[]>([]);
+  const trackObjectUrl = (url: string) => {
+    objectUrlsRef.current.push(url);
+    return url;
+  };
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const reelRecorderRef = useRef<MediaRecorder | null>(null);
@@ -145,7 +240,9 @@ export function ComposeModal({
   };
 
   // Squad state
-  const [selectedCommSlug, setSelectedCommSlug] = useState<string>(communities[0]?.slug ?? '');
+  const [selectedCommSlug, setSelectedCommSlug] = useState<string>(
+    initialDraft?.community_slug || editingScheduled?.community_slug || communities[0]?.slug || '',
+  );
   useEffect(() => {
     if (!selectedCommSlug && communities.length > 0) {
       setSelectedCommSlug(communities[0].slug);
@@ -155,11 +252,33 @@ export function ComposeModal({
   }, [communities, selectedCommSlug]);
   const selectedComm = communities.find((c) => c.slug === selectedCommSlug) || communities[0] || null;
   const [showCommPicker, setShowCommPicker] = useState(false);
-  const [squadTitle, setSquadTitle] = useState('');
-  const [squadBody, setSquadBody] = useState('');
-  const [flair, setFlair] = useState('Discussion');
-  const [maskMode, setMaskMode] = useState(false);
-  const [squadMedia, setSquadMedia] = useState<PostMediaItem[]>([]);
+  const [squadTitle, setSquadTitle] = useState(
+    initialDraft?.kind === 'squad'
+      ? (initialDraft.title || '')
+      : editingScheduled?.kind === 'squad'
+        ? (editingScheduled.title || '')
+        : '',
+  );
+  const [squadBody, setSquadBody] = useState(
+    initialDraft?.kind === 'squad'
+      ? (initialDraft.thread_items_json?.[0]?.text || '')
+      : editingScheduled?.kind === 'squad'
+        ? (editingScheduled.body || '')
+        : '',
+  );
+  const [flair, setFlair] = useState(
+    initialDraft?.flair || editingScheduled?.flair || 'Discussion',
+  );
+  const [maskMode, setMaskMode] = useState(
+    Boolean(initialDraft?.anonymous_mask || editingScheduled?.anonymous_mask),
+  );
+  const [squadMedia, setSquadMedia] = useState<PostMediaItem[]>(
+    initialDraft?.kind === 'squad'
+      ? (initialDraft.media_json || [])
+      : editingScheduled?.kind === 'squad'
+        ? (editingScheduled.media_json || [])
+        : [],
+  );
 
   useEffect(() => {
     if (!recording) return;
@@ -178,6 +297,10 @@ export function ComposeModal({
 
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((tr) => tr.stop());
+    objectUrlsRef.current.forEach((u) => {
+      try { URL.revokeObjectURL(u); } catch { /* ignore */ }
+    });
+    objectUrlsRef.current = [];
   }, []);
 
   const tryEnableCam = async () => {
@@ -213,8 +336,6 @@ export function ComposeModal({
     verified: { label: 'Only verified accounts can reply', icon: <SealCheck size={15} weight="fill" /> },
     mentioned: { label: 'Only accounts you mention can reply', icon: <At size={15} weight="bold" /> },
   }[replyPolicy];
-  const SCHEDULE_DAYS = ['Today', 'Tomorrow', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-  const SCHEDULE_MINUTES = ['00', '15', '30', '45'];
   const pollDurationLabel = [pollDays > 0 ? `${pollDays}d` : '', pollHours > 0 ? `${pollHours}h` : '', (pollMinutes > 0 || (pollDays === 0 && pollHours === 0)) ? `${pollMinutes}m` : ''].filter(Boolean).join(' ');
   const policySheet = useDraggableSheet({ allowExpand: false, onDismiss: () => setShowReplyPolicySheet(false) });
   const schedSheet = useDraggableSheet({ allowExpand: false, onDismiss: () => setShowScheduleSheet(false) });
@@ -227,15 +348,26 @@ export function ComposeModal({
         ? squadTitle.trim().length > 0 && selectedComm !== null
         : reelReady || reelCaption.trim().length > 0;
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSubmit) return;
+    if (editingScheduled && onUpdateScheduled) {
+      const validPolls = addPoll ? pollOpts.map((o) => o.trim()).filter(Boolean) : [];
+      const bodyOut = mode === 'post' ? mainText.trim() : mode === 'squad' ? squadBody.trim() : reelCaption.trim();
+      const mediaOut = mode === 'post' ? mainItem.mediaItems : mode === 'squad' ? squadMedia : (reelVideoUrl ? [{ url: reelVideoUrl, type: 'video' as const }] : []);
+      await onUpdateScheduled(editingScheduled.id, {
+        body: bodyOut,
+        title: mode === 'squad' ? squadTitle.trim() : null,
+        scheduledFor: schedIso || editingScheduled.scheduled_for,
+        mediaJson: mediaOut,
+        pollJson: validPolls.length >= 2 ? { totalVotes: 0, endsIn: '24h left', options: validPolls.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })) } : null,
+        replyPolicy,
+        communitySlug: mode === 'squad' ? selectedComm?.slug : null,
+        flair: mode === 'squad' ? (maskMode ? 'Anonymous' : flair) : null,
+      });
+      onClose();
+      return;
+    }
     if (mode === 'post') {
-      if (scheduled) {
-        setScheduledPosts((prev) => [{ id: `sch-${Date.now()}`, text: mainText.trim() || 'Scheduled post', whenLabel: scheduled }, ...prev]);
-        onToast(`Scheduled for ${scheduled}`);
-        onClose();
-        return;
-      }
       const validPolls = addPoll ? pollOpts.map((o) => o.trim()).filter(Boolean) : [];
       const extraReplies = threadItems
         .slice(1)
@@ -269,6 +401,8 @@ export function ComposeModal({
         imageUrl: mainItem.mediaItems[0]?.url,
         mediaItems: mainItem.mediaItems.length ? mainItem.mediaItems : undefined,
         topic: locationTag || undefined,
+        replyPolicy,
+        scheduledForIso: schedIso,
         extraThreadReplies: extraReplies.length > 0 ? extraReplies : undefined,
         quotedPost: quoteSnapshot,
       });
@@ -287,6 +421,7 @@ export function ComposeModal({
         maskMode,
         squadMedia[0]?.url,
         squadMedia.length ? squadMedia : undefined,
+        schedIso,
       );
       onClose();
     } else {
@@ -295,19 +430,161 @@ export function ComposeModal({
         SOUNDS[soundIdx],
         reelVideoUrl,
         durationMode === 'Live',
+        schedIso,
       );
       onClose();
     }
   };
 
-  const handleDraftsClick = () => {
-    if (mode === 'post' && mainText.trim()) {
-      setDrafts((prev) => [mainText.trim(), ...prev.filter((d) => d !== mainText.trim())]);
-      onToast('Saved to Drafts');
-    } else {
-      setShowDrafts(true);
+  const hasDraftableContent =
+    mode === 'post'
+      ? threadItems.some((it) => it.text.trim().length > 0 || it.mediaItems.length > 0)
+      : mode === 'squad'
+        ? Boolean(squadTitle.trim() || squadBody.trim() || squadMedia.length > 0)
+        : Boolean(reelCaption.trim() || reelVideoUrl);
+
+  const handleSaveDraftClick = async () => {
+    if (!hasDraftableContent) {
+      if (onOpenDraftsManager) {
+        onOpenDraftsManager();
+      }
+      return;
     }
+    if (!onSaveDraft) return;
+    setSavingDraft(true);
+    const validPolls = addPoll ? pollOpts.map((o) => o.trim()).filter(Boolean) : [];
+    const mappedKind: 'pulse' | 'squad' | 'reel' = mode === 'squad' ? 'squad' : mode === 'reel' ? 'reel' : 'pulse';
+    await onSaveDraft({
+      id: initialDraft?.id,
+      kind: mappedKind,
+      thread_items_json:
+        mappedKind === 'pulse'
+          ? threadItems.map((t) => ({ text: t.text, media_items: t.mediaItems }))
+          : mappedKind === 'squad'
+            ? [{ text: squadBody, media_items: squadMedia }]
+            : [{ text: reelCaption, media_items: reelVideoUrl ? [{ url: reelVideoUrl, type: 'video' }] : [] }],
+      title: mappedKind === 'squad' ? squadTitle.trim() || null : null,
+      community_slug: mappedKind === 'squad' ? selectedComm?.slug || null : null,
+      flair: mappedKind === 'squad' ? flair : null,
+      anonymous_mask: mappedKind === 'squad' ? maskMode : false,
+      poll_json: validPolls.length >= 2 ? { options: validPolls.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })) } : null,
+      reply_policy: replyPolicy,
+      location_tag: locationTag,
+      sound_title: mappedKind === 'reel' ? SOUNDS[soundIdx] : null,
+      is_live_pk: mappedKind === 'reel' && durationMode === 'Live',
+      media_json: mappedKind === 'squad' ? squadMedia : mappedKind === 'reel' ? (reelVideoUrl ? [{ url: reelVideoUrl, type: 'video' }] : []) : mainItem.mediaItems,
+      scheduled_for: schedIso,
+      reminder_at: draftReminderIso,
+    });
+    setSavingDraft(false);
+    onClose();
   };
+
+  const scheduleSheetOverlay = showScheduleSheet && (
+    <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 112 }} onClick={() => setShowScheduleSheet(false)}>
+      <div className="sheet-panel verified-sheet-panel" style={schedSheet.panelStyle} onClick={(e) => e.stopPropagation()}>
+        <div {...schedSheet.handleProps}><div className="sheet-handle" /></div>
+        <div style={{ padding: '6px 20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong style={{ fontSize: 18, fontWeight: 800 }}>Schedule post</strong>
+            {scheduled && (
+              <button
+                type="button"
+                style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--crimson)' }}
+                onClick={() => {
+                  setScheduled(null);
+                  setSchedIso(null);
+                  setShowScheduleSheet(false);
+                }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <div className="h-scroll" style={{ gap: 8 }}>
+            {[
+              { label: 'In 1 hour', ms: 3600_000 },
+              { label: 'In 3 hours', ms: 3 * 3600_000 },
+              { label: 'Tomorrow 9:00 AM', ms: null as number | null },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                className="r-chip"
+                onClick={() => {
+                  let target: Date;
+                  if (preset.ms !== null) {
+                    target = new Date(Date.now() + preset.ms);
+                  } else {
+                    target = new Date(Date.now() + 86400_000);
+                    target.setHours(9, 0, 0, 0);
+                  }
+                  setSchedDtInput(toLocalDtInput(target.toISOString()));
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="datetime-local"
+            value={schedDtInput}
+            onChange={(e) => setSchedDtInput(e.target.value)}
+            style={{
+              width: '100%',
+              height: 44,
+              borderRadius: 12,
+              border: '1px solid var(--border-strong)',
+              background: 'var(--bg-subtle)',
+              color: 'var(--ink-primary)',
+              padding: '0 12px',
+              fontSize: 14,
+            }}
+          />
+          {onSaveDraft && !editingScheduled && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+              <span>Or set a draft reminder instead</span>
+              <button
+                type="button"
+                style={{ fontWeight: 700, color: 'var(--brand)' }}
+                onClick={() => {
+                  const d = new Date(schedDtInput);
+                  if (Number.isNaN(d.getTime()) || d.getTime() <= Date.now()) {
+                    onToast('Choose a future date and time');
+                    return;
+                  }
+                  setDraftReminderIso(d.toISOString());
+                  setShowScheduleSheet(false);
+                  onToast(`Draft reminder set for ${d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
+                }}
+              >
+                Set as Reminder
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="verified-sheet-cta"
+            onClick={() => {
+              const targetDate = new Date(schedDtInput);
+              if (Number.isNaN(targetDate.getTime()) || targetDate.getTime() <= Date.now()) {
+                onToast('Pick a future date and time');
+                return;
+              }
+              const iso = targetDate.toISOString();
+              const lbl = targetDate.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+              setSchedIso(iso);
+              setScheduled(lbl);
+              setShowScheduleSheet(false);
+              onToast(`Post scheduled for ${lbl}`);
+            }}
+          >
+            Confirm Schedule
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   if (mode === 'reel') {
     const filterCss =
@@ -364,7 +641,7 @@ export function ComposeModal({
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  setReelVideoUrl(URL.createObjectURL(file));
+                  setReelVideoUrl(trackObjectUrl(URL.createObjectURL(file)));
                   setReelReady(true);
                   e.target.value = '';
                 }}
@@ -390,9 +667,16 @@ export function ComposeModal({
               {SOUNDS[soundIdx]}
             </button>
 
-            <button className="vibe-quiet-pill" style={{ fontSize: 12 }} onClick={() => setMode('post')}>
-              Post
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {!editingScheduled && onOpenDraftsManager && (
+                <button type="button" className="vibe-quiet-pill" style={{ fontSize: 12 }} onClick={onOpenDraftsManager}>
+                  Drafts{(draftsCount + scheduledCount) > 0 ? ` (${draftsCount + scheduledCount})` : ''}
+                </button>
+              )}
+              <button className="vibe-quiet-pill" style={{ fontSize: 12 }} onClick={() => setMode('post')}>
+                Post
+              </button>
+            </div>
           </div>
 
           {!reelReady && (
@@ -453,6 +737,28 @@ export function ComposeModal({
                     </div>
                   </div>
                 )}
+                {(scheduled || draftReminderIso) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowScheduleSheet(true)}
+                    style={{
+                      alignSelf: 'flex-start',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#FF5A36',
+                      background: 'rgba(255,90,54,0.14)',
+                      border: '1px solid rgba(255,90,54,0.35)',
+                      padding: '5px 10px',
+                      borderRadius: 99,
+                    }}
+                  >
+                    <CalendarBlank size={13} weight="bold" />
+                    {scheduled ? `Scheduled: ${scheduled}` : 'Draft reminder set'}
+                  </button>
+                )}
                 <input
                   className="input-field"
                   style={{ background: 'rgba(18,18,22,0.9)', color: '#FFFFFF', borderRadius: 12 }}
@@ -460,7 +766,7 @@ export function ComposeModal({
                   value={reelCaption}
                   onChange={(e) => setReelCaption(e.target.value)}
                 />
-                <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     className="btn-outline"
                     style={{ borderColor: 'rgba(255,255,255,0.3)', color: '#FFFFFF' }}
@@ -476,8 +782,31 @@ export function ComposeModal({
                   >
                     Edit
                   </button>
-                  <button className="btn-primary" style={{ flex: 1, background: '#FFFFFF', color: '#000000' }} onClick={submit}>
-                    Publish Reel
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    style={{ borderColor: scheduled ? '#FF5A36' : 'rgba(255,255,255,0.3)', color: scheduled ? '#FF5A36' : '#FFFFFF', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    onClick={() => {
+                      if (!schedDtInput) setSchedDtInput(toLocalDtInput(editingScheduled?.scheduled_for));
+                      setShowScheduleSheet(true);
+                    }}
+                  >
+                    <CalendarBlank size={15} weight="bold" />
+                    {scheduled ? 'Scheduled' : 'Schedule'}
+                  </button>
+                  {!editingScheduled && hasDraftableContent && onSaveDraft && (
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      disabled={savingDraft}
+                      style={{ borderColor: 'rgba(255,255,255,0.3)', color: '#FFFFFF' }}
+                      onClick={() => void handleSaveDraftClick()}
+                    >
+                      {savingDraft ? 'Saving…' : initialDraft ? 'Update Draft' : 'Save Draft'}
+                    </button>
+                  )}
+                  <button className="btn-primary" style={{ flex: 1, minWidth: 120, background: '#FFFFFF', color: '#000000' }} onClick={() => void submit()}>
+                    {editingScheduled ? 'Save Schedule' : scheduled ? 'Schedule Reel' : 'Publish Reel'}
                   </button>
                 </div>
               </div>
@@ -520,7 +849,7 @@ export function ComposeModal({
                             mr.onstop = () => {
                               const blob = new Blob(reelChunksRef.current, { type: mr.mimeType || 'video/webm' });
                               if (blob.size > 0) {
-                                setReelVideoUrl(URL.createObjectURL(blob));
+                                setReelVideoUrl(trackObjectUrl(URL.createObjectURL(blob)));
                                 setLiveCam(false);
                               }
                             };
@@ -546,6 +875,7 @@ export function ComposeModal({
             )}
           </div>
         </div>
+        {scheduleSheetOverlay}
       </div>
     );
   }
@@ -571,21 +901,36 @@ export function ComposeModal({
           Cancel
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          {mode === 'post' && (
-            <button
-              onClick={handleDraftsClick}
-              style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}
-            >
-              Drafts{drafts.length + scheduledPosts.length > 0 ? ` (${drafts.length + scheduledPosts.length})` : ''}
-            </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {!editingScheduled && (
+            <>
+              {onOpenDraftsManager && (
+                <button
+                  type="button"
+                  onClick={onOpenDraftsManager}
+                  style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-secondary)' }}
+                >
+                  Drafts{(draftsCount + scheduledCount) > 0 ? ` (${draftsCount + scheduledCount})` : ''}
+                </button>
+              )}
+              {hasDraftableContent && onSaveDraft && (
+                <button
+                  type="button"
+                  disabled={savingDraft}
+                  onClick={() => void handleSaveDraftClick()}
+                  style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--brand)' }}
+                >
+                  {savingDraft ? 'Saving…' : initialDraft ? 'Update Draft' : 'Save Draft'}
+                </button>
+              )}
+            </>
           )}
           <button
             className="composer-cta"
             disabled={!canSubmit}
-            onClick={submit}
+            onClick={() => void submit()}
           >
-            {quotedPost ? 'Quote' : scheduled ? 'Schedule' : 'Post'}
+            {editingScheduled ? 'Save' : quotedPost ? 'Quote' : scheduled ? 'Schedule' : 'Post'}
           </button>
         </div>
       </header>
@@ -1053,7 +1398,7 @@ export function ComposeModal({
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (!file) return;
-                  const url = URL.createObjectURL(file);
+                  const url = trackObjectUrl(URL.createObjectURL(file));
                   applyList(() => [{ type: 'video', url, durationLabel: '', alt: file.name }]);
                   if (mode === 'post' && safeActiveIdx === 0) setAddPoll(false);
                   setShowGallery(false);
@@ -1304,118 +1649,7 @@ export function ComposeModal({
         </div>
       )}
 
-      {showScheduleSheet && (
-        <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 112 }} onClick={() => setShowScheduleSheet(false)}>
-          <div className="sheet-panel verified-sheet-panel" style={schedSheet.panelStyle} onClick={(e) => e.stopPropagation()}>
-            <div {...schedSheet.handleProps}><div className="sheet-handle" /></div>
-            <div style={{ padding: '6px 20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: 18, fontWeight: 800 }}>Schedule post</strong>
-                {scheduled && (
-                  <button type="button" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--crimson)' }} onClick={() => { setScheduled(null); setShowScheduleSheet(false); }}>
-                    Clear
-                  </button>
-                )}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, background: 'var(--bg-subtle)', fontSize: 13.5, fontWeight: 600 }}>
-                <CalendarBlank size={16} weight="bold" color="var(--brand)" />
-                Will send on {SCHEDULE_DAYS[schedDayIdx]}, {schedHour}:{SCHEDULE_MINUTES[schedMinIdx]} {schedAmPm}
-              </div>
-              <div className="h-scroll" style={{ gap: 8 }}>
-                {SCHEDULE_DAYS.map((d, idx) => (
-                  <button key={d} type="button" className={`r-chip ${schedDayIdx === idx ? 'active' : ''}`} onClick={() => setSchedDayIdx(idx)}>
-                    {d}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 0.85fr', gap: 8 }}>
-                <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: '8px 10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>Hour</div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <button type="button" onClick={() => setSchedHour((h) => (h <= 1 ? 12 : h - 1))} style={{ fontWeight: 800, padding: '0 6px' }}>−</button>
-                    <strong>{schedHour}</strong>
-                    <button type="button" onClick={() => setSchedHour((h) => (h >= 12 ? 1 : h + 1))} style={{ fontWeight: 800, padding: '0 6px' }}>+</button>
-                  </div>
-                </div>
-                <div style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: '8px 10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>Min</div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <button type="button" onClick={() => setSchedMinIdx((i) => (i + 3) % 4)} style={{ fontWeight: 800, padding: '0 6px' }}>−</button>
-                    <strong>{SCHEDULE_MINUTES[schedMinIdx]}</strong>
-                    <button type="button" onClick={() => setSchedMinIdx((i) => (i + 1) % 4)} style={{ fontWeight: 800, padding: '0 6px' }}>+</button>
-                  </div>
-                </div>
-                <button type="button" onClick={() => setSchedAmPm((p) => (p === 'AM' ? 'PM' : 'AM'))} style={{ background: 'var(--bg-subtle)', borderRadius: 12, padding: '8px 10px', textAlign: 'center' }}>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 4 }}>Period</div>
-                  <strong style={{ color: 'var(--brand)', fontSize: 15 }}>{schedAmPm}</strong>
-                </button>
-              </div>
-              <button
-                type="button"
-                className="verified-sheet-cta"
-                onClick={() => {
-                  const lbl = `${SCHEDULE_DAYS[schedDayIdx]}, ${schedHour}:${SCHEDULE_MINUTES[schedMinIdx]} ${schedAmPm}`;
-                  setScheduled(lbl);
-                  setShowScheduleSheet(false);
-                  onToast(`Post scheduled for ${lbl}`);
-                }}
-              >
-                Confirm
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showDrafts && (
-        <div className="sheet-backdrop" onClick={() => setShowDrafts(false)} style={{ zIndex: 110 }}>
-          <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-handle" />
-            <div style={{ padding: '12px 18px', borderBottom: '1px solid var(--border-hairline)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', gap: 18 }}>
-                <button type="button" onClick={() => setDraftsTab('drafts')} style={{ fontSize: 15, fontWeight: draftsTab === 'drafts' ? 800 : 600, color: draftsTab === 'drafts' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
-                  Drafts ({drafts.length})
-                </button>
-                <button type="button" onClick={() => setDraftsTab('scheduled')} style={{ fontSize: 15, fontWeight: draftsTab === 'scheduled' ? 800 : 600, color: draftsTab === 'scheduled' ? 'var(--ink-primary)' : 'var(--ink-muted)' }}>
-                  Scheduled ({scheduledPosts.length})
-                </button>
-              </div>
-              <button onClick={() => setShowDrafts(false)} aria-label="Close"><X size={18} weight="bold" /></button>
-            </div>
-            <div className="sheet-body" style={{ gap: 10 }}>
-              {draftsTab === 'drafts' ? (
-                drafts.length === 0 ? (
-                  <div style={{ padding: 24, textAlign: 'center', fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                    No saved drafts yet.
-                  </div>
-                ) : (
-                  drafts.map((d, i) => (
-                    <button key={i} style={{ textAlign: 'left', padding: '12px 14px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', fontSize: 13.5, color: 'var(--ink-primary)' }} onClick={() => { setThreadItems([{ id: 't-draft', text: d, mediaItems: [] }]); setActiveThreadIdx(0); setShowDrafts(false); }}>
-                      {d}
-                    </button>
-                  ))
-                )
-              ) : scheduledPosts.length === 0 ? (
-                <div style={{ padding: 24, textAlign: 'center', fontSize: 13.5, color: 'var(--ink-muted)' }}>
-                  No scheduled posts yet.
-                </div>
-              ) : (
-                scheduledPosts.map((sp) => (
-                  <div key={sp.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
-                    <div>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', marginBottom: 2 }}>{sp.whenLabel}</div>
-                      <div style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>{sp.text}</div>
-                    </div>
-                    <button type="button" onClick={() => setScheduledPosts((prev) => prev.filter((x) => x.id !== sp.id))} aria-label="Delete scheduled">
-                      <X size={15} color="var(--ink-muted)" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {scheduleSheetOverlay}
     </div>
   );
 }
