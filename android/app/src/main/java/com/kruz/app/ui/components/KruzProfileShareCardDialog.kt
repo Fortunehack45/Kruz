@@ -19,13 +19,11 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
-import android.media.MediaMuxer
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
@@ -105,6 +103,7 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.PathParser
 import androidx.core.view.WindowCompat
 import com.kruz.app.util.KruzBarcodeEncoder
+import com.kruz.app.util.KruzPassVideoEncoder
 import com.kruz.app.util.KruzQrEncoder
 import com.kruz.app.util.KruzShareHelper
 import java.io.ByteArrayOutputStream
@@ -131,9 +130,11 @@ private val PassNoFontPadStyle = TextStyle(
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
 private const val STAGE_H = 1068f
+private const val PASS_PNG_W = 2340
+private const val PASS_PNG_H = 3204
 private const val VIDEO_FPS = 30
 private const val VIDEO_SECONDS = 5
-private const val VIDEO_BITRATE = 4_500_000
+private const val VIDEO_BITRATE = 10_000_000
 
 private const val EXES_SEAL_PATH_DATA =
     "M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816z"
@@ -1648,7 +1649,7 @@ private fun drawVerifiedSealAndroidCanvas(
     animated: Boolean,
 ) {
     val s = size / 22f
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG)
     c.save()
     c.translate(x, y)
     c.scale(s, s)
@@ -1749,7 +1750,7 @@ private fun drawAffiliateBadgeAndroidCanvas(
     val r = maxOf(4f, size * 0.24f)
     val rect = RectF(x, y, x + size, y + size)
     val clip = AndroidPath().apply { addRoundRect(rect, r, r, AndroidPath.Direction.CW) }
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG)
     c.save()
     c.clipPath(clip)
     if (bitmap != null) {
@@ -1790,7 +1791,7 @@ private fun drawKruzMarkAndroidCanvas(
     eyeHex: Int,
 ) {
     val s = size / 100f
-    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply { style = Paint.Style.FILL }
     c.save()
     c.translate(left, top)
     c.scale(s, s)
@@ -1826,7 +1827,7 @@ private fun drawKruzPassFrame(
     animated: Boolean,
 ) {
     val f = params.finish
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG)
     val bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     val regular = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
@@ -1967,6 +1968,7 @@ private fun drawKruzPassFrame(
     val qrInner = qrBox - qrPad * 2f
     val mod = qrInner / params.qr.size.toFloat()
     p.color = f.qrHex
+    p.isAntiAlias = false
     for (r in 0 until params.qr.size) {
         val row = params.qr.modules[r]
         for (col in 0 until params.qr.size) {
@@ -1974,13 +1976,14 @@ private fun drawKruzPassFrame(
                 c.drawRect(
                     qrX + qrPad + col * mod,
                     qrY + qrPad + r * mod,
-                    qrX + qrPad + (col + 1) * mod + 0.5f,
-                    qrY + qrPad + (r + 1) * mod + 0.5f,
+                    qrX + qrPad + (col + 1) * mod + 0.35f,
+                    qrY + qrPad + (r + 1) * mod + 0.35f,
                     p,
                 )
             }
         }
     }
+    p.isAntiAlias = true
 
     // 3-row hairline-divided spec stack
     val specX = qrX + qrBox + 34f
@@ -2041,9 +2044,11 @@ private fun drawKruzPassFrame(
     val barTop = stripMidY - barH / 2f
     val modW = barAreaW / params.barcode.totalModules.toFloat()
     p.color = f.qrHex
+    p.isAntiAlias = false
     for (bar in params.barcode.bars) {
         c.drawRect(barStartX + bar.x * modW, barTop, barStartX + (bar.x + bar.width) * modW, barTop + barH, p)
     }
+    p.isAntiAlias = true
 
     c.restore() // End unified shell clip
 
@@ -2159,10 +2164,10 @@ private fun drawKruzPassFrame(
 }
 
 private fun renderKruzPassBitmap(params: PassDrawParams): Bitmap {
-    val bmp = Bitmap.createBitmap(1080, 1480, Bitmap.Config.ARGB_8888)
+    val bmp = Bitmap.createBitmap(PASS_PNG_W, PASS_PNG_H, Bitmap.Config.ARGB_8888)
     val c = AndroidCanvas(bmp)
     c.save()
-    c.scale(1080f / STAGE_W, 1480f / STAGE_H)
+    c.scale(PASS_PNG_W.toFloat() / STAGE_W, PASS_PNG_H.toFloat() / STAGE_H)
     drawKruzPassFrame(c, params, phase = 0f, animated = false)
     c.restore()
     return bmp
@@ -2192,143 +2197,61 @@ private fun renderKruzPassMp4File(context: Context, cleanHandle: String, params:
     val outFile = File(dir, "kruz-pass-$safeName.mp4")
     if (outFile.exists()) outFile.delete()
 
-    val candidates = listOf(780 to 1068, 784 to 1072)
-    for ((w, h) in candidates) {
-        val ok = runCatching { encodeMp4WithMediaCodec(outFile, w, h, params) }.getOrDefault(false)
-        if (ok && outFile.exists() && outFile.length() > 1024) return outFile
-        if (outFile.exists()) outFile.delete()
-    }
-    return null
-}
-
-private fun encodeMp4WithMediaCodec(outFile: File, width: Int, height: Int, params: PassDrawParams): Boolean {
-    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-        setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
-        setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FPS)
-        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-    }
-
-    val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    var muxer: MediaMuxer? = null
-    var trackIndex = -1
-    var muxerStarted = false
-    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    val argb = IntArray(width * height)
-    val yuv = ByteArray(width * height * 3 / 2)
-    val bufferInfo = MediaCodec.BufferInfo()
     val totalFrames = VIDEO_FPS * VIDEO_SECONDS
-
-    return try {
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
-        muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-
-        val drain = { endOfStream: Boolean ->
-            while (true) {
-                val outIdx = codec.dequeueOutputBuffer(bufferInfo, if (endOfStream) 10_000L else 0L)
-                when {
-                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) break else continue
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (muxerStarted) throw IllegalStateException("format changed twice")
-                        trackIndex = muxer.addTrack(codec.outputFormat)
-                        muxer.start()
-                        muxerStarted = true
-                    }
-                    outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx) ?: continue
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                            bufferInfo.size = 0
-                        }
-                        if (bufferInfo.size > 0 && muxerStarted) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
-                    }
-                }
-            }
-        }
-
-        for (i in 0 until totalFrames) {
-            val phase = i.toFloat() / totalFrames.toFloat()
-            canvas.save()
-            canvas.scale(width.toFloat() / STAGE_W, height.toFloat() / STAGE_H)
-            drawKruzPassFrame(canvas, params, phase, animated = true)
-            canvas.restore()
-
-            bmp.getPixels(argb, 0, width, 0, 0, width, height)
-            argbToNv12(argb, yuv, width, height)
-
-            val inIdx = codec.dequeueInputBuffer(10_000L)
-            if (inIdx >= 0) {
-                val inBuf = codec.getInputBuffer(inIdx)
-                inBuf?.clear()
-                inBuf?.put(yuv, 0, minOf(yuv.size, inBuf.capacity()))
-                val ptsUs = (i * 1_000_000L) / VIDEO_FPS
-                codec.queueInputBuffer(inIdx, 0, minOf(yuv.size, inBuf?.capacity() ?: yuv.size), ptsUs, 0)
-            }
-            drain(false)
-        }
-
-        val eosIdx = codec.dequeueInputBuffer(10_000L)
-        if (eosIdx >= 0) {
-            codec.queueInputBuffer(eosIdx, 0, 0, (totalFrames * 1_000_000L) / VIDEO_FPS, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-        }
-        drain(true)
-        muxerStarted && outFile.exists()
-    } finally {
-        bmp.recycle()
-        runCatching { codec.stop() }
-        runCatching { codec.release() }
-        if (muxerStarted) runCatching { muxer?.stop() }
-        runCatching { muxer?.release() }
+    val ok = KruzPassVideoEncoder.encodeMp4(
+        outFile = outFile,
+        fps = VIDEO_FPS,
+        totalFrames = totalFrames,
+    ) { canvas, width, height, frameIndex ->
+        val phase = frameIndex.toFloat() / totalFrames.toFloat()
+        canvas.save()
+        canvas.scale(width.toFloat() / STAGE_W, height.toFloat() / STAGE_H)
+        drawKruzPassFrame(canvas, params, phase, animated = true)
+        canvas.restore()
     }
+    return if (ok && outFile.exists() && outFile.length() > 2048L) outFile else null
 }
 
-private fun argbToNv12(argb: IntArray, out: ByteArray, width: Int, height: Int) {
-    val frameSize = width * height
-    var yIndex = 0
-    var uvIndex = frameSize
-    var i = 0
-    for (y in 0 until height) {
-        for (x in 0 until width) {
-            val c = argb[i++]
-            val r = (c shr 16) and 0xFF
-            val g = (c shr 8) and 0xFF
-            val b = c and 0xFF
-            val yVal = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-            out[yIndex++] = yVal.coerceIn(0, 255).toByte()
-            if ((y and 1) == 0 && (x and 1) == 0 && uvIndex + 1 < out.size) {
-                val uVal = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-                val vVal = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-                out[uvIndex++] = uVal.coerceIn(0, 255).toByte()
-                out[uvIndex++] = vVal.coerceIn(0, 255).toByte()
-            }
-        }
-    }
+private fun passDecodeOptions(): BitmapFactory.Options = BitmapFactory.Options().apply {
+    inScaled = false
+    inPreferredConfig = Bitmap.Config.ARGB_8888
 }
 
 private fun loadRemoteBitmapForPass(url: String): Bitmap? = runCatching {
-    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 4500
-        readTimeout = 4500
+    val trimmed = url.trim()
+    if (trimmed.startsWith("data:image", ignoreCase = true)) {
+        val commaIdx = trimmed.indexOf(',')
+        if (commaIdx > 0 && trimmed.substring(0, commaIdx).contains(";base64", ignoreCase = true)) {
+            val bytes = Base64.decode(trimmed.substring(commaIdx + 1), Base64.DEFAULT)
+            return@runCatching BitmapFactory.decodeByteArray(bytes, 0, bytes.size, passDecodeOptions())
+        }
+        return@runCatching null
+    }
+    val conn = (URL(trimmed).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 5000
+        readTimeout = 5000
         instanceFollowRedirects = true
     }
-    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+    conn.inputStream.use { BitmapFactory.decodeStream(it, null, passDecodeOptions()) }
 }.getOrNull()
 
 private fun loadAvatarBitmapForPass(context: Context, avatarUrl: String?, @DrawableRes avatarRes: Int?): Bitmap? {
-    val cleanUrl = avatarUrl?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+    val cleanUrl = avatarUrl?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
     if (cleanUrl != null) {
-        val remote = loadRemoteBitmapForPass(cleanUrl)
-        if (remote != null) return remote
+        if (cleanUrl.startsWith("content://", ignoreCase = true) || cleanUrl.startsWith("file://", ignoreCase = true)) {
+            val local = runCatching {
+                context.contentResolver.openInputStream(Uri.parse(cleanUrl))?.use {
+                    BitmapFactory.decodeStream(it, null, passDecodeOptions())
+                }
+            }.getOrNull()
+            if (local != null) return local
+        } else {
+            val remote = loadRemoteBitmapForPass(cleanUrl)
+            if (remote != null) return remote
+        }
     }
     if (avatarRes != null) {
-        return runCatching { BitmapFactory.decodeResource(context.resources, avatarRes) }.getOrNull()
+        return runCatching { BitmapFactory.decodeResource(context.resources, avatarRes, passDecodeOptions()) }.getOrNull()
     }
     return null
 }

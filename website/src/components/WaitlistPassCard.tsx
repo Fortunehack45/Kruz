@@ -174,13 +174,15 @@ interface ExportParams {
 export function renderWaitlistPassCanvas(canvas: HTMLCanvasElement, params: ExportParams) {
   const W = 780;
   const H = 980;
-  const scale = 2;
+  const scale = 3;
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.scale(scale, scale);
 
   const {

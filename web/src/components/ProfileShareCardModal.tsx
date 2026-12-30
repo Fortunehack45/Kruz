@@ -23,9 +23,13 @@ export type KruzPassFinish = 'flame' | 'obsidian' | 'chalk';
 
 const STAGE_W = 780;
 const STAGE_H = 1068;
+const PNG_EXPORT_W = 2340;
+const PNG_EXPORT_H = 3204;
+const VIDEO_EXPORT_W = 1088;
+const VIDEO_EXPORT_H = 1488;
 const LOOP_MS = 5000;
 const VIDEO_FPS = 30;
-const VIDEO_BITRATE = 4_500_000;
+const VIDEO_BITRATE = 10_000_000;
 
 const EXES_SEAL_PATH =
   'M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816z';
@@ -279,6 +283,8 @@ function drawAffiliateBadgeCanvas(
   roundRect(ctx, x, y, size, size, r);
   ctx.clip();
   if (img) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     const sc = Math.max(size / img.width, size / img.height);
     const dw = img.width * sc;
     const dh = img.height * sc;
@@ -396,6 +402,8 @@ function drawKruzPassFrame(
   const sealVariant: 'org' | 'gov' | 'premium' = isOrg ? 'org' : isGov ? 'gov' : 'premium';
 
   // 1. Pure solid matte obsidian backdrop
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#0B0B0E';
   ctx.fillRect(0, 0, W, H);
 
@@ -737,10 +745,19 @@ async function recordKruzPassVideo(params: PassDrawParams): Promise<{ blob: Blob
   if (!chosen) return null;
 
   const canvas = document.createElement('canvas');
-  canvas.width = STAGE_W;
-  canvas.height = STAGE_H;
+  canvas.width = VIDEO_EXPORT_W;
+  canvas.height = VIDEO_EXPORT_H;
   const ctx = canvas.getContext('2d');
   if (!ctx || typeof canvas.captureStream !== 'function') return null;
+
+  const renderScaledFrame = (phase: number) => {
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.scale(VIDEO_EXPORT_W / STAGE_W, VIDEO_EXPORT_H / STAGE_H);
+    drawKruzPassFrame(ctx, params, phase, true);
+    ctx.restore();
+  };
 
   const stream = canvas.captureStream(VIDEO_FPS);
   const recorder = new MediaRecorder(stream, {
@@ -753,7 +770,7 @@ async function recordKruzPassVideo(params: PassDrawParams): Promise<{ blob: Blob
     if (ev.data && ev.data.size > 0) chunks.push(ev.data);
   };
 
-  drawKruzPassFrame(ctx, params, 0, true);
+  renderScaledFrame(0);
 
   return new Promise((resolve) => {
     recorder.onerror = () => resolve(null);
@@ -771,10 +788,10 @@ async function recordKruzPassVideo(params: PassDrawParams): Promise<{ blob: Blob
     const step = () => {
       const elapsed = performance.now() - started;
       const phase = Math.min(1, elapsed / LOOP_MS);
-      drawKruzPassFrame(ctx, params, phase, true);
+      renderScaledFrame(phase);
       frame += 1;
       if (elapsed >= LOOP_MS || frame >= totalFrames + 2) {
-        drawKruzPassFrame(ctx, params, 0.999, true);
+        renderScaledFrame(0.999);
         window.setTimeout(() => {
           if (recorder.state !== 'inactive') recorder.stop();
         }, 60);
@@ -1053,12 +1070,14 @@ export function ProfileShareCardModal({
   const buildStaticCanvas = async (): Promise<HTMLCanvasElement> => {
     const params = await buildDrawParams();
     const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = 1480;
+    canvas.width = PNG_EXPORT_W;
+    canvas.height = PNG_EXPORT_H;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.save();
-      ctx.scale(1080 / STAGE_W, 1480 / STAGE_H);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.scale(PNG_EXPORT_W / STAGE_W, PNG_EXPORT_H / STAGE_H);
       drawKruzPassFrame(ctx, params, 0, false);
       ctx.restore();
     }

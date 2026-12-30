@@ -19,9 +19,13 @@ private struct SystemDocumentExportSheet: UIViewControllerRepresentable {
 
 private let passStageW: CGFloat = 780
 private let passStageH: CGFloat = 1068
+private let passPngW: CGFloat = 2340
+private let passPngH: CGFloat = 3204
+private let passVideoW: Int = 1088
+private let passVideoH: Int = 1488
 private let passVideoFPS: Int = 30
 private let passVideoSeconds: Int = 5
-private let passVideoBitrate: Int = 4_500_000
+private let passVideoBitrate: Int = 10_000_000
 
 private let exesSealPathData =
     "M20.396 11c-.018-.646-.215-1.275-.57-1.816-.354-.54-.852-.972-1.438-1.246.223-.607.27-1.264.14-1.897-.131-.634-.437-1.218-.882-1.687-.47-.445-1.053-.75-1.687-.882-.633-.13-1.29-.083-1.897.14-.273-.587-.704-1.086-1.245-1.44S11.647 1.62 11 1.604c-.646.017-1.273.213-1.813.568s-.969.854-1.24 1.44c-.608-.223-1.267-.272-1.902-.14-.635.13-1.22.436-1.69.882-.445.47-.749 1.055-.878 1.688-.13.633-.08 1.29.144 1.896-.587.274-1.087.705-1.443 1.245-.356.54-.555 1.17-.574 1.817.02.647.218 1.276.574 1.817.356.54.856.972 1.443 1.245-.224.606-.274 1.263-.144 1.896.13.634.433 1.218.877 1.688.47.443 1.054.747 1.687.878.633.132 1.29.084 1.897-.136.274.586.705 1.084 1.246 1.439.54.354 1.17.551 1.816.569.647-.016 1.276-.213 1.817-.567s.972-.854 1.245-1.44c.604.239 1.266.296 1.903.164.636-.132 1.22-.447 1.68-.907.46-.46.776-1.044.908-1.681s.075-1.299-.165-1.903c.586-.274 1.084-.705 1.439-1.246.354-.54.551-1.17.569-1.816z"
@@ -383,7 +387,7 @@ private let cachedSealCGPath: CGPath = parseSvgPathData(exesSealPathData)
 private let cachedCheckCGPath: CGPath = parseSvgPathData(exesCheckPathData)
 private let cachedGlintCGPath: CGPath = parseSvgPathData(glintPathData)
 
-private func makeKruzQRCodeImage(payload: String, inkHex: UInt32, targetSize: CGFloat = 320) -> UIImage? {
+private func makeKruzQRCodeImage(payload: String, inkHex: UInt32, targetSize: CGFloat = 720) -> UIImage? {
     guard let data = payload.data(using: .utf8),
           let qrFilter = CIFilter(name: "CIQRCodeGenerator"),
           let colorFilter = CIFilter(name: "CIFalseColor") else { return nil }
@@ -934,9 +938,10 @@ private func renderKruzPassPNG(params: PassRenderParams) -> UIImage {
     let fmt = UIGraphicsImageRendererFormat()
     fmt.scale = 1.0
     fmt.opaque = true
-    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1080, height: 1480), format: fmt)
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: passPngW, height: passPngH), format: fmt)
     return renderer.image { rc in
-        rc.cgContext.scaleBy(x: 1080.0 / passStageW, y: 1480.0 / passStageH)
+        rc.cgContext.interpolationQuality = .high
+        rc.cgContext.scaleBy(x: passPngW / passStageW, y: passPngH / passStageH)
         drawKruzPassFrame(in: rc.cgContext, params: params, phase: 0, animated: false)
     }
 }
@@ -956,8 +961,8 @@ private func renderKruzPassMP4(params: PassRenderParams, cleanHandle: String) as
         .appendingPathComponent("kruz-pass-\(safeName.isEmpty ? "user" : safeName).mp4")
     try? FileManager.default.removeItem(at: outURL)
 
-    let width = Int(passStageW)
-    let height = Int(passStageH)
+    let width = passVideoW
+    let height = passVideoH
     guard let writer = try? AVAssetWriter(outputURL: outURL, fileType: .mp4) else { return nil }
     let settings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.h264,
@@ -966,6 +971,7 @@ private func renderKruzPassMP4(params: PassRenderParams, cleanHandle: String) as
         AVVideoCompressionPropertiesKey: [
             AVVideoAverageBitRateKey: passVideoBitrate,
             AVVideoMaxKeyFrameIntervalKey: passVideoFPS,
+            AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
         ],
     ]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
@@ -1005,6 +1011,8 @@ private func renderKruzPassMP4(params: PassRenderParams, cleanHandle: String) as
             ) {
                 ctx.translateBy(x: 0, y: CGFloat(height))
                 ctx.scaleBy(x: 1, y: -1)
+                ctx.scaleBy(x: CGFloat(width) / passStageW, y: CGFloat(height) / passStageH)
+                ctx.interpolationQuality = .high
                 let phase = CGFloat(i) / CGFloat(totalFrames)
                 UIGraphicsPushContext(ctx)
                 drawKruzPassFrame(in: ctx, params: params, phase: phase, animated: true)
@@ -1021,6 +1029,19 @@ private func renderKruzPassMP4(params: PassRenderParams, cleanHandle: String) as
         writer.finishWriting { cont.resume() }
     }
     return writer.status == .completed ? outURL : nil
+}
+
+private func writeTempPngFile(image: UIImage, cleanHandle: String) -> URL? {
+    guard let data = image.pngData() else { return nil }
+    let safeName = cleanHandle.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("kruz-pass-\(safeName.isEmpty ? "user" : safeName).png")
+    do {
+        try data.write(to: url, options: .atomic)
+        return url
+    } catch {
+        return nil
+    }
 }
 
 private func writeTempPdfFile(data: Data, cleanHandle: String) -> URL? {
@@ -1548,7 +1569,7 @@ struct ProfileShareCardView: View {
             finish: finish,
             avatarImage: cachedAvatarImg,
             affiliateImage: cachedAffImg,
-            qrImage: makeKruzQRCodeImage(payload: shareUrl, inkHex: finish.inkHex, targetSize: 320),
+            qrImage: makeKruzQRCodeImage(payload: shareUrl, inkHex: finish.inkHex, targetSize: 720),
             barcode: encodedBarcode
         )
     }
@@ -1661,7 +1682,11 @@ struct ProfileShareCardView: View {
                         onToast?("Tap Save Image to keep Kruz Pass")
                     }
                 } else {
-                    shareItems = [rendered, shareUrl]
+                    if let pngUrl = writeTempPngFile(image: rendered, cleanHandle: cleanHandle) {
+                        shareItems = [pngUrl, shareUrl]
+                    } else {
+                        shareItems = [rendered, shareUrl]
+                    }
                     showOsShare = true
                 }
                 busyAction = nil
