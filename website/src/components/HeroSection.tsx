@@ -37,22 +37,22 @@ export function HeroSection({ onOpenDownload, onOpenWaitlist }: HeroSectionProps
           </p>
 
           <div className="mt-8 sm:mt-9 flex flex-wrap items-center gap-3.5">
-            <button
-              type="button"
-              onClick={() => onOpenDownload()}
-              className="yubo-btn-violet px-7 h-12 text-[16px] font-bold cursor-pointer inline-flex items-center justify-center shadow-sm"
-            >
-              Download Kruz
-            </button>
             {onOpenWaitlist && (
               <button
                 type="button"
                 onClick={onOpenWaitlist}
-                className="px-6 h-12 rounded-full border-2 border-[#0C0C0E] bg-transparent hover:bg-[#0C0C0E] hover:text-white text-[#0C0C0E] text-[15px] font-bold cursor-pointer inline-flex items-center justify-center transition-colors"
+                className="yubo-btn-violet px-7 h-12 text-[16px] font-bold cursor-pointer inline-flex items-center justify-center shadow-sm"
               >
                 Reserve @username
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => onOpenDownload()}
+              className="px-6 h-12 rounded-full border-2 border-[#0C0C0E] bg-transparent hover:bg-[#0C0C0E] hover:text-white text-[#0C0C0E] text-[15px] font-bold cursor-pointer inline-flex items-center justify-center transition-colors"
+            >
+              App Coming Soon
+            </button>
           </div>
         </div>
       </div>

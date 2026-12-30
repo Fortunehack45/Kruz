@@ -3,12 +3,12 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  Globe,
   MapPin,
   Search,
   Smartphone,
 } from 'lucide-react';
 import { YUBO_ASSETS } from '../data/yuboData';
-import { validatePhoneNumber } from '../data/yuboLogic';
 import {
   CAREER_OPENINGS,
   FAQ_ITEMS,
@@ -74,7 +74,7 @@ export function AboutUsPage({ onSelectPage, onOpenDownload }: AboutUsPageProps) 
                 onClick={onOpenDownload}
                 className="yubo-btn-yellow px-7 h-12 text-[15px] font-bold cursor-pointer"
               >
-                Download Kruz
+                App Coming Soon
               </button>
               <button
                 type="button"
@@ -799,29 +799,13 @@ export function SupportHubPage({ activeTab, onSelectPage }: SupportHubPageProps)
 interface DownloadPageProps {
   initialPlatform?: 'ios' | 'android';
   onGoHome: () => void;
+  onOpenWaitlist?: () => void;
 }
 
 /**
- * Full-page Download Kruz view (Android API 24-36, iOS 17+ Dynamic Island, Web app.kruzsocial.xyz)
+ * Full-page Coming Soon view for Kruz mobile and web releases
  */
-export function DownloadPage({ initialPlatform, onGoHome }: DownloadPageProps) {
-  const [phone, setPhone] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [sentTo, setSentTo] = useState<string | null>(null);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const result = validatePhoneNumber(phone);
-    if (!result.valid) {
-      setError(result.error ?? 'Invalid number');
-      setSentTo(null);
-      return;
-    }
-    setError(null);
-    setSentTo(result.normalized ?? phone.trim());
-    setPhone('');
-  };
-
+export function DownloadPage({ initialPlatform, onGoHome, onOpenWaitlist }: DownloadPageProps) {
   return (
     <div className="w-full bg-white text-[#0C0C0E]">
       <section className="w-full bg-[#FF5A36] pt-28 sm:pt-36 pb-16 px-6 text-center">
@@ -829,101 +813,86 @@ export function DownloadPage({ initialPlatform, onGoHome }: DownloadPageProps) {
           <div className="inline-flex items-center gap-2 bg-[#0C0C0E] text-[#FF5A36] text-[12px] font-extrabold uppercase tracking-wider px-4 py-1.5 rounded-full mb-5">
             <Smartphone className="w-3.5 h-3.5" />
             {initialPlatform === 'ios'
-              ? 'Kruz for iOS'
+              ? 'Kruz for iOS · Coming Soon'
               : initialPlatform === 'android'
-                ? 'Kruz for Android'
-                : 'Get Kruz'}
+                ? 'Kruz for Android · Coming Soon'
+                : 'Coming Soon'}
           </div>
           <h1 className="font-yubo-title text-[56px] sm:text-[84px] lg:text-[96px] leading-[0.94]">
-            Download Kruz
+            Kruz is coming soon.
           </h1>
           <p className="mt-5 max-w-[560px] mx-auto text-[16px] sm:text-[17px] text-[#0C0C0E]/85 font-medium">
-            Scan the QR code or send a direct download link to your phone. Available on Android, iOS, and at app.kruzsocial.xyz.
+            Public downloads for Android, iOS, and the web app are launching soon. Reserve your @username now so your handle is held for you on day one.
           </p>
         </div>
       </section>
 
       <section className="max-w-[920px] mx-auto py-16 sm:py-20 px-6 sm:px-10">
         <div className="rounded-[32px] bg-[#0C0C0E] text-white p-8 sm:p-12 grid grid-cols-1 md:grid-cols-12 gap-10 items-center">
-          <div className="md:col-span-5 flex flex-col items-center text-center">
-            <div
-              className="w-40 h-40 rounded-2xl bg-white p-3 grid grid-cols-5 grid-rows-5 gap-1.5"
-              aria-hidden="true"
-            >
-              {[1,1,1,0,1, 1,0,1,1,0, 1,1,1,0,1, 0,1,0,1,1, 1,0,1,1,1].map((bit, i) => (
-                <span
-                  key={i}
-                  className={bit ? 'bg-[#0C0C0E] rounded-[2px]' : 'bg-transparent'}
-                />
-              ))}
-            </div>
-            <div className="mt-5 w-full space-y-2.5">
-              <div className="flex items-center justify-center gap-2.5 bg-white/10 rounded-xl px-4 py-2.5 text-[13px] font-bold">
-                <AppleIcon className="w-4 h-4 shrink-0" />
-                <span>Download on the App Store</span>
+          <div className="md:col-span-5 space-y-3">
+            {[
+              {
+                icon: <AppleIcon className="w-5 h-5 shrink-0" />,
+                name: 'App Store (iOS)',
+                active: initialPlatform === 'ios',
+              },
+              {
+                icon: <GooglePlayColorIcon className="w-5 h-5 shrink-0" />,
+                name: 'Google Play (Android)',
+                active: initialPlatform === 'android',
+              },
+              {
+                icon: <Globe className="w-5 h-5 shrink-0 text-[#FF5A36]" />,
+                name: 'Web App (app.kruzsocial.xyz)',
+                active: false,
+              },
+            ].map((item) => (
+              <div
+                key={item.name}
+                className={`flex items-center justify-between gap-3 rounded-2xl px-4 py-3.5 border ${
+                  item.active
+                    ? 'bg-white/10 border-[#FF5A36]'
+                    : 'bg-white/5 border-white/10'
+                }`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  {item.icon}
+                  <span className="text-[13.5px] font-bold truncate">{item.name}</span>
+                </div>
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#FF5A36] shrink-0">
+                  Soon
+                </span>
               </div>
-              <div className="flex items-center justify-center gap-2.5 bg-white/10 rounded-xl px-4 py-2.5 text-[13px] font-bold">
-                <GooglePlayColorIcon className="w-4 h-4 shrink-0" />
-                <span>Get it on Google Play</span>
-              </div>
-            </div>
+            ))}
           </div>
 
           <div className="md:col-span-7">
             <h2 className="font-yubo-title text-[#FF5A36] text-[36px] sm:text-[42px] leading-none">
-              Get the download link via SMS
+              Reserve your @username first
             </h2>
             <p className="mt-3 text-[14.5px] text-white/75 leading-relaxed">
-              Enter your mobile number to receive a one-time link to install Kruz on Android or iOS.
+              Lock one handle per email address and phone number on the waitlist. When the app opens, sign up with the same details to claim it immediately.
             </p>
 
-            <form onSubmit={handleSubmit} className="mt-6 space-y-3.5" noValidate>
-              <label htmlFor="yubo-sms-phone" className="sr-only">
-                Mobile phone number
-              </label>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <input
-                  id="yubo-sms-phone"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => {
-                    setPhone(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="+234 801 234 5678"
-                  className="flex-1 bg-white/10 border border-white/20 focus:border-[#FF5A36] rounded-full px-5 py-3 text-[14.5px] text-white placeholder:text-white/40 outline-none"
-                />
+            <div className="mt-7 flex flex-wrap items-center gap-4">
+              {onOpenWaitlist && (
                 <button
-                  type="submit"
-                  className="bg-[#FF5A36] hover:bg-white hover:text-[#0C0C0E] text-[#0C0C0E] font-bold text-[14.5px] px-7 py-3 rounded-full transition-colors cursor-pointer shrink-0"
+                  type="button"
+                  onClick={onOpenWaitlist}
+                  className="yubo-btn-yellow px-7 h-12 text-[15px] font-bold inline-flex items-center gap-2 cursor-pointer"
                 >
-                  Send link
+                  <span>Reserve @username</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
-
-              {error && (
-                <p className="text-[13px] font-medium text-[#FF7A7A]" role="alert">
-                  {error}
-                </p>
               )}
-              {sentTo && (
-                <div
-                  className="flex items-center gap-2 text-[13.5px] font-semibold text-[#22C55E] bg-[#22C55E]/10 border border-[#22C55E]/30 rounded-2xl px-4 py-3"
-                  role="status"
-                >
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>Download link sent to {sentTo}!</span>
-                </div>
-              )}
-            </form>
-
-            <button
-              type="button"
-              onClick={onGoHome}
-              className="mt-7 text-[13.5px] font-bold text-white/65 hover:text-[#FF5A36] transition-colors cursor-pointer"
-            >
-              ← Back to Home
-            </button>
+              <button
+                type="button"
+                onClick={onGoHome}
+                className="text-[14px] font-bold text-white/70 hover:text-[#FF5A36] transition-colors cursor-pointer"
+              >
+                ← Back to Home
+              </button>
+            </div>
           </div>
         </div>
       </section>

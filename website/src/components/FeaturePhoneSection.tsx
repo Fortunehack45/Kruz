@@ -110,12 +110,12 @@ export function FeaturePhoneSection({ onOpenDownload }: FeaturePhoneSectionProps
               type="button"
               onClick={() => onOpenDownload('ios')}
               className="flex items-center gap-3 bg-[#0C0C0E] text-white border border-white/40 hover:border-[#FF5A36] hover:bg-white/5 rounded-xl px-5 py-2.5 transition-all duration-300 cursor-pointer"
-              aria-label="Download on the App Store"
+              aria-label="App Store — Coming soon"
             >
               <AppleIcon className="w-7 h-7 shrink-0" />
               <div className="text-left leading-tight">
-                <div className="text-[10px] font-medium tracking-wide text-white/80">
-                  Download on the
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#FF5A36]">
+                  Coming soon on
                 </div>
                 <div className="text-[18px] font-bold tracking-tight -mt-0.5">
                   App Store
@@ -127,12 +127,12 @@ export function FeaturePhoneSection({ onOpenDownload }: FeaturePhoneSectionProps
               type="button"
               onClick={() => onOpenDownload('android')}
               className="flex items-center gap-3 bg-[#0C0C0E] text-white border border-white/40 hover:border-[#FF5A36] hover:bg-white/5 rounded-xl px-5 py-2.5 transition-all duration-300 cursor-pointer"
-              aria-label="Get it on Google Play"
+              aria-label="Google Play — Coming soon"
             >
               <GooglePlayColorIcon className="w-6 h-6 shrink-0" />
               <div className="text-left leading-tight">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-white/80">
-                  GET IT ON
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#FF5A36]">
+                  Coming soon on
                 </div>
                 <div className="text-[18px] font-bold tracking-tight -mt-0.5">
                   Google Play

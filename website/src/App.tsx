@@ -322,6 +322,7 @@ export default function App() {
           <DownloadPage
             initialPlatform={route.platform}
             onGoHome={handleGoHome}
+            onOpenWaitlist={handleOpenWaitlist}
           />
         )}
 

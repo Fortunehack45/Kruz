@@ -47,7 +47,7 @@ export function DarkStorySection({ onOpenDownload }: DarkStorySectionProps) {
               onClick={() => onOpenDownload()}
               className="mt-7 yubo-btn-violet px-7 h-12 text-[16px] font-bold cursor-pointer inline-flex items-center justify-center"
             >
-              Download Kruz
+              Coming soon
             </button>
           </div>
         </div>
@@ -99,7 +99,7 @@ export function DarkStorySection({ onOpenDownload }: DarkStorySectionProps) {
               onClick={() => onOpenDownload()}
               className="mt-7 yubo-btn-yellow px-7 h-12 text-[16px] font-bold cursor-pointer inline-flex items-center justify-center"
             >
-              Get Kruz
+              Coming soon
             </button>
           </div>
         </div>
