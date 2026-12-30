@@ -113,6 +113,7 @@ export function FlairPickerModal({
         style={{
           width: '100%',
           maxWidth: 440,
+          maxHeight: '86vh',
           borderRadius: 20,
           background: 'var(--bg-subtle)',
           border: '1px solid var(--border-hairline)',
@@ -120,6 +121,7 @@ export function FlairPickerModal({
           display: 'flex',
           flexDirection: 'column',
           gap: 12,
+          overflow: 'hidden',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -166,7 +168,7 @@ export function FlairPickerModal({
             </button>
           </div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 320, overflowY: 'auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 'min(62vh, 520px)', minHeight: 0, overflowY: 'auto' }}>
           {!requirePostFlair && (
             <button
               type="button"
@@ -180,7 +182,8 @@ export function FlairPickerModal({
                 justifyContent: 'space-between',
                 padding: '10px 12px',
                 borderRadius: 12,
-                background: !selectedFlairId ? 'var(--bg-card)' : 'transparent',
+                background: !selectedFlairId ? 'var(--bg-card)' : 'var(--bg-canvas)',
+                border: !selectedFlairId ? '1px solid rgba(255,79,4,0.45)' : '1px solid var(--border-hairline)',
                 color: 'var(--ink-secondary)',
                 fontSize: 13.5,
                 fontWeight: 600,
@@ -206,7 +209,8 @@ export function FlairPickerModal({
                   justifyContent: 'space-between',
                   padding: '10px 12px',
                   borderRadius: 12,
-                  background: isSel ? 'var(--bg-card)' : 'transparent',
+                  background: isSel ? 'var(--bg-card)' : 'var(--bg-canvas)',
+                  border: isSel ? '1px solid rgba(255,79,4,0.45)' : '1px solid var(--border-hairline)',
                 }}
               >
                 <FlairPill name={f.name} bgColor={f.bg_color} textColor={f.text_color} emoji={f.emoji} modOnly={f.mod_only} />
@@ -439,7 +443,7 @@ export function ManageCommunityFlairsModal({
                     height: 24,
                     borderRadius: '50%',
                     background: hex,
-                    border: active ? '2.5px solid var(--ink-primary)' : '1px solid transparent',
+                    border: active ? '2.5px solid var(--ink-primary)' : '1px solid var(--border-hairline)',
                     cursor: 'pointer',
                   }}
                 />
@@ -498,7 +502,7 @@ export function ManageCommunityFlairsModal({
         <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--ink-muted)', letterSpacing: '0.05em' }}>
           CURRENT TAGS ({flairs.length}/30)
         </div>
-        <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
           {flairs.map((item) => (
             <div
               key={item.id}

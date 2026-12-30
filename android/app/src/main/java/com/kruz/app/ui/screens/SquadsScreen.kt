@@ -1468,7 +1468,6 @@ fun SquadsScreen(
                 }
             }
         }
-        }
         if (showManageFlairs) {
             com.kruz.app.ui.components.KruzManageFlairsDialog(
                 communitySlug = normSlug,
@@ -1484,6 +1483,7 @@ fun SquadsScreen(
                 onToast = onToast,
                 onDismiss = { showManageFlairs = false },
             )
+        }
         }
         return
     }

@@ -266,7 +266,7 @@ struct KruzManageFlairsSheet: View {
                                     Circle()
                                         .fill(KruzFlairPalette.color(from: hex, fallback: palette.brand))
                                         .frame(width: 24, height: 24)
-                                        .overlay(Circle().stroke(active ? palette.inkPrimary : .clear, lineWidth: 2.5))
+                                        .overlay(Circle().stroke(active ? palette.inkPrimary : palette.borderStrong, lineWidth: active ? 2.5 : 1))
                                 }
                                 .buttonStyle(.plain)
                             }

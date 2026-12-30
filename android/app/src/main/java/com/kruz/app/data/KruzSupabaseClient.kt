@@ -2511,6 +2511,7 @@ object KruzSupabaseClient {
             .put("p_mod_only", modOnly),
     ).mapCatching { raw ->
         val obj = JSONObject(raw)
+        if (!obj.optBoolean("ok", false)) throw IllegalStateException(obj.optString("error", "Could not create tag"))
         com.kruz.app.model.CommunityFlairItem.fromJson(obj.getJSONObject("flair"))
     }
 
@@ -2532,20 +2533,29 @@ object KruzSupabaseClient {
             .put("p_mod_only", modOnly ?: JSONObject.NULL),
     ).mapCatching { raw ->
         val obj = JSONObject(raw)
+        if (!obj.optBoolean("ok", false)) throw IllegalStateException(obj.optString("error", "Could not update tag"))
         com.kruz.app.model.CommunityFlairItem.fromJson(obj.getJSONObject("flair"))
     }
 
     suspend fun deleteCommunityFlair(flairId: String): Result<JSONObject> = rpc(
         "delete_community_flair",
         JSONObject().put("p_flair_id", flairId),
-    ).mapCatching { JSONObject(it) }
+    ).mapCatching { raw ->
+        val obj = JSONObject(raw)
+        if (!obj.optBoolean("ok", false)) throw IllegalStateException(obj.optString("error", "Could not delete tag"))
+        obj
+    }
 
     suspend fun setCommunityFlairSettings(slug: String, requirePostFlair: Boolean): Result<JSONObject> = rpc(
         "set_community_flair_settings",
         JSONObject()
             .put("p_community_slug", slug)
             .put("p_require_post_flair", requirePostFlair),
-    ).mapCatching { JSONObject(it) }
+    ).mapCatching { raw ->
+        val obj = JSONObject(raw)
+        if (!obj.optBoolean("ok", false)) throw IllegalStateException(obj.optString("error", "Could not update tag setting"))
+        obj
+    }
 
     suspend fun registerPushToken(token: String, deviceLabel: String = android.os.Build.MODEL ?: "Android"): Boolean =
         withContext(Dispatchers.IO) {

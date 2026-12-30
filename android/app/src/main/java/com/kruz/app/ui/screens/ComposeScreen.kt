@@ -1752,7 +1752,10 @@ fun ComposeScreen(
             onFlairsUpdated = { nextFlairs, nextReq ->
                 communityFlairs = nextFlairs
                 commRequireFlair = nextReq
-                selectedFlair = selectedFlair?.id?.let { id -> nextFlairs.firstOrNull { it.id == id } }
+                val updatedSel = selectedFlair?.id?.let { id -> nextFlairs.firstOrNull { it.id == id } }
+                selectedFlair = updatedSel
+                selectedFlairId = updatedSel?.id
+                selectedFlairName = updatedSel?.name
             },
             onToast = onToast,
             onDismissManage = { showManageFlairsInCompose = false },
