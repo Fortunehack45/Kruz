@@ -659,3 +659,33 @@ export async function getAuthUserByIdAdmin(userId) {
   if (!res.ok) return null;
   return res.json().catch(() => null);
 }
+
+export async function uploadStorageObjectAdmin({ bucket = 'kruz-media', objectPath, buffer, contentType = 'image/jpeg' }) {
+  if (!hasServiceRoleKey()) {
+    return { ok: false, status: 503, error: 'Storage uploads require SUPABASE_SERVICE_ROLE_KEY on server.' };
+  }
+  const cleanPath = String(objectPath || '').replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..')) {
+    return { ok: false, status: 400, error: 'Invalid storage path.' };
+  }
+  const encodedPath = cleanPath.split('/').map(encodeURIComponent).join('/');
+  const res = await fetch(`${getSupabaseUrl()}/storage/v1/object/${encodeURIComponent(bucket)}/${encodedPath}`, {
+    method: 'POST',
+    headers: serviceHeaders({
+      'Content-Type': contentType,
+      'x-upsert': 'true',
+    }),
+    body: buffer,
+    signal: AbortSignal.timeout(Math.max(FETCH_TIMEOUT_MS, 15_000)),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: false,
+      status: res.status,
+      error: data.message || data.error || `Upload failed (${res.status})`,
+    };
+  }
+  const publicUrl = `${getSupabaseUrl()}/storage/v1/object/public/${encodeURIComponent(bucket)}/${encodedPath}`;
+  return { ok: true, status: 200, path: cleanPath, publicUrl };
+}

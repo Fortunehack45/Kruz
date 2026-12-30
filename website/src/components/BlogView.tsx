@@ -5,6 +5,7 @@ import type { BlogArticle } from '../data/yuboData';
 import { filterArticlesByQuery } from '../data/yuboLogic';
 import { BlogCardVisual } from './BlogCommunitySection';
 import { YuboShieldBadge } from './YuboGraphics';
+import { BlogMarkdownContent } from '../utils/blogMarkdown';
 
 function InteractiveArticleWidget({
   widget,
@@ -230,6 +231,7 @@ function InteractiveArticleWidget({
 
 interface BlogPostViewProps {
   article: BlogArticle;
+  allArticles?: BlogArticle[];
   onSelectArticle: (articleId: string) => void;
   onOpenBlogIndex: () => void;
   onGoHome: () => void;
@@ -237,13 +239,19 @@ interface BlogPostViewProps {
 
 export function BlogPostView({
   article,
+  allArticles,
   onSelectArticle,
   onOpenBlogIndex,
   onGoHome,
 }: BlogPostViewProps) {
-  const relatedArticles = article.relatedIds
-    .map((id) => BLOG_ARTICLES.find((a) => a.id === id))
+  const pool = allArticles && allArticles.length > 0 ? allArticles : BLOG_ARTICLES;
+  const relatedArticles = (article.relatedIds || [])
+    .map((id) => pool.find((a) => a.id === id))
     .filter((a): a is BlogArticle => Boolean(a));
+  const displayRelated =
+    relatedArticles.length > 0
+      ? relatedArticles
+      : pool.filter((a) => a.id !== article.id).slice(0, 2);
 
   return (
     <article className="w-full bg-white text-[#0C0C0E] animate-yubo-fade-slide">
@@ -304,26 +312,45 @@ export function BlogPostView({
           {article.title}
         </h2>
 
-        <div className="space-y-4 text-[#18181B] text-[15px] sm:text-[16px] leading-[1.7]">
-          {article.leadParagraphs.map((paragraph, idx) => (
-            <p key={idx}>{paragraph}</p>
-          ))}
-        </div>
-
-        {/* Structured Article Subsections */}
-        {article.sections.map((section) => (
-          <section key={section.heading} className="mt-10">
-            <h3 className="font-extrabold text-[#0C0C0E] text-[22px] sm:text-[25px] leading-[1.2] tracking-tight mb-3.5">
-              {section.heading}
-            </h3>
+        {article.contentMarkdown && article.contentMarkdown.trim() ? (
+          <BlogMarkdownContent markdown={article.contentMarkdown} />
+        ) : (
+          <>
             <div className="space-y-4 text-[#18181B] text-[15px] sm:text-[16px] leading-[1.7]">
-              {section.paragraphs.map((p, i) => (
-                <p key={i}>{p}</p>
+              {article.leadParagraphs.map((paragraph, idx) => (
+                <p key={idx}>{paragraph}</p>
               ))}
             </div>
-            {section.widget && <InteractiveArticleWidget widget={section.widget} />}
-          </section>
-        ))}
+
+            {/* Structured Article Subsections */}
+            {article.sections.map((section) => (
+              <section key={section.heading} className="mt-10">
+                <h3 className="font-extrabold text-[#0C0C0E] text-[22px] sm:text-[25px] leading-[1.2] tracking-tight mb-3.5">
+                  {section.heading}
+                </h3>
+                <div className="space-y-4 text-[#18181B] text-[15px] sm:text-[16px] leading-[1.7]">
+                  {section.paragraphs.map((p, i) => (
+                    <p key={i}>{p}</p>
+                  ))}
+                </div>
+                {section.widget && <InteractiveArticleWidget widget={section.widget} />}
+              </section>
+            ))}
+          </>
+        )}
+
+        {article.tags && article.tags.length > 0 && (
+          <div className="mt-10 flex flex-wrap gap-2">
+            {article.tags.map((tag) => (
+              <span
+                key={tag}
+                className="px-3 py-1 rounded-full bg-zinc-100 text-zinc-700 text-[12px] font-semibold"
+              >
+                #{tag}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Divider & "You may also like:" Related Cards */}
         <div className="mt-16 pt-12 border-t border-zinc-200">
@@ -332,7 +359,7 @@ export function BlogPostView({
           </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            {relatedArticles.map((rel) => (
+            {displayRelated.map((rel) => (
               <button
                 key={rel.id}
                 type="button"
@@ -367,15 +394,17 @@ export function BlogPostView({
 }
 
 interface BlogIndexViewProps {
+  articles?: BlogArticle[];
   onSelectArticle: (articleId: string) => void;
   onGoHome: () => void;
 }
 
-export function BlogIndexView({ onSelectArticle, onGoHome }: BlogIndexViewProps) {
+export function BlogIndexView({ articles, onSelectArticle, onGoHome }: BlogIndexViewProps) {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const categories = ['All', 'Economy', 'Product', 'Safety', 'Engineering'];
-  const filtered = filterArticlesByQuery(BLOG_ARTICLES, query, selectedCategory);
+  const pool = articles && articles.length > 0 ? articles : BLOG_ARTICLES;
+  const filtered = filterArticlesByQuery(pool, query, selectedCategory);
 
   return (
     <div className="w-full bg-white text-[#0C0C0E] min-h-screen animate-yubo-fade-slide">

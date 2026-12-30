@@ -51,6 +51,7 @@ struct PulseFeedView: View {
     @State private var replyTargetId: String? = nil
     @State private var replyTargetHandle: String? = nil
     @State private var tempToRealReplyIds: [String: String] = [:]
+    @State private var expandedReplyIds: Set<String> = []
     @State private var highlightedReplyId: String? = nil
     @State private var followingAuthors: Set<String> = []
     @State private var repostTarget: PulsePostItem? = nil
@@ -861,6 +862,9 @@ struct PulseFeedView: View {
                 }
                 .onAppear {
                     if let cid = initialFocusedReplyId, !cid.isEmpty {
+                        if let ancestors = replyAncestorIds(in: p.replies, targetId: cid) {
+                            expandedReplyIds.formUnion(ancestors)
+                        }
                         highlightedReplyId = cid
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                             withAnimation(.easeInOut(duration: 0.25)) {
@@ -874,6 +878,9 @@ struct PulseFeedView: View {
                 }
                 .onChange(of: focusCommentNonce) { _ in
                     guard let cid = initialFocusedReplyId, !cid.isEmpty else { return }
+                    if let ancestors = replyAncestorIds(in: p.replies, targetId: cid) {
+                        expandedReplyIds.formUnion(ancestors)
+                    }
                     highlightedReplyId = cid
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
                         withAnimation(.easeInOut(duration: 0.25)) {
@@ -925,6 +932,10 @@ struct PulseFeedView: View {
                             likes: 0
                         )
                         if let pid = replyTargetId {
+                            expandedReplyIds.insert(pid)
+                            if let ancestors = replyAncestorIds(in: post.wrappedValue.replies, targetId: pid) {
+                                expandedReplyIds.formUnion(ancestors)
+                            }
                             _ = insertReply(into: &post.wrappedValue.replies, parentId: pid, newReply: newReply)
                         } else {
                             post.wrappedValue.replies.append(newReply)
@@ -939,6 +950,9 @@ struct PulseFeedView: View {
                                let realId = row["id"] as? String, !realId.isEmpty {
                                 await MainActor.run {
                                     tempToRealReplyIds[tempId] = realId
+                                    if expandedReplyIds.contains(tempId) {
+                                        expandedReplyIds.insert(realId)
+                                    }
                                     mutateReply(in: &post.wrappedValue.replies, id: tempId) { r in r.id = realId }
                                 }
                             }
@@ -960,8 +974,18 @@ struct PulseFeedView: View {
             .overlay(alignment: .top) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
         }
         .background(palette.bgCanvas)
+        .onChange(of: openPostId) { _ in
+            expandedReplyIds = []
+            if let cid = initialFocusedReplyId, !cid.isEmpty,
+               let ancestors = replyAncestorIds(in: p.replies, targetId: cid) {
+                expandedReplyIds.formUnion(ancestors)
+            }
+        }
         .onChange(of: focusCommentNonce) { _ in
             guard let cid = initialFocusedReplyId, !cid.isEmpty else { return }
+            if let ancestors = replyAncestorIds(in: p.replies, targetId: cid) {
+                expandedReplyIds.formUnion(ancestors)
+            }
             highlightedReplyId = cid
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) {
                 if highlightedReplyId == cid { highlightedReplyId = nil }
@@ -969,13 +993,30 @@ struct PulseFeedView: View {
         }
     }
 
-    private func replyRow(_ reply: PulseReplyItem, postBinding: Binding<PulsePostItem>, rootHandle: String, hasChild: Bool) -> some View {
+    private func replyRow(
+        _ reply: PulseReplyItem,
+        postBinding: Binding<PulsePostItem>,
+        rootHandle: String,
+        hasChild: Bool,
+        nestedCount: Int = 0,
+        isExpanded: Bool = false,
+        onToggleExpand: (() -> Void)? = nil
+    ) -> some View {
         let isRootAuthor = reply.handle == rootHandle
         return HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 4) {
                 KruzAvatar(initials: reply.initials, colorHex: reply.accentHex, imageName: reply.avatarImage, avatarUrl: reply.avatarUrl, size: 36, isSquare: reply.isSquareAvatar)
                 if hasChild {
-                    RoundedRectangle(cornerRadius: 2).fill(palette.borderStrong).frame(width: 2).frame(minHeight: 24)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 2).fill(palette.borderStrong).frame(width: 2).frame(minHeight: 24)
+                    }
+                    .frame(width: 24)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if isExpanded, let toggle = onToggleExpand {
+                            withAnimation(.easeInOut(duration: 0.2)) { toggle() }
+                        }
+                    }
                 }
             }
             .frame(width: 38)
@@ -1001,7 +1042,7 @@ struct PulseFeedView: View {
                             replyTargetId = reply.id
                             replyTargetHandle = reply.handle
                         } label: {
-                            Label("\(reply.replies.count)", systemImage: "bubble.left")
+                            Label("\(countAllReplies(reply.replies))", systemImage: "bubble.left")
                         }
                         Button {
                             mutateReply(in: &postBinding.wrappedValue.replies, id: reply.id) { r in
@@ -1066,6 +1107,27 @@ struct PulseFeedView: View {
                 .font(.system(size: 12))
                 .foregroundColor(palette.inkSecondary)
                 .padding(.top, 3)
+
+                if nestedCount > 0, let toggle = onToggleExpand {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { toggle() }
+                    } label: {
+                        HStack(spacing: 7) {
+                            RoundedRectangle(cornerRadius: 1)
+                                .fill(palette.borderStrong)
+                                .frame(width: 18, height: 1.5)
+                            Text(isExpanded ? "Hide replies" : (nestedCount == 1 ? "View 1 reply" : "View \(nestedCount) replies"))
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(isExpanded ? palette.inkMuted : palette.inkSecondary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(isExpanded ? palette.inkMuted : palette.inkSecondary)
+                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                        }
+                        .padding(.top, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .padding(.bottom, hasChild ? 6 : 0)
@@ -1094,16 +1156,83 @@ struct PulseFeedView: View {
         return false
     }
 
-    private func replyTreeNode(_ reply: PulseReplyItem, postBinding: Binding<PulsePostItem>, rootHandle: String, depth: Int) -> AnyView {
-        AnyView(
+    private func replyTreeNode(
+        _ reply: PulseReplyItem,
+        postBinding: Binding<PulsePostItem>,
+        rootHandle: String,
+        depth: Int,
+        connectDownToSibling: Bool = false
+    ) -> AnyView {
+        let hasChildren = !reply.replies.isEmpty
+        let totalNested = hasChildren ? countAllReplies(reply.replies) : 0
+        let isExpanded = hasChildren && expandedReplyIds.contains(reply.id)
+        let drawRail = isExpanded || connectDownToSibling
+        return AnyView(
             VStack(alignment: .leading, spacing: 0) {
-                replyRow(reply, postBinding: postBinding, rootHandle: rootHandle, hasChild: !reply.replies.isEmpty)
-                ForEach(reply.replies) { child in
-                    replyTreeNode(child, postBinding: postBinding, rootHandle: rootHandle, depth: depth + 1)
-                        .padding(.leading, depth < 2 ? 22 : 12)
+                replyRow(
+                    reply,
+                    postBinding: postBinding,
+                    rootHandle: rootHandle,
+                    hasChild: drawRail,
+                    nestedCount: totalNested,
+                    isExpanded: isExpanded,
+                    onToggleExpand: hasChildren ? {
+                        if expandedReplyIds.contains(reply.id) {
+                            expandedReplyIds.remove(reply.id)
+                        } else {
+                            expandedReplyIds.insert(reply.id)
+                        }
+                    } : nil
+                )
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(reply.replies.enumerated()), id: \.element.id) { idx, child in
+                            replyTreeNode(
+                                child,
+                                postBinding: postBinding,
+                                rootHandle: rootHandle,
+                                depth: depth + 1,
+                                connectDownToSibling: idx < reply.replies.count - 1
+                            )
+                            .padding(.leading, depth == 0 ? 0 : (depth < 3 ? 22 : 12))
+                        }
+                        if reply.replies.count >= 4 {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    expandedReplyIds.remove(reply.id)
+                                }
+                            } label: {
+                                HStack(spacing: 7) {
+                                    RoundedRectangle(cornerRadius: 1).fill(palette.borderStrong).frame(width: 18, height: 1.5)
+                                    Text("Hide replies")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(palette.inkMuted)
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(palette.inkMuted)
+                                        .rotationEffect(.degrees(180))
+                                }
+                                .padding(.leading, 50)
+                                .padding(.top, 4)
+                                .padding(.bottom, 4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         )
+    }
+
+    private func replyAncestorIds(in list: [PulseReplyItem], targetId: String) -> [String]? {
+        for item in list {
+            if item.id == targetId { return [] }
+            if !item.replies.isEmpty, let sub = replyAncestorIds(in: item.replies, targetId: targetId) {
+                return [item.id] + sub
+            }
+        }
+        return nil
     }
 
     private func mutateReply(in list: inout [PulseReplyItem], id: String, transform: (inout PulseReplyItem) -> Void) {

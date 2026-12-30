@@ -918,14 +918,21 @@ struct ReelsView: View {
                 .font(.system(size: 12))
 
                 if !isReply && !c.replies.isEmpty {
+                    let isExpanded = expandedReplies.contains(c.id)
                     Button {
-                        if expandedReplies.contains(c.id) { expandedReplies.remove(c.id) } else { expandedReplies.insert(c.id) }
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            if isExpanded { expandedReplies.remove(c.id) } else { expandedReplies.insert(c.id) }
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Rectangle().fill(palette.borderStrong).frame(width: 18, height: 1)
-                            Text(expandedReplies.contains(c.id) ? "Hide replies" : "View \(c.replies.count) replies")
+                            Text(isExpanded ? "Hide replies" : (c.replies.count == 1 ? "View 1 reply" : "View \(c.replies.count) replies"))
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(palette.inkSecondary)
+                                .foregroundColor(isExpanded ? palette.inkMuted : palette.inkSecondary)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(isExpanded ? palette.inkMuted : palette.inkSecondary)
+                                .rotationEffect(.degrees(isExpanded ? 180 : 0))
                         }
                         .padding(.top, 4)
                     }

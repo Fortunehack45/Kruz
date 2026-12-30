@@ -2,8 +2,13 @@ package com.kruz.app.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -183,6 +189,7 @@ fun PulseFeedScreen(
     ) { uri -> if (uri != null) replyImageUri = uri }
     var replyTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var focusedReplyId by remember(openPostId) { mutableStateOf<String?>(initialFocusedReplyId) }
+    var expandedReplyIds by remember(openPostId, focusedReplyId) { mutableStateOf(setOf<String>()) }
     var highlightedReplyId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(openPostId, initialFocusedReplyId, focusCommentNonce) {
         if (!openPostId.isNullOrBlank() && !initialFocusedReplyId.isNullOrBlank()) {
@@ -1034,10 +1041,16 @@ fun PulseFeedScreen(
                     items(visibleRootReplies, key = { it.id }) { reply ->
                         val rIdx = visibleRootReplies.indexOfFirst { it.id == reply.id }
                         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                            ReplyRow(
+                            ExpandableReplyBranch(
                                 reply = reply,
+                                depth = 0,
+                                connectDownToSibling = false,
                                 rootAuthorHandle = activePost.handle,
-                                connectDown = reply.replies.isNotEmpty(),
+                                parentId = focalReply?.id,
+                                expandedReplyIds = expandedReplyIds,
+                                onToggleExpand = { id ->
+                                    expandedReplyIds = if (expandedReplyIds.contains(id)) expandedReplyIds - id else expandedReplyIds + id
+                                },
                                 onFocus = { focusedReplyId = it.id; replyTarget = null },
                                 onReply = { replyTarget = it.id to it.handle },
                                 onLike = { onToggleReplyLike(activePost.id, it.id) },
@@ -1048,38 +1061,8 @@ fun PulseFeedScreen(
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
                                 onOpenCommunity = onOpenCommunity,
-                                menuActions = replyMenuActions(reply, activePost.id, focalReply?.id),
+                                menuActionsFor = { item, pid -> replyMenuActions(item, activePost.id, pid) },
                             )
-                            reply.replies.forEachIndexed { idx, child ->
-                                val hasMore = child.replies.isNotEmpty()
-                                ReplyRow(
-                                    reply = child,
-                                    rootAuthorHandle = activePost.handle,
-                                    connectDown = idx < reply.replies.lastIndex,
-                                    onFocus = { focusedReplyId = it.id; replyTarget = null },
-                                    onReply = { replyTarget = it.id to it.handle },
-                                    onLike = { onToggleReplyLike(activePost.id, it.id) },
-                                    onRepost = { repostSheetReply = it },
-                                    onQuote = { onQuoteReply(activePost, it) },
-                                    onBookmark = { onToggleReplyBookmark(activePost.id, it.id) },
-                                    onShare = { onShareReply(activePost, it) },
-                                    onOpenProfile = onOpenProfile,
-                                    onSearchHashtag = onSearchHashtag,
-                                    onOpenCommunity = onOpenCommunity,
-                                    menuActions = replyMenuActions(child, activePost.id, reply.id),
-                                )
-                                if (hasMore) {
-                                    Text(
-                                        "View ${countReplies(child.replies)} more replies",
-                                        color = p.brand,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .padding(start = 50.dp, bottom = 4.dp)
-                                            .clickable { focusedReplyId = child.id; replyTarget = null },
-                                    )
-                                }
-                            }
                         }
                         if (rIdx < visibleRootReplies.lastIndex) {
                             HorizontalDivider(
@@ -1228,7 +1211,12 @@ fun PulseFeedScreen(
                             .background(if (canSend) p.brand else p.bgCard)
                             .border(if (canSend) 0.dp else 1.dp, if (canSend) Color.Transparent else p.borderHairline, CircleShape)
                             .clickable(enabled = canSend) {
-                                onAddReply(activePost.id, replyDraft.trim(), replyTarget?.first ?: focalReply?.id, replyImageUri?.toString())
+                                val targetPid = replyTarget?.first
+                                if (!targetPid.isNullOrBlank()) {
+                                    val ancestorChainIds = findReplyChain(activePost.replies, targetPid)?.map { it.id }.orEmpty()
+                                    expandedReplyIds = expandedReplyIds + ancestorChainIds + targetPid
+                                }
+                                onAddReply(activePost.id, replyDraft.trim(), targetPid ?: focalReply?.id, replyImageUri?.toString())
                                 replyDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                 replyImageUri = null
                                 replyTarget = null
@@ -1761,10 +1749,131 @@ private fun AncestorRow(
 }
 
 @Composable
+private fun ExpandableReplyBranch(
+    reply: PulseReplyItem,
+    depth: Int,
+    connectDownToSibling: Boolean,
+    rootAuthorHandle: String,
+    parentId: String?,
+    expandedReplyIds: Set<String>,
+    onToggleExpand: (String) -> Unit,
+    onFocus: (PulseReplyItem) -> Unit,
+    onReply: (PulseReplyItem) -> Unit,
+    onLike: (PulseReplyItem) -> Unit,
+    onRepost: (PulseReplyItem) -> Unit,
+    onQuote: ((PulseReplyItem) -> Unit)? = null,
+    onBookmark: (PulseReplyItem) -> Unit,
+    onShare: (PulseReplyItem) -> Unit = {},
+    onOpenProfile: (String) -> Unit = {},
+    onSearchHashtag: (String) -> Unit = {},
+    onOpenCommunity: (String) -> Unit = {},
+    menuActionsFor: (PulseReplyItem, String?) -> List<KruzMenuAction>,
+) {
+    val p = LocalKruzPalette.current
+    val hasChildren = reply.replies.isNotEmpty()
+    val totalNested = if (hasChildren) countReplies(reply.replies) else 0
+    val canInlineExpand = hasChildren && depth < 4
+    val isExpanded = canInlineExpand && expandedReplyIds.contains(reply.id)
+    val drawConnectDown = isExpanded || connectDownToSibling
+
+    ReplyRow(
+        reply = reply,
+        rootAuthorHandle = rootAuthorHandle,
+        connectDown = drawConnectDown,
+        nestedReplyCount = if (canInlineExpand) totalNested else 0,
+        repliesExpanded = isExpanded,
+        onToggleExpandReplies = if (canInlineExpand) ({ onToggleExpand(reply.id) }) else null,
+        onFocus = onFocus,
+        onReply = onReply,
+        onLike = onLike,
+        onRepost = onRepost,
+        onQuote = onQuote,
+        onBookmark = onBookmark,
+        onShare = onShare,
+        onOpenProfile = onOpenProfile,
+        onSearchHashtag = onSearchHashtag,
+        onOpenCommunity = onOpenCommunity,
+        menuActions = menuActionsFor(reply, parentId),
+    )
+
+    if (hasChildren && depth >= 4) {
+        Text(
+            "View $totalNested more ${if (totalNested == 1) "reply" else "replies"}",
+            color = p.brand,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .padding(start = 50.dp, bottom = 4.dp)
+                .clickable { onFocus(reply) },
+        )
+    }
+
+    if (canInlineExpand) {
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (depth >= 1) 24.dp else 0.dp),
+            ) {
+                reply.replies.forEachIndexed { idx, child ->
+                    ExpandableReplyBranch(
+                        reply = child,
+                        depth = depth + 1,
+                        connectDownToSibling = idx < reply.replies.lastIndex,
+                        rootAuthorHandle = rootAuthorHandle,
+                        parentId = reply.id,
+                        expandedReplyIds = expandedReplyIds,
+                        onToggleExpand = onToggleExpand,
+                        onFocus = onFocus,
+                        onReply = onReply,
+                        onLike = onLike,
+                        onRepost = onRepost,
+                        onQuote = onQuote,
+                        onBookmark = onBookmark,
+                        onShare = onShare,
+                        onOpenProfile = onOpenProfile,
+                        onSearchHashtag = onSearchHashtag,
+                        onOpenCommunity = onOpenCommunity,
+                        menuActionsFor = menuActionsFor,
+                    )
+                }
+                if (reply.replies.size >= 4) {
+                    Row(
+                        modifier = Modifier
+                            .padding(start = 50.dp, top = 2.dp, bottom = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onToggleExpand(reply.id) }
+                            .padding(vertical = 4.dp, horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Box(Modifier.width(18.dp).height(1.5.dp).background(p.borderStrong, CircleShape))
+                        Text("Hide replies", color = p.inkMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            KruzIcons.CaretDownBold,
+                            contentDescription = "Collapse replies",
+                            tint = p.inkMuted,
+                            modifier = Modifier.size(11.dp).rotate(180f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReplyRow(
     reply: PulseReplyItem,
     rootAuthorHandle: String,
     connectDown: Boolean,
+    nestedReplyCount: Int = 0,
+    repliesExpanded: Boolean = false,
+    onToggleExpandReplies: (() -> Unit)? = null,
     onFocus: (PulseReplyItem) -> Unit,
     onReply: (PulseReplyItem) -> Unit,
     onLike: (PulseReplyItem) -> Unit,
@@ -1794,11 +1903,23 @@ private fun ReplyRow(
             if (connectDown) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 4.dp, bottom = 4.dp)
-                        .width(2.dp)
+                        .width(38.dp)
                         .weight(1f)
-                        .background(p.borderStrong, CircleShape),
-                )
+                        .then(
+                            if (repliesExpanded && onToggleExpandReplies != null) {
+                                Modifier.clickable(onClick = onToggleExpandReplies)
+                            } else Modifier,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp, bottom = 4.dp)
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .background(p.borderStrong, CircleShape),
+                    )
+                }
             }
         }
         Column(
@@ -1894,6 +2015,31 @@ private fun ReplyRow(
                         contentDescription = "Share reply",
                         tint = p.inkSecondary,
                         modifier = Modifier.size(15.5.dp).clickable { onShare(reply) },
+                    )
+                }
+            }
+            if (nestedReplyCount > 0 && onToggleExpandReplies != null) {
+                Row(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleExpandReplies)
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(Modifier.width(18.dp).height(1.5.dp).background(p.borderStrong, CircleShape))
+                    Text(
+                        if (repliesExpanded) "Hide replies" else if (nestedReplyCount == 1) "View 1 reply" else "View $nestedReplyCount replies",
+                        color = if (repliesExpanded) p.inkMuted else p.inkSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Icon(
+                        KruzIcons.CaretDownBold,
+                        contentDescription = if (repliesExpanded) "Collapse replies" else "Expand replies",
+                        tint = if (repliesExpanded) p.inkMuted else p.inkSecondary,
+                        modifier = Modifier.size(11.dp).rotate(if (repliesExpanded) 180f else 0f),
                     )
                 }
             }

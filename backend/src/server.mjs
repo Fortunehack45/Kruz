@@ -33,6 +33,7 @@ import {
   signInWithPassword,
   signUpWithPassword,
   updateProfile,
+  uploadStorageObjectAdmin,
   upsertProfile,
   verifyBearerUser,
 } from './supabaseClient.mjs';
@@ -280,13 +281,13 @@ function resolvePostPreviewMediaUrl(post) {
   return null;
 }
 
-function readRawBody(req) {
+function readRawBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     let total = 0;
     const chunks = [];
     req.on('data', (chunk) => {
       total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
+      if (total > maxBytes) {
         reject(new Error('Body too large'));
         req.destroy();
         return;
@@ -298,8 +299,8 @@ function readRawBody(req) {
   });
 }
 
-function readJsonBody(req) {
-  return readRawBody(req).then((buf) => {
+function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
+  return readRawBody(req, maxBytes).then((buf) => {
     try {
       const raw = buf.toString('utf8');
       return raw ? JSON.parse(raw) : {};
@@ -1158,6 +1159,143 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
     }
 
+    // ─── v81 Admin Waitlist & Website Blog CMS Routes ─────────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/admin/waitlist') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const status = url.searchParams.get('status') || null;
+      const q = url.searchParams.get('q') || '';
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') || 200)));
+      const rpc = await callSupabaseRpc(
+        'admin_list_waitlist',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'PATCH' && url.pathname === '/v1/admin/waitlist') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const id = String(body.id || body.p_id || '').trim();
+      const status = String(body.status || body.p_status || '').trim();
+      if (!id || !['reserved', 'claimed', 'released'].includes(status)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Valid id and status are required.' });
+      }
+      const rpc = await callSupabaseRpc(
+        'admin_update_waitlist_status',
+        { p_id: id, p_status: status },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/v1/admin/waitlist') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req).catch(() => ({}));
+      const id = String(url.searchParams.get('id') || body.id || body.p_id || '').trim();
+      if (!id) return sendJson(req, res, 400, { ok: false, error: 'Missing waitlist id.' });
+      const rpc = await callSupabaseRpc('admin_delete_waitlist', { p_id: id }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/admin/blog') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const status = url.searchParams.get('status') || null;
+      const q = url.searchParams.get('q') || '';
+      const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 100)));
+      const rpc = await callSupabaseRpc(
+        'admin_list_blog_posts',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        auth.token,
+      );
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/blog') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req, 2 * 1024 * 1024);
+      const tags = Array.isArray(body.tags)
+        ? body.tags.map((t) => String(t || '').trim()).filter(Boolean).slice(0, 12)
+        : String(body.tags || '')
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .slice(0, 12);
+      const rpc = await callSupabaseRpc(
+        'admin_upsert_blog_post',
+        {
+          p_id: body.id || null,
+          p_slug: body.slug || null,
+          p_title: String(body.title || ''),
+          p_short_card_title: String(body.short_card_title ?? body.shortCardTitle ?? ''),
+          p_category: String(body.category || 'Product'),
+          p_category_pill_class: String(body.category_pill_class ?? body.categoryPillClass ?? 'bg-[#22C55E] text-[#0C0C0E]'),
+          p_author_name: String(body.author_name ?? body.author ?? 'Kruz Product Team'),
+          p_author_role: String(body.author_role ?? body.authorRole ?? 'Editorial'),
+          p_read_time: String(body.read_time ?? body.readTime ?? '4 min read'),
+          p_visual_type: String(body.visual_type ?? body.visualType ?? 'photo'),
+          p_cover_image_url: body.cover_image_url ?? body.image ?? null,
+          p_excerpt: String(body.excerpt || ''),
+          p_content_markdown: String(body.content_markdown ?? body.contentMarkdown ?? ''),
+          p_lead_paragraphs: Array.isArray(body.lead_paragraphs ?? body.leadParagraphs) ? (body.lead_paragraphs ?? body.leadParagraphs) : [],
+          p_sections: Array.isArray(body.sections) ? body.sections : [],
+          p_tags: tags,
+          p_meta_description: String(body.meta_description ?? body.metaDescription ?? ''),
+          p_featured: Boolean(body.featured),
+          p_status: String(body.status || 'draft'),
+        },
+        auth.token,
+      );
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/v1/admin/blog') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req).catch(() => ({}));
+      const id = String(url.searchParams.get('id') || body.id || body.p_id || '').trim();
+      if (!id) return sendJson(req, res, 400, { ok: false, error: 'Missing blog post id.' });
+      const rpc = await callSupabaseRpc('admin_delete_blog_post', { p_id: id }, auth.token);
+      return sendJson(req, res, rpc.ok ? 200 : rpc.status || 400, rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/blog/upload-image') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req, 8 * 1024 * 1024);
+      const rawData = String(body.dataUrl || body.data || '').trim();
+      const rawName = String(body.filename || 'blog-image.jpg').trim();
+      if (!rawData) {
+        return sendJson(req, res, 400, { ok: false, error: 'No image data provided.' });
+      }
+      const match = rawData.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+      const contentType = match ? match[1].toLowerCase().replace('image/jpg', 'image/jpeg') : String(body.contentType || 'image/jpeg').toLowerCase();
+      const base64Payload = match ? match[2] : rawData;
+      if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(contentType)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Only PNG, JPEG, WebP, or GIF images are allowed.' });
+      }
+      const buffer = Buffer.from(base64Payload, 'base64');
+      if (!buffer.length || buffer.length > 5 * 1024 * 1024) {
+        return sendJson(req, res, 400, { ok: false, error: 'Image must be between 1 byte and 5 MB.' });
+      }
+      const extMap = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+      const ext = extMap[contentType] || 'jpg';
+      const safeStem = rawName.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 48) || 'blog';
+      const objectPath = `blog/${Date.now()}-${safeStem}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+      const upload = await uploadStorageObjectAdmin({ bucket: 'kruz-media', objectPath, buffer, contentType });
+      if (!upload.ok) {
+        return sendJson(req, res, upload.status || 500, { ok: false, error: sanitizeUserError(upload.error, 'Could not upload image.') });
+      }
+      return sendJson(req, res, 200, { ok: true, url: upload.publicUrl, path: upload.path });
+    }
+
     if (req.method === 'DELETE' && url.pathname.startsWith('/v1/posts/')) {
       const auth = await requireUser(req, res);
       if (!auth) return;
@@ -1903,6 +2041,21 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      if (metadata.handle) {
+        const handleCheck = await callSupabaseRpc('check_handle_availability', {
+          p_handle: String(metadata.handle),
+          p_email: optionalEmail,
+          p_phone_e164: phoneE164,
+        });
+        if (handleCheck.ok && handleCheck.data && handleCheck.data.available === false) {
+          return sendJson(req, res, 409, {
+            ok: false,
+            reason: handleCheck.data.reason || 'taken',
+            error: handleCheck.data.message || 'This username is not available. Please choose another.',
+          });
+        }
+      }
+
       const authEmail = optionalEmail;
       const created = await createAuthUserAdmin({
         email: authEmail,
@@ -1992,11 +2145,104 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/v1/auth/check-handle') {
       const rawHandle = url.searchParams.get('handle') || '';
-      const rpc = await callSupabaseRpc('check_handle_availability', { p_handle: rawHandle });
+      const emailParam = url.searchParams.get('email') || null;
+      const phoneParam = url.searchParams.get('phone_e164') || url.searchParams.get('phone') || null;
+      const rpc = await callSupabaseRpc('check_handle_availability', {
+        p_handle: rawHandle,
+        p_email: emailParam ? emailParam.trim().toLowerCase() : null,
+        p_phone_e164: phoneParam ? phoneParam.trim() : null,
+      });
       if (!rpc.ok || !rpc.data) {
         return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not check username availability' });
       }
       return sendJson(req, res, 200, { ok: true, ...rpc.data });
+    }
+
+    // ─── v81 Public Waitlist & Website Blog Routes ────────────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/waitlist/stats') {
+      const rpc = await callSupabaseRpc('get_waitlist_public_stats', {});
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load waitlist stats' });
+      }
+      return sendJson(req, res, 200, { ok: true, ...rpc.data });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/waitlist/check') {
+      const rawHandle = url.searchParams.get('handle') || '';
+      const emailParam = url.searchParams.get('email') || null;
+      const phoneParam = url.searchParams.get('phone_e164') || url.searchParams.get('phone') || null;
+      const rpc = await callSupabaseRpc('check_handle_availability', {
+        p_handle: rawHandle,
+        p_email: emailParam ? emailParam.trim().toLowerCase() : null,
+        p_phone_e164: phoneParam ? phoneParam.trim() : null,
+      });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not check username availability' });
+      }
+      return sendJson(req, res, 200, { ok: true, ...rpc.data });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/waitlist/reserve') {
+      const body = await readJsonBody(req);
+      const dialCode = String(body.dial_code || body.dialCode || '+234').trim();
+      const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
+      if (!phoneE164) {
+        return sendJson(req, res, 400, { ok: false, reason: 'invalid_phone', error: 'Please enter a valid phone number with country code.' });
+      }
+      const rpc = await callSupabaseRpc('reserve_waitlist_username', {
+        p_handle: String(body.handle || ''),
+        p_email: String(body.email || ''),
+        p_phone_e164: phoneE164,
+        p_full_name: String(body.full_name ?? body.fullName ?? ''),
+        p_campus: String(body.campus || 'ALL'),
+        p_referred_by: body.referred_by ?? body.referredBy ?? null,
+      });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not reserve username right now.' });
+      }
+      return sendJson(req, res, rpc.data.ok === false ? 409 : 200, rpc.data);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/waitlist/lookup') {
+      const body = await readJsonBody(req);
+      const dialCode = String(body.dial_code || body.dialCode || '+234').trim();
+      const phoneE164 = normalizePhoneE164(body.phone || body.phone_e164 || '', dialCode);
+      if (!phoneE164 || !String(body.email || '').trim()) {
+        return sendJson(req, res, 400, { ok: false, found: false, error: 'Enter both your email and phone number.' });
+      }
+      const rpc = await callSupabaseRpc('lookup_waitlist_reservation', {
+        p_email: String(body.email || ''),
+        p_phone_e164: phoneE164,
+      });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not look up reservation.' });
+      }
+      return sendJson(req, res, 200, rpc.data);
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/blog/posts') {
+      const category = url.searchParams.get('category') || null;
+      const query = url.searchParams.get('q') || null;
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+      const rpc = await callSupabaseRpc('list_published_blog_posts', {
+        p_category: category,
+        p_query: query,
+        p_limit: limit,
+      });
+      if (!rpc.ok) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load blog posts', posts: [] });
+      }
+      return sendJson(req, res, 200, { ok: true, posts: Array.isArray(rpc.data) ? rpc.data : [] });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/blog/post') {
+      const slug = (url.searchParams.get('slug') || '').trim();
+      if (!slug) return sendJson(req, res, 400, { ok: false, error: 'Missing slug.' });
+      const rpc = await callSupabaseRpc('get_published_blog_post', { p_slug: slug });
+      if (!rpc.ok || !rpc.data) {
+        return sendJson(req, res, rpc.status || 502, { ok: false, error: 'Could not load article.' });
+      }
+      return sendJson(req, res, rpc.data.ok === false ? 404 : 200, rpc.data);
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/auth/suggest-handles') {

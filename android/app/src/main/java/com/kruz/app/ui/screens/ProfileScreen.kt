@@ -202,6 +202,7 @@ fun ProfileScreen(
     var showVerifiedSheet by remember(initialVerifiedSheetOpen) { mutableStateOf(initialVerifiedSheetOpen) }
     var showAboutAccount by remember(initialAboutOpen) { mutableStateOf(initialAboutOpen) }
     var showPostNotifSheet by remember { mutableStateOf(false) }
+    var showProfileShareCard by remember { mutableStateOf(false) }
     var connectionsTab by remember(handle, initialConnectionsTab) { mutableStateOf(initialConnectionsTab) }
     val globalFollowed by KruzFastCache.followingHandlesFlow.collectAsState()
     var followedHandles by remember { mutableStateOf(globalFollowed) }
@@ -502,8 +503,9 @@ fun ProfileScreen(
         }
     }
 
-    BackHandler(enabled = editOpen || showVerifiedSheet || showAboutAccount || showPostNotifSheet || connectionsTab != null) {
+    BackHandler(enabled = editOpen || showVerifiedSheet || showAboutAccount || showPostNotifSheet || showProfileShareCard || connectionsTab != null) {
         when {
+            showProfileShareCard -> showProfileShareCard = false
             showPostNotifSheet -> showPostNotifSheet = false
             showVerifiedSheet -> showVerifiedSheet = false
             showAboutAccount -> showAboutAccount = false
@@ -2405,21 +2407,13 @@ fun ProfileScreen(
                     Text("${posts.size} posts", color = p.inkMuted, fontSize = 11.5.sp)
                 }
 
-                val shareCtx = androidx.compose.ui.platform.LocalContext.current
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(btnBg)
-                        .clickable {
-                            com.kruz.app.util.KruzShareHelper.shareLink(
-                                shareCtx,
-                                "$userName (@$handle) on Kruz",
-                                userBio,
-                                com.kruz.app.util.KruzShareHelper.profileUrl(handle),
-                            )
-                        },
+                        .clickable { showProfileShareCard = true },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(KruzIcons.Export, contentDescription = "Share profile", tint = btnTint, modifier = Modifier.size(18.dp))
@@ -2509,6 +2503,30 @@ fun ProfileScreen(
                     )
                 },
                 onDismiss = { showPostNotifSheet = false },
+            )
+        }
+
+        if (showProfileShareCard) {
+            com.kruz.app.ui.components.KruzProfileShareCardDialog(
+                displayName = effUserName,
+                handle = handle,
+                userId = if (isSelf) KruzSupabaseClient.currentUserId.orEmpty() else KruzSupabaseClient.optClean(remoteProf, "id").orEmpty(),
+                bio = effBio,
+                campus = effCampus,
+                location = effLocation,
+                avatarUrl = effAvatarUrl,
+                avatarRes = userAvatarRes,
+                isSquareAvatar = effSquare,
+                verified = effTier != SubscriptionTier.FREE,
+                isOrg = effTier.isOrg,
+                isGov = effTier.isGov,
+                joinedDate = effJoinedDate,
+                followersCount = liveFollowersCount,
+                followingCount = liveFollowingCount,
+                karmaCount = karmaCount,
+                achievementsCount = achievementsSummary?.unlockedCount ?: 0,
+                onToast = onToast,
+                onDismiss = { showProfileShareCard = false },
             )
         }
     }

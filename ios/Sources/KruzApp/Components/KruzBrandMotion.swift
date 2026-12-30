@@ -786,10 +786,10 @@ default:
                             }
                         if handleStatus == "checking" {
                             ProgressView().controlSize(.small)
-                        } else if handleStatus == "available" && handle.count >= 3 {
+                        } else if (handleStatus == "available" || handleStatus == "reserved_for_you") && handle.count >= 3 {
                             Circle().fill(Color(red: 0.06, green: 0.73, blue: 0.51)).frame(width: 20, height: 20)
                                 .overlay(Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(.white))
-                        } else if ["taken", "reserved", "invalid"].contains(handleStatus) {
+                        } else if ["taken", "waitlist_reserved", "reserved", "invalid"].contains(handleStatus) {
                             Circle().fill(Color.red).frame(width: 20, height: 20)
                                 .overlay(Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundColor(.white))
                         }
@@ -799,20 +799,22 @@ default:
                     if !handle.isEmpty && handleStatus != "idle" {
                         let statusColor: Color = {
                             switch handleStatus {
-                            case "available": return Color(red: 0.06, green: 0.73, blue: 0.51)
+                            case "available", "reserved_for_you": return Color(red: 0.06, green: 0.73, blue: 0.51)
                             case "checking": return palette.inkMuted
                             case "error": return brandOrange
-                default: return Color.red
+                            default: return Color.red
                             }
                         }()
                         let statusText: String = {
                             switch handleStatus {
                             case "checking": return "Checking @\(handle)..."
-                            case "taken": return "@\(handle) is already taken"
-                            case "reserved": return "@\(handle) is reserved. Pick another username."
-                            case "invalid": return "Use 3 to 24 letters, numbers, or underscores"
+                            case "reserved_for_you": return "@\(handle) is reserved for you on the waitlist!"
+                            case "waitlist_reserved": return "@\(handle) has been reserved on the waitlist. Please choose another."
+                            case "taken": return "@\(handle) has already been used. Please choose another."
+                            case "reserved": return "@\(handle) is reserved by Kruz. Pick another username."
+                            case "invalid": return "Use 4 to 15 letters, numbers, or underscores"
                             case "error": return "Couldn't check username · Tap to retry"
-                default: return "@\(handle) is available"
+                            default: return "@\(handle) is available"
                             }
                         }()
                         Text(statusText)
@@ -859,7 +861,7 @@ default:
                         }
                     }
                     Spacer()
-                    nextButton("Next", enabled: handle.count >= 3 && handle.count <= 24 && handleStatus == "available") { stage = "signup_4" }
+                    nextButton("Next", enabled: handle.count >= 3 && handle.count <= 24 && (handleStatus == "available" || handleStatus == "reserved_for_you")) { stage = "signup_4" }
                 }
             case 4:
                 VStack(alignment: .leading, spacing: 12) {
@@ -1169,7 +1171,7 @@ default:
                             authError = "Follow at least 1 person to continue."
                             return
                         }
-                        guard handle.count >= 3, handleStatus == "available" else {
+                        guard handle.count >= 3, (handleStatus == "available" || handleStatus == "reserved_for_you") else {
                             authError = "Choose an available @username first."
                             stage = "signup_3"
                             return
@@ -1177,13 +1179,17 @@ default:
                         authBusy = true
                         authError = nil
                         Task {
-                            let recheck = await KruzBackendClient.shared.checkHandleAvailability(handle)
+                            let recheck = await KruzBackendClient.shared.checkHandleAvailability(handle, email: cleanOptEmail, phoneE164: normalizedPhone)
                             if !recheck.available && recheck.reason != "error" {
                                 await MainActor.run {
                                     handleStatus = recheck.reason
-                                    authError = recheck.reason == "reserved"
-                                        ? "@\(handle) is reserved. Pick another username."
-                                        : "@\(handle) was just taken. Pick one of the available suggestions."
+                                    if recheck.reason == "waitlist_reserved" {
+                                        authError = "@\(handle) has been reserved on the waitlist. Please choose another."
+                                    } else if recheck.reason == "reserved" {
+                                        authError = "@\(handle) is reserved by Kruz. Pick another username."
+                                    } else {
+                                        authError = "@\(handle) has already been used. Pick one of the available suggestions."
+                                    }
                                     authBusy = false
                                     stage = "signup_3"
                                 }
@@ -1277,11 +1283,17 @@ default:
         handleCheckTask = Task {
             try? await Task.sleep(nanoseconds: 260_000_000)
             guard !Task.isCancelled else { return }
-            let res = await KruzBackendClient.shared.checkHandleAvailability(raw)
+            let cleanEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let normPhone = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode)
+            let res = await KruzBackendClient.shared.checkHandleAvailability(
+                raw,
+                email: cleanEmail.isEmpty ? nil : cleanEmail,
+                phoneE164: normPhone
+            )
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 handleStatus = res.reason
-                if res.reason == "taken" || res.reason == "reserved" {
+                if res.reason == "taken" || res.reason == "reserved" || res.reason == "waitlist_reserved" {
                     loadHandleSuggestions(base: raw, exclude: raw)
                 }
             }

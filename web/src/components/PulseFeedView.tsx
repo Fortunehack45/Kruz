@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVirtualList } from '../hooks/useVirtualList';
 import { applyAuthorDiversityFast, computeAffinityV16, rankForYouV16Batch } from '../engine/rustCore';
 import {
@@ -14,6 +14,7 @@ import {
   ArrowUp,
   At,
   CalendarBlank,
+  CaretDown,
   ChartBar,
   Check,
   CheckCircle,
@@ -212,6 +213,7 @@ export function PulseFeedView({
   const [replyImage, setReplyImage] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<{ id: string; handle: string } | null>(null);
   const [focusedReplyId, setFocusedReplyId] = useState<string | null>(initialFocusedReplyId);
+  const [expandedReplyIds, setExpandedReplyIds] = useState<Record<string, boolean>>({});
   const [highlightedReplyId, setHighlightedReplyId] = useState<string | null>(null);
   const [replySort, setReplySort] = useState<ReplySort>('relevant');
   const [followingAuthor, setFollowingAuthor] = useState<Record<string, boolean>>({});
@@ -399,6 +401,7 @@ export function PulseFeedView({
 
   useEffect(() => {
     setFocusedReplyId(initialFocusedReplyId || null);
+    setExpandedReplyIds({});
     setReplyTarget(null);
     setReplyImage(null);
     setThreadScrolled(false);
@@ -410,6 +413,10 @@ export function PulseFeedView({
     setHighlightedReplyId(null);
     return undefined;
   }, [openPostId, initialFocusedReplyId, focusCommentNonce]);
+
+  useEffect(() => {
+    setExpandedReplyIds({});
+  }, [focusedReplyId]);
 
   const postByIdRef = useRef<Map<string, PulsePost>>(new Map());
   useEffect(() => {
@@ -634,6 +641,14 @@ export function PulseFeedView({
     const submitReply = () => {
       if (!replyText.trim() && !replyImage) return;
       const parentId = replyTarget?.id || focalReply?.id;
+      if (replyTarget?.id) {
+        const chainIds = (findReplyChain(activePost.replies, replyTarget.id) || []).map((r) => r.id);
+        setExpandedReplyIds((prev) => {
+          const next = { ...prev, [replyTarget.id]: true };
+          for (const id of chainIds) next[id] = true;
+          return next;
+        });
+      }
       onAddReply(activePost.id, replyText.trim(), parentId, replyImage || undefined);
       setReplyText('');
       setReplyImage(null);
@@ -696,7 +711,16 @@ export function PulseFeedView({
       </div>
     );
 
-    const renderReplyBlock = (reply: PostReply, connectDown: boolean, isNestedChild = false) => {
+    const toggleExpandReply = (id: string) => {
+      setExpandedReplyIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    };
+
+    const renderReplyBlock = (
+      reply: PostReply,
+      connectDown: boolean,
+      isNestedChild = false,
+      expandOpts?: { isExpanded: boolean; onToggleExpand: () => void },
+    ) => {
       const childCount = totalRepliesCount(reply.replies ?? []);
       const isRootAuthor = reply.author.handle === activePost.author.handle;
       return (
@@ -705,7 +729,7 @@ export function PulseFeedView({
           className="t-post-grid"
           style={{
             gridTemplateColumns: '38px 1fr',
-            padding: isNestedChild ? '0 0 12px' : '14px 16px 6px',
+            padding: isNestedChild ? '0 0 8px' : '14px 16px 6px',
             cursor: 'pointer',
           }}
           onClick={() => { setFocusedReplyId(reply.id); setReplyTarget(null); }}
@@ -718,7 +742,35 @@ export function PulseFeedView({
               shape={reply.author.avatarShape}
               size={36}
             />
-            {connectDown && <div className="t-connector" style={{ marginTop: 4, marginBottom: 4 }} />}
+            {connectDown && (
+              expandOpts?.isExpanded ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    expandOpts.onToggleExpand();
+                  }}
+                  title="Collapse replies"
+                  aria-label="Collapse replies"
+                  style={{
+                    width: 24,
+                    flex: 1,
+                    minHeight: 16,
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'stretch',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '4px 0',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span className="t-connector" style={{ margin: 0, height: '100%' }} />
+                </button>
+              ) : (
+                <div className="t-connector" style={{ marginTop: 4, marginBottom: 4 }} />
+              )
+            )}
           </div>
           <div style={{ minWidth: 0, paddingBottom: connectDown ? 10 : 4 }}>
             <div className="t-header">
@@ -796,7 +848,117 @@ export function PulseFeedView({
                 )}
               </div>
             </div>
+            {childCount > 0 && expandOpts && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  expandOpts.onToggleExpand();
+                }}
+                aria-expanded={expandOpts.isExpanded}
+                style={{
+                  marginTop: 6,
+                  padding: '3px 2px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  color: expandOpts.isExpanded ? 'var(--ink-muted)' : 'var(--ink-secondary)',
+                  background: 'transparent',
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <span
+                  style={{
+                    width: 18,
+                    height: 1.5,
+                    borderRadius: 99,
+                    background: 'var(--border-strong)',
+                    display: 'inline-block',
+                  }}
+                />
+                <span>
+                  {expandOpts.isExpanded
+                    ? 'Hide replies'
+                    : childCount === 1
+                      ? 'View 1 reply'
+                      : `View ${childCount} replies`}
+                </span>
+                <CaretDown
+                  size={11}
+                  weight="bold"
+                  style={{
+                    transform: expandOpts.isExpanded ? 'rotate(180deg)' : 'none',
+                    transition: 'transform 0.16s ease',
+                  }}
+                />
+              </button>
+            )}
           </div>
+        </div>
+      );
+    };
+
+    const renderReplyTree = (reply: PostReply, depth: number, connectDownToSibling: boolean): ReactNode => {
+      const children = reply.replies ?? [];
+      const hasChildren = children.length > 0;
+      const canInlineExpand = hasChildren && depth < 4;
+      const isExpanded = canInlineExpand && Boolean(expandedReplyIds[reply.id]);
+      const drawConnectDown = isExpanded || connectDownToSibling;
+      const totalNested = hasChildren ? totalRepliesCount(children) : 0;
+
+      return (
+        <div key={reply.id}>
+          {renderReplyBlock(
+            reply,
+            drawConnectDown,
+            true,
+            canInlineExpand ? { isExpanded, onToggleExpand: () => toggleExpandReply(reply.id) } : undefined,
+          )}
+          {hasChildren && depth >= 4 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedReplyId(reply.id);
+                setReplyTarget(null);
+              }}
+              style={{ marginLeft: 50, marginBottom: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}
+            >
+              View {totalNested} more {totalNested === 1 ? 'reply' : 'replies'}
+            </button>
+          )}
+          {isExpanded && (
+            <div style={{ marginLeft: depth >= 1 ? 24 : 0 }}>
+              {children.map((child, idx) => renderReplyTree(child, depth + 1, idx < children.length - 1))}
+              {children.length >= 4 && (
+                <button
+                  type="button"
+                  onClick={() => toggleExpandReply(reply.id)}
+                  style={{
+                    marginLeft: 50,
+                    marginTop: 2,
+                    marginBottom: 6,
+                    padding: '3px 2px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--ink-muted)',
+                    background: 'transparent',
+                    border: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ width: 18, height: 1.5, borderRadius: 99, background: 'var(--border-strong)', display: 'inline-block' }} />
+                  <span>Hide replies</span>
+                  <CaretDown size={11} weight="bold" style={{ transform: 'rotate(180deg)' }} />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       );
     };
@@ -1344,42 +1506,16 @@ export function PulseFeedView({
               No replies yet. Start the conversation.
             </div>
           ) : (
-            visibleRootReplies.map((reply, rIdx) => {
-              const children = reply.replies ?? [];
-              const divider = rIdx < visibleRootReplies.length - 1 ? (
-                <div style={{ height: 0.5, background: 'var(--border-hairline)', margin: '0 16px' }} />
-              ) : null;
-              if (children.length === 0) {
-                return (
-                  <div key={reply.id}>
-                    {renderReplyBlock(reply, false, false)}
-                    {divider}
-                  </div>
-                );
-              }
-              return (
-                <div key={reply.id}>
-                  <div style={{ padding: '14px 16px 6px' }}>
-                    {renderReplyBlock(reply, true, true)}
-                    {children.map((child, idx) => (
-                      <div key={child.id}>
-                        {renderReplyBlock(child, idx < children.length - 1, true)}
-                        {(child.replies?.length ?? 0) > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => { setFocusedReplyId(child.id); setReplyTarget(null); }}
-                            style={{ marginLeft: 50, marginBottom: 4, fontSize: 12.5, fontWeight: 600, color: 'var(--brand)' }}
-                          >
-                            View {totalRepliesCount(child.replies!)} more replies
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  {divider}
+            visibleRootReplies.map((reply, rIdx) => (
+              <div key={reply.id}>
+                <div style={{ padding: '14px 16px 6px' }}>
+                  {renderReplyTree(reply, 0, false)}
                 </div>
-              );
-            })
+                {rIdx < visibleRootReplies.length - 1 && (
+                  <div style={{ height: 0.5, background: 'var(--border-hairline)', margin: '0 16px' }} />
+                )}
+              </div>
+            ))
           )}
         </div>
 

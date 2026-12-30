@@ -768,11 +768,10 @@ struct ProfileView: View {
             )
         }
         .sheet(isPresented: $showShareSheet) {
-            KruzShareSheet(
+            ProfileShareCardView(
                 palette: palette,
-                title: "Share Profile",
-                shareURL: KruzBackendClient.shared.profileShareURL(prof.handle),
-                previewText: "\(prof.displayName) (@\(prof.handle)) on Kruz",
+                profile: prof,
+                achievementsCount: achievementsSummary?.unlockedCount ?? 0,
                 onToast: onToast
             )
         }

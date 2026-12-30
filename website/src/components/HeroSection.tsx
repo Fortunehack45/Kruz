@@ -3,9 +3,10 @@ import { YUBO_ASSETS } from '../data/yuboData';
 
 interface HeroSectionProps {
   onOpenDownload: (platform?: 'ios' | 'android') => void;
+  onOpenWaitlist?: () => void;
 }
 
-export function HeroSection({ onOpenDownload }: HeroSectionProps) {
+export function HeroSection({ onOpenDownload, onOpenWaitlist }: HeroSectionProps) {
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
 
   const handleMouseMove = (e: React.MouseEvent<HTMLElement>) => {
@@ -35,7 +36,7 @@ export function HeroSection({ onOpenDownload }: HeroSectionProps) {
             One fast social app built for Android, iOS, and the web.
           </p>
 
-          <div className="mt-8 sm:mt-9">
+          <div className="mt-8 sm:mt-9 flex flex-wrap items-center gap-3.5">
             <button
               type="button"
               onClick={() => onOpenDownload()}
@@ -43,6 +44,15 @@ export function HeroSection({ onOpenDownload }: HeroSectionProps) {
             >
               Download Kruz
             </button>
+            {onOpenWaitlist && (
+              <button
+                type="button"
+                onClick={onOpenWaitlist}
+                className="px-6 h-12 rounded-full border-2 border-[#0C0C0E] bg-transparent hover:bg-[#0C0C0E] hover:text-white text-[#0C0C0E] text-[15px] font-bold cursor-pointer inline-flex items-center justify-center transition-colors"
+              >
+                Reserve @username
+              </button>
+            )}
           </div>
         </div>
       </div>

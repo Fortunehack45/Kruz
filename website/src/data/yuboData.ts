@@ -154,6 +154,7 @@ export interface BlogSectionBlock {
 
 export interface BlogArticle {
   id: string;
+  slug?: string;
   category: 'Economy' | 'Safety' | 'Product' | 'Engineering';
   categoryPillClass: string;
   title: string;
@@ -164,6 +165,10 @@ export interface BlogArticle {
   visualType: 'photo' | 'age-verification' | 'safeblur' | 'moderation';
   image?: string;
   excerpt: string;
+  contentMarkdown?: string;
+  tags?: string[];
+  featured?: boolean;
+  viewsCount?: number;
   leadParagraphs: string[];
   sections: BlogSectionBlock[];
   relatedIds: string[];
@@ -303,7 +308,7 @@ export const BLOG_ARTICLES: BlogArticle[] = [
 
 export interface NavGroupItem {
   label: string;
-  action: 'info' | 'blog' | 'download';
+  action: 'info' | 'blog' | 'download' | 'waitlist';
   targetId?: string;
 }
 
@@ -328,6 +333,7 @@ export const SIDEBAR_NAV_GROUPS: NavGroup[] = [
     id: 'community',
     title: 'Community',
     items: [
+      { label: 'Reserve @username', action: 'waitlist' },
       { label: 'Community Guidelines', action: 'info', targetId: 'community-guidelines' },
       { label: 'Blog', action: 'blog' },
     ],

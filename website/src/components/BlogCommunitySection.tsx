@@ -6,6 +6,7 @@ import { KruzLogoMark, YuboShieldBadge } from './YuboGraphics';
 import { useScrollReveal } from '../utils/useScrollReveal';
 
 interface BlogCommunitySectionProps {
+  articles?: BlogArticle[];
   onOpenArticle: (articleId: string) => void;
   onOpenBlogIndex: () => void;
 }
@@ -120,11 +121,15 @@ export function BlogCardVisual({
 }
 
 export function BlogCommunitySection({
+  articles,
   onOpenArticle,
   onOpenBlogIndex,
 }: BlogCommunitySectionProps) {
   const reveal = useScrollReveal<HTMLElement>(0.12);
-  const [leftArticle, topRightArticle, bottomRightArticle] = BLOG_ARTICLES;
+  const pool = articles && articles.length > 0 ? articles : BLOG_ARTICLES;
+  const leftArticle = pool[0] ?? BLOG_ARTICLES[0];
+  const topRightArticle = pool[1] ?? pool[0] ?? BLOG_ARTICLES[1];
+  const bottomRightArticle = pool[2] ?? pool[0] ?? BLOG_ARTICLES[2];
 
   return (
     <section

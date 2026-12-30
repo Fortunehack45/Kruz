@@ -1,4 +1,4 @@
-export type SectionKey = 'hero' | 'features' | 'boring' | 'community' | 'blog' | 'footer';
+export type SectionKey = 'hero' | 'waitlist' | 'features' | 'boring' | 'community' | 'blog' | 'footer';
 
 export interface SectionBound {
   key: SectionKey;
@@ -49,7 +49,7 @@ export function resolveActiveSection(
  * - Dark bands: features, community, footer
  */
 export function getHeaderContrastTheme(section: SectionKey): 'on-yellow' | 'on-dark' {
-  return section === 'hero' || section === 'boring' || section === 'blog'
+  return section === 'hero' || section === 'waitlist' || section === 'boring' || section === 'blog'
     ? 'on-yellow'
     : 'on-dark';
 }

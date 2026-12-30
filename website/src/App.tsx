@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StickyTopBar } from './components/StickyTopBar';
 import { HeroSection } from './components/HeroSection';
+import { WaitlistSection } from './components/WaitlistSection';
 import { FeaturePhoneSection } from './components/FeaturePhoneSection';
 import { DarkStorySection } from './components/DarkStorySection';
 import { BlogCommunitySection } from './components/BlogCommunitySection';
@@ -24,6 +25,8 @@ import type { HubId } from './data/yuboPagesData';
 import { createPageTranslatorController } from './utils/browserTranslator';
 import { resolveActiveSection } from './utils/scrollChoreography';
 import type { SectionKey } from './utils/scrollChoreography';
+import { fetchPublishedBlogPosts, recordBlogView } from './services/kruzWebsiteApi';
+import type { BlogArticle } from './data/yuboData';
 
 const LANGUAGE_STORAGE_KEY = 'kruz_selected_language';
 
@@ -53,10 +56,23 @@ export default function App() {
   const [language, setLanguage] = useState<SupportedLanguage>(readInitialLanguage);
   const [isTranslating, setIsTranslating] = useState(false);
   const [activeSection, setActiveSection] = useState<SectionKey>('hero');
+  const [blogArticles, setBlogArticles] = useState<BlogArticle[]>(BLOG_ARTICLES);
 
   const translatorRef = useRef<ReturnType<typeof createPageTranslatorController> | null>(
     null
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPublishedBlogPosts().then((livePosts) => {
+      if (!cancelled && livePosts && livePosts.length > 0) {
+        setBlogArticles(livePosts);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const controller = createPageTranslatorController();
@@ -90,6 +106,7 @@ export default function App() {
 
     const sectionIds: { key: SectionKey; id: string }[] = [
       { key: 'hero', id: 'hero' },
+      { key: 'waitlist', id: 'waitlist' },
       { key: 'features', id: 'second-section-yubo' },
       { key: 'boring', id: 'boring' },
       { key: 'community', id: 'community' },
@@ -149,7 +166,21 @@ export default function App() {
 
   const handleOpenArticle = (articleId: string) => {
     setRoute({ view: 'blog-post', articleId });
+    void recordBlogView(articleId);
     scrollToTop();
+  };
+
+  const handleOpenWaitlist = () => {
+    const scrollToWaitlist = () => {
+      const el = document.getElementById('waitlist');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    if (route.view !== 'home') {
+      setRoute({ view: 'home' });
+      window.setTimeout(scrollToWaitlist, 120);
+    } else {
+      scrollToWaitlist();
+    }
   };
 
   const handleOpenPage = (pageId: string, hubId?: HubId) => {
@@ -159,7 +190,7 @@ export default function App() {
 
   const currentArticle =
     route.view === 'blog-post'
-      ? getArticleById(BLOG_ARTICLES, route.articleId) ?? BLOG_ARTICLES[0]
+      ? getArticleById(blogArticles, route.articleId) ?? blogArticles[0]
       : null;
 
   const resolvedPage =
@@ -180,10 +211,12 @@ export default function App() {
       <main>
         {route.view === 'home' && (
           <>
-            <HeroSection onOpenDownload={handleOpenDownload} />
+            <HeroSection onOpenDownload={handleOpenDownload} onOpenWaitlist={handleOpenWaitlist} />
+            <WaitlistSection />
             <FeaturePhoneSection onOpenDownload={handleOpenDownload} />
             <DarkStorySection onOpenDownload={handleOpenDownload} />
             <BlogCommunitySection
+              articles={blogArticles}
               onOpenArticle={handleOpenArticle}
               onOpenBlogIndex={handleOpenBlogIndex}
             />
@@ -192,6 +225,7 @@ export default function App() {
 
         {route.view === 'blog-index' && (
           <BlogIndexView
+            articles={blogArticles}
             onSelectArticle={handleOpenArticle}
             onGoHome={handleGoHome}
           />
@@ -200,6 +234,7 @@ export default function App() {
         {route.view === 'blog-post' && currentArticle && (
           <BlogPostView
             article={currentArticle}
+            allArticles={blogArticles}
             onSelectArticle={handleOpenArticle}
             onOpenBlogIndex={handleOpenBlogIndex}
             onGoHome={handleGoHome}
@@ -267,6 +302,7 @@ export default function App() {
         onSelectBlog={handleOpenBlogIndex}
         onSelectPage={handleOpenPage}
         onOpenDownload={() => handleOpenDownload()}
+        onOpenWaitlist={handleOpenWaitlist}
       />
     </div>
   );

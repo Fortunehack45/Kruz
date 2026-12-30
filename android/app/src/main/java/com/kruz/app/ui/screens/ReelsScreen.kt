@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -1654,10 +1655,16 @@ private fun ReelCommentRow(
                 ) {
                     Box(Modifier.width(18.dp).height(1.dp).background(p.borderStrong))
                     Text(
-                        if (expanded) "Hide replies" else "View ${c.replies.size} replies",
-                        color = p.inkSecondary,
+                        if (expanded) "Hide replies" else if (c.replies.size == 1) "View 1 reply" else "View ${c.replies.size} replies",
+                        color = if (expanded) p.inkMuted else p.inkSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                    Icon(
+                        KruzIcons.CaretDownBold,
+                        contentDescription = if (expanded) "Collapse replies" else "Expand replies",
+                        tint = if (expanded) p.inkMuted else p.inkSecondary,
+                        modifier = Modifier.size(10.dp).rotate(if (expanded) 180f else 0f),
                     )
                 }
             }

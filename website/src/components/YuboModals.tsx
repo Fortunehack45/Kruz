@@ -22,6 +22,7 @@ interface NavDrawerProps {
   onSelectBlog: () => void;
   onSelectPage: (pageId: string, hubId?: HubId) => void;
   onOpenDownload: () => void;
+  onOpenWaitlist?: () => void;
 }
 
 const HUB_GROUP_IDS = new Set<string>(['legal', 'safety-hub', 'privacy-hub', 'support']);
@@ -38,6 +39,7 @@ export function NavDrawer({
   onSelectBlog,
   onSelectPage,
   onOpenDownload,
+  onOpenWaitlist,
 }: NavDrawerProps) {
   useEscapeClose(isOpen, onClose);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
@@ -57,6 +59,8 @@ export function NavDrawer({
     onClose();
     if (item.action === 'blog') {
       onSelectBlog();
+    } else if (item.action === 'waitlist') {
+      onOpenWaitlist?.();
     } else if (item.action === 'download') {
       onOpenDownload();
     } else if (item.targetId) {

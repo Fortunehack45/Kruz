@@ -1206,28 +1206,48 @@ export interface HandleCheckResult {
   handle: string;
   valid: boolean;
   available: boolean;
-  reason: 'available' | 'taken' | 'reserved' | 'invalid' | 'error';
+  reason: 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'taken' | 'reserved' | 'invalid' | 'error';
+  reserved_for_you?: boolean;
+  message?: string;
 }
 
-export async function checkHandleAvailabilityWeb(handle: string): Promise<HandleCheckResult> {
+export async function checkHandleAvailabilityWeb(
+  handle: string,
+  email?: string,
+  phoneE164?: string,
+): Promise<HandleCheckResult> {
   const clean = handle.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
   if (!/^[a-z0-9_]{3,24}$/.test(clean)) {
     return { handle: clean, valid: false, available: false, reason: 'invalid' };
   }
   try {
-    const { data, error } = await supabase.rpc('check_handle_availability', { p_handle: clean });
+    const { data, error } = await supabase.rpc('check_handle_availability', {
+      p_handle: clean,
+      p_email: email?.trim().toLowerCase() || null,
+      p_phone_e164: phoneE164?.trim() || null,
+    });
     if (error || !data) {
       return { handle: clean, valid: true, available: false, reason: 'error' };
     }
-    const obj = data as { handle?: string; valid?: boolean; available?: boolean; reason?: string };
-    const reason = (obj.reason === 'available' || obj.reason === 'taken' || obj.reason === 'reserved' || obj.reason === 'invalid')
-      ? obj.reason
+    const obj = data as {
+      handle?: string;
+      valid?: boolean;
+      available?: boolean;
+      reason?: string;
+      reserved_for_you?: boolean;
+      message?: string;
+    };
+    const validReasons = ['available', 'reserved_for_you', 'waitlist_reserved', 'taken', 'reserved', 'invalid'] as const;
+    const reason = (validReasons as readonly string[]).includes(obj.reason || '')
+      ? (obj.reason as HandleCheckResult['reason'])
       : 'error';
     return {
       handle: obj.handle || clean,
       valid: Boolean(obj.valid),
       available: Boolean(obj.available),
       reason,
+      reserved_for_you: Boolean(obj.reserved_for_you),
+      message: obj.message,
     };
   } catch {
     return { handle: clean, valid: true, available: false, reason: 'error' };

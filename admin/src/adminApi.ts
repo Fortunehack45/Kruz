@@ -2,6 +2,15 @@ export const KRUZ_API_URL = (
   import.meta.env.VITE_KRUZ_API_URL || 'https://kruz-production.up.railway.app'
 ).replace(/\/+$/, '');
 
+export const SUPABASE_URL = (
+  import.meta.env.VITE_SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co'
+).replace(/\/+$/, '');
+
+export const SUPABASE_PUBLISHABLE_KEY =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  'sb_publishable_yNtK77eGmAlp2Nr9J-BkzQ_8wnADAHy';
+
 const SESSION_KEY = 'kruz-admin-railway-session';
 
 export interface AdminSession {
@@ -90,6 +99,222 @@ async function tryRefreshSession(): Promise<AdminSession | null> {
   }
 }
 
+async function callSupabaseAdminRpc(
+  fnName: string,
+  params: Record<string, unknown>,
+  accessToken: string,
+): Promise<{ ok: true; data: any } | { ok: false; status: number; error: string }> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_PUBLISHABLE_KEY,
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    const errMsg =
+      (json && typeof json === 'object' && (json.message || json.error || json.hint)) ||
+      `Supabase RPC failed (${res.status})`;
+    return { ok: false, status: res.status, error: String(errMsg) };
+  }
+  return { ok: true, data: json };
+}
+
+function decodeJwtSub(token: string): string | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+    const payload = JSON.parse(atob(normalized + pad)) as { sub?: unknown };
+    return typeof payload.sub === 'string' && payload.sub.trim() ? payload.sub.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseBodyJson(options: RequestInit): Record<string, any> {
+  if (!options.body || typeof options.body !== 'string') return {};
+  try {
+    const parsed = JSON.parse(options.body);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function trySupabaseV81Fallback<T>(
+  path: string,
+  options: RequestInit,
+  session: AdminSession,
+): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string } | null> {
+  const method = (options.method || 'GET').toUpperCase();
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(path, 'https://kruz-admin.local');
+  } catch {
+    return null;
+  }
+  const pathname = parsedUrl.pathname;
+
+  if (pathname === '/v1/admin/waitlist') {
+    if (method === 'GET') {
+      const status = parsedUrl.searchParams.get('status') || null;
+      const q = parsedUrl.searchParams.get('q') || '';
+      const limit = Math.min(500, Math.max(1, Number(parsedUrl.searchParams.get('limit') || 200)));
+      const rpc = await callSupabaseAdminRpc(
+        'admin_list_waitlist',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: { ok: true, data: rpc.data } as T };
+    }
+    if (method === 'PATCH') {
+      const body = parseBodyJson(options);
+      const id = String(body.id || body.p_id || '').trim();
+      const status = String(body.status || body.p_status || '').trim();
+      const rpc = await callSupabaseAdminRpc(
+        'admin_update_waitlist_status',
+        { p_id: id, p_status: status },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: rpc.data as T };
+    }
+    if (method === 'DELETE') {
+      const body = parseBodyJson(options);
+      const id = String(parsedUrl.searchParams.get('id') || body.id || body.p_id || '').trim();
+      const rpc = await callSupabaseAdminRpc('admin_delete_waitlist', { p_id: id }, session.accessToken);
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: rpc.data as T };
+    }
+  }
+
+  if (pathname === '/v1/admin/blog') {
+    if (method === 'GET') {
+      const status = parsedUrl.searchParams.get('status') || null;
+      const q = parsedUrl.searchParams.get('q') || '';
+      const limit = Math.min(200, Math.max(1, Number(parsedUrl.searchParams.get('limit') || 100)));
+      const rpc = await callSupabaseAdminRpc(
+        'admin_list_blog_posts',
+        { p_status: status === 'all' ? null : status, p_query: q, p_limit: limit },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: { ok: true, data: rpc.data } as T };
+    }
+    if (method === 'POST') {
+      const body = parseBodyJson(options);
+      const tags = Array.isArray(body.tags)
+        ? body.tags.map((t: unknown) => String(t || '').trim()).filter(Boolean).slice(0, 12)
+        : String(body.tags || '')
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .slice(0, 12);
+      const rpc = await callSupabaseAdminRpc(
+        'admin_upsert_blog_post',
+        {
+          p_id: body.id || null,
+          p_slug: body.slug || null,
+          p_title: String(body.title || ''),
+          p_short_card_title: String(body.short_card_title ?? body.shortCardTitle ?? ''),
+          p_category: String(body.category || 'Product'),
+          p_category_pill_class: String(body.category_pill_class ?? body.categoryPillClass ?? 'bg-[#22C55E] text-[#0C0C0E]'),
+          p_author_name: String(body.author_name ?? body.author ?? 'Kruz Product Team'),
+          p_author_role: String(body.author_role ?? body.authorRole ?? 'Editorial'),
+          p_read_time: String(body.read_time ?? body.readTime ?? '4 min read'),
+          p_visual_type: String(body.visual_type ?? body.visualType ?? 'photo'),
+          p_cover_image_url: body.cover_image_url ?? body.image ?? null,
+          p_excerpt: String(body.excerpt || ''),
+          p_content_markdown: String(body.content_markdown ?? body.contentMarkdown ?? ''),
+          p_lead_paragraphs: Array.isArray(body.lead_paragraphs ?? body.leadParagraphs) ? (body.lead_paragraphs ?? body.leadParagraphs) : [],
+          p_sections: Array.isArray(body.sections) ? body.sections : [],
+          p_tags: tags,
+          p_meta_description: String(body.meta_description ?? body.metaDescription ?? ''),
+          p_featured: Boolean(body.featured),
+          p_status: String(body.status || 'draft'),
+        },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+        return { ok: false, status: 400, error: String(rpc.data.error || 'Could not save article') };
+      }
+      return { ok: true, data: rpc.data as T };
+    }
+    if (method === 'DELETE') {
+      const body = parseBodyJson(options);
+      const id = String(parsedUrl.searchParams.get('id') || body.id || body.p_id || '').trim();
+      const rpc = await callSupabaseAdminRpc('admin_delete_blog_post', { p_id: id }, session.accessToken);
+      if (!rpc.ok) return rpc;
+      return { ok: true, data: rpc.data as T };
+    }
+  }
+
+  if (pathname === '/v1/admin/blog/upload-image' && method === 'POST') {
+    const uid = decodeJwtSub(session.accessToken);
+    if (!uid) {
+      return { ok: false, status: 401, error: 'Could not verify admin session for image upload.' };
+    }
+    const body = parseBodyJson(options);
+    const rawData = String(body.dataUrl || body.data || '').trim();
+    const rawName = String(body.filename || 'blog-image.jpg').trim();
+    if (!rawData) return { ok: false, status: 400, error: 'No image data provided.' };
+
+    const match = rawData.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+    const contentType = match
+      ? match[1].toLowerCase().replace('image/jpg', 'image/jpeg')
+      : String(body.contentType || 'image/jpeg').toLowerCase();
+    const base64Payload = match ? match[2] : rawData;
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(contentType)) {
+      return { ok: false, status: 400, error: 'Only PNG, JPEG, WebP, or GIF images are allowed.' };
+    }
+
+    const binaryStr = atob(base64Payload);
+    if (!binaryStr.length || binaryStr.length > 5 * 1024 * 1024) {
+      return { ok: false, status: 400, error: 'Image must be between 1 byte and 5 MB.' };
+    }
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i += 1) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+
+    const extMap: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+    const ext = extMap[contentType] || 'jpg';
+    const safeStem = rawName.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 48) || 'blog';
+    const objectPath = `${uid}/blog/${Date.now()}-${safeStem}.${ext}`;
+    const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
+
+    const upRes = await fetch(`${SUPABASE_URL}/storage/v1/object/kruz-media/${encodedPath}`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${session.accessToken}`,
+        'Content-Type': contentType,
+        'x-upsert': 'true',
+      },
+      body: bytes,
+    });
+    if (!upRes.ok) {
+      const upErr = await upRes.json().catch(() => ({}));
+      return {
+        ok: false,
+        status: upRes.status,
+        error: String(upErr?.message || upErr?.error || `Upload failed (${upRes.status})`),
+      };
+    }
+    const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/kruz-media/${encodedPath}`;
+    return { ok: true, data: { ok: true, url: publicUrl, path: objectPath } as T };
+  }
+
+  return null;
+}
+
 export async function adminFetch<T = any>(
   path: string,
   options: RequestInit = {},
@@ -110,6 +335,10 @@ export async function adminFetch<T = any>(
       const refreshed = await tryRefreshSession();
       if (refreshed) return adminFetch<T>(path, options, false);
       saveAdminSession(null);
+    }
+    if (res.status === 404) {
+      const fallback = await trySupabaseV81Fallback<T>(path, options, session);
+      if (fallback) return fallback;
     }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {

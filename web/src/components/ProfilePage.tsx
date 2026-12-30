@@ -68,6 +68,7 @@ import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, Repo
 import { nativeShareUrl, profileShareUrl } from '../services/shareLinks';
 import { friendlyError } from '../utils/friendlyError';
 import { ImageCropModal, type CropAspect } from './ImageCropModal';
+import { ProfileShareCardModal } from './ProfileShareCardModal';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { KruzPullToRefresh } from './KruzBrandMotion';
 import { MediaGrid } from './MediaGrid';
@@ -228,6 +229,7 @@ export function ProfilePage({
     if (initialVerifiedSheetOpen) setShowVerifiedSheet(true);
   }, [initialVerifiedSheetOpen]);
   const [showAboutAccount, setShowAboutAccount] = useState(false);
+  const [showShareCard, setShowShareCard] = useState(false);
   const [connectionsTab, setConnectionsTab] = useState<'Followers' | 'Following' | 'Verified' | 'Karma' | null>(null);
   const [connectionsList, setConnectionsList] = useState<UserProfile[]>([]);
   const [connectionsLoading, setConnectionsLoading] = useState(false);
@@ -1269,12 +1271,7 @@ export function ProfilePage({
             background: headerAlpha > 0.55 ? 'var(--bg-input)' : 'rgba(0,0,0,0.54)',
             color: headerAlpha > 0.55 ? 'var(--ink-primary)' : '#FFFFFF',
           }}
-          onClick={() => void nativeShareUrl({
-            title: `${profile.name} (@${profile.handle}) on Kruz`,
-            text: profile.bio || `View @${profile.handle} on Kruz`,
-            url: profileShareUrl(profile.handle),
-            onToast,
-          })}
+          onClick={() => setShowShareCard(true)}
           aria-label="Share profile"
         >
           <Export size={18} weight="bold" />
@@ -2345,6 +2342,17 @@ export function ProfilePage({
             </div>
           </div>
         </div>
+      )}
+      {showShareCard && (
+        <ProfileShareCardModal
+          profile={profile}
+          followersCount={followersLive ?? profile.followers}
+          followingCount={followingLive ?? profile.following}
+          karmaCount={profile.karmaScore ?? (profile as any).karma ?? 0}
+          achievementsCount={achievementsSummary?.unlockedCount ?? 0}
+          onToast={onToast}
+          onClose={() => setShowShareCard(false)}
+        />
       )}
     </div>
     </KruzPullToRefresh>

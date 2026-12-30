@@ -7,30 +7,43 @@ import {
   ClockCounterClockwise,
   Flag,
   GearSix,
+  List,
+  MagnifyingGlass,
   Megaphone,
+  NotePencil,
   SealCheck,
   ShieldCheck,
+  SidebarSimple,
   SignOut,
   SquaresFour,
   Trash,
+  UserPlus,
   Users,
   UsersThree,
   X,
 } from '@phosphor-icons/react';
 import { adminCheckSession, adminFetch, adminLogin, adminLogout, KRUZ_API_URL } from './adminApi';
+import { KruzSelect } from './components/KruzDropdown';
+import { DashboardView } from './components/DashboardView';
+import type { OverviewData } from './components/DashboardView';
+import { WaitlistView } from './components/WaitlistView';
+import type { WaitlistRow } from './components/WaitlistView';
+import { BlogEditorView } from './components/BlogEditorView';
+import type { BlogPostRow } from './components/BlogEditorView';
 
-type Tab = 'overview' | 'requests' | 'monetization' | 'users' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
+type Tab = 'overview' | 'users' | 'waitlist' | 'blog' | 'requests' | 'monetization' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
 
-interface OverviewData {
-  users?: number;
-  verified_users?: number;
-  posts?: number;
-  communities?: number;
-  groups?: number;
-  open_reports?: number;
-  pending_requests?: number;
-  total_kz_supply?: number;
-  market_volume_kz?: number;
+function KruzTriangleLogo({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path
+        d="M14.2 3.6c.8-1.5 2.8-1.5 3.6 0l11.6 21.8c.7 1.3-.2 2.9-1.8 2.9H4.4c-1.6 0-2.5-1.6-1.8-2.9L14.2 3.6Z"
+        fill="#FF4F04"
+      />
+      <ellipse cx="13.2" cy="18.2" rx="1.6" ry="2.7" transform="rotate(-14 13.2 18.2)" fill="#09090B" />
+      <ellipse cx="18.8" cy="18.2" rx="1.6" ry="2.7" transform="rotate(-14 18.8 18.2)" fill="#09090B" />
+    </svg>
+  );
 }
 
 const TIERS = [
@@ -59,8 +72,17 @@ export function AdminApp() {
   const [authBusy, setAuthBusy] = useState(false);
 
   const [tab, setTab] = useState<Tab>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const [waitlistRows, setWaitlistRows] = useState<WaitlistRow[]>([]);
+  const [waitlistStatus, setWaitlistStatus] = useState('all');
+  const [waitlistQuery, setWaitlistQuery] = useState('');
+  const [blogPosts, setBlogPosts] = useState<BlogPostRow[]>([]);
 
   const [overview, setOverview] = useState<OverviewData>({});
   const [chainResult, setChainResult] = useState<any>(null);
@@ -128,6 +150,21 @@ export function AdminApp() {
       setAdminEmail(verifiedEmail);
       setAuthReady(true);
     });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+        setCmdQuery('');
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -211,6 +248,14 @@ export function AdminApp() {
       const res = await adminFetch('/v1/admin/audit?limit=100');
       if (res.ok) setAuditLogs(Array.isArray(res.data?.data) ? res.data.data : []);
       else showToast(res.error);
+    } else if (target === 'waitlist') {
+      const res = await adminFetch(`/v1/admin/waitlist?status=${encodeURIComponent(waitlistStatus)}&q=${encodeURIComponent(waitlistQuery.trim())}&limit=250`);
+      if (res.ok) setWaitlistRows(Array.isArray(res.data?.data) ? res.data.data : []);
+      else showToast(res.error);
+    } else if (target === 'blog') {
+      const res = await adminFetch('/v1/admin/blog?limit=150');
+      if (res.ok) setBlogPosts(Array.isArray(res.data?.data) ? res.data.data : []);
+      else showToast(res.error);
     } else if (target === 'monetization') {
       const [paysRes, outsRes, cfgRes, p2pRes, subRes] = await Promise.all([
         adminFetch('/v1/admin/payments?limit=80'),
@@ -230,7 +275,15 @@ export function AdminApp() {
 
   useEffect(() => {
     if (adminEmail) void loadTab(tab);
-  }, [adminEmail, tab, reqFilter, appealFilter, reportFilter, postKind, payoutFilter]);
+  }, [adminEmail, tab, reqFilter, appealFilter, reportFilter, postKind, payoutFilter, waitlistStatus]);
+
+  useEffect(() => {
+    if (adminEmail && tab !== 'overview') {
+      void adminFetch('/v1/admin/overview').then((res) => {
+        if (res.ok) setOverview(res.data?.overview || {});
+      });
+    }
+  }, [adminEmail]);
 
   const runLedgerCheck = async () => {
     const res = await adminFetch('/v1/admin/ledger-verify');
@@ -443,7 +496,7 @@ export function AdminApp() {
       <div className="auth-shell">
         <form className="auth-card" onSubmit={handleLogin}>
           <div className="brand-mark">
-            <span className="brand-dot">K</span>
+            <KruzTriangleLogo size={26} />
             <span>Kruz Admin</span>
           </div>
           <p style={{ fontSize: 13, color: 'var(--ink-muted)', lineHeight: 1.5 }}>
@@ -470,53 +523,135 @@ export function AdminApp() {
     );
   }
 
-  const navItems: { id: Tab; label: string; icon: any; badge?: number }[] = [
-    { id: 'overview', label: 'Overview', icon: SquaresFour },
-    { id: 'requests', label: 'Verification', icon: SealCheck, badge: overview.pending_requests || 0 },
-    { id: 'monetization', label: 'Monetization', icon: Bank },
-    { id: 'users', label: 'Users & Badges', icon: Users },
-    { id: 'appeals', label: 'Appeals', icon: ShieldCheck, badge: appeals.filter((a) => a.status === 'pending').length },
-    { id: 'reports', label: 'Reports', icon: Flag, badge: overview.open_reports || 0 },
-    { id: 'posts', label: 'Posts', icon: Article },
-    { id: 'communities', label: 'Squads & Groups', icon: UsersThree },
-    { id: 'settings', label: 'Settings & Alerts', icon: GearSix },
-    { id: 'audit', label: 'Audit Log', icon: ClockCounterClockwise },
+  const navGroups: { title: string; items: { id: Tab; label: string; icon: any; badge?: number }[] }[] = [
+    {
+      title: 'Platform',
+      items: [
+        { id: 'overview', label: 'Dashboard', icon: SquaresFour },
+        { id: 'users', label: 'Users & Badges', icon: Users },
+        { id: 'waitlist', label: 'Waitlist', icon: UserPlus, badge: Number(overview.waitlist_reserved || 0) },
+        { id: 'blog', label: 'Website Blog', icon: NotePencil, badge: Number(overview.draft_blogs || 0) },
+        { id: 'requests', label: 'Verification', icon: SealCheck, badge: Number(overview.pending_verifications ?? overview.pending_requests ?? 0) },
+        { id: 'monetization', label: 'Monetization', icon: Bank },
+        { id: 'communities', label: 'Squads & Groups', icon: UsersThree },
+      ],
+    },
+    {
+      title: 'Moderation',
+      items: [
+        { id: 'appeals', label: 'Appeals', icon: ShieldCheck, badge: Number(overview.open_appeals ?? appeals.filter((a) => a.status === 'pending').length) },
+        { id: 'reports', label: 'Reports', icon: Flag, badge: Number(overview.open_reports || 0) },
+        { id: 'posts', label: 'Posts', icon: Article },
+      ],
+    },
+    {
+      title: 'System',
+      items: [
+        { id: 'settings', label: 'Settings & Alerts', icon: GearSix },
+        { id: 'audit', label: 'Audit Log', icon: ClockCounterClockwise },
+      ],
+    },
   ];
+  const navItems = navGroups.flatMap((g) => g.items);
 
   const apiHost = KRUZ_API_URL.replace(/^https?:\/\//, '');
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    setMobileMenuOpen(false);
+  };
 
   return (
-    <div className="layout">
-      <aside className="sidebar">
-        <div className="brand-mark">
-          <span className="brand-dot">K</span>
-          <span>Kruz Admin</span>
+    <div className={`layout ${sidebarCollapsed ? 'is-collapsed' : ''}`}>
+      {/* Mobile sticky top bar */}
+      <div className="mobile-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button type="button" className="mobile-menu-btn" aria-label="Open menu" onClick={() => setMobileMenuOpen(true)}>
+            <List size={18} weight="bold" />
+          </button>
+          <div className="brand-mark" style={{ fontSize: 15 }}>
+            <KruzTriangleLogo size={20} />
+            <span>Kruz Admin</span>
+          </div>
+        </div>
+        <button type="button" className="mobile-menu-btn" aria-label="Quick search" onClick={() => { setCmdOpen(true); setCmdQuery(''); }}>
+          <MagnifyingGlass size={16} />
+        </button>
+      </div>
+
+      {mobileMenuOpen && <div className="sidebar-scrim" onClick={() => setMobileMenuOpen(false)} />}
+
+      <aside className={`sidebar ${mobileMenuOpen ? 'is-mobile-open' : ''}`}>
+        <div className="sidebar-top">
+          <div className="brand-mark">
+            <KruzTriangleLogo size={24} />
+            <span className="sidebar-collapse-hide">Kruz</span>
+          </div>
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={() => {
+              if (mobileMenuOpen) setMobileMenuOpen(false);
+              else setSidebarCollapsed((c) => !c);
+            }}
+          >
+            <SidebarSimple size={16} />
+          </button>
         </div>
 
-        <nav className="nav-list">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                className={`nav-item ${tab === item.id ? 'active' : ''}`}
-                onClick={() => setTab(item.id)}
-              >
-                <span className="nav-item-left">
-                  <Icon size={17} weight={tab === item.id ? 'fill' : 'regular'} />
-                  <span>{item.label}</span>
-                </span>
-                {item.badge && item.badge > 0 ? <span className="nav-badge">{item.badge}</span> : null}
-              </button>
-            );
-          })}
+        <button type="button" className="cmd-trigger" onClick={() => { setCmdOpen(true); setCmdQuery(''); }}>
+          <span className="cmd-trigger-left">
+            <MagnifyingGlass size={14} />
+            <span className="cmd-text">Search...</span>
+          </span>
+          <span className="cmd-kbd">⌘K</span>
+        </button>
+
+        <nav className="nav-scroll">
+          {navGroups.map((group) => (
+            <div className="nav-section" key={group.title}>
+              <div className="nav-section-label">{group.title}</div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`nav-item ${tab === item.id ? 'active' : ''}`}
+                    title={item.label}
+                    onClick={() => selectTab(item.id)}
+                  >
+                    <span className="nav-item-left">
+                      <Icon size={16} weight={tab === item.id ? 'fill' : 'regular'} className="nav-icon" />
+                      <span className="sidebar-collapse-hide">{item.label}</span>
+                    </span>
+                    {item.badge && item.badge > 0 ? <span className="nav-badge">{item.badge}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ fontSize: 12, color: 'var(--ink-muted)', wordBreak: 'break-all' }}>{adminEmail}</div>
-          <button className="btn btn-ghost btn-sm" onClick={handleSignOut}>
-            <SignOut size={14} /> Sign out
-          </button>
+        <div className="sidebar-whatsnew">
+          <div className="whatsnew-title">
+            <span className="whatsnew-dot" />
+            <span>Live console</span>
+          </div>
+          <ul className="whatsnew-list">
+            <li><button type="button" onClick={() => selectTab('waitlist')}>• Waitlist handle locks</button></li>
+            <li><button type="button" onClick={() => selectTab('blog')}>• Website Blog CMS</button></li>
+            <li><button type="button" onClick={() => selectTab('overview')}>• Live user telemetry</button></li>
+          </ul>
+        </div>
+
+        <div className="sidebar-footer">
+          <div className="sidebar-user">
+            <span className="sidebar-user-email">{adminEmail}</span>
+            <button type="button" className="sidebar-collapse-btn" title="Sign out" aria-label="Sign out" onClick={handleSignOut}>
+              <SignOut size={15} />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -526,47 +661,38 @@ export function AdminApp() {
             <h1 className="page-title">{navItems.find((n) => n.id === tab)?.label}</h1>
             <p className="page-sub">Connected via Railway API · {apiHost}</p>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={() => void loadTab(tab)} disabled={loading}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadTab(tab)} disabled={loading}>
             <ArrowsClockwise size={14} /> {loading ? 'Refreshing...' : 'Refresh'}
           </button>
         </div>
 
         {tab === 'overview' && (
-          <>
-            <div className="kpi-grid">
-              <div className="card"><div className="kpi-label">Total Users</div><div className="kpi-value">{overview.users ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Verified Accounts</div><div className="kpi-value">{overview.verified_users ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Posts</div><div className="kpi-value">{overview.posts ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Communities</div><div className="kpi-value">{overview.communities ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Group Chats</div><div className="kpi-value">{overview.groups ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Pending Verifications</div><div className="kpi-value" style={{ color: 'var(--brand)' }}>{overview.pending_requests ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Open Reports</div><div className="kpi-value">{overview.open_reports ?? 0}</div></div>
-              <div className="card"><div className="kpi-label">Market Volume (KZ)</div><div className="kpi-value">{Number(overview.market_volume_kz ?? 0).toFixed(2)}</div></div>
-            </div>
+          <DashboardView
+            overview={overview}
+            chainResult={chainResult}
+            onRunLedgerCheck={runLedgerCheck}
+            onNavigateTab={selectTab}
+          />
+        )}
 
-            <div className="card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 15 }}>
-                  <ShieldCheck size={19} weight="fill" color="var(--brand)" />
-                  Cryptographic Post Market Ledger Audit
-                </div>
-                <p style={{ fontSize: 13, color: 'var(--ink-muted)', marginTop: 4 }}>
-                  Recomputes every SHA-256 entry hash and chain link in public.market_trades to verify zero tampering.
-                </p>
-                {chainResult && (
-                  <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span className={chainResult.valid ? 'pill pill-green' : 'pill pill-red'}>
-                      {chainResult.valid ? 'CHAIN VALID' : `BROKEN AT SEQ ${chainResult.broken_at_seq}`}
-                    </span>
-                    <span style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                      Checked {chainResult.checked} entries · Head: <code>{String(chainResult.head_hash || 'GENESIS').slice(0, 14)}</code>
-                    </span>
-                  </div>
-                )}
-              </div>
-              <button className="btn btn-primary" onClick={runLedgerCheck}>Verify SHA-256 Chain</button>
-            </div>
-          </>
+        {tab === 'waitlist' && (
+          <WaitlistView
+            rows={waitlistRows}
+            statusFilter={waitlistStatus}
+            query={waitlistQuery}
+            onStatusFilterChange={setWaitlistStatus}
+            onQueryChange={setWaitlistQuery}
+            onRefresh={() => void loadTab('waitlist')}
+            onToast={showToast}
+          />
+        )}
+
+        {tab === 'blog' && (
+          <BlogEditorView
+            posts={blogPosts}
+            onRefresh={() => void loadTab('blog')}
+            onToast={showToast}
+          />
         )}
 
         {tab === 'requests' && (
@@ -1125,9 +1251,13 @@ export function AdminApp() {
             <strong style={{ fontSize: 17 }}>Manage @{editingUser.handle}</strong>
             <div className="field">
               <label>Account tier (Square frame auto-applies only to Org tiers)</label>
-              <select className="select" value={editTier} onChange={(e) => setEditTier(e.target.value)}>
-                {TIERS.map((t) => <option key={t} value={t}>{t.replace(/_/g, ' ')}</option>)}
-              </select>
+              <KruzSelect
+                value={editTier}
+                onChange={setEditTier}
+                ariaLabel="Account tier"
+                searchable
+                options={TIERS.map((t) => ({ value: t, label: t.replace(/_/g, ' ') }))}
+              />
             </div>
             <div className="field">
               <label>Affiliated organization badge</label>
@@ -1142,28 +1272,34 @@ export function AdminApp() {
             </div>
             <div className="field">
               <label>Account moderation status</label>
-              <select
-                className="select"
+              <KruzSelect
                 value={editStatus}
-                onChange={(e) => {
-                  const next = e.target.value as 'active' | 'restricted' | 'suspended';
+                ariaLabel="Account moderation status"
+                onChange={(val) => {
+                  const next = val as 'active' | 'restricted' | 'suspended';
                   setEditStatus(next);
                   setEditBan(next === 'suspended');
                 }}
-              >
-                <option value="active">Active (full access)</option>
-                <option value="restricted">Temporarily restricted</option>
-                <option value="suspended">Suspended (banned)</option>
-              </select>
+                options={[
+                  { value: 'active', label: 'Active (full access)', dotColor: '#34d399' },
+                  { value: 'restricted', label: 'Temporarily restricted', dotColor: '#FF4F04' },
+                  { value: 'suspended', label: 'Suspended (banned)', dotColor: '#f87171' },
+                ]}
+              />
               {editStatus === 'restricted' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                  <select className="select" value={editRestDays} onChange={(e) => setEditRestDays(e.target.value as any)}>
-                    <option value="1">24 hours</option>
-                    <option value="3">3 days</option>
-                    <option value="7">7 days</option>
-                    <option value="14">14 days</option>
-                    <option value="indefinite">Indefinite (until lifted)</option>
-                  </select>
+                  <KruzSelect
+                    value={editRestDays}
+                    ariaLabel="Restriction duration"
+                    onChange={(val) => setEditRestDays(val as '1' | '3' | '7' | '14' | 'indefinite')}
+                    options={[
+                      { value: '1', label: '24 hours' },
+                      { value: '3', label: '3 days' },
+                      { value: '7', label: '7 days' },
+                      { value: '14', label: '14 days' },
+                      { value: 'indefinite', label: 'Indefinite (until lifted)' },
+                    ]}
+                  />
                   <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12.5 }}>
                     {['posting', 'messaging', 'calling', 'monetization'].map((feat) => (
                       <label key={feat} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, textTransform: 'capitalize' }}>
@@ -1188,6 +1324,46 @@ export function AdminApp() {
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button className="btn btn-ghost" onClick={() => setEditingUser(null)}>Cancel</button>
               <button className="btn btn-primary" onClick={saveEditUser}>Save changes</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cmdOpen && (
+        <div className="modal-backdrop" onClick={() => setCmdOpen(false)}>
+          <div className="modal-card cmd-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cmd-input-row">
+              <MagnifyingGlass size={15} />
+              <input
+                autoFocus
+                placeholder="Jump to page..."
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+              />
+            </div>
+            <div className="cmd-list">
+              {navItems
+                .filter((n) => n.label.toLowerCase().includes(cmdQuery.trim().toLowerCase()))
+                .map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="cmd-item"
+                      onClick={() => {
+                        selectTab(item.id);
+                        setCmdOpen(false);
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+                        <Icon size={15} />
+                        {item.label}
+                      </span>
+                      {item.badge && item.badge > 0 ? <span className="nav-badge">{item.badge}</span> : null}
+                    </button>
+                  );
+                })}
             </div>
           </div>
         </div>

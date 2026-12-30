@@ -638,18 +638,32 @@ object KruzSupabaseClient {
         val handle: String,
         val valid: Boolean,
         val available: Boolean,
-        val reason: String, // "available" | "taken" | "reserved" | "invalid"
+        val reason: String, // "available" | "reserved_for_you" | "waitlist_reserved" | "taken" | "reserved" | "invalid"
+        val reservedForYou: Boolean = false,
+        val message: String? = null,
     )
 
-    suspend fun checkHandleStatus(handle: String): Result<HandleCheckResult> = withContext(Dispatchers.IO) {
+    suspend fun checkHandleStatus(
+        handle: String,
+        email: String? = null,
+        phoneE164: String? = null,
+    ): Result<HandleCheckResult> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
-            val body = JSONObject().put("p_handle", clean).toString()
+            val payload = JSONObject().put("p_handle", clean)
+            if (!email.isNullOrBlank()) payload.put("p_email", email.trim().lowercase())
+            if (!phoneE164.isNullOrBlank()) payload.put("p_phone_e164", phoneE164.trim())
+            val body = payload.toString()
             val res = try {
                 request("POST", "$SUPABASE_URL/rest/v1/rpc/check_handle_availability", body, accessToken)
             } catch (netErr: Exception) {
                 if (isNetworkError(netErr)) {
-                    requestRailwayRaw("GET", "/v1/auth/check-handle?handle=${URLEncoder.encode(clean, "UTF-8")}", null, accessToken)
+                    val qs = buildString {
+                        append("handle=${URLEncoder.encode(clean, "UTF-8")}")
+                        if (!email.isNullOrBlank()) append("&email=${URLEncoder.encode(email.trim().lowercase(), "UTF-8")}")
+                        if (!phoneE164.isNullOrBlank()) append("&phone_e164=${URLEncoder.encode(phoneE164.trim(), "UTF-8")}")
+                    }
+                    requestRailwayRaw("GET", "/v1/auth/check-handle?$qs", null, accessToken)
                 } else {
                     throw netErr
                 }
@@ -663,6 +677,8 @@ object KruzSupabaseClient {
                 valid = obj.optBoolean("valid", false),
                 available = obj.optBoolean("available", false),
                 reason = obj.optString("reason", "error"),
+                reservedForYou = obj.optBoolean("reserved_for_you", false),
+                message = obj.optString("message").takeIf { it.isNotBlank() },
             )
         }.recoverCatching { throw IllegalStateException(toFriendlyErrorMessage(it, "Could not check username.")) }
     }

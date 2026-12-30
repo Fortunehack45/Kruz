@@ -645,25 +645,36 @@ public final class KruzBackendClient {
         public let valid: Bool
         public let available: Bool
         public let reason: String
+        public let reservedForYou: Bool
+        public let message: String?
     }
 
-    public func checkHandleAvailability(_ handle: String) async -> HandleCheckResult {
+    public func checkHandleAvailability(_ handle: String, email: String? = nil, phoneE164: String? = nil) async -> HandleCheckResult {
         let clean = handle
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "^@+", with: "", options: .regularExpression)
             .filter { $0.isLetter || $0.isNumber || $0 == "_" }
         guard clean.count >= 3 && clean.count <= 24 else {
-            return HandleCheckResult(handle: clean, valid: false, available: false, reason: "invalid")
+            return HandleCheckResult(handle: clean, valid: false, available: false, reason: "invalid", reservedForYou: false, message: nil)
         }
-        guard let obj = await callRPC("check_handle_availability", body: ["p_handle": clean]) else {
-            return HandleCheckResult(handle: clean, valid: true, available: false, reason: "error")
+        var payload: [String: Any] = ["p_handle": clean]
+        if let email, !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["p_email"] = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        if let phoneE164, !phoneE164.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            payload["p_phone_e164"] = phoneE164.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let obj = await callRPC("check_handle_availability", body: payload) else {
+            return HandleCheckResult(handle: clean, valid: true, available: false, reason: "error", reservedForYou: false, message: nil)
         }
         return HandleCheckResult(
             handle: (obj["handle"] as? String) ?? clean,
             valid: (obj["valid"] as? Bool) ?? false,
             available: (obj["available"] as? Bool) ?? false,
-            reason: (obj["reason"] as? String) ?? "error"
+            reason: (obj["reason"] as? String) ?? "error",
+            reservedForYou: (obj["reserved_for_you"] as? Bool) ?? false,
+            message: obj["message"] as? String
         )
     }
 
