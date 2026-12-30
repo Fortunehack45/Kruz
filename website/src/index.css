@@ -24,6 +24,21 @@
     overflow-x: hidden;
     background-color: #0C0C0E;
   }
+
+  html,
+  body,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
 }
 
 /* Wide slanted italic display style preserving exact design hierarchy */

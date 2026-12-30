@@ -3,7 +3,6 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  Globe,
   MapPin,
   Search,
   Smartphone,
@@ -803,7 +802,7 @@ interface DownloadPageProps {
 }
 
 /**
- * Full-page Coming Soon view for Kruz mobile and web releases
+ * Full-page Coming Soon view for Kruz mobile releases
  */
 export function DownloadPage({ initialPlatform, onGoHome, onOpenWaitlist }: DownloadPageProps) {
   return (
@@ -822,7 +821,7 @@ export function DownloadPage({ initialPlatform, onGoHome, onOpenWaitlist }: Down
             Kruz is coming soon.
           </h1>
           <p className="mt-5 max-w-[560px] mx-auto text-[16px] sm:text-[17px] text-[#0C0C0E]/85 font-medium">
-            Public downloads for Android, iOS, and the web app are launching soon. Reserve your @username now so your handle is held for you on day one.
+            Public downloads for Android and iOS are launching soon. Reserve your @username now so your handle is held for you on day one.
           </p>
         </div>
       </section>
@@ -840,11 +839,6 @@ export function DownloadPage({ initialPlatform, onGoHome, onOpenWaitlist }: Down
                 icon: <GooglePlayColorIcon className="w-5 h-5 shrink-0" />,
                 name: 'Google Play (Android)',
                 active: initialPlatform === 'android',
-              },
-              {
-                icon: <Globe className="w-5 h-5 shrink-0 text-[#FF5A36]" />,
-                name: 'Web App (app.kruzsocial.xyz)',
-                active: false,
               },
             ].map((item) => (
               <div
