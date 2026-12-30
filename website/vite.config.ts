@@ -5,10 +5,27 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const configuredOrigin =
+    process.env.VITE_SITE_URL?.trim() ||
+    (process.env.VERCEL_ENV === 'preview' && process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : '') ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : '') ||
+    'https://kruzsocial.xyz';
+  const siteOrigin = configuredOrigin.replace(/\/+$/, '');
+
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'resolve-social-preview-origin',
+        transformIndexHtml(html: string): string {
+          return html.replaceAll('https://kruzsocial.xyz', siteOrigin);
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
