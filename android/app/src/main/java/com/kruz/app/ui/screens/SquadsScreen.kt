@@ -6,11 +6,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -158,6 +160,7 @@ fun SquadsScreen(
     onOpenPostMarket: (SquadThreadItem) -> Unit = {},
     onOpenRepostMenu: (SquadThreadItem) -> Unit = {},
     onOpenShareSheet: (SquadThreadItem) -> Unit = {},
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     onUncrosspost: (SquadThreadItem) -> Unit = {},
     onCreateCommunity: (EntityFormResult) -> Unit = {},
     onUpdateCommunity: (String, EntityFormResult) -> Unit = { _, _ -> },
@@ -889,11 +892,30 @@ fun SquadsScreen(
         }
         var commTab by remember(normSlug) { mutableIntStateOf(0) } // 0 = Posts, 1 = Members
         var commRulesOpen by remember(normSlug) { mutableStateOf(false) }
+        var commFlairs by remember(normSlug) { mutableStateOf<List<com.kruz.app.model.CommunityFlairItem>>(emptyList()) }
+        var commRequireFlair by remember(normSlug) { mutableStateOf(comm?.requirePostFlair ?: false) }
+        var commFlairAdmin by remember(normSlug) { mutableStateOf(false) }
+        var selectedFlairFilter by remember(normSlug) { mutableStateOf<String?>(null) }
+        var showManageFlairs by remember(normSlug) { mutableStateOf(false) }
         var membersList by remember(normSlug) { mutableStateOf<List<CommunityMemberRow>>(emptyList()) }
         var membersLoading by remember(normSlug) { mutableStateOf(false) }
         var rolePickerMember by remember(normSlug) { mutableStateOf<CommunityMemberRow?>(null) }
         val commScope = rememberCoroutineScope()
         val commCtx = LocalContext.current
+
+        LaunchedEffect(normSlug) {
+            val res = KruzSupabaseClient.listCommunityFlairs(normSlug).getOrNull()
+            if (res != null) {
+                commFlairs = res.flairs
+                commRequireFlair = res.requirePostFlair
+                commFlairAdmin = res.isAdmin
+            }
+        }
+        val filteredCommPosts = remember(commPosts, selectedFlairFilter) {
+            val f = selectedFlairFilter
+            if (f.isNullOrBlank()) commPosts
+            else commPosts.filter { it.flair.equals(f, ignoreCase = true) }
+        }
 
         LaunchedEffect(normSlug, commTab, comm?.membersCount) {
             if (commTab == 1 && KruzSupabaseClient.isSignedIn) {
@@ -936,7 +958,7 @@ fun SquadsScreen(
             .ifBlank { normSlug.removePrefix("k/").take(2).uppercase() }
         val cCount = comm?.membersCount ?: membersList.size
         val cJoined = comm?.joined ?: commPosts.any { it.joined }
-        val canEditComm = comm != null && (comm.isAdmin || (!KruzSupabaseClient.currentUserId.isNullOrBlank() && comm.creatorId == KruzSupabaseClient.currentUserId))
+        val canEditComm = comm != null && (comm.isAdmin || commFlairAdmin || (!KruzSupabaseClient.currentUserId.isNullOrBlank() && comm.creatorId == KruzSupabaseClient.currentUserId))
 
         Box(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
         Column(modifier = Modifier.fillMaxSize().background(p.bgCanvas)) {
@@ -1140,6 +1162,20 @@ fun SquadsScreen(
                                             .clip(CircleShape)
                                             .background(p.bgCard)
                                             .border(1.dp, p.borderHairline, CircleShape)
+                                            .clickable { showManageFlairs = true }
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(KruzIcons.Hash, contentDescription = null, tint = p.brand, modifier = Modifier.size(13.dp))
+                                        Text("Tags", color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .border(1.dp, p.borderHairline, CircleShape)
                                             .clickable { onRequestEditCommunity(comm) }
                                             .padding(horizontal = 14.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1184,27 +1220,75 @@ fun SquadsScreen(
                 }
 
                 if (commTab == 0) {
-                    if (commPosts.isEmpty()) {
+                    if (commFlairs.isNotEmpty()) {
+                        item(key = "cp-flair-filter") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "All",
+                                    color = if (selectedFlairFilter == null) p.btnSolidInk else p.inkSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selectedFlairFilter == null) p.btnSolidBg else p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, CircleShape)
+                                        .clickable { selectedFlairFilter = null }
+                                        .padding(horizontal = 11.dp, vertical = 4.dp),
+                                )
+                                commFlairs.forEach { fl ->
+                                    val active = selectedFlairFilter.equals(fl.name, ignoreCase = true)
+                                    com.kruz.app.ui.components.KruzFlairPill(
+                                        name = fl.name,
+                                        bgColorHex = if (active) fl.bgColor else null,
+                                        textColorHex = if (active) fl.textColor else null,
+                                        emoji = fl.emoji,
+                                        modOnly = fl.modOnly,
+                                        modifier = Modifier.border(
+                                            1.dp,
+                                            if (active) Color.Transparent else com.kruz.app.ui.components.parseHexColorOr(fl.bgColor, p.borderHairline).copy(alpha = 0.55f),
+                                            CircleShape,
+                                        ),
+                                        onClick = { selectedFlairFilter = if (active) null else fl.name },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (filteredCommPosts.isEmpty()) {
                         item(key = "cp-posts-empty") {
                             Column(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("No posts in $normSlug yet", color = p.inkPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (selectedFlairFilter != null) "No \"$selectedFlairFilter\" posts yet" else "No posts in $normSlug yet",
+                                    color = p.inkPrimary,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                                 Text("Be the first to share a discussion here.", color = p.inkMuted, fontSize = 13.sp)
                             }
                         }
                     } else {
-                        items(commPosts, key = { "cp-${it.id}" }) { item ->
+                        items(filteredCommPosts, key = { "cp-${it.id}" }) { item ->
                             KruzSquadPostCard(
                                 item = item,
                                 communities = communities,
+                                currentUserHandle = currentUserHandle,
                                 showJoinButton = false,
                                 canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
                                 menuActions = squadMenuActions(item),
                                 onOpenPost = { onOpenPost(it) },
                                 onOpenCommunity = { openCommunitySlug = it },
+                                onClickFlair = { _, flairName -> selectedFlairFilter = if (selectedFlairFilter.equals(flairName, ignoreCase = true)) null else flairName },
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
                                 onToggleJoin = onToggleJoin,
@@ -1212,6 +1296,7 @@ fun SquadsScreen(
                                 onOpenRepostMenu = onOpenRepostMenu,
                                 onOpenPostMarket = onOpenPostMarket,
                                 onOpenShareSheet = onOpenShareSheet,
+                                onOpenPostAnalytics = onOpenPostAnalytics,
                                 onUncrosspost = onUncrosspost,
                             )
                         }
@@ -1383,6 +1468,22 @@ fun SquadsScreen(
                 }
             }
         }
+        }
+        if (showManageFlairs) {
+            com.kruz.app.ui.components.KruzManageFlairsDialog(
+                communitySlug = normSlug,
+                initialFlairs = commFlairs,
+                initialRequirePostFlair = commRequireFlair,
+                onUpdated = { nextFlairs, nextReq ->
+                    commFlairs = nextFlairs
+                    commRequireFlair = nextReq
+                    if (selectedFlairFilter != null && nextFlairs.none { it.name.equals(selectedFlairFilter, ignoreCase = true) }) {
+                        selectedFlairFilter = null
+                    }
+                },
+                onToast = onToast,
+                onDismiss = { showManageFlairs = false },
+            )
         }
         return
     }
@@ -1771,6 +1872,7 @@ fun SquadsScreen(
                             KruzSquadPostCard(
                                 item = item,
                                 communities = communities,
+                                currentUserHandle = currentUserHandle,
                                 showJoinButton = true,
                                 canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
                                 menuActions = squadMenuActions(item),
@@ -1783,6 +1885,7 @@ fun SquadsScreen(
                                 onOpenRepostMenu = onOpenRepostMenu,
                                 onOpenPostMarket = onOpenPostMarket,
                                 onOpenShareSheet = onOpenShareSheet,
+                                onOpenPostAnalytics = onOpenPostAnalytics,
                                 onUncrosspost = onUncrosspost,
                             )
                         }
@@ -1797,6 +1900,7 @@ fun SquadsScreen(
                 KruzSquadPostCard(
                     item = item,
                     communities = communities,
+                    currentUserHandle = currentUserHandle,
                     showJoinButton = true,
                     canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
                     menuActions = squadMenuActions(item),
@@ -1809,6 +1913,7 @@ fun SquadsScreen(
                     onOpenRepostMenu = onOpenRepostMenu,
                     onOpenPostMarket = onOpenPostMarket,
                     onOpenShareSheet = onOpenShareSheet,
+                    onOpenPostAnalytics = onOpenPostAnalytics,
                     onUncrosspost = onUncrosspost,
                 )
             }

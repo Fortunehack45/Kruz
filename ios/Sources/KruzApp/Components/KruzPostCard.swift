@@ -23,6 +23,7 @@ struct KruzPulsePostCard: View, Equatable {
     var onDeletePost: (PulsePostItem) -> Void = { _ in }
     var onUnlockSubscriber: (PulsePostItem) -> Void = { _ in }
     var onOpenLink: (URL) -> Void = { _ in }
+    var onOpenPostAnalytics: ((String) -> Void)? = nil
 
     static func == (lhs: KruzPulsePostCard, rhs: KruzPulsePostCard) -> Bool {
         lhs.post == rhs.post &&
@@ -276,7 +277,13 @@ struct KruzPulsePostCard: View, Equatable {
                         }
                         .buttonStyle(.plain)
                         Spacer()
-                        Button { onOpenPost(post.id) } label: {
+                        Button {
+                            if isMine, let cb = onOpenPostAnalytics {
+                                cb(post.id)
+                            } else {
+                                onOpenPost(post.id)
+                            }
+                        } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "chart.bar")
                                 Text(fmt(viewCountOverride ?? post.views))

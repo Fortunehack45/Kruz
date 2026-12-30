@@ -18,6 +18,7 @@ struct CreatorStudioView: View {
     let onOpenMarketAsset: (PostMarketAssetItem) -> Void
     var onEditDraft: (PostDraftItem) -> Void = { _ in }
     var onEditScheduled: (ScheduledPostItem) -> Void = { _ in }
+    var onOpenPostAnalytics: ((String) -> Void)? = nil
     var onRefreshHydration: () -> Void = {}
     let onToast: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -26,6 +27,9 @@ struct CreatorStudioView: View {
     @State private var section = "analytics" // "analytics" | "drafts" | "market" | "academy" | "payouts"
     @State private var range = "28D"
     @State private var remoteTotals: [String: Any]? = nil
+    @State private var remoteDeltas: [String: Any]? = nil
+    @State private var remoteBreakdown: [String: Any]? = nil
+    @State private var topPosts: [TopPostAnalyticsItem] = []
     @State private var seriesPoints: [Double] = []
     @State private var loading = false
 
@@ -45,6 +49,7 @@ struct CreatorStudioView: View {
         onOpenMarketAsset: @escaping (PostMarketAssetItem) -> Void,
         onEditDraft: @escaping (PostDraftItem) -> Void = { _ in },
         onEditScheduled: @escaping (ScheduledPostItem) -> Void = { _ in },
+        onOpenPostAnalytics: ((String) -> Void)? = nil,
         onRefreshHydration: @escaping () -> Void = {},
         onToast: @escaping (String) -> Void
     ) {
@@ -63,17 +68,50 @@ struct CreatorStudioView: View {
         self.onOpenMarketAsset = onOpenMarketAsset
         self.onEditDraft = onEditDraft
         self.onEditScheduled = onEditScheduled
+        self.onOpenPostAnalytics = onOpenPostAnalytics
         self.onRefreshHydration = onRefreshHydration
         self.onToast = onToast
     }
 
-    private var viewsCount: Int { (remoteTotals?["views"] as? Int) ?? posts.reduce(0) { $0 + $1.views } }
-    private var likesCount: Int { (remoteTotals?["likes"] as? Int) ?? posts.reduce(0) { $0 + $1.likes } }
-    private var repliesCount: Int { (remoteTotals?["replies"] as? Int) ?? posts.reduce(0) { $0 + $1.replies.count } }
-    private var repostsCount: Int { (remoteTotals?["reposts"] as? Int) ?? posts.reduce(0) { $0 + $1.reposts } }
+    private func intVal(_ dict: [String: Any]?, _ key: String, fallback: Int = 0) -> Int {
+        guard let v = dict?[key] else { return fallback }
+        if let i = v as? Int { return i }
+        if let d = v as? Double { return Int(d) }
+        if let n = v as? NSNumber { return n.intValue }
+        if let s = v as? String, let i = Int(s) { return i }
+        return fallback
+    }
+
+    private func doubleVal(_ dict: [String: Any]?, _ key: String, fallback: Double = 0) -> Double {
+        guard let v = dict?[key] else { return fallback }
+        if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
+        if let n = v as? NSNumber { return n.doubleValue }
+        if let s = v as? String, let d = Double(s) { return d }
+        return fallback
+    }
+
+    private var viewsCount: Int {
+        if let rt = remoteTotals {
+            return intVal(rt, "impressions", fallback: intVal(rt, "views"))
+        }
+        return posts.reduce(0) { $0 + $1.views }
+    }
+    private var likesCount: Int { remoteTotals != nil ? intVal(remoteTotals, "likes") : posts.reduce(0) { $0 + $1.likes } }
+    private var repliesCount: Int { remoteTotals != nil ? intVal(remoteTotals, "replies") : posts.reduce(0) { $0 + $1.replies.count } }
+    private var repostsCount: Int { remoteTotals != nil ? intVal(remoteTotals, "reposts") : posts.reduce(0) { $0 + $1.reposts } }
+    private var bookmarksCount: Int { remoteTotals != nil ? intVal(remoteTotals, "bookmarks") : posts.reduce(0) { $0 + $1.bookmarks } }
+    private var profileVisitsCount: Int { intVal(remoteTotals, "profile_visits") }
+    private var newFollowersCount: Int { intVal(remoteTotals, "new_followers") }
+    private var detailExpandsCount: Int { intVal(remoteTotals, "detail_expands") }
+    private var linkClicksCount: Int { intVal(remoteTotals, "link_clicks") }
+    private var engagementsTotal: Int {
+        let fallback = likesCount + repliesCount + repostsCount + bookmarksCount + detailExpandsCount + profileVisitsCount + linkClicksCount
+        return remoteTotals != nil ? intVal(remoteTotals, "engagements", fallback: fallback) : fallback
+    }
     private var engagementRate: Double {
         guard viewsCount > 0 else { return 0 }
-        return Double(likesCount + repliesCount + repostsCount) * 100.0 / Double(viewsCount)
+        return Double(engagementsTotal) * 100.0 / Double(viewsCount)
     }
 
     var body: some View {
@@ -146,10 +184,12 @@ struct CreatorStudioView: View {
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                metricCard("Impressions", "\(viewsCount)")
-                metricCard("Engagement", String(format: "%.1f%%", engagementRate))
-                metricCard("Likes", "\(likesCount)")
-                metricCard("Followers", "\(followersCount)")
+                metricCard("Impressions", "\(viewsCount)", deltaKey: "impressions")
+                metricCard("Engagement", String(format: "%.1f%%", engagementRate), deltaKey: "engagement_rate")
+                metricCard("Profile visits", "\(profileVisitsCount)", deltaKey: "profile_visits")
+                metricCard("New followers", "\(newFollowersCount)", deltaKey: "new_followers")
+                metricCard("Detail expands", "\(detailExpandsCount)", deltaKey: "detail_expands")
+                metricCard("Link clicks", "\(linkClicksCount)", deltaKey: "link_clicks")
             }
 
             if seriesPoints.count >= 2 {
@@ -162,7 +202,7 @@ struct CreatorStudioView: View {
                         HStack(alignment: .bottom, spacing: 6) {
                             ForEach(Array(seriesPoints.enumerated()), id: \.offset) { _, val in
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(palette.brand)
+                                    .fill(val > 0 ? palette.brand : palette.bgCard)
                                     .frame(maxWidth: .infinity)
                                     .frame(height: max(4, geo.size.height * CGFloat(val / maxV)))
                             }
@@ -172,6 +212,79 @@ struct CreatorStudioView: View {
                 }
                 .padding(14)
                 .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Engagement breakdown")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(palette.inkPrimary)
+                let maxBar = max(1, max(likesCount, max(repliesCount, max(repostsCount, max(bookmarksCount, detailExpandsCount)))))
+                breakdownRow("Likes", likesCount, maxBar)
+                breakdownRow("Replies", repliesCount, maxBar)
+                breakdownRow("Reposts", repostsCount, maxBar)
+                breakdownRow("Bookmarks", bookmarksCount, maxBar)
+                breakdownRow("Detail expands", detailExpandsCount, maxBar)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+
+            if let bd = remoteBreakdown {
+                HStack(spacing: 10) {
+                    mixChip("Pulse", intVal(bd, "pulse"))
+                    mixChip("Squads", intVal(bd, "squad"))
+                    mixChip("Reels", intVal(bd, "reel"))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Top posts")
+                    .font(.system(size: 14, weight: .heavy))
+                    .foregroundColor(palette.inkPrimary)
+                if topPosts.isEmpty {
+                    Text("No posts in this period yet.")
+                        .font(.system(size: 13))
+                        .foregroundColor(palette.inkMuted)
+                        .padding(.vertical, 8)
+                } else {
+                    ForEach(topPosts) { tp in
+                        Button {
+                            dismiss()
+                            onOpenPostAnalytics?(tp.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(tp.kind.uppercased())
+                                        .font(.system(size: 10, weight: .heavy))
+                                        .foregroundColor(palette.brand)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(palette.brand.opacity(0.12)))
+                                    Spacer()
+                                    Text("\(tp.views) views")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(palette.inkPrimary)
+                                }
+                                Text((tp.title?.isEmpty == false ? tp.title : nil) ?? (tp.body.isEmpty ? "Post" : tp.body))
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(palette.inkPrimary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                HStack(spacing: 14) {
+                                    Text("\(tp.likes) likes")
+                                    Text("\(tp.replies) replies")
+                                    Text("\(tp.reposts) reposts")
+                                    Text("\(tp.bookmarks) saved")
+                                }
+                                .font(.system(size: 11.5))
+                                .foregroundColor(palette.inkMuted)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(palette.bgSubtle))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
             }
         }
         .padding(16)
@@ -267,14 +380,53 @@ struct CreatorStudioView: View {
         .padding(16)
     }
 
-    private func metricCard(_ label: String, _ value: String) -> some View {
+    private func metricCard(_ label: String, _ value: String, deltaKey: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.system(size: 12)).foregroundColor(palette.inkMuted)
+            HStack {
+                Text(label).font(.system(size: 12)).foregroundColor(palette.inkMuted).lineLimit(1)
+                Spacer()
+                if let deltaKey, let rawDelta = remoteDeltas?[deltaKey] {
+                    let pct: Double = (rawDelta as? Double) ?? ((rawDelta as? NSNumber)?.doubleValue ?? 0)
+                    let pos = pct >= 0
+                    Text(String(format: "%+.0f%%", pct))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(pos ? palette.emerald : palette.crimson)
+                }
+            }
             Text(value).font(.system(size: 22, weight: .heavy)).foregroundColor(palette.inkPrimary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16).fill(palette.bgSubtle))
+    }
+
+    private func breakdownRow(_ label: String, _ count: Int, _ maxCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label).font(.system(size: 12.5)).foregroundColor(palette.inkSecondary)
+                Spacer()
+                Text("\(count)").font(.system(size: 12.5, weight: .bold)).foregroundColor(palette.inkPrimary)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(palette.bgCard)
+                    Capsule()
+                        .fill(palette.brand)
+                        .frame(width: max(0, geo.size.width * CGFloat(count) / CGFloat(max(1, maxCount))))
+                }
+            }
+            .frame(height: 6)
+        }
+    }
+
+    private func mixChip(_ label: String, _ count: Int) -> some View {
+        VStack(spacing: 2) {
+            Text("\(count)").font(.system(size: 16, weight: .heavy)).foregroundColor(palette.inkPrimary)
+            Text(label).font(.system(size: 11)).foregroundColor(palette.inkMuted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(palette.bgSubtle))
     }
 
     private func academyCard(_ title: String, _ body: String) -> some View {
@@ -292,9 +444,36 @@ struct CreatorStudioView: View {
         loading = true
         defer { loading = false }
         if let res = await KruzBackendClient.shared.fetchMyAnalytics(range: range) {
-            remoteTotals = res["totals"] as? [String: Any]
+            remoteTotals = (res["totals"] as? [String: Any]) ?? res
+            remoteDeltas = res["deltas"] as? [String: Any]
+            remoteBreakdown = res["content_breakdown"] as? [String: Any]
             if let arr = res["series"] as? [[String: Any]] {
-                seriesPoints = arr.map { ($0["views"] as? Double) ?? Double(($0["views"] as? Int) ?? 0) }
+                seriesPoints = arr.map {
+                    let imp = doubleVal($0, "impressions", fallback: doubleVal($0, "views"))
+                    return imp
+                }
+            } else {
+                seriesPoints = []
+            }
+            if let tpArr = res["top_posts"] as? [[String: Any]] {
+                topPosts = tpArr.compactMap { row in
+                    guard let id = row["id"] as? String else { return nil }
+                    return TopPostAnalyticsItem(
+                        id: id,
+                        kind: (row["kind"] as? String) ?? "pulse",
+                        title: row["title"] as? String,
+                        body: (row["body"] as? String) ?? "",
+                        views: intVal(row, "views", fallback: intVal(row, "impressions")),
+                        likes: intVal(row, "likes"),
+                        replies: intVal(row, "replies"),
+                        reposts: intVal(row, "reposts"),
+                        bookmarks: intVal(row, "bookmarks"),
+                        engagements: intVal(row, "engagements"),
+                        createdAt: (row["created_at"] as? String) ?? ""
+                    )
+                }
+            } else {
+                topPosts = []
             }
         }
     }

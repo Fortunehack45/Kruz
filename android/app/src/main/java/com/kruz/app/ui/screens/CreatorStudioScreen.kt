@@ -145,6 +145,7 @@ fun CreatorStudioScreen(
     onSendTraderChat: (String, String) -> Unit,
     onOpenWallet: () -> Unit,
     onOpenPremium: () -> Unit,
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     onUseIdea: (String) -> Unit,
     drafts: List<PostDraftItem> = emptyList(),
     scheduledPosts: List<ScheduledPostItem> = emptyList(),
@@ -180,13 +181,18 @@ fun CreatorStudioScreen(
     val localBookmarks = remember(posts) { posts.count { it.bookmarked } }
 
     var remoteTotals by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var remoteDeltas by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var remoteBreakdown by remember { mutableStateOf<org.json.JSONObject?>(null) }
+    var remoteTopPosts by remember { mutableStateOf<List<com.kruz.app.model.TopPostAnalyticsItem>>(emptyList()) }
     var remoteSeries by remember { mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
 
     LaunchedEffect(range, posts.size) {
         if (KruzSupabaseClient.isSignedIn) {
             val res = KruzSupabaseClient.fetchMyAnalytics(range).getOrNull()
             if (res != null) {
-                remoteTotals = res.optJSONObject("totals")
+                remoteTotals = res.optJSONObject("totals") ?: res
+                remoteDeltas = res.optJSONObject("deltas")
+                remoteBreakdown = res.optJSONObject("content_breakdown")
                 val arr = res.optJSONArray("series")
                 remoteSeries = buildList {
                     if (arr != null) {
@@ -195,19 +201,57 @@ fun CreatorStudioScreen(
                         }
                     }
                 }
+                val tpArr = res.optJSONArray("top_posts")
+                remoteTopPosts = buildList {
+                    if (tpArr != null) {
+                        for (i in 0 until tpArr.length()) {
+                            tpArr.optJSONObject(i)?.let { o ->
+                                add(
+                                    com.kruz.app.model.TopPostAnalyticsItem(
+                                        id = o.optString("id"),
+                                        kind = o.optString("kind", "pulse"),
+                                        title = o.optString("title").takeIf { it.isNotBlank() && it != "null" },
+                                        body = o.optString("body", ""),
+                                        views = o.optInt("views", o.optInt("impressions", 0)),
+                                        likes = o.optInt("likes", 0),
+                                        replies = o.optInt("replies", 0),
+                                        reposts = o.optInt("reposts", 0),
+                                        bookmarks = o.optInt("bookmarks", 0),
+                                        engagements = o.optInt("engagements", 0),
+                                        engagementRate = o.optDouble("engagement_rate", 0.0),
+                                        mediaUrl = o.optString("media_url").takeIf { it.isNotBlank() && it != "null" },
+                                        createdAt = o.optString("created_at", ""),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    val views = remoteTotals?.optInt("views", localViews) ?: localViews
+    val views = remoteTotals?.optInt("impressions", remoteTotals?.optInt("views", localViews) ?: localViews) ?: localViews
     val likes = remoteTotals?.optInt("likes", localLikes) ?: localLikes
     val replies = remoteTotals?.optInt("replies", localReplies) ?: localReplies
     val reposts = remoteTotals?.optInt("reposts", localReposts) ?: localReposts
-    val visits = 0
+    val visits = remoteTotals?.optInt("profile_visits", 0) ?: 0
+    val newFollowers = remoteTotals?.optInt("new_followers", 0) ?: 0
+    val detailExpands = remoteTotals?.optInt("detail_expands", 0) ?: 0
+    val linkClicks = remoteTotals?.optInt("link_clicks", 0) ?: 0
     val followers = remoteTotals?.optInt("followers", followersCount) ?: followersCount
     val bookmarks = remoteTotals?.optInt("bookmarks", localBookmarks) ?: localBookmarks
-    val engTotal = likes + replies + reposts
-    val engPct = if (views > 0) KruzRustEngine.engagementRatePct(likes, replies, reposts, views) else 0.0
+    val engTotal = remoteTotals?.optInt("engagements", likes + replies + reposts + bookmarks + detailExpands + linkClicks)
+        ?: (likes + replies + reposts + bookmarks)
+    val engPct = if (remoteTotals != null && remoteTotals!!.has("engagement_rate")) {
+        remoteTotals!!.optDouble("engagement_rate", 0.0)
+    } else if (views > 0) {
+        KruzRustEngine.engagementRatePct(likes, replies, reposts, views)
+    } else 0.0
+    val viewsDeltaPct = remoteDeltas?.takeIf { !it.isNull("views_pct") }?.optDouble("views_pct")
+    val engDeltaPct = remoteDeltas?.takeIf { !it.isNull("engagements_pct") }?.optDouble("engagements_pct")
+    val visitsDeltaPct = remoteDeltas?.takeIf { !it.isNull("profile_visits_pct") }?.optDouble("profile_visits_pct")
+    val newFolDeltaPct = remoteDeltas?.takeIf { !it.isNull("new_followers_pct") }?.optDouble("new_followers_pct")
     val verified = currentTier != SubscriptionTier.FREE
 
     val bucketCount = when (range) {
@@ -268,15 +312,19 @@ fun CreatorStudioScreen(
         if (remoteSeries.size >= 2) {
             when (analyticsMetric) {
                 "engagements" -> remoteSeries.map { it.optDouble("engagements", 0.0).toFloat() }
-                "visits" -> List(remoteSeries.size) { 0f }
-                "followers" -> List(remoteSeries.size) { followers.toFloat() }
-                else -> remoteSeries.map { it.optDouble("views", 0.0).toFloat() }
+                "visits" -> remoteSeries.map { it.optDouble("profile_visits", 0.0).toFloat() }
+                "followers" -> remoteSeries.map { it.optDouble("new_followers", 0.0).toFloat() }
+                "likes" -> remoteSeries.map { it.optDouble("likes", 0.0).toFloat() }
+                "replies" -> remoteSeries.map { it.optDouble("replies", 0.0).toFloat() }
+                "reposts" -> remoteSeries.map { it.optDouble("reposts", 0.0).toFloat() }
+                "bookmarks" -> remoteSeries.map { it.optDouble("bookmarks", 0.0).toFloat() }
+                else -> remoteSeries.map { it.optDouble("impressions", it.optDouble("views", 0.0)).toFloat() }
             }
         } else {
             when (analyticsMetric) {
                 "engagements" -> MutableList(bucketCount) { 0f }.also { if (posts.isNotEmpty()) it[bucketCount - 1] = engTotal.toFloat() }
-                "visits" -> List(bucketCount) { 0f }
-                "followers" -> List(bucketCount) { followers.toFloat() }
+                "visits" -> MutableList(bucketCount) { 0f }.also { it[bucketCount - 1] = visits.toFloat() }
+                "followers" -> MutableList(bucketCount) { 0f }.also { it[bucketCount - 1] = newFollowers.toFloat() }
                 else -> reachCurve
             }
         }
@@ -284,14 +332,26 @@ fun CreatorStudioScreen(
     val activeHeadline = when (analyticsMetric) {
         "engagements" -> String.format("%,d", engTotal)
         "visits" -> String.format("%,d", visits)
-        "followers" -> String.format("%,d", followers)
+        "followers" -> String.format("%,d", newFollowers)
+        "likes" -> String.format("%,d", likes)
+        "replies" -> String.format("%,d", replies)
+        "reposts" -> String.format("%,d", reposts)
+        "bookmarks" -> String.format("%,d", bookmarks)
         else -> when {
             views >= 1_000_000 -> String.format("%.2fM", views / 1_000_000.0)
             views >= 1_000 -> String.format("%.1fK", views / 1000.0)
             else -> String.format("%,d", views)
         }
     }
-    val activeDelta = if (views > 0 || engTotal > 0) range else "No data yet"
+    val activeDeltaPct = when (analyticsMetric) {
+        "engagements" -> engDeltaPct
+        "visits" -> visitsDeltaPct
+        "followers" -> newFolDeltaPct
+        else -> viewsDeltaPct
+    }
+    val activeDelta = activeDeltaPct?.let { pct ->
+        "${if (pct >= 0) "+" else ""}${String.format("%.1f%%", pct)} vs prev"
+    } ?: if (views > 0 || engTotal > 0 || visits > 0) range else "No data yet"
 
     val title = when (view) {
         "analytics" -> "Account Analytics"
@@ -712,8 +772,12 @@ fun CreatorStudioScreen(
                                         listOf(
                                             "impressions" to "Impressions",
                                             "engagements" to "Engagements",
-                                            "visits" to "Visits",
-                                            "followers" to "Followers",
+                                            "visits" to "Profile visits",
+                                            "followers" to "New followers",
+                                            "likes" to "Likes",
+                                            "replies" to "Replies",
+                                            "reposts" to "Reposts",
+                                            "bookmarks" to "Saves",
                                         ).forEach { (id, lbl) ->
                                             val active = analyticsMetric == id
                                             Text(
@@ -782,45 +846,68 @@ fun CreatorStudioScreen(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    BentoMetricCard("Engagement rate", String.format("%.1f%%", engPct), range, Modifier.weight(1f))
-                                    BentoMetricCard("Engagements", String.format("%,d", engTotal), range, Modifier.weight(1f))
+                                    BentoMetricCard("Engagement rate", String.format("%.1f%%", engPct), engDeltaPct?.let { "${if (it >= 0) "+" else ""}${String.format("%.1f%%", it)}" } ?: range, Modifier.weight(1f))
+                                    BentoMetricCard("Engagements", String.format("%,d", engTotal), engDeltaPct?.let { "${if (it >= 0) "+" else ""}${String.format("%.1f%%", it)}" } ?: range, Modifier.weight(1f))
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    BentoMetricCard("Profile visits", String.format("%,d", visits), range, Modifier.weight(1f))
-                                    BentoMetricCard("Followers", String.format("%,d", followers), range, Modifier.weight(1f))
+                                    BentoMetricCard("Profile visits", String.format("%,d", visits), visitsDeltaPct?.let { "${if (it >= 0) "+" else ""}${String.format("%.1f%%", it)}" } ?: range, Modifier.weight(1f))
+                                    BentoMetricCard("New followers", String.format("%,d", newFollowers), newFolDeltaPct?.let { "${if (it >= 0) "+" else ""}${String.format("%.1f%%", it)}" } ?: range, Modifier.weight(1f))
                                 }
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(p.bgSubtle)
-                                            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 13.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text("Bookmarks", color = p.inkMuted, fontSize = 12.sp)
-                                        Text(String.format("%,d", bookmarks), color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    BentoMetricCard("Detail expands", String.format("%,d", detailExpands), range, Modifier.weight(1f))
+                                    BentoMetricCard("Link clicks", String.format("%,d", linkClicks), range, Modifier.weight(1f))
+                                }
+                                // Engagement Breakdown Mini Bars
+                                val maxEng = maxOf(1, likes, replies, reposts, bookmarks)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                                ) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Engagement breakdown", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                        val totalPostsPub = remoteBreakdown?.optInt("posts_count", 0) ?: posts.size
+                                        Text("$totalPostsPub published", color = p.inkMuted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(p.bgSubtle)
-                                            .border(1.dp, p.borderHairline, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 13.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text("Replies", color = p.inkMuted, fontSize = 12.sp)
-                                        Text(String.format("%,d", replies), color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    listOf(
+                                        Triple("Likes", likes, p.brand),
+                                        Triple("Replies", replies, p.emerald),
+                                        Triple("Reposts", reposts, Color(0xFF3B82F6)),
+                                        Triple("Bookmarks", bookmarks, Color(0xFFA855F7)),
+                                    ).forEach { (lbl, cnt, barColor) ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text(lbl, color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                                Text(String.format("%,d", cnt), color = p.inkPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Box(modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(p.bgCard)) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth((cnt.toFloat() / maxEng).coerceIn(if (cnt > 0) 0.04f else 0f, 1f))
+                                                        .fillMaxHeight()
+                                                        .clip(CircleShape)
+                                                        .background(barColor),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (remoteBreakdown != null) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = p.borderHairline, modifier = Modifier.padding(top = 2.dp))
+                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Pulse: ${remoteBreakdown!!.optInt("pulse_count", 0)}", color = p.inkMuted, fontSize = 11.5.sp)
+                                            Text("Squads: ${remoteBreakdown!!.optInt("squad_count", 0)}", color = p.inkMuted, fontSize = 11.5.sp)
+                                            Text("Reels: ${remoteBreakdown!!.optInt("reel_count", 0)}", color = p.inkMuted, fontSize = 11.5.sp)
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // Top Performing Posts Cards
+                        // Real Owner Top Performing Posts Cards (tap to open Post Analytics)
                         item {
                             Text(
                                 "Top performing posts",
@@ -830,32 +917,56 @@ fun CreatorStudioScreen(
                                 modifier = Modifier.padding(start = 2.dp, top = 4.dp),
                             )
                         }
-                        items(marketAssets.take(3), key = { "top-${it.id}" }) { a ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(p.bgSubtle)
-                                    .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
-                                    .clickable { selectedAssetId = a.id; view = "market" }
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(a.postSnippet, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text("${String.format("%.1fK", a.views / 1000.0)} views · ${a.holders} holders", color = p.inkMuted, fontSize = 11.5.sp)
-                                }
+                        if (remoteTopPosts.isEmpty()) {
+                            item {
                                 Text(
-                                    a.ticker.removePrefix("$"),
-                                    color = p.brand,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(p.brand.copy(alpha = 0.14f))
-                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    "Publish posts in this period to see your top performers.",
+                                    color = p.inkMuted,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                                 )
+                            }
+                        } else {
+                            items(remoteTopPosts, key = { "top-${it.id}" }) { tp ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(p.bgSubtle)
+                                        .border(1.dp, p.borderHairline, RoundedCornerShape(16.dp))
+                                        .clickable(enabled = onOpenPostAnalytics != null) { onOpenPostAnalytics?.invoke(tp.id) }
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            tp.title?.takeIf { it.isNotBlank() } ?: tp.body.ifBlank { "(Media ${tp.kind})" },
+                                            color = p.inkPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            lineHeight = 19.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "${tp.kind.replaceFirstChar { it.uppercase() }} · ${String.format("%,d", tp.views)} views · ${tp.engagements} eng (${String.format("%.1f%%", tp.engagementRate)})",
+                                            color = p.inkMuted,
+                                            fontSize = 11.5.sp,
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(KruzIcons.ChartBar, contentDescription = null, tint = p.brand, modifier = Modifier.size(13.dp))
+                                        Text("Stats", color = p.inkPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }

@@ -20,7 +20,9 @@ import {
   VideoCamera,
   X,
 } from '@phosphor-icons/react';
-import type { CommunityItem, PostDraftItem, PostMediaItem, PulsePost, ScheduledPostItem, UserProfile } from '../types';
+import type { CommunityFlair, CommunityItem, PostDraftItem, PostMediaItem, PulsePost, ScheduledPostItem, UserProfile } from '../types';
+import { listCommunityFlairs } from '../services/kruzApi';
+import { FlairPickerModal, FlairPill, ManageCommunityFlairsModal } from './CommunityFlairModals';
 import { Avatar } from './Avatar';
 import { AffiliateBadge, VerifiedSeal } from './Icons';
 import { MediaGrid } from './MediaGrid';
@@ -36,8 +38,6 @@ const SOUNDS = [
 ];
 
 const COMMUNITIES: { id: string; label: string; bg: string; mono: string }[] = [];
-
-const FLAIRS = ['Discussion', 'Question', 'Resources', 'Advice', 'Mask Mode'];
 
 interface ComposeThreadDraft {
   id: string;
@@ -71,7 +71,7 @@ interface ComposeModalProps {
     },
   ) => void;
   onCreateReel: (caption: string, soundTitle: string, posterUrl: string, isLivePk: boolean, scheduledForIso?: string | null) => void;
-  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[], scheduledForIso?: string | null) => void;
+  onCreateSquad: (community: string, color: string, title: string, body: string, flair: string, maskMode: boolean, imageUrl?: string, mediaItems?: PostMediaItem[], scheduledForIso?: string | null, flairId?: string | null) => void;
   onSaveDraft?: (draft: Partial<PostDraftItem> & { id?: string }) => Promise<PostDraftItem | null> | void;
   onUpdateScheduled?: (
     postId: string,
@@ -84,6 +84,7 @@ interface ComposeModalProps {
       replyPolicy?: string;
       communitySlug?: string | null;
       flair?: string | null;
+      flairId?: string | null;
     },
   ) => Promise<void> | void;
   onOpenDraftsManager?: () => void;
@@ -267,10 +268,41 @@ export function ComposeModal({
         : '',
   );
   const [flair, setFlair] = useState(
-    initialDraft?.flair || editingScheduled?.flair || 'Discussion',
+    initialDraft?.flair || editingScheduled?.flair || '',
   );
+  const [selectedFlairId, setSelectedFlairId] = useState<string | null>(
+    initialDraft?.flair_id || editingScheduled?.flair_id || null,
+  );
+  const [commFlairs, setCommFlairs] = useState<CommunityFlair[]>([]);
+  const [commRequireFlair, setCommRequireFlair] = useState(false);
+  const [commIsMod, setCommIsMod] = useState(false);
+  const [showFlairPicker, setShowFlairPicker] = useState(false);
+  const [showManageFlairs, setShowManageFlairs] = useState(false);
   const [maskMode, setMaskMode] = useState(
     Boolean(initialDraft?.anonymous_mask || editingScheduled?.anonymous_mask),
+  );
+  useEffect(() => {
+    if (mode !== 'squad' || !selectedCommSlug) return;
+    let active = true;
+    void listCommunityFlairs(selectedCommSlug).then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setCommFlairs(res.flairs);
+        setCommRequireFlair(res.requirePostFlair);
+        setCommIsMod(res.isAdmin);
+      } else {
+        setCommFlairs([]);
+        setCommRequireFlair(Boolean(communities.find((c) => c.slug === selectedCommSlug)?.requirePostFlair));
+        setCommIsMod(Boolean(communities.find((c) => c.slug === selectedCommSlug)?.isAdmin));
+      }
+    });
+    return () => { active = false; };
+  }, [mode, selectedCommSlug, communities]);
+  const selectedFlairObj = commFlairs.find((f) => f.id === selectedFlairId)
+    || (flair ? commFlairs.find((f) => f.name.toLowerCase() === flair.trim().toLowerCase()) : undefined)
+    || null;
+  const needsRequiredFlair = Boolean(
+    mode === 'squad' && commRequireFlair && !maskMode && !selectedFlairId && !flair.trim(),
   );
   const [squadMedia, setSquadMedia] = useState<PostMediaItem[]>(
     initialDraft?.kind === 'squad'
@@ -345,7 +377,7 @@ export function ComposeModal({
       ? (threadItems.some((it) => it.text.trim().length > 0 || it.mediaItems.length > 0) || Boolean(quotedPost)) &&
         threadItems.every((it) => it.text.length <= maxChars)
       : mode === 'squad'
-        ? squadTitle.trim().length > 0 && selectedComm !== null
+        ? squadTitle.trim().length > 0 && selectedComm !== null && !needsRequiredFlair
         : reelReady || reelCaption.trim().length > 0;
 
   const submit = async () => {
@@ -363,6 +395,7 @@ export function ComposeModal({
         replyPolicy,
         communitySlug: mode === 'squad' ? selectedComm?.slug : null,
         flair: mode === 'squad' ? (maskMode ? 'Anonymous' : flair) : null,
+        flairId: mode === 'squad' ? (maskMode ? null : (selectedFlairObj?.id ?? selectedFlairId)) : null,
       });
       onClose();
       return;
@@ -412,16 +445,22 @@ export function ComposeModal({
         onToast('Create a community in Squads first');
         return;
       }
+      if (needsRequiredFlair) {
+        setShowFlairPicker(true);
+        onToast(`Select a tag for ${selectedComm.slug}`);
+        return;
+      }
       onCreateSquad(
         selectedComm.slug,
         selectedComm.accentColor || '#FF5A36',
         squadTitle.trim(),
         squadBody.trim(),
-        maskMode ? 'Anonymous' : flair,
+        maskMode ? 'Anonymous' : (selectedFlairObj?.name || flair),
         maskMode,
         squadMedia[0]?.url,
         squadMedia.length ? squadMedia : undefined,
         schedIso,
+        maskMode ? null : (selectedFlairObj?.id ?? selectedFlairId),
       );
       onClose();
     } else {
@@ -465,7 +504,8 @@ export function ComposeModal({
             : [{ text: reelCaption, media_items: reelVideoUrl ? [{ url: reelVideoUrl, type: 'video' }] : [] }],
       title: mappedKind === 'squad' ? squadTitle.trim() || null : null,
       community_slug: mappedKind === 'squad' ? selectedComm?.slug || null : null,
-      flair: mappedKind === 'squad' ? flair : null,
+      flair: mappedKind === 'squad' ? (selectedFlairObj?.name || flair || null) : null,
+      flair_id: mappedKind === 'squad' ? (selectedFlairObj?.id ?? selectedFlairId) : null,
       anonymous_mask: mappedKind === 'squad' ? maskMode : false,
       poll_json: validPolls.length >= 2 ? { options: validPolls.map((label, i) => ({ id: `opt-${i}`, label, votes: 0 })) } : null,
       reply_policy: replyPolicy,
@@ -1269,7 +1309,12 @@ export function ComposeModal({
                   <button
                     key={c.slug}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 6px', textAlign: 'left' }}
-                    onClick={() => { setSelectedCommSlug(c.slug); setShowCommPicker(false); }}
+                    onClick={() => {
+                      setSelectedCommSlug(c.slug);
+                      setSelectedFlairId(null);
+                      setFlair('');
+                      setShowCommPicker(false);
+                    }}
                   >
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9, fontWeight: 600, fontSize: 14 }}>
                       <span className="r-comm-avatar" style={{ background: c.accentColor || '#FF5A36' }}>
@@ -1289,21 +1334,54 @@ export function ComposeModal({
               onChange={(e) => setSquadTitle(e.target.value)}
             />
 
-            <div className="h-scroll" style={{ gap: 6 }}>
-              {FLAIRS.map((f) => (
-                <button
-                  key={f}
-                  className={`r-chip ${flair === f ? 'active' : ''}`}
-                  style={{ height: 30, fontSize: 12.5 }}
-                  onClick={() => {
-                    setFlair(f);
-                    if (f === 'Mask Mode') setMaskMode(true);
-                  }}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
+            {selectedComm && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2, marginBottom: 4 }}>
+                {selectedFlairObj || flair.trim() ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <FlairPill
+                      name={selectedFlairObj?.name || flair.trim()}
+                      bgColor={selectedFlairObj?.bg_color}
+                      textColor={selectedFlairObj?.text_color}
+                      emoji={selectedFlairObj?.emoji}
+                      modOnly={selectedFlairObj?.mod_only}
+                      onClick={() => setShowFlairPicker(true)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => { setSelectedFlairId(null); setFlair(''); }}
+                      aria-label="Clear tag"
+                      style={{ fontSize: 12, color: 'var(--ink-muted)', padding: '2px 5px', cursor: 'pointer' }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowFlairPicker(true)}
+                    className="r-chip"
+                    style={{
+                      height: 30,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      border: needsRequiredFlair ? '1px solid var(--brand)' : undefined,
+                      color: needsRequiredFlair ? 'var(--brand)' : undefined,
+                    }}
+                  >
+                    + Add flair &amp; tag{commRequireFlair && !maskMode ? ' (required)' : ''}
+                  </button>
+                )}
+                {(commIsMod || selectedComm.isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowManageFlairs(true)}
+                    style={{ fontSize: 12, fontWeight: 700, color: 'var(--brand)', padding: '2px 4px', cursor: 'pointer' }}
+                  >
+                    Manage tags
+                  </button>
+                )}
+              </div>
+            )}
 
             <textarea
               className="composer-textarea"
@@ -1650,6 +1728,48 @@ export function ComposeModal({
       )}
 
       {scheduleSheetOverlay}
+
+      {showFlairPicker && selectedComm && (
+        <FlairPickerModal
+          communitySlug={selectedComm.slug}
+          flairs={commFlairs}
+          selectedFlairId={selectedFlairObj?.id ?? selectedFlairId}
+          requirePostFlair={commRequireFlair && !maskMode}
+          isAdmin={Boolean(commIsMod || selectedComm.isAdmin)}
+          onSelect={(f) => {
+            if (!f) {
+              setSelectedFlairId(null);
+              setFlair('');
+            } else {
+              setSelectedFlairId(f.id);
+              setFlair(f.name);
+            }
+          }}
+          onOpenManage={() => {
+            setShowFlairPicker(false);
+            setShowManageFlairs(true);
+          }}
+          onClose={() => setShowFlairPicker(false)}
+        />
+      )}
+
+      {showManageFlairs && selectedComm && (
+        <ManageCommunityFlairsModal
+          communitySlug={selectedComm.slug}
+          initialFlairs={commFlairs}
+          initialRequirePostFlair={commRequireFlair}
+          onUpdated={(nextFlairs, nextReq) => {
+            setCommFlairs(nextFlairs);
+            setCommRequireFlair(nextReq);
+            if (selectedFlairId && !nextFlairs.some((f) => f.id === selectedFlairId)) {
+              setSelectedFlairId(null);
+              setFlair('');
+            }
+          }}
+          onToast={onToast}
+          onClose={() => setShowManageFlairs(false)}
+        />
+      )}
     </div>
   );
 }

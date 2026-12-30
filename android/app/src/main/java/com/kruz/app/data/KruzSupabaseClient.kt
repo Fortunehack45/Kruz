@@ -982,7 +982,7 @@ object KruzSupabaseClient {
     }
 
     suspend fun fetchCommunities(limit: Int = 60): JSONArray =
-        fetchTable("communities", "select=slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,creator_id,members_count&order=members_count.desc&limit=$limit")
+        fetchTable("communities", "select=slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,require_post_flair,creator_id,members_count&order=members_count.desc&limit=$limit")
 
     suspend fun fetchPublicGroups(limit: Int = 40): JSONArray =
         fetchTable("conversations", "select=id,title,description,avatar_url,banner_url,accent_color,invite_code,members_count,is_public&kind=eq.group&is_public=eq.true&order=members_count.desc&limit=$limit")
@@ -1087,6 +1087,7 @@ object KruzSupabaseClient {
         body: String = "",
         communitySlug: String? = null,
         flair: String? = null,
+        flairId: String? = null,
         replyPolicy: String = "everyone",
         mediaUrls: List<String> = emptyList(),
         threadItems: List<com.kruz.app.model.DraftThreadItemPayload> = emptyList(),
@@ -1141,6 +1142,7 @@ object KruzSupabaseClient {
                 .put("title", title?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
                 .put("community_slug", communitySlug?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
                 .put("flair", flair?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+                .put("flair_id", flairId?.trim()?.takeIf { Regex("^[0-9a-fA-F-]{36}$").matches(it) } ?: JSONObject.NULL)
                 .put("reply_policy", com.kruz.app.model.PostDraftItem.normalizeDraftReplyPolicy(replyPolicy))
                 .put("media_json", mediaJsonArr)
                 .put("poll_json", pollJson ?: JSONObject.NULL)
@@ -1587,7 +1589,8 @@ object KruzSupabaseClient {
         if (clean.isBlank() || !clean.contains("@")) return@withContext false
         runCatching {
             val body = JSONObject().put("email", clean).toString()
-            val res = request("POST", "$SUPABASE_URL/auth/v1/recover", body, null)
+            val redirect = URLEncoder.encode("https://app.kruzsocial.xyz?reset_password=1", "UTF-8")
+            val res = request("POST", "$SUPABASE_URL/auth/v1/recover?redirect_to=$redirect", body, null)
             res.first in 200..299
         }.getOrDefault(false)
     }
@@ -2407,6 +2410,122 @@ object KruzSupabaseClient {
     suspend fun fetchMyAnalytics(range: String = "28D"): Result<JSONObject> = rpc(
         "fetch_my_analytics",
         JSONObject().put("p_range", range),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun fetchPostAnalytics(postId: String): Result<com.kruz.app.model.PostAnalyticsModel> = rpc(
+        "fetch_post_analytics",
+        JSONObject().put("p_post_id", postId),
+    ).mapCatching { com.kruz.app.model.PostAnalyticsModel.fromJson(JSONObject(it)) }
+
+    suspend fun recordPostAnalyticsEvent(postId: String, kind: String) {
+        if (!isSignedIn || postId.isBlank()) return
+        if (!Regex("^[0-9a-fA-F-]{36}$").matches(postId)) return
+        runCatching {
+            rpc(
+                "record_post_analytics_event",
+                JSONObject().put("p_post_id", postId).put("p_kind", kind),
+            )
+        }
+    }
+
+    suspend fun listProfileReplies(handle: String, limit: Int = 40): List<com.kruz.app.model.ProfileReplyThreadItem> =
+        withContext(Dispatchers.IO) {
+            val clean = handle.trim().removePrefix("@")
+            if (clean.isEmpty()) return@withContext emptyList()
+            rpc(
+                "list_profile_replies",
+                JSONObject().put("p_handle", clean).put("p_limit", limit.coerceIn(1, 100)),
+            ).getOrNull()?.let { raw ->
+                runCatching {
+                    val arr = JSONArray(raw)
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { com.kruz.app.model.ProfileReplyThreadItem.fromJson(it)?.let(::add) }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+        }
+
+    data class CommunityFlairsResult(
+        val communitySlug: String,
+        val requirePostFlair: Boolean,
+        val isAdmin: Boolean,
+        val flairs: List<com.kruz.app.model.CommunityFlairItem>,
+    )
+
+    suspend fun listCommunityFlairs(slug: String): Result<CommunityFlairsResult> = rpc(
+        "list_community_flairs",
+        JSONObject().put("p_community_slug", slug),
+    ).mapCatching { raw ->
+        val obj = JSONObject(raw)
+        if (!obj.optBoolean("ok", false)) throw IllegalStateException(obj.optString("error", "Could not load tags"))
+        val arr = obj.optJSONArray("flairs") ?: JSONArray()
+        val list = buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(com.kruz.app.model.CommunityFlairItem.fromJson(it)) }
+            }
+        }
+        CommunityFlairsResult(
+            communitySlug = obj.optString("community_slug", slug),
+            requirePostFlair = obj.optBoolean("require_post_flair", false),
+            isAdmin = obj.optBoolean("is_admin", false),
+            flairs = list,
+        )
+    }
+
+    suspend fun createCommunityFlair(
+        slug: String,
+        name: String,
+        bgColor: String = "#FF4F04",
+        textColor: String = "#FFFFFF",
+        emoji: String? = null,
+        modOnly: Boolean = false,
+    ): Result<com.kruz.app.model.CommunityFlairItem> = rpc(
+        "create_community_flair",
+        JSONObject()
+            .put("p_community_slug", slug)
+            .put("p_name", name)
+            .put("p_bg_color", bgColor)
+            .put("p_text_color", textColor)
+            .put("p_emoji", emoji ?: JSONObject.NULL)
+            .put("p_mod_only", modOnly),
+    ).mapCatching { raw ->
+        val obj = JSONObject(raw)
+        com.kruz.app.model.CommunityFlairItem.fromJson(obj.getJSONObject("flair"))
+    }
+
+    suspend fun updateCommunityFlair(
+        flairId: String,
+        name: String? = null,
+        bgColor: String? = null,
+        textColor: String? = null,
+        emoji: String? = null,
+        modOnly: Boolean? = null,
+    ): Result<com.kruz.app.model.CommunityFlairItem> = rpc(
+        "update_community_flair",
+        JSONObject()
+            .put("p_flair_id", flairId)
+            .put("p_name", name ?: JSONObject.NULL)
+            .put("p_bg_color", bgColor ?: JSONObject.NULL)
+            .put("p_text_color", textColor ?: JSONObject.NULL)
+            .put("p_emoji", emoji ?: JSONObject.NULL)
+            .put("p_mod_only", modOnly ?: JSONObject.NULL),
+    ).mapCatching { raw ->
+        val obj = JSONObject(raw)
+        com.kruz.app.model.CommunityFlairItem.fromJson(obj.getJSONObject("flair"))
+    }
+
+    suspend fun deleteCommunityFlair(flairId: String): Result<JSONObject> = rpc(
+        "delete_community_flair",
+        JSONObject().put("p_flair_id", flairId),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun setCommunityFlairSettings(slug: String, requirePostFlair: Boolean): Result<JSONObject> = rpc(
+        "set_community_flair_settings",
+        JSONObject()
+            .put("p_community_slug", slug)
+            .put("p_require_post_flair", requirePostFlair),
     ).mapCatching { JSONObject(it) }
 
     suspend fun registerPushToken(token: String, deviceLabel: String = android.os.Build.MODEL ?: "Android"): Boolean =

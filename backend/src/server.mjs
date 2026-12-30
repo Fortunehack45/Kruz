@@ -1174,6 +1174,45 @@ const server = http.createServer(async (req, res) => {
       return sendRpcResult(req, res, rpc, 'Could not load analytics.');
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/analytics/post') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const postId = (url.searchParams.get('postId') || url.searchParams.get('post_id') || '').trim();
+      if (!postId) return sendJson(req, res, 400, { ok: false, error: 'postId is required.' });
+      const rpc = await callSupabaseRpc('fetch_post_analytics', { p_post_id: postId }, auth.token);
+      return sendRpcResult(req, res, rpc, 'Could not load post analytics.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/analytics/event') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const postId = String(body.postId || body.post_id || '').trim();
+      const kind = String(body.kind || '').trim().toLowerCase();
+      if (!postId || !['detail_expand', 'profile_visit', 'link_click', 'follow'].includes(kind)) {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid analytics event payload.' });
+      }
+      const rpc = await callSupabaseRpc(
+        'record_post_analytics_event',
+        { p_post_id: postId, p_kind: kind },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not record analytics event.');
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/profile/replies') {
+      const handle = (url.searchParams.get('handle') || '').trim();
+      if (!handle) return sendJson(req, res, 400, { ok: false, error: 'handle is required.' });
+      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 40)));
+      const token = (req.headers.authorization || '').startsWith('Bearer ') ? (req.headers.authorization || '').slice(7).trim() : '';
+      const rpc = await callSupabaseRpc(
+        'list_profile_replies',
+        { p_handle: handle, p_limit: limit },
+        token || undefined,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not load profile replies.');
+    }
+
     // ─── Existing Public & User API Routes ─────────────────────────────────────
     if (req.method === 'GET' && url.pathname === '/v1/link-preview') {
       const target = url.searchParams.get('url') || '';
@@ -1622,6 +1661,80 @@ const server = http.createServer(async (req, res) => {
         auth.token,
       );
       return sendRpcResult(req, res, rpc, 'Could not update member role.');
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/communities/flairs') {
+      const slug = (url.searchParams.get('slug') || '').trim();
+      if (!slug) return sendJson(req, res, 400, { ok: false, error: 'slug is required.' });
+      const token = (req.headers.authorization || '').startsWith('Bearer ') ? (req.headers.authorization || '').slice(7).trim() : '';
+      const rpc = await callSupabaseRpc('list_community_flairs', { p_community_slug: slug }, token || undefined);
+      return sendRpcResult(req, res, rpc, 'Could not load community tags.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/communities/flairs') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'create_community_flair',
+        {
+          p_community_slug: body.slug || body.communitySlug,
+          p_name: body.name,
+          p_bg_color: body.bgColor || body.bg_color || '#FF4F04',
+          p_text_color: body.textColor || body.text_color || '#FFFFFF',
+          p_emoji: body.emoji ?? null,
+          p_mod_only: Boolean(body.modOnly ?? body.mod_only),
+        },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not create tag.');
+    }
+
+    if (req.method === 'PATCH' && url.pathname === '/v1/communities/flairs') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const flairId = body.id || body.flairId || body.flair_id;
+      if (!flairId) return sendJson(req, res, 400, { ok: false, error: 'Tag id is required.' });
+      const rpc = await callSupabaseRpc(
+        'update_community_flair',
+        {
+          p_flair_id: flairId,
+          p_name: body.name ?? null,
+          p_bg_color: body.bgColor ?? body.bg_color ?? null,
+          p_text_color: body.textColor ?? body.text_color ?? null,
+          p_emoji: body.emoji ?? null,
+          p_mod_only: typeof (body.modOnly ?? body.mod_only) === 'boolean' ? Boolean(body.modOnly ?? body.mod_only) : null,
+          p_sort_order: typeof (body.sortOrder ?? body.sort_order) === 'number' ? Number(body.sortOrder ?? body.sort_order) : null,
+        },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not update tag.');
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/v1/communities/flairs') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req).catch(() => ({}));
+      const flairId = (url.searchParams.get('id') || body.id || body.flairId || '').trim();
+      if (!flairId) return sendJson(req, res, 400, { ok: false, error: 'Tag id is required.' });
+      const rpc = await callSupabaseRpc('delete_community_flair', { p_flair_id: flairId }, auth.token);
+      return sendRpcResult(req, res, rpc, 'Could not delete tag.');
+    }
+
+    if (req.method === 'PATCH' && url.pathname === '/v1/communities/flair-settings') {
+      const auth = await requireUser(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req);
+      const rpc = await callSupabaseRpc(
+        'set_community_flair_settings',
+        {
+          p_community_slug: body.slug || body.communitySlug,
+          p_require_post_flair: Boolean(body.requirePostFlair ?? body.require_post_flair),
+        },
+        auth.token,
+      );
+      return sendRpcResult(req, res, rpc, 'Could not update tag settings.');
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/groups/members') {

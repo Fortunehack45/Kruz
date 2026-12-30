@@ -143,6 +143,7 @@ fun PulseFeedScreen(
     onDeletePost: (String) -> Unit = {},
     pinnedPostId: String? = null,
     onTogglePinPost: (String) -> Unit = {},
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     onSharePost: (PulsePostItem) -> Unit = {},
     onOpenShareSheet: (PulsePostItem) -> Unit = onSharePost,
     onToggleLike: (String) -> Unit,
@@ -655,14 +656,28 @@ fun PulseFeedScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(focalTime, color = p.inkMuted, fontSize = 12.5.sp)
+                            val isSelfFocal = focalReply == null && currentUserHandle.isNotBlank() && activePost.handle.equals(currentUserHandle, ignoreCase = true)
                             if (focalReply == null || focalViews > 0) {
-                                Text(
-                                    buildAnnotatedString {
-                                        withStyle(SpanStyle(color = p.inkSecondary, fontWeight = FontWeight.Bold)) { append(fmtCount(focalViews)) }
-                                        withStyle(SpanStyle(color = p.inkMuted)) { append(if (focalViews == 1) " view" else " views") }
+                                Row(
+                                    modifier = if (isSelfFocal && onOpenPostAnalytics != null) {
+                                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpenPostAnalytics(activePost.id) }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    } else {
+                                        Modifier
                                     },
-                                    fontSize = 12.5.sp,
-                                )
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    if (isSelfFocal && onOpenPostAnalytics != null) {
+                                        Icon(KruzIcons.ChartBar, contentDescription = "Post analytics", tint = p.inkSecondary, modifier = Modifier.size(14.dp))
+                                    }
+                                    Text(
+                                        buildAnnotatedString {
+                                            withStyle(SpanStyle(color = p.inkSecondary, fontWeight = FontWeight.Bold)) { append(fmtCount(focalViews)) }
+                                            withStyle(SpanStyle(color = p.inkMuted)) { append(if (focalViews == 1) " view" else " views") }
+                                        },
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
                             }
                         }
 
@@ -1640,6 +1655,7 @@ fun PulseFeedScreen(
                 onToggleBookmark = onToggleBookmark,
                 onOpenPostMarket = onOpenPostMarket,
                 onOpenShareSheet = onOpenShareSheet,
+                onOpenPostAnalytics = onOpenPostAnalytics,
                 onVotePoll = onVotePoll,
                 currentUserId = currentUserId,
                 activeSpaceId = activeSpaceId,

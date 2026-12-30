@@ -540,6 +540,9 @@ public struct SquadThreadItem: Identifiable, Hashable {
     public let campus: String
     public let timeAgo: String
     public let flair: String
+    public var flairId: String? = nil
+    public var flairColor: String? = nil
+    public var flairTextColor: String? = nil
     public let anonymousMask: Bool
     public var affiliatedOrg: String? = nil
     public var affiliatedOrgAvatarUrl: String? = nil
@@ -587,6 +590,115 @@ public struct CommunityItem: Identifiable, Hashable {
     public var joined: Bool = false
     public var isAdmin: Bool = false
     public var isPrivate: Bool = false
+    public var requirePostFlair: Bool = false
+}
+
+// MARK: - v80 Community Flairs, Profile Reply Threads & Analytics
+
+public struct CommunityFlairItem: Identifiable, Hashable {
+    public let id: String
+    public let communitySlug: String
+    public var name: String
+    public var bgColor: String
+    public var textColor: String
+    public var emoji: String? = nil
+    public var modOnly: Bool = false
+    public var sortOrder: Int = 0
+}
+
+public struct ProfileReplyAuthor: Hashable {
+    public var id: String? = nil
+    public var handle: String
+    public var displayName: String
+    public var avatarUrl: String? = nil
+    public var avatarShape: String = "circle"
+    public var accountTier: String = "free"
+    public var affiliatedOrg: String? = nil
+    public var affiliatedOrgAvatarUrl: String? = nil
+
+    public var isVerified: Bool { accountTier.lowercased() != "free" && !accountTier.isEmpty }
+    public var isOrg: Bool { accountTier.lowercased().hasPrefix("org_") }
+    public var isGov: Bool { accountTier.lowercased() == "gov_school" }
+    public var isSquare: Bool { isOrg && avatarShape.lowercased() == "square" }
+}
+
+public struct ProfileReplyThreadItem: Identifiable, Hashable {
+    public var id: String { replyId }
+    public let replyId: String
+    public let postId: String
+    public var parentCommentId: String? = nil
+    public var createdAt: String = ""
+    public var body: String = ""
+    public var mediaUrl: String? = nil
+    public var likesCount: Int = 0
+    public var repostsCount: Int = 0
+    public var bookmarksCount: Int = 0
+    public var quotesCount: Int = 0
+    public var author: ProfileReplyAuthor
+    public var parentPostKind: String = "pulse"
+    public var parentCommunitySlug: String? = nil
+    public var parentPostTitle: String? = nil
+    public var parentPostBody: String = ""
+    public var parentMediaUrl: String? = nil
+    public var parentCreatedAt: String = ""
+    public var parentDeleted: Bool = false
+    public var parentAuthor: ProfileReplyAuthor? = nil
+    public var parentCommentBody: String? = nil
+    public var parentCommentAuthor: ProfileReplyAuthor? = nil
+}
+
+public struct PostAnalyticsPoint: Identifiable, Hashable {
+    public var id: String { label }
+    public let label: String
+    public let views: Int
+    public let impressions: Int
+}
+
+public struct PostAnalyticsModel: Hashable {
+    public let postId: String
+    public let kind: String
+    public var title: String? = nil
+    public var body: String = ""
+    public var communitySlug: String? = nil
+    public var flair: String? = nil
+    public var flairColor: String? = nil
+    public var flairTextColor: String? = nil
+    public var createdAt: String = ""
+    public var publishedAt: String = ""
+    public var author: ProfileReplyAuthor
+    public var impressions: Int = 0
+    public var views: Int = 0
+    public var engagements: Int = 0
+    public var engagementRate: Double = 0
+    public var likes: Int = 0
+    public var upvotes: Int = 0
+    public var downvotes: Int = 0
+    public var score: Int = 0
+    public var replies: Int = 0
+    public var reposts: Int = 0
+    public var quotes: Int = 0
+    public var bookmarks: Int = 0
+    public var detailExpands: Int = 0
+    public var profileVisits: Int = 0
+    public var linkClicks: Int = 0
+    public var newFollowers: Int = 0
+    public var avgDwellSec: Double = 0
+    public var watchCompletions: Int = 0
+    public var series: [PostAnalyticsPoint] = []
+}
+
+public struct TopPostAnalyticsItem: Identifiable, Hashable {
+    public let id: String
+    public let kind: String
+    public var title: String? = nil
+    public var body: String = ""
+    public var views: Int = 0
+    public var likes: Int = 0
+    public var replies: Int = 0
+    public var reposts: Int = 0
+    public var bookmarks: Int = 0
+    public var engagements: Int = 0
+    public var createdAt: String = ""
 }
 
 // MARK: - VibeMatch
@@ -1430,6 +1542,7 @@ public struct PostDraftItem: Identifiable, Hashable {
     public var title: String? = nil
     public var communitySlug: String? = nil
     public var flair: String? = nil
+    public var flairId: String? = nil
     public var anonymousMask: Bool = false
     public var pollOptions: [String] = []
     public var pollDays: Int = 1
@@ -1465,6 +1578,7 @@ public struct ScheduledPostItem: Identifiable, Hashable {
     public var campus: String = DesignTokens.defaultCampus
     public var communitySlug: String? = nil
     public var flair: String? = nil
+    public var flairId: String? = nil
     public var anonymousMask: Bool = false
     public var replyPolicy: String = "everyone"
     public var subscriberOnly: Bool = false

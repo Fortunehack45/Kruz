@@ -97,6 +97,7 @@ public struct KruzRootView: View {
     @State private var spacePlaying = true
 
     @State private var activeMarketAsset: PostMarketAssetItem? = nil
+    @State private var activePostAnalyticsId: String? = nil
     @State private var shareTarget: (title: String, url: String, preview: String)? = nil
     @State private var tipTarget: (creatorId: String, handle: String, postId: String?)? = nil
 
@@ -625,6 +626,10 @@ public struct KruzRootView: View {
                             composeDraftTarget = nil
                             showCompose = true
                         },
+                        onOpenPostAnalytics: { pid in
+                            showCreatorStudio = false
+                            activePostAnalyticsId = pid
+                        },
                         onRefreshHydration: { Task { await refreshHydration() } },
                         onToast: showToast
                     )
@@ -671,6 +676,31 @@ public struct KruzRootView: View {
                         },
                         onToast: showToast
                     )
+                }
+                .sheet(isPresented: Binding(
+                    get: { activePostAnalyticsId != nil },
+                    set: { if !$0 { activePostAnalyticsId = nil } }
+                )) {
+                    if let pid = activePostAnalyticsId {
+                        PostAnalyticsView(
+                            palette: palette,
+                            postId: pid,
+                            onOpenPost: { targetId, kind in
+                                activePostAnalyticsId = nil
+                                showProfile = false
+                                if kind == "squad" {
+                                    activeTab = .squads
+                                    openSquadPostId = targetId
+                                } else if kind == "reel" {
+                                    openReelId = targetId
+                                    activeTab = .reels
+                                } else {
+                                    activeTab = .pulse
+                                    openPulsePostId = targetId
+                                }
+                            }
+                        )
+                    }
                 }
                 .sheet(isPresented: $showStoryComposer) {
                     KruzStoryComposerView(
@@ -835,6 +865,7 @@ public struct KruzRootView: View {
                 targetHandle: viewingProfileHandle,
                 isSelf: viewingProfileHandle == nil || viewingProfileHandle?.caseInsensitiveCompare(profile.handle) == .orderedSame,
                 posts: posts.filter { !target.isEmpty && $0.handle.caseInsensitiveCompare(target) == .orderedSame },
+                reels: reels.filter { !target.isEmpty && $0.creatorHandle.caseInsensitiveCompare(target) == .orderedSame },
                 marketAssets: marketAssets,
                 onBack: {
                     navBarHidden = false
@@ -860,6 +891,14 @@ public struct KruzRootView: View {
                 onOpenCommentTarget: { postId, commentId, postKind, commSlug in
                     showProfile = false
                     openContentTarget(postId: postId, commentId: commentId, postKind: postKind, communitySlug: commSlug)
+                },
+                onOpenReel: { rid in
+                    showProfile = false
+                    openReelId = rid
+                    activeTab = .reels
+                },
+                onOpenPostAnalytics: { pid in
+                    activePostAnalyticsId = pid
                 },
                 onOpenMarketAsset: { activeMarketAsset = $0 },
                 onOpenDmWithUser: { cid in
@@ -904,6 +943,7 @@ public struct KruzRootView: View {
                         openContentTarget(postId: pid, commentId: cid, postKind: q.parentPostKind, communitySlug: q.parentCommunitySlug)
                     },
                     onOpenProfile: { openProfileFor(handle: $0) },
+                    onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     onOpenPostMarket: { p in
                         if let asset = marketAssets.first(where: { $0.id == "pm-\(p.id)" }) {
                             activeMarketAsset = asset
@@ -968,6 +1008,8 @@ public struct KruzRootView: View {
                     campus: campus,
                     onOpenProfile: { openProfileFor(handle: $0) },
                     onOpenPostMarket: { _ in showCreatorStudio = true },
+                    onOpenPostAnalytics: { activePostAnalyticsId = $0 },
+                    currentUserHandle: profile.handle,
                     onShareThread: { sq in
                         shareTarget = ("Share Thread", KruzBackendClient.shared.postShareURL(sq.id), sq.title)
                     },
@@ -1008,6 +1050,7 @@ public struct KruzRootView: View {
                     rankingSignals: rankingSignals,
                     rankingEpoch: rankingEpoch,
                     onOpenProfile: { openProfileFor(handle: $0) },
+                    onOpenPostAnalytics: { activePostAnalyticsId = $0 },
                     onOpenPostMarket: { r in
                         if let asset = marketAssets.first(where: { $0.id == "pm-\(r.id)" }) {
                             activeMarketAsset = asset

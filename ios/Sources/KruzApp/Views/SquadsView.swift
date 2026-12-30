@@ -12,6 +12,8 @@ struct SquadsView: View {
     let campus: String
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (SquadThreadItem) -> Void = { _ in }
+    var onOpenPostAnalytics: ((String) -> Void)? = nil
+    var currentUserHandle: String = ""
     var onShareThread: (SquadThreadItem) -> Void = { _ in }
     var onRefresh: (() -> Void)? = nil
     var onToast: ((String) -> Void)? = nil
@@ -31,6 +33,7 @@ struct SquadsView: View {
     @State private var useMask = false
     @State private var crosspostTarget: SquadThreadItem? = nil
     @State private var openCommunitySlug: String? = nil
+    @State private var initialCommunityFlairFilter: String? = nil
     @State private var showCreateCommunity = false
     @State private var editingCommunity: CommunityItem? = nil
     @State private var lastOpenedPostId: String? = nil
@@ -73,12 +76,17 @@ struct SquadsView: View {
                     palette: palette,
                     community: $communitiesList[cIdx],
                     threads: $threads,
+                    initialFlairFilter: initialCommunityFlairFilter,
                     onOpenThread: { tid in
                         openCommunitySlug = nil
+                        initialCommunityFlairFilter = nil
                         openPostId = tid
                     },
                     onEditCommunity: { editingCommunity = communitiesList[cIdx] },
-                    onBack: { openCommunitySlug = nil },
+                    onBack: {
+                        openCommunitySlug = nil
+                        initialCommunityFlairFilter = nil
+                    },
                     onToast: { onToast?($0) }
                 )
                 .background(palette.bgCanvas)
@@ -100,6 +108,7 @@ struct SquadsView: View {
                     authorHandle: target?.author ?? "",
                     topics: inferPostTopics(topic: target?.flair, community: target?.community, body: "\(target?.title ?? "") \(target?.body ?? "")")
                 )
+                Task { await KruzBackendClient.shared.recordPostAnalyticsEvent(postId: pid, kind: "detail_expand") }
             }
             lastOpenedPostId = newId
         }
@@ -363,6 +372,20 @@ struct SquadsView: View {
                         .foregroundColor(palette.inkPrimary)
                         .multilineTextAlignment(.leading)
 
+                    if !val.flair.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && val.flair.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "null" {
+                        let isAnonFlair = val.anonymousMask || val.flair.lowercased() == "anonymous"
+                        KruzFlairPill(
+                            palette: palette,
+                            name: val.flair,
+                            bgColorHex: isAnonFlair ? "#FF4F04" : val.flairColor,
+                            textColorHex: isAnonFlair ? "#FFFFFF" : val.flairTextColor,
+                            onTap: {
+                                initialCommunityFlairFilter = val.flair
+                                openCommunitySlug = val.community
+                            }
+                        )
+                    }
+
                     if !val.body.isEmpty {
                         Text(val.body)
                             .font(.system(size: 14))
@@ -429,6 +452,22 @@ struct SquadsView: View {
                 .buttonStyle(.plain)
 
                 Spacer()
+
+                if !val.anonymousMask && !currentUserHandle.isEmpty && val.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
+                   let cb = onOpenPostAnalytics {
+                    Button { cb(val.id) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chart.bar")
+                            Text("\(val.views)")
+                        }
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(palette.inkSecondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .overlay(Capsule().stroke(palette.borderHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 Button {
                     item.wrappedValue.bookmarked.toggle()
@@ -602,13 +641,18 @@ struct SquadsView: View {
                                 Text("· \(p.timeAgo)").font(.system(size: 12)).foregroundColor(palette.inkMuted)
                             }
                             Spacer()
-                            Text(p.flair)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundColor(isAnonFlair ? palette.brand : palette.inkSecondary)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 3.5)
-                                .background(isAnonFlair ? palette.brand.opacity(0.14) : palette.bgCard)
-                                .clipShape(Capsule())
+                            if !p.flair.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && p.flair.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "null" {
+                                KruzFlairPill(
+                                    palette: palette,
+                                    name: p.flair,
+                                    bgColorHex: isAnonFlair ? "#FF4F04" : p.flairColor,
+                                    textColorHex: isAnonFlair ? "#FFFFFF" : p.flairTextColor,
+                                    onTap: {
+                                        initialCommunityFlairFilter = p.flair
+                                        openCommunitySlug = p.community
+                                    }
+                                )
+                            }
                         }
                         Text(p.title).font(.system(size: 19, weight: .bold)).foregroundColor(palette.inkPrimary)
                         if !p.body.isEmpty {
@@ -626,6 +670,19 @@ struct SquadsView: View {
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .padding(.horizontal, 11).frame(height: 34)
                                 .background(palette.bgCard).clipShape(Capsule())
+                            if !p.anonymousMask && !currentUserHandle.isEmpty && p.author.caseInsensitiveCompare(currentUserHandle) == .orderedSame,
+                               let cb = onOpenPostAnalytics {
+                                Button { cb(p.id) } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chart.bar")
+                                        Text("\(p.views)")
+                                    }
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .padding(.horizontal, 11).frame(height: 34)
+                                    .background(palette.bgCard).clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
                             Spacer()
                             Button { onShareThread(p) } label: {
                                 Image(systemName: "square.and.arrow.up")

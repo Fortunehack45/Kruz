@@ -48,6 +48,7 @@ interface CreatorStudioPageProps {
   onSendTraderChat: (assetId: string, text: string) => void;
   onOpenWallet: () => void;
   onOpenPremium: () => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onOpenDraftsScheduled?: () => void;
   draftsScheduledCount?: number;
   onUseIdea: (prompt: string) => void;
@@ -140,6 +141,7 @@ export function CreatorStudioPage({
   onSendTraderChat,
   onOpenWallet,
   onOpenPremium,
+  onOpenPostAnalytics,
   onOpenDraftsScheduled,
   draftsScheduledCount = 0,
   onUseIdea,
@@ -189,26 +191,95 @@ export function CreatorStudioPage({
 
   const [remoteTotals, setRemoteTotals] = useState<{
     views?: number;
+    impressions?: number;
     likes?: number;
     replies?: number;
     reposts?: number;
     bookmarks?: number;
     followers?: number;
+    profile_visits?: number;
+    new_followers?: number;
+    detail_expands?: number;
+    link_clicks?: number;
+    engagements?: number;
+    engagement_rate?: number;
   } | null>(null);
-  const [remoteSeries, setRemoteSeries] = useState<Array<{ label: string; views: number; engagements: number }>>([]);
+  const [remoteDeltas, setRemoteDeltas] = useState<{
+    views_pct?: number | null;
+    engagements_pct?: number | null;
+    profile_visits_pct?: number | null;
+    new_followers_pct?: number | null;
+  } | null>(null);
+  const [remoteBreakdown, setRemoteBreakdown] = useState<{
+    posts_count?: number;
+    pulse_count?: number;
+    squad_count?: number;
+    reel_count?: number;
+  } | null>(null);
+  const [remoteTopPosts, setRemoteTopPosts] = useState<Array<{
+    id: string;
+    kind: string;
+    title?: string | null;
+    body: string;
+    views: number;
+    likes: number;
+    replies: number;
+    reposts: number;
+    bookmarks: number;
+    engagements: number;
+    engagement_rate: number;
+  }>>([]);
+  const [remoteSeries, setRemoteSeries] = useState<Array<{
+    label: string;
+    views: number;
+    impressions: number;
+    engagements: number;
+    profile_visits: number;
+    new_followers: number;
+    likes: number;
+    replies: number;
+    reposts: number;
+    bookmarks: number;
+  }>>([]);
 
   useEffect(() => {
     let active = true;
     void supabase.rpc('fetch_my_analytics', { p_range: range }).then(({ data }) => {
       if (!active || !data || typeof data !== 'object') return;
       const d = data as Record<string, any>;
-      if (d.totals && typeof d.totals === 'object') setRemoteTotals(d.totals);
+      setRemoteTotals(d.totals && typeof d.totals === 'object' ? d.totals : d);
+      if (d.deltas && typeof d.deltas === 'object') setRemoteDeltas(d.deltas);
+      if (d.content_breakdown && typeof d.content_breakdown === 'object') setRemoteBreakdown(d.content_breakdown);
+      if (Array.isArray(d.top_posts)) {
+        setRemoteTopPosts(
+          d.top_posts.map((tp: any) => ({
+            id: String(tp.id || ''),
+            kind: String(tp.kind || 'pulse'),
+            title: tp.title || null,
+            body: String(tp.body || ''),
+            views: Number(tp.views ?? tp.impressions ?? 0),
+            likes: Number(tp.likes ?? 0),
+            replies: Number(tp.replies ?? 0),
+            reposts: Number(tp.reposts ?? 0),
+            bookmarks: Number(tp.bookmarks ?? 0),
+            engagements: Number(tp.engagements ?? 0),
+            engagement_rate: Number(tp.engagement_rate ?? 0),
+          })),
+        );
+      }
       if (Array.isArray(d.series)) {
         setRemoteSeries(
           d.series.map((pt: any) => ({
             label: String(pt.label ?? ''),
-            views: Number(pt.views ?? 0),
+            views: Number(pt.impressions ?? pt.views ?? 0),
+            impressions: Number(pt.impressions ?? pt.views ?? 0),
             engagements: Number(pt.engagements ?? 0),
+            profile_visits: Number(pt.profile_visits ?? 0),
+            new_followers: Number(pt.new_followers ?? 0),
+            likes: Number(pt.likes ?? 0),
+            replies: Number(pt.replies ?? 0),
+            reposts: Number(pt.reposts ?? 0),
+            bookmarks: Number(pt.bookmarks ?? 0),
           })),
         );
       }
@@ -224,20 +295,30 @@ export function CreatorStudioPage({
   const localReposts = posts.reduce((s, p) => s + (p.reposts || 0), 0);
   const localBookmarks = posts.filter((p) => p.bookmarked).length;
 
-  const views = remoteTotals?.views ?? localViews;
+  const views = remoteTotals?.impressions ?? remoteTotals?.views ?? localViews;
   const likes = remoteTotals?.likes ?? localLikes;
   const replies = remoteTotals?.replies ?? localReplies;
   const reposts = remoteTotals?.reposts ?? localReposts;
-  const visits = 0;
+  const visits = remoteTotals?.profile_visits ?? 0;
+  const newFollowers = remoteTotals?.new_followers ?? 0;
+  const detailExpands = remoteTotals?.detail_expands ?? 0;
+  const linkClicks = remoteTotals?.link_clicks ?? 0;
   const followers = remoteTotals?.followers ?? followersCount;
   const bookmarks = remoteTotals?.bookmarks ?? localBookmarks;
-  const engTotal = likes + replies + reposts;
-  const engPct = views > 0 ? rustEngagementRatePct(likes, replies, reposts, views) : 0;
+  const engTotal = remoteTotals?.engagements ?? (likes + replies + reposts + bookmarks + detailExpands + linkClicks);
+  const engPct = remoteTotals?.engagement_rate !== undefined
+    ? Number(remoteTotals.engagement_rate)
+    : views > 0 ? rustEngagementRatePct(likes, replies, reposts, views) : 0;
+
+  const fmtPctDelta = (pct?: number | null) =>
+    pct === null || pct === undefined || Number.isNaN(Number(pct))
+      ? range
+      : `${Number(pct) >= 0 ? '+' : ''}${Number(pct).toFixed(1)}%`;
 
   const bucketCount = range === '7D' ? 7 : range === '28D' ? 14 : 12;
   const reachCurve =
     remoteSeries.length >= 2
-      ? remoteSeries.map((pt) => pt.views)
+      ? remoteSeries.map((pt) => pt.impressions)
       : Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? localViews : 0));
 
   const activeSeries =
@@ -245,16 +326,16 @@ export function CreatorStudioPage({
       ? analyticsMetric === 'engagements'
         ? remoteSeries.map((pt) => pt.engagements)
         : analyticsMetric === 'visits'
-          ? remoteSeries.map(() => 0)
+          ? remoteSeries.map((pt) => pt.profile_visits)
           : analyticsMetric === 'followers'
-            ? remoteSeries.map(() => followers)
-            : remoteSeries.map((pt) => pt.views)
+            ? remoteSeries.map((pt) => pt.new_followers)
+            : remoteSeries.map((pt) => pt.impressions)
       : analyticsMetric === 'engagements'
         ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? engTotal : 0))
         : analyticsMetric === 'visits'
-          ? Array.from({ length: bucketCount }, () => 0)
+          ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? visits : 0))
           : analyticsMetric === 'followers'
-            ? Array.from({ length: bucketCount }, () => followers)
+            ? Array.from({ length: bucketCount }, (_, i) => (i === bucketCount - 1 ? newFollowers : 0))
             : reachCurve;
 
   const activeHeadline =
@@ -263,14 +344,27 @@ export function CreatorStudioPage({
       : analyticsMetric === 'visits'
         ? visits.toLocaleString()
         : analyticsMetric === 'followers'
-          ? followers.toLocaleString()
+          ? newFollowers.toLocaleString()
           : views >= 1_000_000
             ? `${(views / 1_000_000).toFixed(2)}M`
             : views >= 1_000
               ? `${(views / 1000).toFixed(1)}K`
               : views.toLocaleString();
 
-  const activeDelta = views > 0 || engTotal > 0 ? range : 'No data yet';
+  const activeDeltaRaw =
+    analyticsMetric === 'engagements'
+      ? remoteDeltas?.engagements_pct
+      : analyticsMetric === 'visits'
+        ? remoteDeltas?.profile_visits_pct
+        : analyticsMetric === 'followers'
+          ? remoteDeltas?.new_followers_pct
+          : remoteDeltas?.views_pct;
+  const activeDelta =
+    activeDeltaRaw !== null && activeDeltaRaw !== undefined
+      ? `${fmtPctDelta(activeDeltaRaw)} vs prev`
+      : views > 0 || engTotal > 0 || visits > 0
+        ? range
+        : 'No data yet';
 
   const fallbackXLabels = (): [string, string, string] => {
     const now = new Date();
@@ -578,57 +672,97 @@ export function CreatorStudioPage({
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               {[
-                { label: 'Engagement rate', value: `${engPct.toFixed(1)}%`, delta: '+3.1%' },
-                { label: 'Engagements', value: engTotal.toLocaleString(), delta: '+19.4%' },
-                { label: 'Profile visits', value: visits.toLocaleString(), delta: '+16.2%' },
-                { label: 'New followers', value: `+${followers.toLocaleString()}`, delta: '+11.8%' },
+                { label: 'Engagement rate', value: `${engPct.toFixed(1)}%`, delta: fmtPctDelta(remoteDeltas?.engagements_pct) },
+                { label: 'Engagements', value: engTotal.toLocaleString(), delta: fmtPctDelta(remoteDeltas?.engagements_pct) },
+                { label: 'Profile visits', value: visits.toLocaleString(), delta: fmtPctDelta(remoteDeltas?.profile_visits_pct) },
+                { label: 'New followers', value: newFollowers.toLocaleString(), delta: fmtPctDelta(remoteDeltas?.new_followers_pct) },
+                { label: 'Detail expands', value: detailExpands.toLocaleString(), delta: range },
+                { label: 'Link clicks', value: linkClicks.toLocaleString(), delta: range },
               ].map((m) => (
                 <div key={m.label} style={{ borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14 }}>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{m.label}</div>
                   <div style={{ fontSize: 21, fontWeight: 800, marginTop: 3 }}>{m.value}</div>
-                  <div className="v11-pos" style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2 }}>{m.delta}</div>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, marginTop: 2, color: m.delta.startsWith('-') ? 'var(--crimson)' : m.delta.startsWith('+') ? 'var(--emerald)' : 'var(--ink-muted)' }}>
+                    {m.delta}
+                  </div>
                 </div>
               ))}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-              <div style={{ borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '10px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Bookmarks</span>
-                <strong style={{ fontSize: 13.5 }}>{bookmarks.toLocaleString()}</strong>
-              </div>
-              <div style={{ borderRadius: 14, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: '10px 13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>Replies</span>
-                <strong style={{ fontSize: 13.5 }}>{replies.toLocaleString()}</strong>
-              </div>
-            </div>
+            {(() => {
+              const maxEng = Math.max(1, likes, replies, reposts, bookmarks);
+              return (
+                <div style={{ borderRadius: 16, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', padding: 14, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong style={{ fontSize: 13.5, color: 'var(--ink-primary)' }}>Engagement breakdown</strong>
+                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)', fontWeight: 600 }}>
+                      {remoteBreakdown?.posts_count ?? posts.length} published
+                    </span>
+                  </div>
+                  {[
+                    { label: 'Likes', value: likes, color: 'var(--brand)' },
+                    { label: 'Replies', value: replies, color: 'var(--emerald)' },
+                    { label: 'Reposts', value: reposts, color: '#3B82F6' },
+                    { label: 'Bookmarks', value: bookmarks, color: '#A855F7' },
+                  ].map((row) => (
+                    <div key={row.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                        <span style={{ color: 'var(--ink-secondary)' }}>{row.label}</span>
+                        <strong style={{ color: 'var(--ink-primary)' }}>{row.value.toLocaleString()}</strong>
+                      </div>
+                      <div style={{ height: 5, borderRadius: 99, background: 'var(--bg-card)', overflow: 'hidden' }}>
+                        <div style={{ width: `${row.value > 0 ? Math.max(4, (row.value / maxEng) * 100) : 0}%`, height: '100%', background: row.color, borderRadius: 99 }} />
+                      </div>
+                    </div>
+                  ))}
+                  {remoteBreakdown && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid var(--border-hairline)', fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                      <span>Pulse: {remoteBreakdown.pulse_count ?? 0}</span>
+                      <span>Squads: {remoteBreakdown.squad_count ?? 0}</span>
+                      <span>Reels: {remoteBreakdown.reel_count ?? 0}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div style={{ fontSize: 15, fontWeight: 800, paddingTop: 4 }}>Top performing posts</div>
-            {marketAssets.slice(0, 3).map((a) => (
-              <button
-                key={a.id}
-                onClick={() => { setSelectedAssetId(a.id); setView('market'); }}
-                style={{
-                  width: '100%',
-                  textAlign: 'left',
-                  borderRadius: 16,
-                  background: 'var(--bg-subtle)',
-                  border: '1px solid var(--border-hairline)',
-                  padding: 14,
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 12,
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.38 }}>{a.postSnippet}</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>{(a.views / 1000).toFixed(1)}K views · {a.holders} holders</div>
-                </div>
-                <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 8, padding: '4px 9px' }}>
-                  {a.ticker.replace(/^\$/, '')}
-                </span>
-              </button>
-            ))}
+            {remoteTopPosts.length === 0 ? (
+              <div style={{ padding: '12px 4px', fontSize: 13, color: 'var(--ink-muted)' }}>
+                Publish posts in this period to see your top performers.
+              </div>
+            ) : (
+              remoteTopPosts.map((tp) => (
+                <button
+                  key={tp.id}
+                  onClick={() => onOpenPostAnalytics?.(tp.id)}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    borderRadius: 16,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-hairline)',
+                    padding: 14,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 12,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.38 }}>
+                      {(tp.title && tp.title.trim()) || tp.body || `(Media ${tp.kind})`}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 4 }}>
+                      {tp.kind.charAt(0).toUpperCase() + tp.kind.slice(1)} · {tp.views.toLocaleString()} views · {tp.engagements} eng ({tp.engagement_rate.toFixed(1)}%)
+                    </div>
+                  </div>
+                  <span style={{ flexShrink: 0, fontSize: 11, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,90,54,0.14)', borderRadius: 99, padding: '4px 10px' }}>
+                    Stats
+                  </span>
+                </button>
+              ))
+            )}
           </>
         )}
 

@@ -39,7 +39,7 @@ import com.kruz.app.ui.theme.LocalKruzPalette
 import java.text.NumberFormat
 import java.util.Locale
 
-private fun fmtCardCount(n: Int): String = if (n >= 1000) {
+fun fmtCardCount(n: Int): String = if (n >= 1000) {
     val v = n / 1000.0
     val s = String.format(Locale.US, "%.1f", v)
     if (s.endsWith(".0")) "${v.toInt()}K" else "${s}K"
@@ -244,6 +244,7 @@ fun KruzPulsePostCard(
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenShareSheet: (PulsePostItem) -> Unit = {},
     onVotePoll: (String, String) -> Unit = { _, _ -> },
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     currentUserId: String? = null,
     activeSpaceId: String? = null,
     onJoinSpace: (com.kruz.app.model.SpaceItem) -> Unit = {},
@@ -356,8 +357,17 @@ fun KruzPulsePostCard(
                     Text(fmtCardCount(partRepostTotal), color = if (part.reposted) p.emerald else p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
                 val displayViews = if (part.id == post.id && viewCountOverride != null) viewCountOverride else part.views
-                Row(modifier = Modifier.clickable { onOpenPost(part.id) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(KruzIcons.ChartBar, contentDescription = "$displayViews views", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                val canOpenPartAnalytics = isSelfPost && onOpenPostAnalytics != null
+                Row(
+                    modifier = if (canOpenPartAnalytics) {
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpenPostAnalytics?.invoke(part.id) }.padding(horizontal = 2.dp, vertical = 2.dp)
+                    } else {
+                        Modifier
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(KruzIcons.ChartBar, contentDescription = if (canOpenPartAnalytics) "View post analytics ($displayViews views)" else "$displayViews views", tint = p.inkSecondary, modifier = Modifier.size(16.dp))
                     Text(fmtCardCount(displayViews), color = p.inkSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
@@ -556,11 +566,13 @@ fun KruzPulsePostCard(
 fun KruzSquadPostCard(
     item: SquadThreadItem,
     communities: List<CommunityItem> = emptyList(),
+    currentUserHandle: String = "",
     showJoinButton: Boolean = true,
     canOpenCrosspostSource: Boolean = false,
     menuActions: List<KruzMenuAction> = emptyList(),
     onOpenPost: (String) -> Unit,
     onOpenCommunity: (String) -> Unit = {},
+    onClickFlair: ((String, String) -> Unit)? = null,
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
     onToggleJoin: (String) -> Unit = {},
@@ -568,6 +580,7 @@ fun KruzSquadPostCard(
     onOpenRepostMenu: (SquadThreadItem) -> Unit = {},
     onOpenPostMarket: (SquadThreadItem) -> Unit = {},
     onOpenShareSheet: (SquadThreadItem) -> Unit = {},
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     onUncrosspost: (SquadThreadItem) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -576,6 +589,7 @@ fun KruzSquadPostCard(
     val voteBg = when (item.userVote) { 1 -> p.brand; -1 -> p.downvote; else -> p.bgCard }
     val voteInk = if (item.userVote != 0) Color.White else p.inkPrimary
     val cardIsAnon = item.anonymousMask || item.flair.equals("Anonymous", ignoreCase = true)
+    val isSelfSquad = currentUserHandle.isNotBlank() && item.author.equals(currentUserHandle, ignoreCase = true)
     val commAvatarUrl = item.communityAvatarUrl
         ?: communities.find { it.slug.equals(item.community, ignoreCase = true) }?.avatarUrl
 
@@ -688,14 +702,25 @@ fun KruzSquadPostCard(
         Text(item.title, color = p.inkPrimary, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, lineHeight = 22.sp)
         val cleanFlair = item.flair.trim().takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
         if (cleanFlair != null) {
+            val flairBg = if (!item.flairColor.isNullOrBlank()) {
+                parseHexColorOr(item.flairColor, if (cardIsAnon) p.brand.copy(alpha = 0.14f) else p.bgCard)
+            } else {
+                if (cardIsAnon) p.brand.copy(alpha = 0.14f) else p.bgCard
+            }
+            val flairFg = if (!item.flairColor.isNullOrBlank()) {
+                parseHexColorOr(item.flairTextColor, Color.White)
+            } else {
+                if (cardIsAnon) p.brand else p.inkSecondary
+            }
             Text(
                 cleanFlair,
-                color = if (cardIsAnon) p.brand else p.inkSecondary,
+                color = flairFg,
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (cardIsAnon) p.brand.copy(alpha = 0.14f) else p.bgCard)
+                    .background(flairBg)
+                    .clickable(enabled = onClickFlair != null) { onClickFlair?.invoke(item.community, cleanFlair) }
                     .padding(horizontal = 10.dp, vertical = 3.dp),
             )
         }
@@ -830,6 +855,21 @@ fun KruzSquadPostCard(
                 )
             }
             KruzMarketPill(onClick = { onOpenPostMarket(item) }, compactSquad = true)
+            if (isSelfSquad && onOpenPostAnalytics != null) {
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(CircleShape)
+                        .background(p.bgCard)
+                        .clickable { onOpenPostAnalytics(item.id) }
+                        .padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(KruzIcons.ChartBar, contentDescription = "Post analytics", tint = p.inkSecondary, modifier = Modifier.size(14.dp))
+                    Text(fmtCardCount(item.views), color = p.inkSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
             Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier.height(32.dp).clip(CircleShape).background(p.bgCard).clickable { onOpenShareSheet(item) }.padding(horizontal = 10.dp),

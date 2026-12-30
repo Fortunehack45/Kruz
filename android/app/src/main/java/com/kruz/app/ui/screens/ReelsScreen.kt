@@ -118,6 +118,7 @@ fun ReelsScreen(
     onSearchHashtag: (String) -> Unit = {},
     onOpenCommunity: (String) -> Unit = {},
     onDeleteReel: (String) -> Unit = {},
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     onCommentSheetOpenChange: (Boolean) -> Unit = {},
     liveViewCounts: Map<String, Int> = emptyMap(),
     onToast: (String) -> Unit = {},
@@ -678,9 +679,13 @@ fun ReelsScreen(
                                             Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                         val reelViewsDisplay = liveViewCounts[reel.id] ?: reel.views
-                                        if (reelViewsDisplay > 0) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                Icon(KruzIcons.Eye, contentDescription = "$reelViewsDisplay views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
+                                        if (reelViewsDisplay > 0 || isSelfReel) {
+                                            val canOpenReelStats = isSelfReel && onOpenPostAnalytics != null
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                modifier = if (canOpenReelStats) Modifier.clickable { onOpenPostAnalytics?.invoke(reel.id) } else Modifier,
+                                            ) {
+                                                Icon(KruzIcons.Eye, contentDescription = if (canOpenReelStats) "Reel analytics ($reelViewsDisplay views)" else "$reelViewsDisplay views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(18.dp))
                                                 Text(fmtReel(reelViewsDisplay), color = Color.White.copy(alpha = 0.9f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                                             }
                                         }
@@ -945,9 +950,13 @@ fun ReelsScreen(
                         Text(fmtReel(reel.shares + if (rReposted) 1 else 0), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                     val reelViewsDisplayFull = liveViewCounts[reel.id] ?: reel.views
-                    if (reelViewsDisplayFull > 0) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(KruzIcons.Eye, contentDescription = "$reelViewsDisplayFull views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
+                    if (reelViewsDisplayFull > 0 || isSelfReel) {
+                        val canOpenReelStats = isSelfReel && onOpenPostAnalytics != null
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = if (canOpenReelStats) Modifier.clickable { onOpenPostAnalytics?.invoke(reel.id) } else Modifier,
+                        ) {
+                            Icon(KruzIcons.Eye, contentDescription = if (canOpenReelStats) "Reel analytics ($reelViewsDisplayFull views)" else "$reelViewsDisplayFull views", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
                             Text(fmtReel(reelViewsDisplayFull), color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }

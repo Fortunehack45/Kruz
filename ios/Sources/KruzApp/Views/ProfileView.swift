@@ -140,12 +140,15 @@ struct ProfileView: View {
     var targetHandle: String? = nil // nil means self profile
     var isSelf: Bool = true
     let posts: [PulsePostItem]
+    var reels: [ReelCardItem] = []
     var marketAssets: [PostMarketAssetItem] = []
     var onBack: (() -> Void)? = nil
     var onOpenPremium: () -> Void = {}
     var onOpenAchievements: ((String, String?) -> Void)? = nil
     var onOpenBookmarks: () -> Void = {}
     var onOpenCommentTarget: ((_ postId: String, _ commentId: String, _ postKind: String, _ communitySlug: String?) -> Void)? = nil
+    var onOpenReel: ((String) -> Void)? = nil
+    var onOpenPostAnalytics: ((String) -> Void)? = nil
     var onOpenMarketAsset: (PostMarketAssetItem) -> Void = { _ in }
     var onOpenDmWithUser: (_ userId: String) -> Void = { _ in }
     var onProfileUpdated: () -> Void = {}
@@ -158,6 +161,8 @@ struct ProfileView: View {
     @State private var remoteProfile: KruzUserProfile? = nil
     @State private var achievementsSummary: KruzProfileAchievementsSummary? = nil
     @State private var profileRepostedComments: [RepostedCommentItem] = []
+    @State private var profileReplies: [ProfileReplyThreadItem] = []
+    @State private var repliesLoading = false
     @State private var showRulesSheet = false
     @State private var revealedRestricted = false
     @State private var selectedTab = 0
@@ -181,7 +186,7 @@ struct ProfileView: View {
     @State private var followedHandles: Set<String> = []
     @Environment(\.dismiss) private var dismiss
 
-    private let tabs = ["Posts", "Reposts", "Media", "KZ", "Saved"]
+    private let tabs = ["Posts", "Replies", "Reels", "Reposts", "Media", "KZ", "Saved"]
 
     private var activeProfile: KruzUserProfile {
         remoteProfile ?? userProfile
@@ -619,12 +624,16 @@ struct ProfileView: View {
 
                         Section {
                             if selectedTab == 1 {
-                                repostsTab(prof: prof)
+                                repliesTab(prof: prof)
                             } else if selectedTab == 2 {
-                                mediaGridTab
+                                reelsGridTab
                             } else if selectedTab == 3 {
-                                kzPositionsTab(prof: prof)
+                                repostsTab(prof: prof)
                             } else if selectedTab == 4 {
+                                mediaGridTab
+                            } else if selectedTab == 5 {
+                                kzPositionsTab(prof: prof)
+                            } else if selectedTab == 6 {
                                 savedTab
                             } else {
                                 postsTab
@@ -632,24 +641,26 @@ struct ProfileView: View {
                             Spacer().frame(height: 84)
                         } header: {
                             VStack(spacing: 0) {
-                                HStack(spacing: 8) {
-                                    ForEach(tabs.indices, id: \.self) { i in
-                                        let active = selectedTab == i
-                                        Button {
-                                            if i == 4 && isSelf { onOpenBookmarks() } else { selectedTab = i }
-                                        } label: {
-                                            Text(tabs[i])
-                                                .font(.system(size: 13, weight: active ? .bold : .semibold))
-                                                .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
-                                                .frame(maxWidth: .infinity)
-                                                .frame(height: 34)
-                                                .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(tabs.indices, id: \.self) { i in
+                                            let active = selectedTab == i
+                                            Button {
+                                                if i == 6 && isSelf { onOpenBookmarks() } else { selectedTab = i }
+                                            } label: {
+                                                Text(tabs[i])
+                                                    .font(.system(size: 13, weight: active ? .bold : .semibold))
+                                                    .foregroundColor(active ? palette.btnSolidInk : palette.inkSecondary)
+                                                    .padding(.horizontal, 15)
+                                                    .frame(height: 34)
+                                                    .background(Capsule().fill(active ? palette.btnSolidBg : palette.bgCard))
+                                            }
+                                            .buttonStyle(.plain)
                                         }
-                                        .buttonStyle(.plain)
                                     }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
                                 .background(palette.bgCanvas)
                             }
                             .padding(.top, scrollY > 90 ? 56 : 0)
@@ -709,6 +720,16 @@ struct ProfileView: View {
         .background(palette.bgCanvas)
         .task(id: targetHandle ?? userProfile.handle) {
             await hydrateProfileAndRelations()
+        }
+        .task(id: "\(selectedTab)-\(prof.handle)") {
+            guard selectedTab == 1, !prof.handle.isEmpty else { return }
+            repliesLoading = true
+            let rows = await KruzBackendClient.shared.listProfileReplies(handle: prof.handle, limit: 40)
+            let parsed = rows.compactMap { KruzSupabaseDataService.parseProfileReplyThread($0) }
+            await MainActor.run {
+                profileReplies = parsed
+                repliesLoading = false
+            }
         }
         .sheet(isPresented: $showVerifiedSheet) {
             VerifiedAccountSheet(
@@ -868,6 +889,252 @@ struct ProfileView: View {
                 }
             }
         }
+    }
+
+    private func repliesTab(prof: KruzUserProfile) -> some View {
+        Group {
+            if repliesLoading && profileReplies.isEmpty {
+                ProgressView()
+                    .tint(palette.brand)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else if profileReplies.isEmpty {
+                Text("Replies appear here as you join threads.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(profileReplies) { item in
+                        VStack(alignment: .leading, spacing: 0) {
+                            // Parent post row with vertical connector rail
+                            HStack(alignment: .top, spacing: 11) {
+                                VStack(spacing: 4) {
+                                    if item.parentDeleted {
+                                        Circle()
+                                            .fill(palette.bgCard)
+                                            .frame(width: 36, height: 36)
+                                            .overlay(Text("—").foregroundColor(palette.inkMuted))
+                                    } else {
+                                        let pName = item.parentAuthor?.displayName ?? item.parentAuthor?.handle ?? "K"
+                                        KruzAvatar(
+                                            initials: KruzSupabaseDataService.initials(from: pName),
+                                            colorHex: 0x2C2C32,
+                                            avatarUrl: item.parentAuthor?.avatarUrl,
+                                            size: 36,
+                                            isSquare: item.parentAuthor?.isSquare ?? false
+                                        )
+                                    }
+                                    Rectangle()
+                                        .fill(palette.borderStrong)
+                                        .frame(width: 2)
+                                        .frame(maxHeight: .infinity)
+                                        .frame(minHeight: 16)
+                                }
+                                .frame(width: 36)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if item.parentDeleted {
+                                        Text("This post is unavailable.")
+                                            .font(.system(size: 13.5))
+                                            .italic()
+                                            .foregroundColor(palette.inkMuted)
+                                            .padding(.vertical, 6)
+                                    } else {
+                                        HStack(spacing: 4) {
+                                            Text(item.parentAuthor?.displayName ?? item.parentAuthor?.handle ?? "Kruz User")
+                                                .font(.system(size: 13.5, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                                .lineLimit(1)
+                                            if item.parentAuthor?.isVerified == true {
+                                                KruzVerifiedBadge(
+                                                    size: 12,
+                                                    isOrg: item.parentAuthor?.isOrg ?? false,
+                                                    isGov: item.parentAuthor?.isGov ?? false,
+                                                    palette: palette
+                                                )
+                                            }
+                                            Text("@\(item.parentAuthor?.handle ?? "kruz")")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(palette.inkMuted)
+                                                .lineLimit(1)
+                                            if let slug = item.parentCommunitySlug, !slug.isEmpty {
+                                                Text(slug)
+                                                    .font(.system(size: 10.5, weight: .bold))
+                                                    .foregroundColor(palette.brand)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 1.5)
+                                                    .background(Capsule().fill(palette.brand.opacity(0.12)))
+                                            }
+                                        }
+                                        if let title = item.parentPostTitle, !title.isEmpty {
+                                            Text(title)
+                                                .font(.system(size: 14, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                        }
+                                        if !item.parentPostBody.isEmpty {
+                                            Text(item.parentPostBody)
+                                                .font(.system(size: 13.5))
+                                                .foregroundColor(palette.inkSecondary)
+                                                .lineLimit(3)
+                                        }
+                                    }
+                                }
+                                .padding(.bottom, 12)
+                            }
+
+                            // Optional intermediate parent comment row
+                            if let pcBody = item.parentCommentBody, !pcBody.isEmpty {
+                                HStack(alignment: .top, spacing: 11) {
+                                    VStack(spacing: 4) {
+                                        let cName = item.parentCommentAuthor?.displayName ?? item.parentCommentAuthor?.handle ?? "U"
+                                        KruzAvatar(
+                                            initials: KruzSupabaseDataService.initials(from: cName),
+                                            colorHex: 0x3B3B44,
+                                            avatarUrl: item.parentCommentAuthor?.avatarUrl,
+                                            size: 28,
+                                            isSquare: item.parentCommentAuthor?.isSquare ?? false
+                                        )
+                                        Rectangle()
+                                            .fill(palette.borderStrong)
+                                            .frame(width: 2)
+                                            .frame(maxHeight: .infinity)
+                                            .frame(minHeight: 12)
+                                    }
+                                    .frame(width: 36)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("@\(item.parentCommentAuthor?.handle ?? "user")")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundColor(palette.inkMuted)
+                                        Text(pcBody)
+                                            .font(.system(size: 13))
+                                            .foregroundColor(palette.inkSecondary)
+                                            .lineLimit(2)
+                                    }
+                                    .padding(.bottom, 10)
+                                }
+                            }
+
+                            // User's reply row
+                            Button {
+                                onOpenCommentTarget?(item.postId, item.replyId, item.parentPostKind, item.parentCommunitySlug)
+                            } label: {
+                                HStack(alignment: .top, spacing: 11) {
+                                    KruzAvatar(
+                                        initials: KruzSupabaseDataService.initials(from: item.author.displayName),
+                                        colorHex: 0xFF4F04,
+                                        avatarUrl: item.author.avatarUrl,
+                                        size: 36,
+                                        isSquare: item.author.isSquare
+                                    )
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        HStack(spacing: 4) {
+                                            Text(item.author.displayName)
+                                                .font(.system(size: 13.5, weight: .bold))
+                                                .foregroundColor(palette.inkPrimary)
+                                            if item.author.isVerified {
+                                                KruzVerifiedBadge(size: 12, isOrg: item.author.isOrg, isGov: item.author.isGov, palette: palette)
+                                            }
+                                            Text("@\(item.author.handle)")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(palette.inkMuted)
+                                        }
+                                        if !item.parentDeleted {
+                                            Text("Replying to @\(item.parentCommentAuthor?.handle ?? item.parentAuthor?.handle ?? "user")")
+                                                .font(.system(size: 11.5))
+                                                .foregroundColor(palette.brand)
+                                        }
+                                        Text(item.body)
+                                            .font(.system(size: 14.5))
+                                            .foregroundColor(palette.inkPrimary)
+                                            .multilineTextAlignment(.leading)
+                                        HStack(spacing: 16) {
+                                            Label("\(item.repostsCount)", systemImage: "arrow.2.squarepath")
+                                            Label("\(item.likesCount)", systemImage: "heart")
+                                        }
+                                        .font(.system(size: 11.5))
+                                        .foregroundColor(palette.inkMuted)
+                                        .padding(.top, 4)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .overlay(alignment: .bottom) { Rectangle().fill(palette.borderHairline).frame(height: 1) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var reelsGridTab: some View {
+        let cols = layoutMode.isTabletOrWide
+            ? [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+            : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        return Group {
+            if reels.isEmpty {
+                Text("No Reels yet.")
+                    .font(.system(size: 13.5))
+                    .foregroundColor(palette.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(32)
+            } else {
+                LazyVGrid(columns: cols, spacing: 10) {
+                    ForEach(reels) { rl in
+                        Button { onOpenReel?(rl.id) } label: {
+                            ZStack(alignment: .bottomLeading) {
+                                RoundedRectangle(cornerRadius: 16)
+                                    .fill(Color(hex: 0x141418))
+                                    .aspectRatio(9.0 / 13.0, contentMode: .fit)
+                                    .overlay(
+                                        Group {
+                                            if let cover = rl.thumbnailUrl ?? rl.posterUrl, !cover.isEmpty {
+                                                KruzBannerImage(urlString: cover)
+                                            }
+                                        }
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                                LinearGradient(colors: [.black.opacity(0.85), .clear], startPoint: .bottom, endPoint: .center)
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(rl.caption.isEmpty ? "Reel" : rl.caption)
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(2)
+                                    if isSelf, let cb = onOpenPostAnalytics {
+                                        Button { cb(rl.id) } label: {
+                                            Label(fmtReelCount(rl.views), systemImage: "play.fill")
+                                                .font(.system(size: 10.5, weight: .bold))
+                                                .foregroundColor(.white.opacity(0.95))
+                                        }
+                                        .buttonStyle(.plain)
+                                    } else {
+                                        Label(fmtReelCount(rl.views), systemImage: "play.fill")
+                                            .font(.system(size: 10.5, weight: .bold))
+                                            .foregroundColor(.white.opacity(0.9))
+                                    }
+                                }
+                                .padding(9)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+        }
+    }
+
+    private func fmtReelCount(_ n: Int) -> String {
+        let v = max(0, n)
+        if v >= 1_000_000 { return String(format: "%.1fM", Double(v) / 1_000_000.0) }
+        if v >= 1_000 { return String(format: "%.1fK", Double(v) / 1_000.0) }
+        return "\(v)"
     }
 
     private func repostsTab(prof: KruzUserProfile) -> some View {

@@ -141,6 +141,7 @@ export interface PulsePostCardProps {
   onOpenRepostMenu?: (post: PulsePost) => void;
   onToggleBookmark?: (postId: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onTipCreator?: (post: PulsePost) => void;
   onUnlockSubscriberPost?: (post: PulsePost) => void;
   onOpenShareSheet?: (post: PulsePost) => void;
@@ -196,6 +197,7 @@ export const PulsePostCard = memo(function PulsePostCard({
   onOpenRepostMenu,
   onToggleBookmark,
   onOpenPostMarket,
+  onOpenPostAnalytics,
   onTipCreator,
   onUnlockSubscriberPost,
   onOpenShareSheet,
@@ -538,8 +540,14 @@ export const PulsePostCard = memo(function PulsePostCard({
               <button
                 type="button"
                 className="x-action"
-                onClick={() => onOpenPost?.(post.id)}
-                aria-label={`${post.views} views`}
+                onClick={(e) => {
+                  if (isOwn && onOpenPostAnalytics) {
+                    e.stopPropagation();
+                    onOpenPostAnalytics(post.id);
+                  }
+                }}
+                style={{ cursor: isOwn && onOpenPostAnalytics ? 'pointer' : 'default' }}
+                aria-label={isOwn && onOpenPostAnalytics ? `View analytics (${post.views} views)` : `${post.views} views`}
               >
                 <ChartBar size={17} />
                 <span>{fmtCount(post.views)}</span>
@@ -750,8 +758,14 @@ export const PulsePostCard = memo(function PulsePostCard({
                       <button
                         type="button"
                         className="x-action"
-                        onClick={() => onOpenPost?.(part.id)}
-                        aria-label={`${part.views} views`}
+                        onClick={(e) => {
+                          if (isOwn && onOpenPostAnalytics) {
+                            e.stopPropagation();
+                            onOpenPostAnalytics(part.id);
+                          }
+                        }}
+                        style={{ cursor: isOwn && onOpenPostAnalytics ? 'pointer' : 'default' }}
+                        aria-label={isOwn && onOpenPostAnalytics ? `View analytics (${part.views} views)` : `${part.views} views`}
                       >
                         <ChartBar size={17} />
                         <span>{fmtCount(part.views)}</span>

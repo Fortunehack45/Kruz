@@ -1264,6 +1264,7 @@ fun KruzAppRoot(
 
     var openPulsePostId by rememberSaveable(initialPreviewRoute) { mutableStateOf<String?>(if (initialPreviewRoute == "x_thread") posts.firstOrNull()?.id else null) }
     var openSquadPostId by rememberSaveable(initialPreviewRoute) { mutableStateOf<String?>(if (initialPreviewRoute == "reddit_thread") threads.getOrNull(1)?.id ?: threads.firstOrNull()?.id else null) }
+    var activePostAnalyticsId by remember { mutableStateOf<String?>(null) }
     var reelsCommentOpen by remember { mutableStateOf(false) }
     LaunchedEffect(activeTab) {
         if (activeTab != KruzTab.REELS) reelsCommentOpen = false
@@ -2290,6 +2291,7 @@ fun KruzAppRoot(
                     joined = joinedSlugSet.contains(slug),
                     isAdmin = (creator != null && creator == myUid) || (myRole in setOf("owner", "admin", "mod")),
                     isPrivate = c.optBoolean("is_private", false),
+                    requirePostFlair = c.optBoolean("require_post_flair", false),
                 ),
             )
         }
@@ -2714,7 +2716,10 @@ fun KruzAppRoot(
                             authorIsGov = !isAnonPost && aTier.isGov,
                             campus = KruzSupabaseClient.optClean(r, "campus") ?: campus,
                             timeAgo = fmtRelativeTime(rawCreated),
-                            flair = KruzSupabaseClient.optClean(r, "flair") ?: if (isAnonPost) "Anonymous" else "Discussion",
+                            flair = KruzSupabaseClient.optClean(r, "flair") ?: if (isAnonPost) "Anonymous" else "",
+                            flairId = KruzSupabaseClient.optClean(r, "flair_id"),
+                            flairColor = KruzSupabaseClient.optClean(r, "flair_color"),
+                            flairTextColor = KruzSupabaseClient.optClean(r, "flair_text_color"),
                             anonymousMask = isAnonPost,
                             affiliatedOrg = if (isAnonPost) null else aAffil,
                             affiliatedOrgAvatarUrl = if (isAnonPost) null else aAffilAvatar,
@@ -4798,10 +4803,14 @@ fun KruzAppRoot(
                             userAvatarRes = userAvatarRes,
                             userAvatarUrl = userAvatarUrl,
                             userInitials = selfInitials,
-                            onOpenPost = {
+                            onOpenPost = { nextId ->
                                 openPulseCommentId = null
-                                openPulsePostId = it
+                                openPulsePostId = nextId
+                                if (!nextId.isNullOrBlank() && !isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.recordPostAnalyticsEvent(nextId, "detail_expand") }
+                                }
                             },
+                            onOpenPostAnalytics = { postId -> activePostAnalyticsId = postId },
                             onOpenQuotedPost = openQuotedPostTarget,
                             onOpenStory = { idx -> openStoryIdx = idx },
                             onOpenStoryComposer = { showStoryComposer = true },
@@ -5193,7 +5202,13 @@ fun KruzAppRoot(
                             rankingSignals = rankingSignals,
                             rankingEpoch = rankingEpoch,
                             onClearInitialCommunityPage = { openCommunityPageSlug = null },
-                            onOpenPost = { openSquadPostId = it },
+                            onOpenPost = { nextId ->
+                                openSquadPostId = nextId
+                                if (!nextId.isNullOrBlank() && !isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                    scope.launch { KruzSupabaseClient.recordPostAnalyticsEvent(nextId, "detail_expand") }
+                                }
+                            },
+                            onOpenPostAnalytics = { postId -> activePostAnalyticsId = postId },
                             onOpenProfile = { handle ->
                                 profileHandle = handle
                                 profileInitialTab = 0
@@ -5751,6 +5766,7 @@ fun KruzAppRoot(
                                             activeTab = KruzTab.SQUADS
                                         },
                                         onDeleteReel = deletePostEverywhere,
+                                        onOpenPostAnalytics = { postId -> activePostAnalyticsId = postId },
                                         onTipCreator = { reel ->
                                             val h = reel.creatorHandle.trim().removePrefix("@")
                                             if (h.isBlank() || h.equals(selfHandle, ignoreCase = true)) {
@@ -6786,6 +6802,7 @@ fun KruzAppRoot(
                             handle = if (viewingSelf && selfHandle.isNotBlank()) selfHandle else profileHandle,
                             currentUserHandle = selfHandle,
                             isSelf = viewingSelf,
+                            onOpenPostAnalytics = { postId -> activePostAnalyticsId = postId },
                             userBio = if (viewingSelf) userBio else (vibePeerSample?.let { "${it.course} ${it.level} · ${it.interest}" } ?: ""),
                             userDept = if (viewingSelf) userDept else "",
                             userLevel = if (viewingSelf) userLevel else "",
@@ -7673,12 +7690,13 @@ fun KruzAppRoot(
                                 activeTab = KruzTab.REELS
                                 showToast("Reel published")
                             },
-                            onCreateSquad = { title, body, mask, sqMedia, slug ->
+                            onCreateSquad = { title, body, mask, sqMedia, slug, flairName, flairId ->
                                 val cleanSlug = slug.ifBlank { "k/general" }
                                 val normSlug = if (cleanSlug.startsWith("k/", ignoreCase = true)) cleanSlug.lowercase() else "k/${cleanSlug.lowercase()}"
                                 val commIcon = communities.firstOrNull { it.slug.lowercase() == normSlug || it.slug.equals(cleanSlug, ignoreCase = true) }?.avatarUrl
                                 val cMono = cleanSlug.removePrefix("k/").take(2).uppercase().ifBlank { "KG" }
                                 val localSqId = "sq-${System.currentTimeMillis()}"
+                                val effectiveFlair = flairName?.trim()?.takeIf { it.isNotEmpty() } ?: if (mask) "Anonymous" else ""
                                 threads = listOf(
                                     SquadThreadItem(
                                         id = localSqId,
@@ -7695,7 +7713,8 @@ fun KruzAppRoot(
                                         affiliatedOrgAvatarUrl = if (mask) null else userAffiliatedOrgAvatarUrl,
                                         campus = campus,
                                         timeAgo = "now",
-                                        flair = if (mask) "Anonymous" else "Discussion",
+                                        flair = effectiveFlair,
+                                        flairId = flairId,
                                         anonymousMask = mask,
                                         title = title,
                                         body = body,
@@ -7740,13 +7759,19 @@ fun KruzAppRoot(
                                             .put("body", body)
                                             .put("anonymous_mask", mask)
                                             .put("media_json", uploadedArr)
+                                        if (effectiveFlair.isNotBlank()) row.put("flair", effectiveFlair)
+                                        if (!flairId.isNullOrBlank()) row.put("flair_id", flairId)
                                         val inserted = KruzSupabaseClient.insertRow("posts", row)
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
-                                        if (realId != null || uploadedItems.isNotEmpty()) {
+                                        val resFlairColor = inserted?.let { KruzSupabaseClient.optClean(it, "flair_color") }
+                                        val resFlairTextColor = inserted?.let { KruzSupabaseClient.optClean(it, "flair_text_color") }
+                                        if (realId != null || uploadedItems.isNotEmpty() || resFlairColor != null) {
                                             threads = threads.map { sq ->
                                                 if (sq.id != localSqId) sq
                                                 else sq.copy(
                                                     id = realId ?: sq.id,
+                                                    flairColor = resFlairColor ?: sq.flairColor,
+                                                    flairTextColor = resFlairTextColor ?: sq.flairTextColor,
                                                     mediaItems = if (uploadedItems.isNotEmpty()) uploadedItems else sq.mediaItems,
                                                 )
                                             }
@@ -8156,6 +8181,30 @@ fun KruzAppRoot(
                     renderComposerAndStory()
 
                     val renderActiveSheets: @Composable BoxScope.() -> Unit = {
+                        activePostAnalyticsId?.let { targetPostId ->
+                            KruzOverlayContainer {
+                                com.kruz.app.ui.components.KruzPostAnalyticsSheet(
+                                    postId = targetPostId,
+                                    onClose = { activePostAnalyticsId = null },
+                                    onOpenPost = { pid ->
+                                        activePostAnalyticsId = null
+                                        if (threads.any { it.id == pid }) {
+                                            activeSheet = null
+                                            openSquadPostId = pid
+                                            activeTab = KruzTab.SQUADS
+                                        } else if (reels.any { it.id == pid }) {
+                                            activeSheet = null
+                                            openReelId = pid
+                                            activeTab = KruzTab.REELS
+                                        } else {
+                                            activeSheet = null
+                                            openPulsePostId = pid
+                                            activeTab = KruzTab.PULSE
+                                        }
+                                    },
+                                )
+                            }
+                        }
                         if (activeSheet != null) {
                             KruzOverlayContainer {
                     when (activeSheet) {
@@ -8198,6 +8247,7 @@ fun KruzAppRoot(
                             onSendTraderChat = ::handleSendTraderChat,
                             onOpenWallet = { activeSheet = "wallet" },
                             onOpenPremium = { activeSheet = "premium" },
+                            onOpenPostAnalytics = { postId -> activePostAnalyticsId = postId },
                             onUseIdea = { title ->
                                 activeSheet = null
                                 composeInitialMode = "Post"

@@ -628,7 +628,12 @@ public final class KruzBackendClient {
     public func sendPasswordResetEmail(_ email: String) async -> Bool {
         let clean = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard clean.contains("@"),
-              let req = buildRequest(method: "POST", urlString: "\(supabaseURL)/auth/v1/recover", body: ["email": clean], bearer: supabasePublishableKey) else { return false }
+              let req = buildRequest(
+                  method: "POST",
+                  urlString: "\(supabaseURL)/auth/v1/recover?redirect_to=https%3A%2F%2Fapp.kruzsocial.xyz%3Freset_password%3D1",
+                  body: ["email": clean],
+                  bearer: supabasePublishableKey
+              ) else { return false }
         guard let (_, http) = try? await performWithRefresh(req, isAuthEndpoint: true) else { return false }
         return (200...299).contains(http.statusCode)
     }
@@ -940,6 +945,7 @@ public final class KruzBackendClient {
             "title": draft.title ?? NSNull(),
             "community_slug": draft.communitySlug ?? NSNull(),
             "flair": draft.flair ?? NSNull(),
+            "flair_id": draft.flairId ?? NSNull(),
             "anonymous_mask": draft.anonymousMask,
             "reply_policy": ["everyone", "following", "verified", "mentions"].contains(normPolicy) ? normPolicy : "everyone",
             "location_tag": draft.locationTag ?? NSNull(),
@@ -1699,6 +1705,102 @@ public final class KruzBackendClient {
 
     public func fetchMyAnalytics(range: String = "28D") async -> [String: Any]? {
         await callRPC("fetch_my_analytics", body: ["p_range": range])
+    }
+
+    // MARK: - v80 Post Analytics, Profile Replies & Community Flairs
+
+    public func fetchPostAnalytics(postId: String) async -> [String: Any]? {
+        await callRPC("fetch_post_analytics", body: ["p_post_id": postId])
+    }
+
+    public func recordPostAnalyticsEvent(postId: String, kind: String) async {
+        guard !postId.isEmpty, !kind.isEmpty else { return }
+        _ = await callRPC("record_post_analytics_event", body: ["p_post_id": postId, "p_kind": kind])
+    }
+
+    public func listProfileReplies(handle: String, limit: Int = 40) async -> [[String: Any]] {
+        let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@ ")).lowercased()
+        guard !clean.isEmpty else { return [] }
+        return await callRPCArray("list_profile_replies", body: ["p_handle": clean, "p_limit": limit])
+    }
+
+    public func listCommunityFlairs(communitySlug: String) async -> (ok: Bool, requirePostFlair: Bool, isAdmin: Bool, flairs: [CommunityFlairItem]) {
+        guard let dict = await callRPC("list_community_flairs", body: ["p_community_slug": communitySlug]) else {
+            return (false, false, false, [])
+        }
+        let ok = (dict["ok"] as? Bool) ?? true
+        let req = (dict["require_post_flair"] as? Bool) ?? false
+        let isAdmin = (dict["is_admin"] as? Bool) ?? false
+        let raw = (dict["flairs"] as? [[String: Any]]) ?? []
+        let parsed = raw.compactMap { KruzSupabaseDataService.parseCommunityFlair($0) }
+        return (ok, req, isAdmin, parsed)
+    }
+
+    public func createCommunityFlair(
+        communitySlug: String,
+        name: String,
+        bgColor: String,
+        textColor: String,
+        emoji: String?,
+        modOnly: Bool
+    ) async -> Result<CommunityFlairItem, Error> {
+        let res = await callRPCResult("create_community_flair", body: [
+            "p_community_slug": communitySlug,
+            "p_name": name,
+            "p_bg_color": bgColor,
+            "p_text_color": textColor,
+            "p_emoji": emoji ?? NSNull(),
+            "p_mod_only": modOnly,
+        ])
+        switch res {
+        case .success(let dict):
+            if let flairDict = dict["flair"] as? [String: Any],
+               let parsed = KruzSupabaseDataService.parseCommunityFlair(flairDict) {
+                return .success(parsed)
+            }
+            return .failure(NSError(domain: "KruzFlair", code: -1, userInfo: [NSLocalizedDescriptionKey: (dict["error"] as? String) ?? "Could not create tag"]))
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    public func updateCommunityFlair(
+        flairId: String,
+        name: String,
+        bgColor: String,
+        textColor: String,
+        emoji: String?,
+        modOnly: Bool
+    ) async -> Result<CommunityFlairItem, Error> {
+        let res = await callRPCResult("update_community_flair", body: [
+            "p_flair_id": flairId,
+            "p_name": name,
+            "p_bg_color": bgColor,
+            "p_text_color": textColor,
+            "p_emoji": emoji ?? NSNull(),
+            "p_mod_only": modOnly,
+        ])
+        switch res {
+        case .success(let dict):
+            if let flairDict = dict["flair"] as? [String: Any],
+               let parsed = KruzSupabaseDataService.parseCommunityFlair(flairDict) {
+                return .success(parsed)
+            }
+            return .failure(NSError(domain: "KruzFlair", code: -1, userInfo: [NSLocalizedDescriptionKey: (dict["error"] as? String) ?? "Could not update tag"]))
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    public func deleteCommunityFlair(flairId: String) async -> Bool {
+        await callRPC("delete_community_flair", body: ["p_flair_id": flairId]) != nil
+    }
+
+    public func setCommunityFlairSettings(communitySlug: String, requirePostFlair: Bool) async -> Bool {
+        await callRPC("set_community_flair_settings", body: [
+            "p_community_slug": communitySlug,
+            "p_require_post_flair": requirePostFlair,
+        ]) != nil
     }
 
     public func markNotificationsRead(notificationId: String? = nil) async -> Bool {

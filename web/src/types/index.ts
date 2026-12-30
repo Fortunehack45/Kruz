@@ -312,6 +312,9 @@ export interface SquadPost {
   campus: string;
   timeAgo: string;
   flair: string;
+  flairId?: string | null;
+  flairColor?: string | null;
+  flairTextColor?: string | null;
   title: string;
   body: string;
   imageUrl?: string;
@@ -637,6 +640,104 @@ export interface CommunityItem {
   joined: boolean;
   isAdmin: boolean;
   isPrivate: boolean;
+  requirePostFlair?: boolean;
+}
+
+export interface CommunityFlair {
+  id: string;
+  community_slug: string;
+  name: string;
+  bg_color: string;
+  text_color: string;
+  emoji?: string | null;
+  mod_only: boolean;
+  sort_order: number;
+  created_at?: string;
+}
+
+export interface ProfileReplyAuthor {
+  id?: string | null;
+  handle: string;
+  display_name: string;
+  avatar_url?: string | null;
+  avatar_shape?: AvatarShape;
+  account_tier?: string;
+  verified_since?: string | null;
+  affiliated_org?: string | null;
+  affiliated_org_avatar_url?: string | null;
+}
+
+export interface ProfileReplyThread {
+  reply_id: string;
+  post_id: string;
+  parent_comment_id?: string | null;
+  created_at: string;
+  body: string;
+  media_url?: string | null;
+  likes_count: number;
+  reposts_count: number;
+  bookmarks_count: number;
+  quotes_count: number;
+  author: ProfileReplyAuthor;
+  parent_post: {
+    id: string;
+    kind: 'pulse' | 'squad' | 'reel';
+    community_slug?: string | null;
+    title?: string | null;
+    body: string;
+    flair?: string | null;
+    flair_color?: string | null;
+    flair_text_color?: string | null;
+    media_json?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
+    created_at?: string;
+    deleted: boolean;
+    deleted_reason?: string | null;
+    author?: ProfileReplyAuthor | null;
+  };
+  parent_comment?: {
+    id: string;
+    body: string;
+    created_at?: string;
+    deleted: boolean;
+    author?: ProfileReplyAuthor | null;
+  } | null;
+}
+
+export interface PostAnalyticsData {
+  ok: boolean;
+  post: {
+    id: string;
+    kind: 'pulse' | 'squad' | 'reel';
+    title?: string | null;
+    body: string;
+    media_json?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
+    community_slug?: string | null;
+    flair?: string | null;
+    flair_color?: string | null;
+    flair_text_color?: string | null;
+    created_at: string;
+    published_at: string;
+    author: ProfileReplyAuthor;
+  };
+  impressions: number;
+  views: number;
+  engagements: number;
+  engagement_rate: number;
+  likes: number;
+  upvotes: number;
+  downvotes: number;
+  score: number;
+  replies: number;
+  reposts: number;
+  quotes: number;
+  bookmarks: number;
+  detail_expands: number;
+  profile_visits: number;
+  link_clicks: number;
+  new_followers: number;
+  avg_dwell_sec: number;
+  watch_completions: number;
+  series: Array<{ label: string; views: number; impressions: number }>;
 }
 
 export interface ChatThread {
@@ -1097,6 +1198,7 @@ export interface PostDraftItem {
   title?: string | null;
   community_slug?: string | null;
   flair?: string | null;
+  flair_id?: string | null;
   anonymous_mask: boolean;
   poll_json?: {
     totalVotes?: number;
@@ -1127,6 +1229,7 @@ export interface ScheduledPostItem {
   body: string;
   community_slug?: string | null;
   flair?: string | null;
+  flair_id?: string | null;
   anonymous_mask: boolean;
   reply_policy?: string | null;
   media_json: PostMediaItem[];

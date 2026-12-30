@@ -177,6 +177,7 @@ fun ProfileScreen(
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenRepostMenu: (PulsePostItem) -> Unit = {},
     onOpenShareSheet: (PulsePostItem) -> Unit = {},
+    onOpenPostAnalytics: ((String) -> Unit)? = null,
     onVoteSquad: (String, Int) -> Unit = { _, _ -> },
     onToggleJoinSquad: (String) -> Unit = {},
     onToggleBookmarkSquad: (String) -> Unit = {},
@@ -220,6 +221,23 @@ fun ProfileScreen(
     var followsMe by remember(handle) { mutableStateOf(false) }
     var followBusy by remember(handle) { mutableStateOf(false) }
     var notifMode by remember(handle) { mutableStateOf("off") } // all_posts | all_posts_and_replies | live_only | off
+    var remoteReplies by remember(handle) { mutableStateOf<List<com.kruz.app.model.ProfileReplyThreadItem>>(emptyList()) }
+    var repliesLoading by remember(handle) { mutableStateOf(false) }
+    LaunchedEffect(handle) {
+        if (handle.isNotBlank()) {
+            repliesLoading = true
+            remoteReplies = KruzSupabaseClient.listProfileReplies(handle, 40)
+            repliesLoading = false
+        }
+    }
+    val localFallbackReplies = remember(allPosts, handle, remoteReplies) {
+        val seenIds = remoteReplies.map { it.replyId }.toSet()
+        allPosts.flatMap { post ->
+            post.replies
+                .filter { it.handle.equals(handle, ignoreCase = true) && it.id !in seenIds }
+                .map { post to it }
+        }
+    }
     var showRulesSheet by remember(handle) { mutableStateOf(false) }
     var revealedRestricted by remember(handle) { mutableStateOf(false) }
     var relObj by remember(handle, isSelf) {
@@ -1791,6 +1809,7 @@ fun ProfileScreen(
                                 onToggleBookmark = onToggleBookmark,
                                 onOpenPostMarket = onOpenPostMarket,
                                 onOpenShareSheet = { onOpenShareSheet(it) },
+                                onOpenPostAnalytics = onOpenPostAnalytics,
                                 onVotePoll = onVotePoll,
                             )
                         }
@@ -1841,6 +1860,7 @@ fun ProfileScreen(
                                 KruzSquadPostCard(
                                     item = sq,
                                     communities = communities,
+                                    currentUserHandle = if (isSelf) handle else "",
                                     showJoinButton = true,
                                     canOpenCrosspostSource = sq.crosspostSourceId != null && squads.any { it.id == sq.crosspostSourceId },
                                     menuActions = buildList {
@@ -1863,6 +1883,7 @@ fun ProfileScreen(
                                     onOpenRepostMenu = onOpenSquadRepostMenu,
                                     onOpenPostMarket = onOpenSquadMarket,
                                     onOpenShareSheet = onOpenSquadShareSheet,
+                                    onOpenPostAnalytics = onOpenPostAnalytics,
                                     onUncrosspost = onUncrosspostSquad,
                                 )
                             }
@@ -1915,12 +1936,13 @@ fun ProfileScreen(
                                                     .padding(8.dp)
                                                     .clip(CircleShape)
                                                     .background(Color(0x99000000))
+                                                    .clickable(enabled = isSelf && onOpenPostAnalytics != null) { onOpenPostAnalytics?.invoke(rl.id) }
                                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
                                                 Icon(KruzIcons.PlayFill, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
-                                                Text("${rl.likes}", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                                Text(com.kruz.app.ui.components.fmtCardCount(rl.views), color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                                             }
                                             Row(
                                                 modifier = Modifier
@@ -2018,31 +2040,73 @@ fun ProfileScreen(
                         }
                     }
                     "Replies" -> {
-                        val authored = allPosts.flatMap { post ->
-                            post.replies.filter { it.handle == handle }.map { post to it }
-                        }
-                        if (authored.isEmpty()) {
+                        if (repliesLoading && remoteReplies.isEmpty() && localFallbackReplies.isEmpty()) {
+                            items(3, key = { "pr-skel-$it" }) {
+                                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                                    com.kruz.app.ui.components.PersonRowSkeleton(showButton = false)
+                                }
+                            }
+                        } else if (remoteReplies.isEmpty() && localFallbackReplies.isEmpty()) {
                             item {
                                 Box(modifier = Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
                                     Text("Replies appear here as you join threads.", color = p.inkMuted, fontSize = 14.sp)
                                 }
                             }
                         } else {
-                            items(authored, key = { it.second.id }) { (post, reply) ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(p.bgSubtle)
-                                        .border(1.dp, p.borderHairline, RoundedCornerShape(18.dp))
-                                        .clickable { onOpenCommentTarget(post.id, reply.id, "pulse", null) }
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text("Replying to @${post.handle} · ${reply.timeAgo}", color = p.inkMuted, fontSize = 12.sp)
-                                    Text(reply.body, color = p.inkPrimary, fontSize = 14.sp)
-                                }
+                            items(remoteReplies, key = { "prt-${it.replyId}" }) { thread ->
+                                ProfileReplyThreadCard(
+                                    item = thread,
+                                    selfAvatarRes = if (isSelf) userAvatarRes else null,
+                                    currentUserHandle = if (isSelf) handle else "",
+                                    onOpenParentPost = {
+                                        if (!thread.parentPostDeleted) {
+                                            when (thread.parentPostKind.lowercase()) {
+                                                "squad" -> onOpenSquad(thread.postId)
+                                                "reel" -> onOpenReel(thread.postId)
+                                                else -> onOpenPost(thread.postId)
+                                            }
+                                        }
+                                    },
+                                    onOpenReply = {
+                                        onOpenCommentTarget(thread.postId, thread.replyId, thread.parentPostKind, thread.parentCommunitySlug)
+                                    },
+                                    onOpenProfile = onOpenProfile,
+                                )
+                            }
+                            items(localFallbackReplies, key = { "prl-${it.second.id}" }) { (post, reply) ->
+                                val synth = com.kruz.app.model.ProfileReplyThreadItem(
+                                    replyId = reply.id,
+                                    postId = post.id,
+                                    body = reply.body,
+                                    createdAt = reply.timeAgo,
+                                    author = com.kruz.app.model.ProfileReplyAuthor(
+                                        handle = reply.handle,
+                                        displayName = reply.authorName.ifBlank { reply.handle },
+                                        avatarUrl = reply.avatarUrl,
+                                        isSquareAvatar = reply.isSquareAvatar,
+                                        verified = reply.verified,
+                                        isGov = reply.isGov,
+                                    ),
+                                    parentPostKind = "pulse",
+                                    parentPostBody = post.body,
+                                    parentPostCreatedAt = post.timeAgo,
+                                    parentPostAuthor = com.kruz.app.model.ProfileReplyAuthor(
+                                        handle = post.handle,
+                                        displayName = post.authorName.ifBlank { post.handle },
+                                        avatarUrl = post.avatarUrl,
+                                        isSquareAvatar = post.isSquareAvatar,
+                                        verified = post.verified,
+                                        isGov = post.isGov,
+                                    ),
+                                )
+                                ProfileReplyThreadCard(
+                                    item = synth,
+                                    selfAvatarRes = if (isSelf) userAvatarRes else null,
+                                    currentUserHandle = if (isSelf) handle else "",
+                                    onOpenParentPost = { onOpenPost(post.id) },
+                                    onOpenReply = { onOpenCommentTarget(post.id, reply.id, "pulse", null) },
+                                    onOpenProfile = onOpenProfile,
+                                )
                             }
                         }
                     }
@@ -2790,4 +2854,263 @@ private fun AboutAccountRow(
             Text(value, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
         }
     }
+}
+
+@Composable
+private fun ProfileReplyThreadCard(
+    item: com.kruz.app.model.ProfileReplyThreadItem,
+    @DrawableRes selfAvatarRes: Int? = null,
+    currentUserHandle: String = "",
+    onOpenParentPost: () -> Unit,
+    onOpenReply: () -> Unit,
+    onOpenProfile: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val ppAuth = item.parentPostAuthor
+    val pcAuth = item.parentCommentAuthor
+    val isSelfReply = currentUserHandle.isNotBlank() && item.author.handle.equals(currentUserHandle, ignoreCase = true)
+    val ppDate = formatShortIsoDate(item.parentPostCreatedAt)
+    val repDate = formatShortIsoDate(item.createdAt)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.bgSubtle)
+            .border(1.dp, p.borderHairline, RoundedCornerShape(20.dp))
+            .padding(14.dp),
+    ) {
+        // Ancestor Post Row + Vertical Thread Connector Line
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .clickable(enabled = !item.parentPostDeleted, onClick = onOpenParentPost),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.width(38.dp).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (item.parentPostDeleted || ppAuth == null) {
+                    Box(
+                        modifier = Modifier.size(34.dp).clip(CircleShape).background(p.bgCard),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(KruzIcons.ChatCircle, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                    }
+                } else {
+                    KruzAvatar(
+                        initials = ppAuth.displayName.take(2).uppercase(),
+                        colorHex = 0xFF2E323B,
+                        avatarUrl = ppAuth.avatarUrl,
+                        size = 36.dp,
+                        isSquare = ppAuth.isSquareAvatar,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(top = 5.dp, bottom = 4.dp)
+                        .width(2.dp)
+                        .weight(1f)
+                        .heightIn(min = 18.dp)
+                        .background(p.borderStrong, CircleShape),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f).padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (item.parentPostDeleted) {
+                    Text(
+                        if (item.parentPostDeletedReason == "moderator") "This post is unavailable because it violated the Kruz Rules."
+                        else "This post was deleted by the post author.",
+                        color = p.inkMuted,
+                        fontSize = 13.sp,
+                        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                    )
+                } else if (ppAuth != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.clickable {
+                            if (ppAuth.handle != "anonymous") onOpenProfile(ppAuth.handle)
+                        },
+                    ) {
+                        Text(ppAuth.displayName, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (ppAuth.verified) VerifiedBadge(size = 12.dp, isOrg = ppAuth.isSquareAvatar, isGov = ppAuth.isGov)
+                        Text(
+                            "@${ppAuth.handle}${if (ppDate.isNotBlank()) " · $ppDate" else ""}",
+                            color = p.inkMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!item.parentPostTitle.isNullOrBlank()) {
+                        Text(item.parentPostTitle, color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!item.parentPostFlair.isNullOrBlank()) {
+                        com.kruz.app.ui.components.KruzFlairPill(
+                            name = item.parentPostFlair,
+                            bgColorHex = item.parentPostFlairColor,
+                            textColorHex = item.parentPostFlairTextColor,
+                        )
+                    }
+                    if (item.parentPostBody.isNotBlank()) {
+                        Text(item.parentPostBody, color = p.inkSecondary, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!item.parentPostMediaUrl.isNullOrBlank()) {
+                        com.kruz.app.ui.components.KruzMediaImage(
+                            resId = null,
+                            url = item.parentPostMediaUrl,
+                            contentDescription = "Parent media",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .fillMaxWidth()
+                                .height(110.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Optional Intermediate Parent Comment Row
+        if (item.parentCommentId != null && (item.parentCommentDeleted || !item.parentCommentBody.isNullOrBlank())) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .clickable(onClick = onOpenReply),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.width(38.dp).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (item.parentCommentDeleted || pcAuth == null) {
+                        Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(p.bgCard))
+                    } else {
+                        KruzAvatar(
+                            initials = pcAuth.displayName.take(2).uppercase(),
+                            colorHex = 0xFF334155,
+                            avatarUrl = pcAuth.avatarUrl,
+                            size = 30.dp,
+                            isSquare = pcAuth.isSquareAvatar,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 5.dp, bottom = 4.dp)
+                            .width(2.dp)
+                            .weight(1f)
+                            .heightIn(min = 14.dp)
+                            .background(p.borderStrong, CircleShape),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (item.parentCommentDeleted) {
+                        Text("This reply was deleted.", color = p.inkMuted, fontSize = 12.5.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                    } else if (pcAuth != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(pcAuth.displayName, color = p.inkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("@${pcAuth.handle}", color = p.inkMuted, fontSize = 12.sp)
+                        }
+                        Text(item.parentCommentBody.orEmpty(), color = p.inkSecondary, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // User's Reply Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenReply),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            KruzAvatar(
+                initials = item.author.displayName.take(2).uppercase(),
+                colorHex = 0xFF2E323B,
+                drawableRes = if (isSelfReply) selfAvatarRes else null,
+                avatarUrl = item.author.avatarUrl,
+                isSelfAvatar = isSelfReply,
+                size = 38.dp,
+                isSquare = item.author.isSquareAvatar,
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(item.author.displayName, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.author.verified) VerifiedBadge(size = 12.5.dp, isOrg = item.author.isSquareAvatar, isGov = item.author.isGov)
+                    Text(
+                        "@${item.author.handle}${if (repDate.isNotBlank()) " · $repDate" else ""}",
+                        color = p.inkMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val replyToHandle = pcAuth?.handle ?: ppAuth?.handle
+                if (!replyToHandle.isNullOrBlank() && replyToHandle != "anonymous") {
+                    Text(
+                        "Replying to @$replyToHandle",
+                        color = p.inkMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Text(item.body, color = p.inkPrimary, fontSize = 14.5.sp, lineHeight = 20.sp)
+                if (!item.mediaUrl.isNullOrBlank()) {
+                    com.kruz.app.ui.components.KruzMediaImage(
+                        resId = null,
+                        url = item.mediaUrl,
+                        contentDescription = "Reply media",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(KruzIcons.Heart, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                        if (item.likesCount > 0) Text("${item.likesCount}", color = p.inkMuted, fontSize = 11.5.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(14.dp))
+                        if (item.repostsCount + item.quotesCount > 0) Text("${item.repostsCount + item.quotesCount}", color = p.inkMuted, fontSize = 11.5.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatShortIsoDate(raw: String): String {
+    if (raw.isBlank()) return ""
+    if (!raw.contains("T") && raw.length <= 10) return raw
+    return runCatching {
+        val clean = raw.replace(Regex("\\.\\d+"), "").replace("+00:00", "Z")
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val d = fmt.parse(clean) ?: return@runCatching ""
+        val diffMin = ((System.currentTimeMillis() - d.time) / 60_000L).coerceAtLeast(0L)
+        when {
+            diffMin < 1 -> "now"
+            diffMin < 60 -> "${diffMin}m"
+            diffMin < 1440 -> "${diffMin / 60}h"
+            diffMin < 10080 -> "${diffMin / 1440}d"
+            else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.US).format(d)
+        }
+    }.getOrDefault(raw)
 }

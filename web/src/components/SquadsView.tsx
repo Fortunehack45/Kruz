@@ -15,6 +15,7 @@ import {
   Bell,
   BookmarkSimple,
   CaretDown,
+  ChartBar,
   ChatCircle,
   Check,
   Clock,
@@ -30,13 +31,15 @@ import {
   Repeat,
   ShareFat,
   Sparkle,
+  Tag,
   Trash,
   TrendUp,
   X,
 } from '@phosphor-icons/react';
-import type { CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
-import { listCommunityMembers, nextSquadVote, setCommunityMemberRole } from '../services/kruzApi';
+import type { CommunityFlair, CommunityItem, PostMediaItem, SquadComment, SquadPost } from '../types';
+import { listCommunityFlairs, listCommunityMembers, nextSquadVote, setCommunityMemberRole } from '../services/kruzApi';
 import { Avatar } from './Avatar';
+import { FlairPill, ManageCommunityFlairsModal } from './CommunityFlairModals';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
 import { communityShareUrl, nativeShareUrl } from '../services/shareLinks';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, VoteDownGlyph, VoteUpGlyph } from './Icons';
@@ -84,6 +87,7 @@ interface SquadsViewProps {
   rankingEpoch?: number;
   onClearInitialCommunityPage?: () => void;
   onOpenPost: (postId: string | null) => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onOpenProfile?: (handle: string) => void;
   onSearchHashtag?: (tag: string) => void;
   onComposeInCommunity?: (slug: string) => void;
@@ -479,6 +483,7 @@ export function SquadsView({
   rankingEpoch = 0,
   onClearInitialCommunityPage,
   onOpenPost,
+  onOpenPostAnalytics,
   onOpenProfile,
   onSearchHashtag,
   onComposeInCommunity,
@@ -512,14 +517,40 @@ export function SquadsView({
   const [communityTab, setCommunityTab] = useState<'posts' | 'members'>('posts');
   const [communityMembers, setCommunityMembers] = useState<CommunityMemberRow[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
+  const [commFlairs, setCommFlairs] = useState<CommunityFlair[]>([]);
+  const [commRequireFlair, setCommRequireFlair] = useState(false);
+  const [commIsMod, setCommIsMod] = useState(false);
+  const [selectedFlairFilter, setSelectedFlairFilter] = useState<string | null>(null);
+  const [showManageFlairsModal, setShowManageFlairsModal] = useState(false);
 
-  const openCommunityPage = (slug: string) => {
+  const openCommunityPage = (slug: string, initialFlairFilter?: string | null) => {
     const clean = slug.trim().toLowerCase();
     const norm = clean.startsWith('k/') ? clean : `k/${clean}`;
     setOpenCommunitySlug(norm);
     setCommunityTab('posts');
     setShowRulesExpanded(false);
+    setSelectedFlairFilter(initialFlairFilter ?? null);
   };
+
+  useEffect(() => {
+    const slug = openCommunitySlug || (selectedBoard !== 'Popular' ? selectedBoard : '');
+    if (!slug) {
+      setCommFlairs([]);
+      setCommRequireFlair(false);
+      setCommIsMod(false);
+      return;
+    }
+    let active = true;
+    void listCommunityFlairs(slug).then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        setCommFlairs(res.flairs);
+        setCommRequireFlair(res.requirePostFlair);
+        setCommIsMod(res.isAdmin);
+      }
+    });
+    return () => { active = false; };
+  }, [openCommunitySlug, selectedBoard]);
 
   useEffect(() => {
     if (!initialOpenCommunityPage) return;
@@ -979,12 +1010,17 @@ export function SquadsView({
                 <span style={{ fontSize: 12, color: 'var(--ink-muted)', flexShrink: 0 }}>· {activePost.timeAgo}</span>
               </button>
               {activePost.flair && activePost.flair.trim() && activePost.flair.trim().toLowerCase() !== 'null' && (
-                <span
-                  className="r-flair-pill"
-                  style={isAnonFlair ? { background: 'rgba(255, 90, 54, 0.14)', color: 'var(--brand)' } : undefined}
-                >
-                  {activePost.flair.trim()}
-                </span>
+                <FlairPill
+                  name={activePost.flair.trim()}
+                  bgColor={isAnonFlair ? '#FF4F04' : activePost.flairColor}
+                  textColor={isAnonFlair ? '#FFFFFF' : activePost.flairTextColor}
+                  onClick={() => {
+                    const slug = activePost.community;
+                    const fn = activePost.flair.trim();
+                    onOpenPost(null);
+                    openCommunityPage(slug, fn);
+                  }}
+                />
               )}
             </div>
             <h1 style={{ margin: 0, fontSize: 19, fontWeight: 700, lineHeight: 1.3, letterSpacing: '-0.02em' }}>
@@ -1096,6 +1132,19 @@ export function SquadsView({
                 >
                   <KzCoinMark size={13} />
                   KZ
+                </button>
+              )}
+              {!opIsAnon && currentUserHandle && activePost.author.toLowerCase() === currentUserHandle.toLowerCase() && onOpenPostAnalytics && (
+                <button
+                  type="button"
+                  className="r-pill"
+                  onClick={() => onOpenPostAnalytics(activePost.id)}
+                  style={{ height: 34, gap: 5 }}
+                  aria-label="View post activity"
+                  title="View post activity"
+                >
+                  <ChartBar size={14.5} />
+                  {activePost.views ?? 0}
                 </button>
               )}
               <button className="r-pill" style={{ height: 34, marginLeft: 'auto' }} onClick={() => onOpenShareSheet?.(activePost)} aria-label="Share">
@@ -1330,7 +1379,10 @@ export function SquadsView({
   // Full-Screen Community Page (Banner, info, rules, Posts & live Members tabs)
   if (openCommunitySlug) {
     const comm = commBySlug.get(openCommunitySlug) || communities.find((c) => c.slug.toLowerCase() === openCommunitySlug.toLowerCase()) || null;
-    const commPosts = posts.filter((p) => p.community.toLowerCase() === openCommunitySlug.toLowerCase());
+    const allCommPosts = posts.filter((p) => p.community.toLowerCase() === openCommunitySlug.toLowerCase());
+    const commPosts = selectedFlairFilter
+      ? allCommPosts.filter((p) => (p.flair || '').trim().toLowerCase() === selectedFlairFilter.trim().toLowerCase())
+      : allCommPosts;
     const commName = comm?.name || openCommunitySlug.replace(/^k\//, '');
     const commAccent = comm?.accentColor || '#2C2C32';
     const commCount = comm?.membersCount ?? 0;
@@ -1407,15 +1459,25 @@ export function SquadsView({
                 {comm?.avatarUrl ? <img src={comm.avatarUrl} alt="" /> : commName.slice(0, 2).toUpperCase()}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {comm?.isAdmin && (
-                  <button
-                    type="button"
-                    className="r-join-btn"
-                    style={{ height: 34, padding: '0 14px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                    onClick={() => setEditingCommunity(comm)}
-                  >
-                    <PencilSimpleLine size={13} weight="bold" /> Edit
-                  </button>
+                {(comm?.isAdmin || commIsMod) && (
+                  <>
+                    <button
+                      type="button"
+                      className="r-join-btn"
+                      style={{ height: 34, padding: '0 12px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      onClick={() => setShowManageFlairsModal(true)}
+                    >
+                      <Tag size={13} weight="bold" /> Tags
+                    </button>
+                    <button
+                      type="button"
+                      className="r-join-btn"
+                      style={{ height: 34, padding: '0 14px', fontSize: 12.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                      onClick={() => setEditingCommunity(comm)}
+                    >
+                      <PencilSimpleLine size={13} weight="bold" /> Edit
+                    </button>
+                  </>
                 )}
                 {onComposeInCommunity && (
                   <button
@@ -1470,7 +1532,7 @@ export function SquadsView({
               className={`profile-pill-tab ${communityTab === 'posts' ? 'active' : ''}`}
               onClick={() => setCommunityTab('posts')}
             >
-              Posts ({commPosts.length})
+              Posts ({allCommPosts.length})
             </button>
             <button
               type="button"
@@ -1481,10 +1543,43 @@ export function SquadsView({
             </button>
           </div>
 
+          {communityTab === 'posts' && commFlairs.length > 0 && (
+            <div className="h-scroll" style={{ padding: '0 16px 10px', gap: 6 }}>
+              <button
+                type="button"
+                className={`r-chip ${!selectedFlairFilter ? 'active' : ''}`}
+                style={{ height: 28, fontSize: 12 }}
+                onClick={() => setSelectedFlairFilter(null)}
+              >
+                All
+              </button>
+              {commFlairs.map((fl) => {
+                const active = selectedFlairFilter?.toLowerCase() === fl.name.toLowerCase();
+                return (
+                  <button
+                    key={fl.id}
+                    type="button"
+                    onClick={() => setSelectedFlairFilter(active ? null : fl.name)}
+                    style={{ padding: 0, border: 'none', background: 'transparent', cursor: 'pointer', flexShrink: 0 }}
+                  >
+                    <FlairPill
+                      name={fl.name}
+                      bgColor={fl.bg_color}
+                      textColor={fl.text_color}
+                      emoji={fl.emoji}
+                      modOnly={fl.mod_only}
+                      outlined={!active}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {communityTab === 'posts' ? (
             commPosts.length === 0 ? (
               <div style={{ padding: 36, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
-                No posts in {openCommunitySlug} yet.
+                {selectedFlairFilter ? `No posts tagged "${selectedFlairFilter}" yet.` : `No posts in ${openCommunitySlug} yet.`}
               </div>
             ) : (
               commPosts.map((post) => (
@@ -1493,10 +1588,13 @@ export function SquadsView({
                   post={post}
                   allSquads={posts}
                   communities={communities}
+                  currentUserHandle={currentUserHandle}
                   hideJoinButton
                   menuItems={buildSquadMenuItems(post)}
                   onOpenPost={onOpenPost}
-                  onOpenCommunity={openCommunityPage}
+                  onOpenPostAnalytics={onOpenPostAnalytics}
+                  onOpenCommunity={(slug) => openCommunityPage(slug)}
+                  onClickFlair={(_slug, fn) => setSelectedFlairFilter((cur) => (cur?.toLowerCase() === fn.toLowerCase() ? null : fn))}
                   onOpenProfile={onOpenProfile}
                   onSearchHashtag={onSearchHashtag}
                   onOpenUrl={onOpenUrl}
@@ -1826,9 +1924,12 @@ export function SquadsView({
                   post={post}
                   allSquads={posts}
                   communities={communities}
+                  currentUserHandle={currentUserHandle}
                   menuItems={buildSquadMenuItems(post)}
                   onOpenPost={handleOpenPost}
-                  onOpenCommunity={openCommunityPage}
+                  onOpenPostAnalytics={onOpenPostAnalytics}
+                  onOpenCommunity={(slug) => openCommunityPage(slug)}
+                  onClickFlair={(slug, fn) => openCommunityPage(slug, fn)}
                   onOpenProfile={onOpenProfile}
                   onSearchHashtag={onSearchHashtag}
                   onOpenUrl={onOpenUrl}
@@ -1849,6 +1950,19 @@ export function SquadsView({
           })}
           {squadFeedVirtual.paddingBottom > 0 && <div style={{ height: squadFeedVirtual.paddingBottom }} aria-hidden="true" />}
         </div>
+      )}
+      {showManageFlairsModal && (openCommunitySlug || selectedBoard !== 'Popular') && (
+        <ManageCommunityFlairsModal
+          communitySlug={openCommunitySlug || selectedBoard}
+          initialFlairs={commFlairs}
+          initialRequirePostFlair={commRequireFlair}
+          onUpdated={(nextFlairs, nextReq) => {
+            setCommFlairs(nextFlairs);
+            setCommRequireFlair(nextReq);
+          }}
+          onToast={onToast}
+          onClose={() => setShowManageFlairsModal(false)}
+        />
       )}
     </div>
   );

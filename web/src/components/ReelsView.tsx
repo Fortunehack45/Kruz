@@ -58,6 +58,7 @@ interface ReelsViewProps {
   onQuoteComment?: (reel: ReelItem, comment: import('../types').ReelComment) => void;
   onShareComment?: (reel: ReelItem, comment: import('../types').ReelComment) => void;
   onOpenPostMarket?: (reel: ReelItem) => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onTipCreator?: (reel: ReelItem) => void;
   onOpenShareSheet?: (reel: ReelItem) => void;
   onOpenRepostNote?: (reel: ReelItem) => void;
@@ -93,6 +94,7 @@ export function ReelsView({
   onQuoteComment,
   onShareComment,
   onOpenPostMarket,
+  onOpenPostAnalytics,
   onTipCreator,
   onOpenShareSheet,
   onOpenRepostNote,
@@ -868,11 +870,23 @@ export function ReelsView({
                   <ShareFatFillGlyph size={26} color={Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? '#FF4F04' : '#FFFFFF'} />
                   {fmt(reel.shares + (Object.prototype.hasOwnProperty.call(repostedReelNotes, reel.id) ? 1 : 0))}
                 </button>
-                {(reel.views ?? 0) > 0 && (
-                  <div className="tk-rail-btn" style={{ pointerEvents: 'none', opacity: 0.88 }} aria-label={`${reel.views} views`}>
-                    <Eye size={20} weight="fill" color="#FFFFFF" />
-                    {fmt(reel.views ?? 0)}
-                  </div>
+                {((reel.views ?? 0) > 0 || isSelfReel) && (
+                  isSelfReel && onOpenPostAnalytics ? (
+                    <button
+                      type="button"
+                      className="tk-rail-btn"
+                      onClick={() => onOpenPostAnalytics(reel.id)}
+                      aria-label={`View reel analytics (${reel.views ?? 0} views)`}
+                    >
+                      <Eye size={20} weight="fill" color="#FFFFFF" />
+                      {fmt(reel.views ?? 0)}
+                    </button>
+                  ) : (
+                    <div className="tk-rail-btn" style={{ pointerEvents: 'none', opacity: 0.88 }} aria-label={`${reel.views} views`}>
+                      <Eye size={20} weight="fill" color="#FFFFFF" />
+                      {fmt(reel.views ?? 0)}
+                    </div>
+                  )
                 )}
                 <button
                   type="button"

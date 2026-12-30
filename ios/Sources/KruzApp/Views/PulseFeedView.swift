@@ -33,6 +33,7 @@ struct PulseFeedView: View {
 
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (PulsePostItem) -> Void = { _ in }
+    var onOpenPostAnalytics: ((String) -> Void)? = nil
     var onOpenStory: (Int) -> Void = { _ in }
     var onOpenStoryComposer: () -> Void = {}
     var onOpenSpace: (SpaceItem) -> Void = { _ in }
@@ -288,6 +289,7 @@ struct PulseFeedView: View {
                     authorHandle: target?.handle ?? "",
                     topics: inferPostTopics(topic: target?.topic, community: nil, body: target?.body)
                 )
+                Task { await KruzBackendClient.shared.recordPostAnalyticsEvent(postId: pid, kind: "detail_expand") }
             }
             lastOpenedPostId = newId
         }
@@ -480,7 +482,8 @@ struct PulseFeedView: View {
                                 onToast?("Post deleted")
                             },
                             onUnlockSubscriber: onUnlockSubscriber,
-                            onOpenLink: { browserURL = $0 }
+                            onOpenLink: { browserURL = $0 },
+                            onOpenPostAnalytics: onOpenPostAnalytics
                         )
                         .equatable()
                         .onAppear {
@@ -599,9 +602,21 @@ struct PulseFeedView: View {
                         HStack {
                             Text(p.timestampFull)
                             Spacer()
-                            HStack(spacing: 3) {
-                                Text(fmt(viewCountOverrides[p.id] ?? p.views)).fontWeight(.bold).foregroundColor(palette.inkSecondary)
-                                Text("views")
+                            let isSelfFocal = !userHandle.isEmpty && p.handle.caseInsensitiveCompare(userHandle) == .orderedSame
+                            if isSelfFocal, let cb = onOpenPostAnalytics {
+                                Button { cb(p.id) } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chart.bar")
+                                        Text(fmt(viewCountOverrides[p.id] ?? p.views)).fontWeight(.bold).foregroundColor(palette.inkSecondary)
+                                        Text("views")
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                HStack(spacing: 3) {
+                                    Text(fmt(viewCountOverrides[p.id] ?? p.views)).fontWeight(.bold).foregroundColor(palette.inkSecondary)
+                                    Text("views")
+                                }
                             }
                         }
                         .font(.system(size: 12.5))

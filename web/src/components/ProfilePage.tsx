@@ -54,13 +54,14 @@ import {
   formatProfileDayMonthYear,
   getProfileRelationship,
   listProfileConnections,
+  listProfileReplies,
   listProfileRepostedComments,
   recordProfileVisit,
   setPostNotificationMode,
   toggleFollow,
   uploadKruzMedia,
 } from '../services/kruzApi';
-import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, ProfileAchievementsSummary, PulsePost, ReelItem, RepostedCommentItem, SquadPost, UserProfile } from '../types';
+import type { AvatarShape, CommunityItem, PostMarketAsset, PostMediaItem, ProfileAchievementsSummary, ProfileReplyThread, PulsePost, ReelItem, RepostedCommentItem, SquadPost, UserProfile } from '../types';
 import { Avatar } from './Avatar';
 import { CampusPickerSheet } from './CampusPickerSheet';
 import { AffiliateBadge, BookmarkGlyph, HeartGlyph, KzCoinMark, ReplyGlyph, RepostGlyph, ShareUpGlyph, VerifiedSeal } from './Icons';
@@ -95,6 +96,7 @@ interface ProfilePageProps {
   onTogglePinPost?: (postId: string) => void;
   onDeletePost?: (postId: string) => void;
   onOpenPost?: (postId: string) => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onOpenQuotedPost?: (quoted: NonNullable<PulsePost['quotedPost']>) => void;
   onOpenCommentTarget?: (postId: string, commentId: string, postKind: 'pulse' | 'squad' | 'reel', communitySlug?: string) => void;
   onToggleLike?: (postId: string) => void;
@@ -153,6 +155,7 @@ export function ProfilePage({
   onTogglePinPost,
   onDeletePost,
   onOpenPost,
+  onOpenPostAnalytics,
   onOpenQuotedPost,
   onOpenCommentTarget,
   onToggleLike,
@@ -214,6 +217,8 @@ export function ProfilePage({
     initialProfile.handle ? getCachedAchievementsSummary(initialProfile.handle) : null,
   );
   const [profileRepostedComments, setProfileRepostedComments] = useState<RepostedCommentItem[]>([]);
+  const [remoteReplies, setRemoteReplies] = useState<ProfileReplyThread[] | null>(null);
+  const [repliesLoading, setRepliesLoading] = useState(false);
   const [revealedRestricted, setRevealedRestricted] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
   const [showNotifSheet, setShowNotifSheet] = useState(false);
@@ -238,6 +243,27 @@ export function ProfilePage({
   const [scrollY, setScrollY] = useState(0);
   const [tabsPinned, setTabsPinned] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const h = profile.handle || initialProfile.handle;
+    if (!h) return;
+    if (tab !== 'replies') return;
+    let active = true;
+    setRepliesLoading(true);
+    void listProfileReplies(h, 40)
+      .then((rows) => {
+        if (!active) return;
+        setRemoteReplies(rows);
+      })
+      .catch(() => {
+        if (!active) return;
+        setRemoteReplies([]);
+      })
+      .finally(() => {
+        if (active) setRepliesLoading(false);
+      });
+    return () => { active = false; };
+  }, [tab, profile.handle, initialProfile.handle]);
 
   useEffect(() => {
     const h = profile.handle || initialProfile.handle;
@@ -1668,6 +1694,7 @@ export function ProfilePage({
                   currentUserHandle={isSelf ? profile.handle : ''}
                   isPinned={post.id === pinnedPostId}
                   onOpenPost={onOpenPost}
+                  onOpenPostAnalytics={onOpenPostAnalytics}
                   onOpenQuotedPost={onOpenQuotedPost}
                   onOpenProfile={(u) => onOpenProfile?.(u.handle)}
                   onSearchHashtag={onSearchHashtag}
@@ -1702,6 +1729,7 @@ export function ProfilePage({
                 communities={communities}
                 currentUserHandle={isSelf ? profile.handle : ''}
                 onOpenPost={onOpenSquad}
+                onOpenPostAnalytics={onOpenPostAnalytics}
                 onOpenCommunity={onOpenCommunity}
                 onOpenProfile={onOpenProfile}
                 onSearchHashtag={onSearchHashtag}
@@ -1748,7 +1776,15 @@ export function ProfilePage({
                     <div style={{ position: 'absolute', left: 9, right: 9, bottom: 9, color: '#fff', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 6 }}>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.3, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{(rl.caption || 'Reel').slice(0, 44)}</div>
-                        <div style={{ fontSize: 10.5, opacity: 0.78 }}>{rl.likes} likes</div>
+                        <span
+                          role={isSelf && onOpenPostAnalytics ? 'button' : undefined}
+                          tabIndex={isSelf && onOpenPostAnalytics ? 0 : undefined}
+                          onClick={isSelf && onOpenPostAnalytics ? (e) => { e.stopPropagation(); onOpenPostAnalytics(rl.id); } : undefined}
+                          onKeyDown={isSelf && onOpenPostAnalytics ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onOpenPostAnalytics(rl.id); } } : undefined}
+                          style={{ fontSize: 10.5, opacity: 0.9, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3, cursor: isSelf && onOpenPostAnalytics ? 'pointer' : 'inherit' }}
+                        >
+                          ▶ {(() => { const v = Math.max(0, Number(rl.views || 0)); return v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `${(v / 1_000).toFixed(1)}K` : String(v); })()}
+                        </span>
                       </div>
                       {rl.timeAgo && (
                         <span style={{ fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.9)', background: 'rgba(0,0,0,0.6)', padding: '2px 5px', borderRadius: 6, flexShrink: 0 }}>
@@ -1805,6 +1841,7 @@ export function ProfilePage({
                 currentUserHandle={isSelf ? profile.handle : ''}
                 repostBannerText={banner}
                 onOpenPost={onOpenPost}
+                onOpenPostAnalytics={onOpenPostAnalytics}
                 onOpenQuotedPost={onOpenQuotedPost}
                 onOpenProfile={(u) => onOpenProfile?.(u.handle)}
                 onSearchHashtag={onSearchHashtag}
@@ -1868,43 +1905,252 @@ export function ProfilePage({
         })()}
 
         {tab === 'replies' && (() => {
-          const authored = posts.flatMap((post) =>
+          const fallbackItems: ProfileReplyThread[] = posts.flatMap((post) =>
             post.replies
               .filter((r) => r.author.handle.toLowerCase() === profile.handle.toLowerCase())
-              .map((reply) => ({ post, reply })),
+              .map((reply) => ({
+                reply_id: reply.id,
+                post_id: post.id,
+                parent_comment_id: null,
+                created_at: reply.timeAgo,
+                body: reply.body,
+                media_url: null,
+                likes_count: reply.likes ?? 0,
+                reposts_count: reply.reposts ?? 0,
+                bookmarks_count: reply.bookmarks ?? 0,
+                quotes_count: reply.quotes ?? 0,
+                author: {
+                  handle: reply.author.handle,
+                  display_name: reply.author.name,
+                  avatar_url: reply.author.avatarUrl ?? null,
+                  avatar_shape: reply.author.avatarShape,
+                  account_tier: reply.author.verified ? (reply.author.isGov ? 'gov_school' : reply.author.avatarShape === 'square' ? 'org_starter' : 'premium') : 'free',
+                },
+                parent_post: {
+                  id: post.id,
+                  kind: 'pulse' as const,
+                  community_slug: null,
+                  title: null,
+                  body: post.body,
+                  media_json: post.imageUrl ? [{ url: post.imageUrl, type: 'image' }] : [],
+                  created_at: post.timeAgo,
+                  deleted: false,
+                  author: {
+                    handle: post.author.handle,
+                    display_name: post.author.name,
+                    avatar_url: post.author.avatarUrl ?? null,
+                    avatar_shape: post.author.avatarShape,
+                    account_tier: post.author.verified ? (post.author.isGov ? 'gov_school' : post.author.avatarShape === 'square' ? 'org_starter' : 'premium') : 'free',
+                  },
+                },
+                parent_comment: null,
+              })),
           );
-          return authored.length === 0 ? (
-            <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
-              Replies appear here as you join threads.
-            </div>
-          ) : (
-            authored.map(({ post, reply }) => (
-              <button
-                key={reply.id}
-                type="button"
-                onClick={() =>
-                  onOpenCommentTarget
-                    ? onOpenCommentTarget(post.id, reply.id, 'pulse')
-                    : onOpenPost?.(post.id)
-                }
+          const list = remoteReplies !== null ? remoteReplies : fallbackItems;
+          const isTierVerified = (tier?: string | null) => Boolean(tier && tier !== 'free');
+          const isTierOrg = (tier?: string | null) => Boolean(tier && tier.startsWith('org_'));
+          const isTierGov = (tier?: string | null) => tier === 'gov_school';
+          const fmtShortTime = (raw?: string | null) => {
+            if (!raw) return '';
+            const d = new Date(raw);
+            if (Number.isNaN(d.getTime())) return raw;
+            const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+            if (diffMin < 1) return 'now';
+            if (diffMin < 60) return `${diffMin}m`;
+            if (diffMin < 1440) return `${Math.floor(diffMin / 60)}h`;
+            if (diffMin < 10080) return `${Math.floor(diffMin / 1440)}d`;
+            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+          };
+          if (repliesLoading && remoteReplies === null && fallbackItems.length === 0) {
+            return (
+              <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 13.5 }}>
+                Loading replies…
+              </div>
+            );
+          }
+          if (list.length === 0) {
+            return (
+              <div style={{ padding: 32, textAlign: 'center', color: 'var(--ink-muted)', fontSize: 14 }}>
+                Replies appear here as you join threads.
+              </div>
+            );
+          }
+          return list.map((item) => {
+            const pp = item.parent_post;
+            const pAuth = pp.author;
+            const rAuth = item.author;
+            const targetKind: 'pulse' | 'squad' | 'reel' =
+              pp.kind === 'squad' || pp.kind === 'reel' ? pp.kind : 'pulse';
+            const parentMediaUrl = pp.media_json?.[0]?.thumbnail_url || pp.media_json?.[0]?.url || null;
+            const openParent = () => {
+              if (!pp.id || pp.deleted) return;
+              if (targetKind === 'squad') onOpenSquad?.(pp.id);
+              else if (targetKind === 'reel') onOpenReel ? onOpenReel(pp.id) : onOpenReels?.();
+              else onOpenPost?.(pp.id);
+            };
+            const openReply = () => {
+              if (!pp.id) return;
+              if (onOpenCommentTarget) {
+                onOpenCommentTarget(pp.id, item.reply_id, targetKind, pp.community_slug ?? undefined);
+              } else {
+                openParent();
+              }
+            };
+            return (
+              <div
+                key={item.reply_id}
                 style={{
-                  width: '100%',
-                  textAlign: 'left',
                   padding: '12px 16px',
                   borderBottom: '1px solid var(--border-hairline)',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 4,
-                  cursor: 'pointer',
                 }}
               >
-                <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                  Replying to @{post.author.handle} · {reply.timeAgo}
-                </span>
-                <span style={{ fontSize: 14, color: 'var(--ink-primary)' }}>{reply.body}</span>
-              </button>
-            ))
-          );
+                {/* Parent post row */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={openParent}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openParent(); } }}
+                  style={{ display: 'flex', gap: 11, cursor: pp.deleted ? 'default' : 'pointer' }}
+                >
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 38, flexShrink: 0 }}>
+                    {pp.deleted ? (
+                      <div style={{ width: 38, height: 38, borderRadius: '50%', background: 'var(--bg-card)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-muted)', fontSize: 13 }}>
+                        —
+                      </div>
+                    ) : (
+                      <Avatar
+                        initials={(pAuth?.display_name || pAuth?.handle || 'K').slice(0, 2).toUpperCase()}
+                        color="#2C2C32"
+                        src={pAuth?.avatar_url || undefined}
+                        shape={isTierOrg(pAuth?.account_tier) ? 'square' : 'circle'}
+                        size={38}
+                      />
+                    )}
+                    <div style={{ width: 2, flex: 1, minHeight: 16, background: 'var(--border-strong)', margin: '4px 0', borderRadius: 2 }} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0, paddingBottom: 12 }}>
+                    {pp.deleted ? (
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-muted)', fontStyle: 'italic', padding: '8px 12px', borderRadius: 12, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)' }}>
+                        This post is unavailable.
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', fontSize: 13.5 }}>
+                          <strong style={{ color: 'var(--ink-primary)', fontWeight: 700 }}>
+                            {pAuth?.display_name || pAuth?.handle || 'Kruz User'}
+                          </strong>
+                          {isTierVerified(pAuth?.account_tier) && (
+                            <VerifiedSeal size={13} variant={isTierOrg(pAuth?.account_tier) ? 'org' : isTierGov(pAuth?.account_tier) ? 'gov' : 'premium'} />
+                          )}
+                          <span style={{ color: 'var(--ink-muted)', fontSize: 12.5 }}>
+                            @{pAuth?.handle || 'kruz'} · {fmtShortTime(pp.created_at)}
+                          </span>
+                          {pp.community_slug && (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand)', background: 'rgba(255,79,4,0.12)', padding: '1px 7px', borderRadius: 99 }}>
+                              {pp.community_slug}
+                            </span>
+                          )}
+                        </div>
+                        {pp.title && (
+                          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink-primary)', marginTop: 2 }}>
+                            {pp.title}
+                          </div>
+                        )}
+                        {pp.body && (
+                          <div style={{ fontSize: 14, color: 'var(--ink-secondary)', marginTop: 2, lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                            {pp.body}
+                          </div>
+                        )}
+                        {parentMediaUrl && (
+                          <img
+                            src={parentMediaUrl}
+                            alt=""
+                            style={{ marginTop: 7, maxHeight: 160, borderRadius: 12, objectFit: 'cover', border: '1px solid var(--border-hairline)', maxWidth: '100%' }}
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Optional intermediate parent comment */}
+                {item.parent_comment && item.parent_comment.body && (
+                  <div style={{ display: 'flex', gap: 11 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 38, flexShrink: 0 }}>
+                      <Avatar
+                        initials={(item.parent_comment.author?.display_name || item.parent_comment.author?.handle || 'U').slice(0, 2).toUpperCase()}
+                        color="#3B3B44"
+                        src={item.parent_comment.author?.avatar_url || undefined}
+                        shape={isTierOrg(item.parent_comment.author?.account_tier) ? 'square' : 'circle'}
+                        size={30}
+                      />
+                      <div style={{ width: 2, flex: 1, minHeight: 14, background: 'var(--border-strong)', margin: '4px 0', borderRadius: 2 }} />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0, paddingBottom: 10 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
+                        <strong style={{ color: 'var(--ink-primary)' }}>
+                          {item.parent_comment.author?.display_name || item.parent_comment.author?.handle || 'User'}
+                        </strong>
+                        {isTierVerified(item.parent_comment.author?.account_tier) && <VerifiedSeal size={12} />}
+                        <span style={{ color: 'var(--ink-muted)', fontSize: 12 }}>@{item.parent_comment.author?.handle || 'user'}</span>
+                      </div>
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 2, lineHeight: 1.38 }}>
+                        {item.parent_comment.body}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* User's reply row */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={openReply}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openReply(); } }}
+                  style={{ display: 'flex', gap: 11, cursor: 'pointer' }}
+                >
+                  <div style={{ width: 38, flexShrink: 0 }}>
+                    <Avatar
+                      initials={(rAuth.display_name || rAuth.handle || 'U').slice(0, 2).toUpperCase()}
+                      color={profile.accentColor || '#FF4F04'}
+                      src={rAuth.avatar_url || undefined}
+                      shape={isTierOrg(rAuth.account_tier) ? 'square' : 'circle'}
+                      size={38}
+                    />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', fontSize: 13.5 }}>
+                      <strong style={{ color: 'var(--ink-primary)', fontWeight: 700 }}>{rAuth.display_name || rAuth.handle}</strong>
+                      {isTierVerified(rAuth.account_tier) && (
+                        <VerifiedSeal size={13} variant={isTierOrg(rAuth.account_tier) ? 'org' : isTierGov(rAuth.account_tier) ? 'gov' : 'premium'} />
+                      )}
+                      <span style={{ color: 'var(--ink-muted)', fontSize: 12.5 }}>
+                        @{rAuth.handle} · {fmtShortTime(item.created_at)}
+                      </span>
+                    </div>
+                    {!pp.deleted && (item.parent_comment?.author?.handle || pAuth?.handle) && (
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 1 }}>
+                        Replying to <span style={{ color: 'var(--brand)' }}>@{item.parent_comment?.author?.handle || pAuth?.handle}</span>
+                      </div>
+                    )}
+                    <div style={{ fontSize: 14.5, color: 'var(--ink-primary)', marginTop: 3, lineHeight: 1.42 }}>
+                      {item.body}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginTop: 8, fontSize: 12, color: 'var(--ink-muted)' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <RepostGlyph size={14} /> {item.reposts_count || 0}
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <HeartGlyph size={14} /> {item.likes_count || 0}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          });
         })()}
 
         {tab === 'kz' && (() => {

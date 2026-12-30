@@ -41,6 +41,13 @@ struct ComposeView: View {
     @State private var squadBody = ""
     @State private var title = ""
     @State private var selectedCommunitySlug = "k/general"
+    @State private var commFlairs: [CommunityFlairItem] = []
+    @State private var commRequireFlair = false
+    @State private var commIsMod = false
+    @State private var selectedFlairId: String? = nil
+    @State private var selectedFlairName = ""
+    @State private var showFlairPicker = false
+    @State private var showManageFlairs = false
     @State private var anonymousMask = false
     @State private var squadPhotoData: Data? = nil
     @State private var squadRemoteMediaUrl: String? = nil
@@ -135,10 +142,25 @@ struct ComposeView: View {
         }
     }
 
+    private var selectedFlairObj: CommunityFlairItem? {
+        if let fid = selectedFlairId, let found = commFlairs.first(where: { $0.id == fid }) {
+            return found
+        }
+        let clean = selectedFlairName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty {
+            return commFlairs.first(where: { $0.name.caseInsensitiveCompare(clean) == .orderedSame })
+        }
+        return nil
+    }
+
+    private var needsRequiredFlair: Bool {
+        mode == "Squad" && commRequireFlair && !anonymousMask && selectedFlairId == nil && selectedFlairName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var canSubmit: Bool {
         if publishing || savingDraft { return false }
         if mode == "Squad" {
-            return !title.trimmingCharacters(in: .whitespaces).isEmpty
+            return !title.trimmingCharacters(in: .whitespaces).isEmpty && !needsRequiredFlair
         }
         if mode == "Reel" {
             return reelVideoData != nil || !(reelRemoteVideoUrl ?? "").isEmpty || !reelCaption.trimmingCharacters(in: .whitespaces).isEmpty
@@ -479,6 +501,59 @@ struct ComposeView: View {
                 }
             }
         }
+        .task(id: "\(mode)-\(selectedCommunitySlug)") {
+            guard mode == "Squad", !selectedCommunitySlug.isEmpty else { return }
+            let res = await KruzBackendClient.shared.listCommunityFlairs(communitySlug: selectedCommunitySlug)
+            await MainActor.run {
+                if res.ok {
+                    commFlairs = res.flairs
+                    commRequireFlair = res.requirePostFlair
+                    commIsMod = res.isAdmin
+                } else {
+                    commFlairs = []
+                    let match = communities.first(where: { $0.slug.caseInsensitiveCompare(selectedCommunitySlug) == .orderedSame })
+                    commRequireFlair = match?.requirePostFlair ?? false
+                    commIsMod = match?.isAdmin ?? false
+                }
+            }
+        }
+        .sheet(isPresented: $showFlairPicker) {
+            KruzFlairPickerSheet(
+                palette: palette,
+                communitySlug: selectedCommunitySlug,
+                flairs: commFlairs,
+                selectedFlairId: selectedFlairObj?.id ?? selectedFlairId,
+                requirePostFlair: commRequireFlair && !anonymousMask,
+                isAdmin: commIsMod || (communities.first(where: { $0.slug.caseInsensitiveCompare(selectedCommunitySlug) == .orderedSame })?.isAdmin ?? false),
+                onSelect: { f in
+                    if let f {
+                        selectedFlairId = f.id
+                        selectedFlairName = f.name
+                    } else {
+                        selectedFlairId = nil
+                        selectedFlairName = ""
+                    }
+                },
+                onOpenManage: { showManageFlairs = true }
+            )
+        }
+        .sheet(isPresented: $showManageFlairs) {
+            KruzManageFlairsSheet(
+                palette: palette,
+                communitySlug: selectedCommunitySlug,
+                initialFlairs: commFlairs,
+                initialRequirePostFlair: commRequireFlair,
+                onUpdated: { nextFlairs, nextReq in
+                    commFlairs = nextFlairs
+                    commRequireFlair = nextReq
+                    if let fid = selectedFlairId, !nextFlairs.contains(where: { $0.id == fid }) {
+                        selectedFlairId = nil
+                        selectedFlairName = ""
+                    }
+                },
+                onToast: { onToast?($0) }
+            )
+        }
         .fullScreenCover(isPresented: Binding(
             get: { editingMediaIdx != nil },
             set: { if !$0 { editingMediaIdx = nil } }
@@ -701,7 +776,11 @@ struct ComposeView: View {
             if !communities.isEmpty {
                 Menu {
                     ForEach(communities) { c in
-                        Button(c.slug) { selectedCommunitySlug = c.slug }
+                        Button(c.slug) {
+                            selectedCommunitySlug = c.slug
+                            selectedFlairId = nil
+                            selectedFlairName = ""
+                        }
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -721,6 +800,58 @@ struct ComposeView: View {
             TextField("Thread title", text: $title)
                 .font(.system(size: 20, weight: .bold))
                 .foregroundColor(palette.inkPrimary)
+
+            HStack(spacing: 8) {
+                if let sf = selectedFlairObj {
+                    KruzFlairPill(
+                        palette: palette,
+                        name: sf.name,
+                        bgColorHex: sf.bgColor,
+                        textColorHex: sf.textColor,
+                        emoji: sf.emoji,
+                        modOnly: sf.modOnly,
+                        onTap: { showFlairPicker = true }
+                    )
+                    Button {
+                        selectedFlairId = nil
+                        selectedFlairName = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .buttonStyle(.plain)
+                } else if !selectedFlairName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    KruzFlairPill(palette: palette, name: selectedFlairName, onTap: { showFlairPicker = true })
+                    Button {
+                        selectedFlairId = nil
+                        selectedFlairName = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(palette.inkMuted)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    Button { showFlairPicker = true } label: {
+                        Text("+ Add flair & tag\(commRequireFlair && !anonymousMask ? " (required)" : "")")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(needsRequiredFlair ? palette.brand : palette.inkSecondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(palette.bgSubtle))
+                            .overlay(Capsule().stroke(needsRequiredFlair ? palette.brand : palette.borderHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if commIsMod || (communities.first(where: { $0.slug.caseInsensitiveCompare(selectedCommunitySlug) == .orderedSame })?.isAdmin ?? false) {
+                    Button("Manage tags") { showManageFlairs = true }
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(palette.brand)
+                }
+                Spacer()
+            }
 
             Toggle("Post anonymously (Mask Mode)", isOn: $anonymousMask)
                 .tint(palette.brand)
@@ -975,6 +1106,8 @@ struct ComposeView: View {
             title = item.title ?? ""
             squadBody = item.body
             selectedCommunitySlug = item.communitySlug ?? (communities.first?.slug ?? "k/general")
+            selectedFlairId = item.flairId
+            selectedFlairName = item.flair ?? ""
             anonymousMask = item.anonymousMask
             squadPhotoData = nil
             squadRemoteMediaUrl = item.mediaItems.first?.url
@@ -1048,7 +1181,8 @@ struct ComposeView: View {
                 threadItems: draftThreads,
                 title: currentKind == "squad" ? title.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
                 communitySlug: currentKind == "squad" ? selectedCommunitySlug : nil,
-                flair: currentKind == "squad" ? (anonymousMask ? "Anonymous" : "Discussion") : nil,
+                flair: currentKind == "squad" ? (anonymousMask ? "Anonymous" : (selectedFlairObj?.name ?? (selectedFlairName.isEmpty ? nil : selectedFlairName))) : nil,
+                flairId: currentKind == "squad" && !anonymousMask ? (selectedFlairObj?.id ?? selectedFlairId) : nil,
                 anonymousMask: currentKind == "squad" ? anonymousMask : false,
                 pollOptions: cleanPoll,
                 pollDays: pollDays,
@@ -1115,7 +1249,7 @@ struct ComposeView: View {
                         scheduledForIso: schedIso,
                         replyPolicy: normPolicy,
                         communitySlug: mode == "Squad" ? selectedCommunitySlug : nil,
-                        flair: mode == "Squad" ? (anonymousMask ? "Anonymous" : "Discussion") : nil
+                        flair: mode == "Squad" ? (anonymousMask ? "Anonymous" : (selectedFlairObj?.name ?? selectedFlairName)) : nil
                     )
                     if case .success = res { success = true }
                 } else {
@@ -1139,9 +1273,12 @@ struct ComposeView: View {
                     "body": squadBody.trimmingCharacters(in: .whitespacesAndNewlines),
                     "campus": campus,
                     "anonymous_mask": anonymousMask,
-                    "flair": anonymousMask ? "Anonymous" : "Discussion",
+                    "flair": anonymousMask ? "Anonymous" : (selectedFlairObj?.name ?? selectedFlairName),
                     "media_json": mediaItems,
                 ]
+                if !anonymousMask, let fid = selectedFlairObj?.id ?? selectedFlairId, !fid.isEmpty {
+                    payload["flair_id"] = fid
+                }
                 if let schedIso { payload["scheduled_for"] = schedIso }
                 success = await KruzBackendClient.shared.insertRow("posts", payload: payload) != nil
             } else if mode == "Reel" {

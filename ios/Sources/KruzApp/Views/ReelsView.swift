@@ -118,6 +118,7 @@ struct ReelsView: View {
     var rankingEpoch: Int = 0
     var onOpenProfile: (String) -> Void = { _ in }
     var onOpenPostMarket: (ReelCardItem) -> Void = { _ in }
+    var onOpenPostAnalytics: ((String) -> Void)? = nil
     var onTipCreator: (ReelCardItem) -> Void = { _ in }
     var onShareReel: (ReelCardItem) -> Void = { _ in }
     var onToast: ((String) -> Void)? = nil
@@ -624,13 +625,28 @@ struct ReelsView: View {
                 .buttonStyle(.plain)
 
                 if reel.views > 0 {
-                    VStack(spacing: 2) {
-                        Image(systemName: "eye.fill")
-                            .font(.system(size: 17))
-                            .foregroundColor(.white.opacity(0.9))
-                        Text(fmt(reel.views))
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.9))
+                    let isSelfReel = !userHandle.isEmpty && reel.creatorHandle.caseInsensitiveCompare(userHandle) == .orderedSame
+                    if isSelfReel, let cb = onOpenPostAnalytics {
+                        Button { cb(reel.id) } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: "eye.fill")
+                                    .font(.system(size: 17))
+                                    .foregroundColor(.white.opacity(0.9))
+                                Text(fmt(reel.views))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.9))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        VStack(spacing: 2) {
+                            Image(systemName: "eye.fill")
+                                .font(.system(size: 17))
+                                .foregroundColor(.white.opacity(0.9))
+                            Text(fmt(reel.views))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.9))
+                        }
                     }
                 }
             }

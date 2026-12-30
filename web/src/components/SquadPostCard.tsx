@@ -1,5 +1,6 @@
 import {
   BookmarkSimple,
+  ChartBar,
   ChatCircle,
   EyeSlash,
   Flag,
@@ -44,6 +45,7 @@ export interface SquadPostCardProps {
   menuItems?: KruzMenuAction[];
   onOpenPost?: (postId: string) => void;
   onOpenCommunity?: (slug: string) => void;
+  onClickFlair?: (communitySlug: string, flairName: string) => void;
   onOpenProfile?: (handle: string) => void;
   onSearchHashtag?: (tag: string) => void;
   onOpenUrl?: (url: string) => void;
@@ -52,6 +54,7 @@ export interface SquadPostCardProps {
   onToggleBookmark?: (postId: string) => void;
   onOpenRepostMenu?: (post: SquadPost) => void;
   onOpenPostMarket?: (post: SquadPost) => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onOpenShareSheet?: (post: SquadPost) => void;
   onUncrosspost?: (post: SquadPost) => void;
   onDeletePost?: (postId: string) => void;
@@ -72,6 +75,7 @@ export function SquadPostCard({
   menuItems,
   onOpenPost,
   onOpenCommunity,
+  onClickFlair,
   onOpenProfile,
   onSearchHashtag,
   onOpenUrl,
@@ -80,6 +84,7 @@ export function SquadPostCard({
   onToggleBookmark,
   onOpenRepostMenu,
   onOpenPostMarket,
+  onOpenPostAnalytics,
   onOpenShareSheet,
   onUncrosspost,
   onDeletePost,
@@ -304,10 +309,23 @@ export function SquadPostCard({
       {cleanFlair && (
         <span
           className="r-flair-pill"
+          onClick={(e) => {
+            if (!onClickFlair) return;
+            e.stopPropagation();
+            onClickFlair(post.community, cleanFlair);
+          }}
           style={
-            pAnon
-              ? { background: 'rgba(255, 90, 54, 0.14)', color: 'var(--brand)' }
-              : undefined
+            post.flairColor && /^#[0-9a-f]{6}$/i.test(post.flairColor)
+              ? {
+                  background: post.flairColor,
+                  color: post.flairTextColor && /^#[0-9a-f]{6}$/i.test(post.flairTextColor) ? post.flairTextColor : '#FFFFFF',
+                  cursor: onClickFlair ? 'pointer' : undefined,
+                }
+              : pAnon
+                ? { background: 'rgba(255, 90, 54, 0.14)', color: 'var(--brand)' }
+                : onClickFlair
+                  ? { cursor: 'pointer' }
+                  : undefined
           }
         >
           {cleanFlair}
@@ -431,6 +449,19 @@ export function SquadPostCard({
           >
             <KzCoinMark size={13} />
             KZ
+          </button>
+        )}
+
+        {isOwn && onOpenPostAnalytics && (
+          <button
+            type="button"
+            className="r-pill"
+            onClick={() => onOpenPostAnalytics(post.id)}
+            style={{ gap: 4 }}
+            aria-label="Post analytics"
+          >
+            <ChartBar size={14} weight="bold" />
+            {formatVoteScore(post.views ?? 0)}
           </button>
         )}
 

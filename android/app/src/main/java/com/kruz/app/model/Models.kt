@@ -325,6 +325,9 @@ data class SquadThreadItem(
     val campus: String,
     val timeAgo: String,
     val flair: String,
+    val flairId: String? = null,
+    val flairColor: String? = null,
+    val flairTextColor: String? = null,
     val anonymousMask: Boolean,
     val affiliatedOrg: String? = null,
     val affiliatedOrgAvatarUrl: String? = null,
@@ -757,6 +760,274 @@ data class CommunityItem(
     val joined: Boolean = false,
     val isAdmin: Boolean = false,
     val isPrivate: Boolean = false,
+    val requirePostFlair: Boolean = false,
+)
+
+@Immutable
+data class CommunityFlairItem(
+    val id: String,
+    val communitySlug: String,
+    val name: String,
+    val bgColor: String = "#FF4F04",
+    val textColor: String = "#FFFFFF",
+    val emoji: String? = null,
+    val modOnly: Boolean = false,
+    val sortOrder: Int = 0,
+) {
+    companion object {
+        fun fromJson(obj: org.json.JSONObject): CommunityFlairItem = CommunityFlairItem(
+            id = obj.optString("id"),
+            communitySlug = obj.optString("community_slug"),
+            name = obj.optString("name"),
+            bgColor = obj.optString("bg_color", "#FF4F04").ifBlank { "#FF4F04" },
+            textColor = obj.optString("text_color", "#FFFFFF").ifBlank { "#FFFFFF" },
+            emoji = obj.optString("emoji").takeIf { it.isNotBlank() && it != "null" },
+            modOnly = obj.optBoolean("mod_only", false),
+            sortOrder = obj.optInt("sort_order", 0),
+        )
+    }
+}
+
+@Immutable
+data class ProfileReplyAuthor(
+    val id: String = "",
+    val handle: String = "",
+    val displayName: String = "",
+    val avatarUrl: String? = null,
+    val isSquareAvatar: Boolean = false,
+    val verified: Boolean = false,
+    val isGov: Boolean = false,
+    val affiliatedOrg: String? = null,
+    val affiliatedOrgAvatarUrl: String? = null,
+) {
+    companion object {
+        fun fromJson(obj: org.json.JSONObject?): ProfileReplyAuthor? {
+            if (obj == null) return null
+            val handle = obj.optString("handle").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            val tier = obj.optString("account_tier", "free")
+            val shape = obj.optString("avatar_shape", "circle")
+            val vs = obj.optString("verified_since").takeIf { it.isNotBlank() && it != "null" }
+            return ProfileReplyAuthor(
+                id = obj.optString("id").takeIf { it != "null" }.orEmpty(),
+                handle = handle,
+                displayName = obj.optString("display_name").takeIf { it.isNotBlank() && it != "null" } ?: handle,
+                avatarUrl = obj.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                isSquareAvatar = tier.startsWith("org_") || shape == "square",
+                verified = vs != null || tier != "free",
+                isGov = tier == "gov_school" || tier == "gov",
+                affiliatedOrg = obj.optString("affiliated_org").takeIf { it.isNotBlank() && it != "null" },
+                affiliatedOrgAvatarUrl = obj.optString("affiliated_org_avatar_url").takeIf { it.isNotBlank() && it != "null" },
+            )
+        }
+    }
+}
+
+@Immutable
+data class ProfileReplyThreadItem(
+    val replyId: String,
+    val postId: String,
+    val parentCommentId: String? = null,
+    val body: String,
+    val mediaUrl: String? = null,
+    val createdAt: String = "",
+    val likesCount: Int = 0,
+    val repostsCount: Int = 0,
+    val bookmarksCount: Int = 0,
+    val quotesCount: Int = 0,
+    val author: ProfileReplyAuthor,
+    val parentPostKind: String = "pulse",
+    val parentCommunitySlug: String? = null,
+    val parentPostTitle: String? = null,
+    val parentPostBody: String = "",
+    val parentPostFlair: String? = null,
+    val parentPostFlairColor: String? = null,
+    val parentPostFlairTextColor: String? = null,
+    val parentPostCreatedAt: String = "",
+    val parentPostDeleted: Boolean = false,
+    val parentPostDeletedReason: String? = null,
+    val parentPostAuthor: ProfileReplyAuthor? = null,
+    val parentPostMediaUrl: String? = null,
+    val parentCommentBody: String? = null,
+    val parentCommentCreatedAt: String? = null,
+    val parentCommentDeleted: Boolean = false,
+    val parentCommentAuthor: ProfileReplyAuthor? = null,
+) {
+    companion object {
+        fun fromJson(obj: org.json.JSONObject): ProfileReplyThreadItem? {
+            val replyId = obj.optString("reply_id").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            val postId = obj.optString("post_id").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            val pp = obj.optJSONObject("parent_post")
+            val pc = obj.optJSONObject("parent_comment")
+            val author = ProfileReplyAuthor.fromJson(obj.optJSONObject("author")) ?: return null
+            val ppMedia = pp?.optJSONArray("media_json")
+            val firstMediaUrl = ppMedia?.optJSONObject(0)?.let {
+                it.optString("thumbnail_url").takeIf { s -> s.isNotBlank() && s != "null" }
+                    ?: it.optString("url").takeIf { s -> s.isNotBlank() && s != "null" }
+            }
+            return ProfileReplyThreadItem(
+                replyId = replyId,
+                postId = postId,
+                parentCommentId = obj.optString("parent_comment_id").takeIf { it.isNotBlank() && it != "null" },
+                body = obj.optString("body", ""),
+                mediaUrl = obj.optString("media_url").takeIf { it.isNotBlank() && it != "null" },
+                createdAt = obj.optString("created_at", ""),
+                likesCount = obj.optInt("likes_count", 0),
+                repostsCount = obj.optInt("reposts_count", 0),
+                bookmarksCount = obj.optInt("bookmarks_count", 0),
+                quotesCount = obj.optInt("quotes_count", 0),
+                author = author,
+                parentPostKind = pp?.optString("kind", "pulse")?.ifBlank { "pulse" } ?: "pulse",
+                parentCommunitySlug = pp?.optString("community_slug")?.takeIf { it.isNotBlank() && it != "null" },
+                parentPostTitle = pp?.optString("title")?.takeIf { it.isNotBlank() && it != "null" },
+                parentPostBody = pp?.optString("body", "").orEmpty(),
+                parentPostFlair = pp?.optString("flair")?.takeIf { it.isNotBlank() && it != "null" },
+                parentPostFlairColor = pp?.optString("flair_color")?.takeIf { it.isNotBlank() && it != "null" },
+                parentPostFlairTextColor = pp?.optString("flair_text_color")?.takeIf { it.isNotBlank() && it != "null" },
+                parentPostCreatedAt = pp?.optString("created_at", "").orEmpty(),
+                parentPostDeleted = pp?.optBoolean("deleted", false) ?: false,
+                parentPostDeletedReason = pp?.optString("deleted_reason")?.takeIf { it.isNotBlank() && it != "null" },
+                parentPostAuthor = ProfileReplyAuthor.fromJson(pp?.optJSONObject("author")),
+                parentPostMediaUrl = firstMediaUrl,
+                parentCommentBody = pc?.optString("body")?.takeIf { it.isNotBlank() && it != "null" },
+                parentCommentCreatedAt = pc?.optString("created_at")?.takeIf { it.isNotBlank() && it != "null" },
+                parentCommentDeleted = pc?.optBoolean("deleted", false) ?: false,
+                parentCommentAuthor = ProfileReplyAuthor.fromJson(pc?.optJSONObject("author")),
+            )
+        }
+    }
+}
+
+@Immutable
+data class AnalyticsSeriesPoint(
+    val label: String,
+    val impressions: Int,
+    val engagements: Int,
+    val profileVisits: Int,
+    val newFollowers: Int,
+    val likes: Int,
+    val replies: Int,
+    val reposts: Int,
+    val bookmarks: Int,
+)
+
+@Immutable
+data class PostAnalyticsModel(
+    val postId: String,
+    val kind: String,
+    val title: String?,
+    val body: String,
+    val mediaUrl: String?,
+    val communitySlug: String?,
+    val flair: String?,
+    val flairColor: String?,
+    val flairTextColor: String?,
+    val publishedAt: String,
+    val authorName: String,
+    val authorHandle: String,
+    val authorAvatarUrl: String?,
+    val authorIsSquare: Boolean,
+    val authorVerified: Boolean,
+    val authorIsGov: Boolean,
+    val authorAffiliatedOrg: String?,
+    val authorAffiliatedOrgAvatarUrl: String?,
+    val impressions: Int,
+    val engagements: Int,
+    val engagementRate: Double,
+    val likes: Int,
+    val upvotes: Int,
+    val downvotes: Int,
+    val score: Int,
+    val replies: Int,
+    val reposts: Int,
+    val quotes: Int,
+    val bookmarks: Int,
+    val detailExpands: Int,
+    val profileVisits: Int,
+    val linkClicks: Int,
+    val newFollowers: Int,
+    val avgDwellSec: Double,
+    val watchCompletions: Int,
+    val series: List<Pair<String, Int>>,
+) {
+    companion object {
+        fun fromJson(obj: org.json.JSONObject): PostAnalyticsModel {
+            val postObj = obj.optJSONObject("post") ?: org.json.JSONObject()
+            val authObj = postObj.optJSONObject("author") ?: org.json.JSONObject()
+            val mediaArr = postObj.optJSONArray("media_json")
+            val mediaUrl = mediaArr?.optJSONObject(0)?.let {
+                it.optString("thumbnail_url").takeIf { s -> s.isNotBlank() && s != "null" }
+                    ?: it.optString("url").takeIf { s -> s.isNotBlank() && s != "null" }
+            }
+            val tier = authObj.optString("account_tier", "free")
+            val shape = authObj.optString("avatar_shape", "circle")
+            val vs = authObj.optString("verified_since").takeIf { it.isNotBlank() && it != "null" }
+            val sArr = obj.optJSONArray("series")
+            val pts = buildList {
+                if (sArr != null) {
+                    for (i in 0 until sArr.length()) {
+                        sArr.optJSONObject(i)?.let {
+                            add(it.optString("label") to it.optInt("impressions", it.optInt("views", 0)))
+                        }
+                    }
+                }
+            }
+            return PostAnalyticsModel(
+                postId = postObj.optString("id"),
+                kind = postObj.optString("kind", "pulse"),
+                title = postObj.optString("title").takeIf { it.isNotBlank() && it != "null" },
+                body = postObj.optString("body", ""),
+                mediaUrl = mediaUrl,
+                communitySlug = postObj.optString("community_slug").takeIf { it.isNotBlank() && it != "null" },
+                flair = postObj.optString("flair").takeIf { it.isNotBlank() && it != "null" },
+                flairColor = postObj.optString("flair_color").takeIf { it.isNotBlank() && it != "null" },
+                flairTextColor = postObj.optString("flair_text_color").takeIf { it.isNotBlank() && it != "null" },
+                publishedAt = postObj.optString("published_at", postObj.optString("created_at", "")),
+                authorName = authObj.optString("display_name").ifBlank { authObj.optString("handle", "You") },
+                authorHandle = authObj.optString("handle", ""),
+                authorAvatarUrl = authObj.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                authorIsSquare = tier.startsWith("org_") || shape == "square",
+                authorVerified = vs != null || tier != "free",
+                authorIsGov = tier == "gov_school" || tier == "gov",
+                authorAffiliatedOrg = authObj.optString("affiliated_org").takeIf { it.isNotBlank() && it != "null" },
+                authorAffiliatedOrgAvatarUrl = authObj.optString("affiliated_org_avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                impressions = obj.optInt("impressions", obj.optInt("views", 0)),
+                engagements = obj.optInt("engagements", 0),
+                engagementRate = obj.optDouble("engagement_rate", 0.0),
+                likes = obj.optInt("likes", 0),
+                upvotes = obj.optInt("upvotes", 0),
+                downvotes = obj.optInt("downvotes", 0),
+                score = obj.optInt("score", 0),
+                replies = obj.optInt("replies", 0),
+                reposts = obj.optInt("reposts", 0),
+                quotes = obj.optInt("quotes", 0),
+                bookmarks = obj.optInt("bookmarks", 0),
+                detailExpands = obj.optInt("detail_expands", 0),
+                profileVisits = obj.optInt("profile_visits", 0),
+                linkClicks = obj.optInt("link_clicks", 0),
+                newFollowers = obj.optInt("new_followers", 0),
+                avgDwellSec = obj.optDouble("avg_dwell_sec", 0.0),
+                watchCompletions = obj.optInt("watch_completions", 0),
+                series = pts,
+            )
+        }
+    }
+}
+
+@Immutable
+data class TopPostAnalyticsItem(
+    val id: String,
+    val kind: String,
+    val title: String?,
+    val body: String,
+    val views: Int,
+    val likes: Int,
+    val replies: Int,
+    val reposts: Int,
+    val bookmarks: Int,
+    val engagements: Int,
+    val engagementRate: Double,
+    val mediaUrl: String?,
+    val createdAt: String,
 )
 
 @Immutable
@@ -978,6 +1249,7 @@ data class PostDraftItem(
     val body: String = "",
     val communitySlug: String? = null,
     val flair: String? = null,
+    val flairId: String? = null,
     val replyPolicy: String = "everyone",
     val mediaUrls: List<String> = emptyList(),
     val threadItems: List<DraftThreadItemPayload> = emptyList(),
@@ -993,6 +1265,7 @@ data class PostDraftItem(
         put("body", body)
         if (!communitySlug.isNullOrBlank()) put("community_slug", communitySlug)
         if (!flair.isNullOrBlank()) put("flair", flair)
+        if (!flairId.isNullOrBlank()) put("flair_id", flairId)
         put("reply_policy", normalizeDraftReplyPolicy(replyPolicy))
         put("media_urls", org.json.JSONArray(mediaUrls))
         put("thread_items", org.json.JSONArray().apply { threadItems.forEach { put(it.toJson()) } })
@@ -1037,6 +1310,7 @@ data class PostDraftItem(
             val titleRaw = obj.optString("title").takeIf { it.isNotBlank() && it != "null" }
             val slugRaw = obj.optString("community_slug").takeIf { it.isNotBlank() && it != "null" }
             val flairRaw = obj.optString("flair").takeIf { it.isNotBlank() && it != "null" }
+            val flairIdRaw = obj.optString("flair_id").takeIf { it.isNotBlank() && it != "null" }
             val primaryBody = obj.optString("body", "").ifBlank {
                 threads.firstOrNull()?.body.orEmpty()
             }
@@ -1048,6 +1322,7 @@ data class PostDraftItem(
                 body = primaryBody,
                 communitySlug = slugRaw,
                 flair = flairRaw,
+                flairId = flairIdRaw,
                 replyPolicy = normalizeDraftReplyPolicy(obj.optString("reply_policy", "everyone")),
                 mediaUrls = primaryMedia,
                 threadItems = threads,
@@ -1067,6 +1342,7 @@ data class ScheduledPostItem(
     val body: String = "",
     val communitySlug: String? = null,
     val flair: String? = null,
+    val flairId: String? = null,
     val replyPolicy: String = "everyone",
     val mediaUrls: List<String> = emptyList(),
     val pollJson: org.json.JSONObject? = null,
@@ -1081,6 +1357,7 @@ data class ScheduledPostItem(
         put("body", body)
         if (!communitySlug.isNullOrBlank()) put("community_slug", communitySlug)
         if (!flair.isNullOrBlank()) put("flair", flair)
+        if (!flairId.isNullOrBlank()) put("flair_id", flairId)
         put("reply_policy", PostDraftItem.normalizeDraftReplyPolicy(replyPolicy))
         put("media_urls", org.json.JSONArray(mediaUrls))
         if (pollJson != null) put("poll_json", pollJson)
@@ -1108,6 +1385,7 @@ data class ScheduledPostItem(
             val titleRaw = obj.optString("title").takeIf { it.isNotBlank() && it != "null" }
             val slugRaw = obj.optString("community_slug").takeIf { it.isNotBlank() && it != "null" }
             val flairRaw = obj.optString("flair").takeIf { it.isNotBlank() && it != "null" }
+            val flairIdRaw = obj.optString("flair_id").takeIf { it.isNotBlank() && it != "null" }
             return ScheduledPostItem(
                 id = obj.optString("id"),
                 kind = obj.optString("kind", "pulse").ifBlank { "pulse" },
@@ -1115,6 +1393,7 @@ data class ScheduledPostItem(
                 body = obj.optString("body", ""),
                 communitySlug = slugRaw,
                 flair = flairRaw,
+                flairId = flairIdRaw,
                 replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(obj.optString("reply_policy", "everyone")),
                 mediaUrls = media,
                 pollJson = obj.optJSONObject("poll_json"),

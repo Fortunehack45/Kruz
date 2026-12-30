@@ -15,6 +15,7 @@ struct CommunityDetailView: View {
     let palette: KruzPalette
     @Binding var community: CommunityItem
     @Binding var threads: [SquadThreadItem]
+    var initialFlairFilter: String? = nil
     let onOpenThread: (String) -> Void
     let onEditCommunity: () -> Void
     let onBack: () -> Void
@@ -23,9 +24,21 @@ struct CommunityDetailView: View {
     @State private var tab = "Posts"
     @State private var members: [CommunityMemberEntry] = []
     @State private var loadingMembers = false
+    @State private var commFlairs: [CommunityFlairItem] = []
+    @State private var commRequireFlair = false
+    @State private var commIsMod = false
+    @State private var selectedFlairFilter: String? = nil
+    @State private var showManageFlairs = false
+
+    private var allCommunityThreads: [SquadThreadItem] {
+        threads.filter { $0.community.caseInsensitiveCompare(community.slug) == .orderedSame }
+    }
 
     private var communityThreads: [SquadThreadItem] {
-        threads.filter { $0.community.caseInsensitiveCompare(community.slug) == .orderedSame }
+        guard let filter = selectedFlairFilter?.trimmingCharacters(in: .whitespacesAndNewlines), !filter.isEmpty else {
+            return allCommunityThreads
+        }
+        return allCommunityThreads.filter { $0.flair.caseInsensitiveCompare(filter) == .orderedSame }
     }
 
     var body: some View {
@@ -42,7 +55,16 @@ struct CommunityDetailView: View {
                     .font(.system(size: 16.5, weight: .heavy))
                     .foregroundColor(palette.inkPrimary)
                 Spacer()
-                if community.isAdmin {
+                if community.isAdmin || commIsMod {
+                    Button { showManageFlairs = true } label: {
+                        Label("Tags", systemImage: "tag.fill")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(palette.brand)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(palette.brand.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
                     Button("Edit", action: onEditCommunity)
                         .font(.system(size: 13, weight: .bold))
                         .foregroundColor(palette.brand)
@@ -131,8 +153,41 @@ struct CommunityDetailView: View {
                     .padding(.horizontal, 16)
 
                     if tab == "Posts" {
+                        if !commFlairs.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    Button { selectedFlairFilter = nil } label: {
+                                        Text("All")
+                                            .font(.system(size: 12, weight: .bold))
+                                            .foregroundColor(selectedFlairFilter == nil ? palette.btnSolidInk : palette.inkSecondary)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 5)
+                                            .background(Capsule().fill(selectedFlairFilter == nil ? palette.btnSolidBg : palette.bgCard))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    ForEach(commFlairs) { fl in
+                                        let active = selectedFlairFilter?.caseInsensitiveCompare(fl.name) == .orderedSame
+                                        KruzFlairPill(
+                                            palette: palette,
+                                            name: fl.name,
+                                            bgColorHex: fl.bgColor,
+                                            textColorHex: fl.textColor,
+                                            emoji: fl.emoji,
+                                            modOnly: fl.modOnly,
+                                            outlined: !active,
+                                            onTap: {
+                                                selectedFlairFilter = active ? nil : fl.name
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                            }
+                        }
+
                         if communityThreads.isEmpty {
-                            Text("No threads in \(community.slug) yet.")
+                            Text(selectedFlairFilter != nil ? "No threads tagged \"\(selectedFlairFilter ?? "")\" yet." : "No threads in \(community.slug) yet.")
                                 .font(.system(size: 13.5))
                                 .foregroundColor(palette.inkMuted)
                                 .padding(24)
@@ -146,6 +201,14 @@ struct CommunityDetailView: View {
                                         Text(t.title)
                                             .font(.system(size: 15.5, weight: .bold))
                                             .foregroundColor(palette.inkPrimary)
+                                        if !t.flair.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && t.flair.lowercased() != "null" {
+                                            KruzFlairPill(
+                                                palette: palette,
+                                                name: t.flair,
+                                                bgColorHex: t.anonymousMask ? "#FF4F04" : t.flairColor,
+                                                textColorHex: t.anonymousMask ? "#FFFFFF" : t.flairTextColor
+                                            )
+                                        }
                                         Text(t.body)
                                             .font(.system(size: 13.5))
                                             .foregroundColor(palette.inkSecondary)
@@ -207,6 +270,34 @@ struct CommunityDetailView: View {
             }
         }
         .background(palette.bgCanvas)
+        .onAppear {
+            if selectedFlairFilter == nil { selectedFlairFilter = initialFlairFilter }
+        }
+        .task(id: community.slug) {
+            let res = await KruzBackendClient.shared.listCommunityFlairs(communitySlug: community.slug)
+            await MainActor.run {
+                if res.ok {
+                    commFlairs = res.flairs
+                    commRequireFlair = res.requirePostFlair
+                    commIsMod = res.isAdmin
+                    community.requirePostFlair = res.requirePostFlair
+                }
+            }
+        }
+        .sheet(isPresented: $showManageFlairs) {
+            KruzManageFlairsSheet(
+                palette: palette,
+                communitySlug: community.slug,
+                initialFlairs: commFlairs,
+                initialRequirePostFlair: commRequireFlair,
+                onUpdated: { nextFlairs, nextReq in
+                    commFlairs = nextFlairs
+                    commRequireFlair = nextReq
+                    community.requirePostFlair = nextReq
+                },
+                onToast: onToast
+            )
+        }
     }
 
     private func loadMembers() {

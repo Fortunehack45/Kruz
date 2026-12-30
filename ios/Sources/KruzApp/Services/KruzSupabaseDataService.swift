@@ -117,7 +117,7 @@ public enum KruzSupabaseDataService {
         async let myStoryViewRows = client.fetchTable("story_views", query: "select=story_id,liked,viewed_at&viewer_id=eq.\(uid)")
         async let spacesRows = client.fetchTable("audio_spaces", query: "select=*,host:profiles!audio_spaces_host_id_fkey(*)&order=started_at.desc&limit=40")
         async let spaceRemRows = client.fetchTable("space_reminders", query: "select=space_id&user_id=eq.\(uid)")
-        async let commRows = client.fetchTable("communities", query: "select=slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,creator_id,members_count&order=members_count.desc&limit=60")
+        async let commRows = client.fetchTable("communities", query: "select=slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,require_post_flair,creator_id,members_count&order=members_count.desc&limit=60")
         async let joinedCommRows = client.fetchTable("community_members", query: "select=community_slug,role&user_id=eq.\(uid)")
         async let notifRows = client.fetchTable("notifications", query: "select=*,actor:profiles!notifications_actor_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&user_id=eq.\(uid)&order=created_at.desc&limit=60")
         async let callsRows = client.listMyCalls()
@@ -857,7 +857,10 @@ public enum KruzSupabaseDataService {
             authorIsGov: !anon && tier.isGov,
             campus: optStr(row, "campus") ?? DesignTokens.defaultCampus,
             timeAgo: relativeTime(from: optStr(row, "created_at")),
-            flair: optStr(row, "flair") ?? (anon ? "Anonymous" : "Discussion"),
+            flair: optStr(row, "flair") ?? (anon ? "Anonymous" : ""),
+            flairId: optStr(row, "flair_id"),
+            flairColor: optStr(row, "flair_color"),
+            flairTextColor: optStr(row, "flair_text_color"),
             anonymousMask: anon,
             affiliatedOrg: anon ? nil : optStr(author, "affiliated_org"),
             affiliatedOrgAvatarUrl: anon ? nil : optStr(author, "affiliated_org_avatar_url"),
@@ -1131,8 +1134,135 @@ public enum KruzSupabaseDataService {
             creatorId: creatorId,
             membersCount: optInt(row, "members_count"),
             joined: joinedSlugs.contains(norm.lowercased()),
-            isAdmin: creatorId == myId || role == "admin" || role == "moderator",
-            isPrivate: optBool(row, "is_private")
+            isAdmin: creatorId == myId || role == "owner" || role == "admin" || role == "moderator" || role == "mod",
+            isPrivate: optBool(row, "is_private"),
+            requirePostFlair: optBool(row, "require_post_flair")
+        )
+    }
+
+    // MARK: - v80 Parsers (Flairs, Profile Replies, Post Analytics)
+
+    public static func parseCommunityFlair(_ row: [String: Any]) -> CommunityFlairItem? {
+        guard let id = optStr(row, "id"), let name = optStr(row, "name") else { return nil }
+        return CommunityFlairItem(
+            id: id,
+            communitySlug: optStr(row, "community_slug") ?? "",
+            name: name,
+            bgColor: optStr(row, "bg_color") ?? "#FF4F04",
+            textColor: optStr(row, "text_color") ?? "#FFFFFF",
+            emoji: optStr(row, "emoji"),
+            modOnly: optBool(row, "mod_only"),
+            sortOrder: optInt(row, "sort_order")
+        )
+    }
+
+    public static func parseProfileReplyAuthor(_ dict: [String: Any]?) -> ProfileReplyAuthor? {
+        guard let dict else { return nil }
+        let handle = optStr(dict, "handle") ?? "kruz_user"
+        let tier = optStr(dict, "account_tier") ?? "free"
+        return ProfileReplyAuthor(
+            id: optStr(dict, "id"),
+            handle: handle,
+            displayName: optStr(dict, "display_name") ?? handle,
+            avatarUrl: optStr(dict, "avatar_url"),
+            avatarShape: optStr(dict, "avatar_shape") ?? (tier.lowercased().hasPrefix("org_") ? "square" : "circle"),
+            accountTier: tier,
+            affiliatedOrg: optStr(dict, "affiliated_org"),
+            affiliatedOrgAvatarUrl: optStr(dict, "affiliated_org_avatar_url")
+        )
+    }
+
+    public static func parseProfileReplyThread(_ row: [String: Any]) -> ProfileReplyThreadItem? {
+        guard let replyId = optStr(row, "reply_id"),
+              let postId = optStr(row, "post_id") else { return nil }
+        let author = parseProfileReplyAuthor(row["author"] as? [String: Any])
+            ?? ProfileReplyAuthor(handle: "kruz_user", displayName: "Kruz User")
+        let pp = row["parent_post"] as? [String: Any]
+        let mediaArr = pp?["media_json"] as? [[String: Any]]
+        let firstMedia = mediaArr?.first
+        let parentMediaUrl = optStr(firstMedia, "thumbnail_url") ?? optStr(firstMedia, "url")
+        let pc = row["parent_comment"] as? [String: Any]
+        return ProfileReplyThreadItem(
+            replyId: replyId,
+            postId: postId,
+            parentCommentId: optStr(row, "parent_comment_id"),
+            createdAt: optStr(row, "created_at") ?? "",
+            body: optStr(row, "body") ?? "",
+            mediaUrl: optStr(row, "media_url"),
+            likesCount: optInt(row, "likes_count"),
+            repostsCount: optInt(row, "reposts_count"),
+            bookmarksCount: optInt(row, "bookmarks_count"),
+            quotesCount: optInt(row, "quotes_count"),
+            author: author,
+            parentPostKind: optStr(pp, "kind") ?? "pulse",
+            parentCommunitySlug: optStr(pp, "community_slug"),
+            parentPostTitle: optStr(pp, "title"),
+            parentPostBody: optStr(pp, "body") ?? "",
+            parentMediaUrl: parentMediaUrl,
+            parentCreatedAt: optStr(pp, "created_at") ?? "",
+            parentDeleted: optBool(pp, "deleted"),
+            parentAuthor: parseProfileReplyAuthor(pp?["author"] as? [String: Any]),
+            parentCommentBody: optStr(pc, "body"),
+            parentCommentAuthor: parseProfileReplyAuthor(pc?["author"] as? [String: Any])
+        )
+    }
+
+    public static func parsePostAnalytics(_ dict: [String: Any]) -> PostAnalyticsModel? {
+        guard optBool(dict, "ok", fallback: true) else { return nil }
+        guard let post = dict["post"] as? [String: Any],
+              let postId = optStr(post, "id") else { return nil }
+        let author = parseProfileReplyAuthor(post["author"] as? [String: Any])
+            ?? ProfileReplyAuthor(handle: "kruz_user", displayName: "Kruz User")
+        let rawSeries = (dict["series"] as? [[String: Any]]) ?? []
+        let series = rawSeries.map { pt in
+            PostAnalyticsPoint(
+                label: optStr(pt, "label") ?? "",
+                views: optInt(pt, "views"),
+                impressions: optInt(pt, "impressions", fallback: optInt(pt, "views"))
+            )
+        }
+        let imp = optInt(dict, "impressions", fallback: optInt(dict, "views"))
+        let er: Double = {
+            if let d = dict["engagement_rate"] as? Double { return d }
+            if let n = dict["engagement_rate"] as? NSNumber { return n.doubleValue }
+            return 0
+        }()
+        let dwell: Double = {
+            if let d = dict["avg_dwell_sec"] as? Double { return d }
+            if let n = dict["avg_dwell_sec"] as? NSNumber { return n.doubleValue }
+            return 0
+        }()
+        return PostAnalyticsModel(
+            postId: postId,
+            kind: optStr(post, "kind") ?? "pulse",
+            title: optStr(post, "title"),
+            body: optStr(post, "body") ?? "",
+            communitySlug: optStr(post, "community_slug"),
+            flair: optStr(post, "flair"),
+            flairColor: optStr(post, "flair_color"),
+            flairTextColor: optStr(post, "flair_text_color"),
+            createdAt: optStr(post, "created_at") ?? "",
+            publishedAt: optStr(post, "published_at") ?? "",
+            author: author,
+            impressions: imp,
+            views: optInt(dict, "views", fallback: imp),
+            engagements: optInt(dict, "engagements"),
+            engagementRate: er,
+            likes: optInt(dict, "likes"),
+            upvotes: optInt(dict, "upvotes"),
+            downvotes: optInt(dict, "downvotes"),
+            score: optInt(dict, "score"),
+            replies: optInt(dict, "replies"),
+            reposts: optInt(dict, "reposts"),
+            quotes: optInt(dict, "quotes"),
+            bookmarks: optInt(dict, "bookmarks"),
+            detailExpands: optInt(dict, "detail_expands"),
+            profileVisits: optInt(dict, "profile_visits"),
+            linkClicks: optInt(dict, "link_clicks"),
+            newFollowers: optInt(dict, "new_followers"),
+            avgDwellSec: dwell,
+            watchCompletions: optInt(dict, "watch_completions"),
+            series: series
         )
     }
 
@@ -1627,6 +1757,7 @@ public enum KruzSupabaseDataService {
             title: optStr(row, "title"),
             communitySlug: optStr(row, "community_slug"),
             flair: optStr(row, "flair"),
+            flairId: optStr(row, "flair_id"),
             anonymousMask: optBool(row, "anonymous_mask"),
             pollOptions: pollOpts,
             pollDays: pollDays,
@@ -1668,6 +1799,7 @@ public enum KruzSupabaseDataService {
             campus: optStr(row, "campus") ?? DesignTokens.defaultCampus,
             communitySlug: optStr(row, "community_slug"),
             flair: optStr(row, "flair"),
+            flairId: optStr(row, "flair_id"),
             anonymousMask: optBool(row, "anonymous_mask"),
             replyPolicy: optStr(row, "reply_policy") ?? "everyone",
             subscriberOnly: optBool(row, "subscriber_only"),

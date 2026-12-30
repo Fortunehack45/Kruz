@@ -19,7 +19,7 @@ port = 54323
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:5173"
-additional_redirect_urls = ["http://127.0.0.1:5173", "kruz://auth/callback"]
+additional_redirect_urls = ["http://127.0.0.1:5173", "https://app.kruzsocial.xyz", "https://app.kruzsocial.xyz?reset_password=1", "kruz://auth/callback"]
 jwt_expiry = 3600
 enable_signup = true
 enable_anonymous_sign_ins = false

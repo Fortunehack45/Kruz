@@ -101,6 +101,7 @@ interface PulseFeedViewProps {
   onDeleteReply?: (postId: string, replyId: string, body: string) => void;
   onAppendToThread?: (rootPostId: string, lastPostId: string, nextPosition: number, body: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
+  onOpenPostAnalytics?: (postId: string) => void;
   onOpenRepostMenu?: (post: PulsePost) => void;
   onOpenShareSheet?: (post: PulsePost) => void;
   onQuotePost?: (post: PulsePost) => void;
@@ -190,6 +191,7 @@ export function PulseFeedView({
   onDeleteReply,
   onAppendToThread,
   onOpenPostMarket,
+  onOpenPostAnalytics,
   onOpenRepostMenu,
   onOpenShareSheet,
   onQuotePost,
@@ -1073,11 +1075,26 @@ export function PulseFeedView({
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, color: 'var(--ink-muted)', paddingTop: 2 }}>
               <span>{focalTime}</span>
-              {(!focalReply || focalViews > 0) && (
-                <span>
-                  <strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> {focalViews === 1 ? 'view' : 'views'}
-                </span>
-              )}
+              {(!focalReply || focalViews > 0) && (() => {
+                const isSelfFocal = !focalReply && Boolean(currentUser.handle) && activePost.author.handle.toLowerCase() === currentUser.handle.replace(/^@+/, '').toLowerCase();
+                if (isSelfFocal && onOpenPostAnalytics) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPostAnalytics(activePost.id)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, color: 'var(--ink-muted)', padding: '2px 6px', borderRadius: 8 }}
+                    >
+                      <ChartBar size={14} weight="bold" color="var(--ink-secondary)" />
+                      <span><strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> {focalViews === 1 ? 'view' : 'views'}</span>
+                    </button>
+                  );
+                }
+                return (
+                  <span>
+                    <strong style={{ color: 'var(--ink-secondary)' }}>{fmt(focalViews)}</strong> {focalViews === 1 ? 'view' : 'views'}
+                  </span>
+                );
+              })()}
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 13, color: 'var(--ink-muted)' }}>
@@ -1802,6 +1819,7 @@ export function PulseFeedView({
                     onToggleBookmark(id);
                   }}
                   onOpenPostMarket={onOpenPostMarket}
+                  onOpenPostAnalytics={onOpenPostAnalytics}
                   onOpenShareSheet={onOpenShareSheet}
                   onVotePoll={onVotePoll}
                   currentUserId={currentUserId}

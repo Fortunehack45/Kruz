@@ -268,7 +268,7 @@ fun ComposeScreen(
         mediaItems: List<PostMediaItem>,
     ) -> Unit = { _, _, _, _, _, _ -> },
     onCreateReel: (caption: String, sound: String, isLivePk: Boolean, videoUri: String?) -> Unit = { _, _, _, _ -> },
-    onCreateSquad: (String, String, Boolean, List<PostMediaItem>, String) -> Unit = { _, _, _, _, _ -> },
+    onCreateSquad: (title: String, body: String, mask: Boolean, media: List<PostMediaItem>, slug: String, flair: String?, flairId: String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onOpenCreateSpace: (() -> Unit)? = null,
     draftConfig: ComposeDraftScheduleConfig = ComposeDraftScheduleConfig(),
     onToast: (String) -> Unit = {},
@@ -360,6 +360,36 @@ fun ComposeScreen(
                 ?: communities.firstOrNull()?.slug
                 ?: "k/general",
         )
+    }
+    var communityFlairs by remember { mutableStateOf<List<com.kruz.app.model.CommunityFlairItem>>(emptyList()) }
+    var commRequireFlair by remember { mutableStateOf(false) }
+    var commIsAdmin by remember { mutableStateOf(false) }
+    var selectedFlair by remember(initialDraft?.id) { mutableStateOf<com.kruz.app.model.CommunityFlairItem?>(null) }
+    var selectedFlairName by remember(initialDraft?.id) { mutableStateOf(initialDraft?.flair) }
+    var selectedFlairId by remember(initialDraft?.id) { mutableStateOf(initialDraft?.flairId) }
+    var showFlairPicker by remember { mutableStateOf(false) }
+    var showManageFlairsInCompose by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mode, selectedCommunitySlug) {
+        if (mode == "Squad" && selectedCommunitySlug.isNotBlank()) {
+            val res = com.kruz.app.data.KruzSupabaseClient.listCommunityFlairs(selectedCommunitySlug).getOrNull()
+            if (res != null) {
+                communityFlairs = res.flairs
+                commRequireFlair = res.requirePostFlair
+                commIsAdmin = res.isAdmin
+                val matched = res.flairs.firstOrNull { it.id == selectedFlairId }
+                    ?: res.flairs.firstOrNull { !selectedFlairName.isNullOrBlank() && it.name.equals(selectedFlairName, ignoreCase = true) }
+                if (matched != null && (!matched.modOnly || res.isAdmin)) {
+                    selectedFlair = matched
+                    selectedFlairId = matched.id
+                    selectedFlairName = matched.name
+                } else if (selectedFlair?.communitySlug?.equals(selectedCommunitySlug, ignoreCase = true) != true) {
+                    selectedFlair = null
+                    selectedFlairId = null
+                    selectedFlairName = null
+                }
+            }
+        }
     }
     var squadMedia by remember(initialDraft?.id) {
         mutableStateOf<List<PostMediaItem>>(
@@ -521,8 +551,9 @@ fun ComposeScreen(
     val mentionQuery = if (mode == "Post") activeMentionQuery(activeItem.field) else if (mode == "Squad") activeMentionQuery(squadBodyField) else null
     val activePolicy = REPLY_POLICY_OPTIONS.firstOrNull { it.key == replyPolicyKey } ?: REPLY_POLICY_OPTIONS.first()
 
+    val needsRequiredFlair = mode == "Squad" && commRequireFlair && !maskMode && selectedFlairId == null && selectedFlairName.isNullOrBlank() && communityFlairs.any { !it.modOnly || commIsAdmin }
     val canSubmit = when (mode) {
-        "Squad" -> title.isNotBlank()
+        "Squad" -> title.isNotBlank() && !needsRequiredFlair
         "Reel" -> true
         else -> (threadItems.any { it.text.isNotBlank() || it.mediaItems.isNotEmpty() } || quotedPost != null) && threadItems.all { it.text.length <= 280 }
     }
@@ -567,6 +598,8 @@ fun ComposeScreen(
             title = draftTitle,
             body = draftBody,
             communitySlug = if (mode == "Squad") selectedCommunitySlug else null,
+            flair = if (mode == "Squad") (if (maskMode && selectedFlairName.isNullOrBlank()) "Anonymous" else selectedFlairName) else null,
+            flairId = if (mode == "Squad") selectedFlairId else null,
             replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
             mediaUrls = draftMedia.mapNotNull { it.url },
             threadItems = draftThreads.map { DraftThreadItemPayload(it.text, it.resolvedMedia.mapNotNull { m -> m.url }) },
@@ -581,7 +614,7 @@ fun ComposeScreen(
             draftTitle,
             draftBody,
             if (mode == "Squad") selectedCommunitySlug else null,
-            null,
+            if (mode == "Squad") selectedFlairName else null,
             PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
             draftMedia,
             draftThreads,
@@ -606,6 +639,8 @@ fun ComposeScreen(
                 title = d.title.orEmpty()
                 squadBodyField = textFieldValueAtEnd(d.body)
                 if (!d.communitySlug.isNullOrBlank()) selectedCommunitySlug = d.communitySlug
+                selectedFlairName = d.flair
+                selectedFlairId = d.flairId
                 squadMedia = d.mediaUrls.map {
                     PostMediaItem(url = it, isVideo = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(it))
                 }
@@ -662,6 +697,8 @@ fun ComposeScreen(
                     title = sTitle,
                     body = sBody,
                     communitySlug = if (mode == "Squad") selectedCommunitySlug else null,
+                    flair = if (mode == "Squad") selectedFlairName else null,
+                    flairId = if (mode == "Squad") selectedFlairId else null,
                     replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
                     mediaUrls = sMedia.mapNotNull { it.url },
                     scheduledFor = schedIso,
@@ -672,7 +709,7 @@ fun ComposeScreen(
                 sTitle,
                 sBody,
                 if (mode == "Squad") selectedCommunitySlug else null,
-                null,
+                if (mode == "Squad") selectedFlairName else null,
                 PostDraftItem.normalizeDraftReplyPolicy(replyPolicyKey),
                 sMedia,
                 extraReplies,
@@ -686,7 +723,15 @@ fun ComposeScreen(
         }
         when (mode) {
             "Squad" -> {
-                onCreateSquad(title.trim(), squadBody.trim(), maskMode, squadMedia, selectedCommunitySlug.ifBlank { "k/general" })
+                onCreateSquad(
+                    title.trim(),
+                    squadBody.trim(),
+                    maskMode,
+                    squadMedia,
+                    selectedCommunitySlug.ifBlank { "k/general" },
+                    selectedFlair?.name ?: selectedFlairName,
+                    selectedFlair?.id ?: selectedFlairId,
+                )
                 activeDraftId?.let { onDeleteDraft(it) }
                 onClose()
             }
@@ -1249,156 +1294,28 @@ fun ComposeScreen(
                             Text("Add to thread", color = p.inkMuted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         }
                     } else {
-                        var showCommDropdown by remember { mutableStateOf(false) }
-                        val selectedComm = communities.find { it.slug == selectedCommunitySlug } ?: communities.firstOrNull()
-                        LaunchedEffect(communities) {
-                            if (selectedCommunitySlug.isBlank() && communities.isNotEmpty()) {
-                                selectedCommunitySlug = communities.first().slug
-                            }
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            // Clear borderless community picker card for Squads
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(p.bgSubtle)
-                                        .clickable { showCommDropdown = !showCommDropdown }
-                                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        val cMono = selectedComm?.name?.take(2)?.uppercase()
-                                            ?: selectedCommunitySlug.removePrefix("k/").take(2).uppercase().ifBlank { "K/" }
-                                        KruzAvatar(
-                                            initials = cMono,
-                                            colorHex = selectedComm?.accentHex ?: 0xFF2E323B,
-                                            drawableRes = null,
-                                            avatarUrl = selectedComm?.avatarUrl,
-                                            size = 28.dp,
-                                        )
-                                        Column {
-                                            Text(
-                                                selectedComm?.slug ?: if (selectedCommunitySlug.isNotBlank()) selectedCommunitySlug else "Choose a community",
-                                                color = p.inkPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                            if (selectedComm != null) {
-                                                Text(
-                                                    "${selectedComm.name} · ${selectedComm.membersCount} members",
-                                                    color = p.inkMuted,
-                                                    fontSize = 11.5.sp,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Icon(
-                                        KruzIcons.CaretDownBold,
-                                        contentDescription = "Choose community",
-                                        tint = p.inkMuted,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                                if (showCommDropdown) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(p.bgSubtle)
-                                            .padding(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        if (communities.isEmpty()) {
-                                            Text(
-                                                "No communities yet. Create one in Squads first.",
-                                                color = p.inkMuted,
-                                                fontSize = 13.sp,
-                                                modifier = Modifier.padding(10.dp),
-                                            )
-                                        } else {
-                                            communities.forEach { comm ->
-                                                val isSel = comm.slug == (selectedComm?.slug ?: selectedCommunitySlug)
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(if (isSel) p.bgCard else Color.Transparent)
-                                                        .clickable {
-                                                            selectedCommunitySlug = comm.slug
-                                                            showCommDropdown = false
-                                                        }
-                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                                        KruzAvatar(
-                                                            initials = comm.name.take(2).uppercase().ifBlank { "K" },
-                                                            colorHex = comm.accentHex,
-                                                            drawableRes = null,
-                                                            avatarUrl = comm.avatarUrl,
-                                                            size = 26.dp,
-                                                        )
-                                                        Column {
-                                                            Text(comm.slug, color = if (isSel) p.brand else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                                                            Text(comm.name, color = p.inkMuted, fontSize = 11.5.sp)
-                                                        }
-                                                    }
-                                                    if (isSel) {
-                                                        Icon(KruzIcons.CheckBold, contentDescription = "Selected", tint = p.brand, modifier = Modifier.size(15.dp))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            BasicTextField(
-                                value = title,
-                                onValueChange = { title = it },
-                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold),
-                                cursorBrush = SolidColor(p.brand),
-                                modifier = Modifier.fillMaxWidth(),
-                                decorationBox = { inner -> if (title.isEmpty()) Text("Title", color = p.inkMuted, fontSize = 20.sp, fontWeight = FontWeight.Bold); inner() },
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(p.bgSubtle)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(18.dp))
-                                    Text("Anonymous (Mask Mode)", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                                KruzSwitch(checked = maskMode, onCheckedChange = { maskMode = it })
-                            }
-                            BasicTextField(
-                                value = squadBodyField,
-                                onValueChange = { squadBodyField = it },
-                                textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.5.sp, lineHeight = 22.sp),
-                                cursorBrush = SolidColor(p.brand),
-                                visualTransformation = richTrans,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = if (squadMedia.isNotEmpty()) 36.dp else 110.dp),
-                                decorationBox = { inner ->
-                                    if (squadBody.isEmpty()) Text("Body text (optional)", color = p.inkMuted, fontSize = 15.5.sp)
-                                    inner()
-                                },
-                            )
-                            if (squadMedia.isNotEmpty()) {
-                                KruzMediaGrid(
-                                    media = squadMedia,
-                                    maxHeightDp = 188.dp,
-                                    onRemoveAt = { ri -> squadMedia = squadMedia.filterIndexed { i, _ -> i != ri } },
-                                )
-                            }
-                        }
+                        ComposeSquadBody(
+                            communities = communities,
+                            selectedCommunitySlug = selectedCommunitySlug,
+                            onSelectCommunity = { slug ->
+                                selectedCommunitySlug = slug
+                            },
+                            title = title,
+                            onTitleChange = { title = it },
+                            selectedFlair = selectedFlair,
+                            commRequireFlair = commRequireFlair,
+                            commIsAdmin = commIsAdmin,
+                            maskMode = maskMode,
+                            onMaskModeChange = { maskMode = it },
+                            squadBodyField = squadBodyField,
+                            squadBody = squadBody,
+                            onSquadBodyFieldChange = { squadBodyField = it },
+                            squadMedia = squadMedia,
+                            onRemoveSquadMediaAt = { ri -> squadMedia = squadMedia.filterIndexed { i, _ -> i != ri } },
+                            richTrans = richTrans,
+                            onOpenFlairPicker = { showFlairPicker = true },
+                            onOpenManageFlairs = { showManageFlairsInCompose = true },
+                        )
                     }
                 }
 
@@ -1815,6 +1732,31 @@ fun ComposeScreen(
                 onDismiss = { showReplyPolicySheet = false },
             )
         }
+
+        ComposeSquadFlairDialogs(
+            showFlairPicker = showFlairPicker,
+            showManageFlairs = showManageFlairsInCompose,
+            selectedCommunitySlug = selectedCommunitySlug,
+            communityFlairs = communityFlairs,
+            selectedFlairId = selectedFlair?.id ?: selectedFlairId,
+            commRequireFlair = commRequireFlair,
+            maskMode = maskMode,
+            commIsAdmin = commIsAdmin,
+            onSelectFlair = { picked ->
+                selectedFlair = picked
+                selectedFlairId = picked?.id
+                selectedFlairName = picked?.name
+            },
+            onOpenManage = { showManageFlairsInCompose = true },
+            onDismissPicker = { showFlairPicker = false },
+            onFlairsUpdated = { nextFlairs, nextReq ->
+                communityFlairs = nextFlairs
+                commRequireFlair = nextReq
+                selectedFlair = selectedFlair?.id?.let { id -> nextFlairs.firstOrNull { it.id == id } }
+            },
+            onToast = onToast,
+            onDismissManage = { showManageFlairsInCompose = false },
+        )
 
         // X-style "Schedule post" Draggable Bottom Sheet
         if (showScheduleSheet) {
@@ -2588,5 +2530,282 @@ private fun ComposeReelModeContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ComposeSquadBody(
+    communities: List<CommunityItem>,
+    selectedCommunitySlug: String,
+    onSelectCommunity: (String) -> Unit,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    selectedFlair: com.kruz.app.model.CommunityFlairItem?,
+    commRequireFlair: Boolean,
+    commIsAdmin: Boolean,
+    maskMode: Boolean,
+    onMaskModeChange: (Boolean) -> Unit,
+    squadBodyField: TextFieldValue,
+    squadBody: String,
+    onSquadBodyFieldChange: (TextFieldValue) -> Unit,
+    squadMedia: List<PostMediaItem>,
+    onRemoveSquadMediaAt: (Int) -> Unit,
+    richTrans: androidx.compose.ui.text.input.VisualTransformation,
+    onOpenFlairPicker: () -> Unit,
+    onOpenManageFlairs: () -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    var showCommDropdown by remember { mutableStateOf(false) }
+    val selectedComm = communities.find { it.slug == selectedCommunitySlug } ?: communities.firstOrNull()
+    LaunchedEffect(communities) {
+        if (selectedCommunitySlug.isBlank() && communities.isNotEmpty()) {
+            onSelectCommunity(communities.first().slug)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(p.bgSubtle)
+                    .clickable { showCommDropdown = !showCommDropdown }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val cMono = selectedComm?.name?.take(2)?.uppercase()
+                        ?: selectedCommunitySlug.removePrefix("k/").take(2).uppercase().ifBlank { "K/" }
+                    KruzAvatar(
+                        initials = cMono,
+                        colorHex = selectedComm?.accentHex ?: 0xFF2E323B,
+                        drawableRes = null,
+                        avatarUrl = selectedComm?.avatarUrl,
+                        size = 28.dp,
+                    )
+                    Column {
+                        Text(
+                            selectedComm?.slug ?: if (selectedCommunitySlug.isNotBlank()) selectedCommunitySlug else "Choose a community",
+                            color = p.inkPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (selectedComm != null) {
+                            Text(
+                                "${selectedComm.name} · ${selectedComm.membersCount} members",
+                                color = p.inkMuted,
+                                fontSize = 11.5.sp,
+                            )
+                        }
+                    }
+                }
+                Icon(
+                    KruzIcons.CaretDownBold,
+                    contentDescription = "Choose community",
+                    tint = p.inkMuted,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (showCommDropdown) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.bgSubtle)
+                        .padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (communities.isEmpty()) {
+                        Text(
+                            "No communities yet. Create one in Squads first.",
+                            color = p.inkMuted,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    } else {
+                        communities.forEach { comm ->
+                            val isSel = comm.slug == (selectedComm?.slug ?: selectedCommunitySlug)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) p.bgCard else Color.Transparent)
+                                    .clickable {
+                                        onSelectCommunity(comm.slug)
+                                        showCommDropdown = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                                    KruzAvatar(
+                                        initials = comm.name.take(2).uppercase().ifBlank { "K" },
+                                        colorHex = comm.accentHex,
+                                        drawableRes = null,
+                                        avatarUrl = comm.avatarUrl,
+                                        size = 26.dp,
+                                    )
+                                    Column {
+                                        Text(comm.slug, color = if (isSel) p.brand else p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(comm.name, color = p.inkMuted, fontSize = 11.5.sp)
+                                    }
+                                }
+                                if (isSel) {
+                                    Icon(KruzIcons.CheckBold, contentDescription = "Selected", tint = p.brand, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        BasicTextField(
+            value = title,
+            onValueChange = onTitleChange,
+            textStyle = TextStyle(color = p.inkPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold),
+            cursorBrush = SolidColor(p.brand),
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { inner -> if (title.isEmpty()) Text("Title", color = p.inkMuted, fontSize = 20.sp, fontWeight = FontWeight.Bold); inner() },
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectedFlair != null) {
+                com.kruz.app.ui.components.KruzFlairPill(
+                    name = selectedFlair.name,
+                    bgColorHex = selectedFlair.bgColor,
+                    textColorHex = selectedFlair.textColor,
+                    emoji = selectedFlair.emoji,
+                    modOnly = selectedFlair.modOnly,
+                    onClick = onOpenFlairPicker,
+                )
+                Text(
+                    "Change",
+                    color = p.inkMuted,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable(onClick = onOpenFlairPicker),
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (commRequireFlair && !maskMode) p.brand.copy(alpha = 0.14f) else p.bgSubtle)
+                        .border(
+                            1.dp,
+                            if (commRequireFlair && !maskMode) p.brand.copy(alpha = 0.45f) else p.borderHairline,
+                            CircleShape,
+                        )
+                        .clickable(onClick = onOpenFlairPicker)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        KruzIcons.Hash,
+                        contentDescription = null,
+                        tint = if (commRequireFlair && !maskMode) p.brand else p.inkSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        if (commRequireFlair && !maskMode) "Add tag (required)" else "Add flair & tag",
+                        color = if (commRequireFlair && !maskMode) p.brand else p.inkSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (commIsAdmin && selectedCommunitySlug.isNotBlank()) {
+                Text(
+                    "+ Manage tags",
+                    color = p.inkMuted,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenManageFlairs)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(p.bgSubtle)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(KruzIcons.EyeSlash, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(18.dp))
+                Text("Anonymous (Mask Mode)", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            KruzSwitch(checked = maskMode, onCheckedChange = onMaskModeChange)
+        }
+        BasicTextField(
+            value = squadBodyField,
+            onValueChange = onSquadBodyFieldChange,
+            textStyle = TextStyle(color = p.inkPrimary, fontSize = 15.5.sp, lineHeight = 22.sp),
+            cursorBrush = SolidColor(p.brand),
+            visualTransformation = richTrans,
+            modifier = Modifier.fillMaxWidth().heightIn(min = if (squadMedia.isNotEmpty()) 36.dp else 110.dp),
+            decorationBox = { inner ->
+                if (squadBody.isEmpty()) Text("Body text (optional)", color = p.inkMuted, fontSize = 15.5.sp)
+                inner()
+            },
+        )
+        if (squadMedia.isNotEmpty()) {
+            KruzMediaGrid(
+                media = squadMedia,
+                maxHeightDp = 188.dp,
+                onRemoveAt = onRemoveSquadMediaAt,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComposeSquadFlairDialogs(
+    showFlairPicker: Boolean,
+    showManageFlairs: Boolean,
+    selectedCommunitySlug: String,
+    communityFlairs: List<com.kruz.app.model.CommunityFlairItem>,
+    selectedFlairId: String?,
+    commRequireFlair: Boolean,
+    maskMode: Boolean,
+    commIsAdmin: Boolean,
+    onSelectFlair: (com.kruz.app.model.CommunityFlairItem?) -> Unit,
+    onOpenManage: () -> Unit,
+    onDismissPicker: () -> Unit,
+    onFlairsUpdated: (List<com.kruz.app.model.CommunityFlairItem>, Boolean) -> Unit,
+    onToast: (String) -> Unit,
+    onDismissManage: () -> Unit,
+) {
+    if (showFlairPicker && selectedCommunitySlug.isNotBlank()) {
+        com.kruz.app.ui.components.KruzFlairPickerDialog(
+            communitySlug = selectedCommunitySlug,
+            flairs = communityFlairs,
+            selectedFlairId = selectedFlairId,
+            requirePostFlair = commRequireFlair && !maskMode,
+            isAdmin = commIsAdmin,
+            onSelect = onSelectFlair,
+            onOpenManage = onOpenManage,
+            onDismiss = onDismissPicker,
+        )
+    }
+    if (showManageFlairs && selectedCommunitySlug.isNotBlank()) {
+        com.kruz.app.ui.components.KruzManageFlairsDialog(
+            communitySlug = selectedCommunitySlug,
+            initialFlairs = communityFlairs,
+            initialRequirePostFlair = commRequireFlair,
+            onUpdated = onFlairsUpdated,
+            onToast = onToast,
+            onDismiss = onDismissManage,
+        )
     }
 }

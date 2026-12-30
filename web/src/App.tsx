@@ -7,6 +7,8 @@ import {
   ChatCircle,
   Crown,
   DotsThree,
+  Eye,
+  EyeSlash,
   FilmSlate,
   GearSix,
   House,
@@ -74,6 +76,7 @@ import {
   markConversationUnread,
   markNotificationsReadWeb,
   publishScheduledPostNow,
+  recordPostAnalyticsEvent,
   recordStoryView,
   applySilentSquadVote,
   batchRecordPostViews,
@@ -210,6 +213,7 @@ const SendMoneyModal = lazy(() => import('./components/MonetizationModals').then
 const SetWalletPinModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.SetWalletPinModal })));
 const TipCreatorModal = lazy(() => import('./components/MonetizationModals').then((m) => ({ default: m.TipCreatorModal })));
 const DraftsScheduledModal = lazy(() => import('./components/DraftsScheduledModal').then((m) => ({ default: m.DraftsScheduledModal })));
+const PostAnalyticsModal = lazy(() => import('./components/PostAnalyticsModal').then((m) => ({ default: m.PostAnalyticsModal })));
 
 function ConnectedToast({
   toastMsg,
@@ -305,6 +309,31 @@ export function App() {
   const initialSheetParam = params.get('sheet');
   const initialView = params.get('view');
   const initialThread = params.get('thread');
+  const hashParams =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      : new URLSearchParams();
+  const rawTokenHash = params.get('token_hash');
+  const rawTypeParam = params.get('type');
+  const isRecoveryEntry =
+    params.get('reset_password') === '1' ||
+    (rawTypeParam === 'recovery' && Boolean(rawTokenHash)) ||
+    (typeof window !== 'undefined' && window.location.hash.includes('type=recovery'));
+  const initialRecoveryTokenHash =
+    rawTokenHash && (rawTypeParam === 'recovery' || params.get('reset_password') === '1')
+      ? rawTokenHash
+      : null;
+  const urlErrorCode = params.get('error_code') || hashParams.get('error_code') || '';
+  const urlError = params.get('error') || hashParams.get('error') || '';
+  const urlErrorDesc = params.get('error_description') || hashParams.get('error_description') || '';
+  const isRecoveryError =
+    Boolean(urlErrorCode || urlError) &&
+    (isRecoveryEntry || urlErrorCode === 'otp_expired');
+  const initialRecoveryUrlError = isRecoveryError
+    ? (urlErrorCode === 'otp_expired' || /expired|invalid/i.test(urlErrorDesc)
+        ? 'This reset link has expired or was already used. Request a fresh link from Log in → Forgot password?.'
+        : urlErrorDesc || 'This reset link could not be verified. Request a fresh link from Log in → Forgot password?.')
+    : null;
 
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (initialView === 'chat-room') return 'chat';
@@ -417,7 +446,7 @@ export function App() {
     return initialTabParam || initialView || initialThread || initialCompose || initialSheetParam ? null : 'welcome';
   });
   const [showSplash, setShowSplash] = useState<boolean>(
-    () => !initialView && !initialTabParam && !initialThread && !initialCompose && !initialSheetParam,
+    () => !initialView && !initialTabParam && !initialThread && !initialCompose && !initialSheetParam && !isRecoveryEntry && !isRecoveryError,
   );
 
   const [isHydratingFeed, setIsHydratingFeed] = useState(true);
@@ -567,11 +596,18 @@ export function App() {
   }, []);
 
   const [showResetPassword, setShowResetPassword] = useState(
-    () => typeof window !== 'undefined' && (window.location.search.includes('reset_password=1') || window.location.hash.includes('type=recovery')),
+    () => isRecoveryEntry || isRecoveryError,
   );
   const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [resetTokenHash, setResetTokenHash] = useState<string | null>(() => initialRecoveryTokenHash);
+  const [resetError, setResetError] = useState<string | null>(() => initialRecoveryUrlError);
+  const [resetLinkExpired, setResetLinkExpired] = useState<boolean>(() => isRecoveryError);
   const [resetBusy, setResetBusy] = useState(false);
   const [showCallsHub, setShowCallsHub] = useState(false);
+  const [activePostAnalyticsId, setActivePostAnalyticsId] = useState<string | null>(null);
   const [myCalls, setMyCalls] = useState<CallRecordWeb[]>([]);
   const [mutualFriends, setMutualFriends] = useState<MutualFriendWeb[]>([]);
   const [activeCall, setActiveCall] = useState<CallRecordWeb | null>(null);
@@ -938,6 +974,9 @@ export function App() {
     });
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
+        setResetTokenHash(null);
+        setResetError(null);
+        setResetLinkExpired(false);
         setShowResetPassword(true);
       }
       const uid = session?.user?.id ?? null;
@@ -2987,7 +3026,9 @@ export function App() {
                 setActiveTab('pulse');
                 setOpenPulseCommentId(null);
                 setOpenPulsePostId(id);
+                if (isUuid(id)) void recordPostAnalyticsEvent(id, 'detail_expand');
               }}
+              onOpenPostAnalytics={(id) => setActivePostAnalyticsId(id)}
               onOpenQuotedPost={openQuotedPostTarget}
               onOpenCommentTarget={(postId, commentId, postKind, commSlug) => {
                 void openContentTarget(postId, commentId, postKind, commSlug);
@@ -3292,7 +3333,9 @@ export function App() {
                   onOpenPost={(id) => {
                     setOpenPulseCommentId(null);
                     setOpenPulsePostId(id);
+                    if (id && isUuid(id)) void recordPostAnalyticsEvent(id, 'detail_expand');
                   }}
+                  onOpenPostAnalytics={(id) => setActivePostAnalyticsId(id)}
                   onOpenQuotedPost={openQuotedPostTarget}
                   onOpenStory={(idx) => setOpenStoryIdx(idx)}
                   onOpenStoryComposer={() => setShowStoryComposer(true)}
@@ -3614,7 +3657,11 @@ export function App() {
                   rankingSignals={rankingSignals}
                   rankingEpoch={rankingEpoch}
                   onClearInitialCommunityPage={() => setOpenCommunityPageSlug(null)}
-                  onOpenPost={setOpenSquadPostId}
+                  onOpenPost={(id) => {
+                    setOpenSquadPostId(id);
+                    if (id && isUuid(id)) void recordPostAnalyticsEvent(id, 'detail_expand');
+                  }}
+                  onOpenPostAnalytics={(id) => setActivePostAnalyticsId(id)}
                   onOpenProfile={openProfileByHandle}
                   onSearchHashtag={(tag) => {
                     setSearchInitialTab('top');
@@ -4176,6 +4223,7 @@ export function App() {
                     showToast('Comment deleted');
                   }}
                   onOpenPostMarket={openMarketForReel}
+                  onOpenPostAnalytics={(id) => setActivePostAnalyticsId(id)}
                   onTipCreator={(reel) => {
                     if (!reel.creator.id || !isUuid(reel.creator.id)) { showToast('Sign in to tip creators'); return; }
                     setTipTarget({ creatorId: reel.creator.id, handle: reel.creator.handle, postId: isUuid(reel.id) ? reel.id : undefined });
@@ -4855,6 +4903,7 @@ export function App() {
             onSendTraderChat={handleSendTraderChat}
             onOpenWallet={() => setSheet('wallet')}
             onOpenPremium={() => setSheet('premium')}
+            onOpenPostAnalytics={(id) => setActivePostAnalyticsId(id)}
             draftsScheduledCount={draftsScheduledCount}
             onOpenDraftsScheduled={() => setShowDraftsModal(postDrafts.length > 0 ? 'drafts' : 'scheduled')}
             onUseIdea={(prompt) => {
@@ -5827,7 +5876,7 @@ export function App() {
               setActiveTab('reels');
               showToast('Reel published');
             }}
-            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[], scheduledForIso?: string | null) => {
+            onCreateSquad={(community, color, title, body, flair, maskMode, imageUrl, mediaItems?: PostMediaItem[], scheduledForIso?: string | null, flairId?: string | null) => {
               const tempId = `sq-${Date.now()}`;
               const activeDraftId = editingDraft?.id;
               if (scheduledForIso) {
@@ -5836,6 +5885,7 @@ export function App() {
                   title,
                   body,
                   flair,
+                  ...(flairId ? { flair_id: flairId } : {}),
                   anonymous_mask: maskMode,
                   scheduled_for: scheduledForIso,
                   status: 'scheduled',
@@ -5854,6 +5904,7 @@ export function App() {
                 title,
                 body,
                 flair,
+                ...(flairId ? { flair_id: flairId } : {}),
                 anonymous_mask: maskMode,
                 media_json: mediaItems ?? (imageUrl ? [{ url: imageUrl, type: 'image' }] : []),
               }).then((realId) => {
@@ -6530,47 +6581,6 @@ export function App() {
             </div>
           </div>
         )}
-        {showResetPassword && (
-          <div className="sheet-backdrop" style={{ zIndex: 160, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-            <div style={{ width: '100%', maxWidth: 380, borderRadius: 20, background: 'var(--bg-subtle)', padding: 22, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: 'var(--ink-primary)' }}>Set new password</h2>
-              <p style={{ margin: 0, fontSize: 13.5, color: 'var(--ink-muted)' }}>Choose a new password (at least 8 characters) for your Kruz account.</p>
-              <input
-                type="password"
-                value={newPasswordInput}
-                onChange={(e) => setNewPasswordInput(e.target.value)}
-                placeholder="New password"
-                style={{ width: '100%', height: 44, borderRadius: 12, border: '1px solid var(--border-hairline)', background: 'var(--bg-canvas)', color: 'var(--ink-primary)', padding: '0 14px', fontSize: 14.5 }}
-              />
-              <div style={{ display: 'flex', gap: 10 }}>
-                <button type="button" className="r-chip" style={{ flex: 1, height: 42 }} onClick={() => setShowResetPassword(false)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ flex: 1, height: 42 }}
-                  disabled={resetBusy || newPasswordInput.length < 8}
-                  onClick={async () => {
-                    setResetBusy(true);
-                    const { error } = await supabase.auth.updateUser({ password: newPasswordInput });
-                    setResetBusy(false);
-                    if (error) {
-                      showToast(friendlyError(error, 'Could not update password'));
-                    } else {
-                      setNewPasswordInput('');
-                      setShowResetPassword(false);
-                      window.history.replaceState({}, '', '/');
-                      showToast('Password updated');
-                    }
-                  }}
-                >
-                  {resetBusy ? 'Saving...' : 'Update'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
         </Suspense>
         </>
         )}
@@ -6867,6 +6877,265 @@ export function App() {
             )}
           </span>
         </button>
+      )}
+      {activePostAnalyticsId && (
+        <Suspense fallback={null}>
+          <PostAnalyticsModal
+            postId={activePostAnalyticsId}
+            onClose={() => setActivePostAnalyticsId(null)}
+            onOpenPost={(pid, kind) => {
+              setActivePostAnalyticsId(null);
+              if (kind === 'squad') {
+                setProfileViewUser(null);
+                setActiveTab('squads');
+                setOpenSquadPostId(pid);
+              } else if (kind === 'reel') {
+                setProfileViewUser(null);
+                setOpenReelId(pid);
+                setActiveTab('reels');
+              } else {
+                setProfileViewUser(null);
+                setActiveTab('pulse');
+                setOpenPulsePostId(pid);
+              }
+            }}
+          />
+        </Suspense>
+      )}
+      {showResetPassword && (
+        <div
+          className="sheet-backdrop"
+          style={{ zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kruz-reset-password-title"
+            style={{
+              width: '100%',
+              maxWidth: 400,
+              borderRadius: 20,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--border-hairline)',
+              padding: 24,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <KruzOfficialLogo size={32} radius={9} />
+              <h2
+                id="kruz-reset-password-title"
+                style={{ margin: 0, fontSize: 19, fontWeight: 800, color: 'var(--ink-primary)' }}
+              >
+                Set new password
+              </h2>
+            </div>
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.45, color: 'var(--ink-muted)' }}>
+              Choose a new password (at least 8 characters) for your Kruz account.
+            </p>
+            <form
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (resetBusy) return;
+                setResetError(null);
+                if (newPasswordInput.length < 8) {
+                  setResetError('Password must be at least 8 characters.');
+                  return;
+                }
+                if (newPasswordInput !== confirmPasswordInput) {
+                  setResetError('Passwords do not match.');
+                  return;
+                }
+                setResetBusy(true);
+                try {
+                  if (resetTokenHash) {
+                    const { error: otpErr } = await supabase.auth.verifyOtp({
+                      token_hash: resetTokenHash,
+                      type: 'recovery',
+                    });
+                    if (otpErr) {
+                      setResetLinkExpired(true);
+                      setResetTokenHash(null);
+                      setResetError(
+                        friendlyError(
+                          otpErr,
+                          'This reset link has expired or was already used. Request a fresh reset link from Log in.',
+                        ),
+                      );
+                      return;
+                    }
+                    setResetTokenHash(null);
+                    setResetLinkExpired(false);
+                  }
+                  const { data: sessData } = await supabase.auth.getSession();
+                  if (!sessData.session) {
+                    setResetLinkExpired(true);
+                    setResetError(
+                      'Your reset link expired or is missing a valid session. Request a fresh link from Log in → Forgot password?.',
+                    );
+                    return;
+                  }
+                  const { error } = await supabase.auth.updateUser({ password: newPasswordInput });
+                  if (error) {
+                    setResetError(friendlyError(error, 'Could not update password. Please try again.'));
+                    return;
+                  }
+                  setNewPasswordInput('');
+                  setConfirmPasswordInput('');
+                  setShowNewPassword(false);
+                  setShowConfirmPassword(false);
+                  setResetError(null);
+                  setResetTokenHash(null);
+                  setResetLinkExpired(false);
+                  setShowResetPassword(false);
+                  setAuthStage(null);
+                  window.history.replaceState({}, '', '/');
+                  showToast('Password updated');
+                } finally {
+                  setResetBusy(false);
+                }
+              }}
+            >
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <input
+                  type={showNewPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={newPasswordInput}
+                  onChange={(e) => {
+                    setNewPasswordInput(e.target.value);
+                    if (resetError && !resetLinkExpired) setResetError(null);
+                  }}
+                  placeholder="New password"
+                  style={{
+                    width: '100%',
+                    height: 46,
+                    borderRadius: 12,
+                    border: '1px solid var(--border-hairline)',
+                    background: 'var(--bg-canvas)',
+                    color: 'var(--ink-primary)',
+                    padding: '0 44px 0 14px',
+                    fontSize: 14.5,
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((v) => !v)}
+                  aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                  style={{
+                    position: 'absolute',
+                    right: 8,
+                    color: 'var(--ink-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: 6,
+                  }}
+                >
+                  {showNewPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPasswordInput}
+                  onChange={(e) => {
+                    setConfirmPasswordInput(e.target.value);
+                    if (resetError && !resetLinkExpired) setResetError(null);
+                  }}
+                  placeholder="Confirm new password"
+                  style={{
+                    width: '100%',
+                    height: 46,
+                    borderRadius: 12,
+                    border: '1px solid var(--border-hairline)',
+                    background: 'var(--bg-canvas)',
+                    color: 'var(--ink-primary)',
+                    padding: '0 44px 0 14px',
+                    fontSize: 14.5,
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((v) => !v)}
+                  aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  style={{
+                    position: 'absolute',
+                    right: 8,
+                    color: 'var(--ink-muted)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: 6,
+                  }}
+                >
+                  {showConfirmPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+              {resetError && (
+                <div
+                  role="alert"
+                  style={{
+                    fontSize: 12.5,
+                    lineHeight: 1.4,
+                    color: '#FF4F04',
+                    background: 'rgba(255, 79, 4, 0.1)',
+                    border: '1px solid rgba(255, 79, 4, 0.28)',
+                    borderRadius: 10,
+                    padding: '9px 12px',
+                  }}
+                >
+                  {resetError}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="r-chip"
+                  style={{ flex: 1, height: 44 }}
+                  onClick={() => {
+                    setNewPasswordInput('');
+                    setConfirmPasswordInput('');
+                    setShowNewPassword(false);
+                    setShowConfirmPassword(false);
+                    setResetError(null);
+                    setResetTokenHash(null);
+                    setResetLinkExpired(false);
+                    setShowResetPassword(false);
+                    window.history.replaceState({}, '', '/');
+                    if (!authUserId) setAuthStage('login');
+                  }}
+                >
+                  {authUserId ? 'Cancel' : 'Back to Log in'}
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  style={{ flex: 1, height: 44 }}
+                  disabled={
+                    resetBusy ||
+                    newPasswordInput.length < 8 ||
+                    confirmPasswordInput.length === 0 ||
+                    (resetLinkExpired && !resetTokenHash && !authUserId)
+                  }
+                >
+                  {resetBusy ? 'Updating...' : 'Update password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
       {showSplash && <KruzSplashOverlay onFinished={() => setShowSplash(false)} />}
     </div>

@@ -646,7 +646,10 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         authorIsGov: !isAnonPost && (aTier === 'gov' || aTier === 'gov_school'),
         campus: r.campus || 'ALL',
         timeAgo: relativeTime(r.created_at),
-        flair: r.flair || 'Discussion',
+        flair: r.flair || (isAnonPost ? 'Anonymous' : ''),
+        flairId: r.flair_id || null,
+        flairColor: r.flair_color || null,
+        flairTextColor: r.flair_text_color || null,
         title: r.title || '',
         body: r.body || '',
         imageUrl: mediaList[0]?.url,
@@ -1161,7 +1164,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
 export async function fetchCommunities(currentUserId?: string) {
   const { data: rows } = await supabase
     .from('communities')
-    .select('slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,creator_id,members_count')
+    .select('slug,name,description,campus,accent_color,icon_url,banner_url,rules,is_private,require_post_flair,creator_id,members_count')
     .order('members_count', { ascending: false })
     .limit(60);
   let joinedSet = new Set<string>();
@@ -1190,6 +1193,7 @@ export async function fetchCommunities(currentUserId?: string) {
       joined: joinedSet.has(slug.toLowerCase()),
       isAdmin: Boolean(currentUserId && (c.creator_id === currentUserId || ['owner', 'admin', 'mod'].includes(myRole))),
       isPrivate: Boolean(c.is_private),
+      requirePostFlair: Boolean(c.require_post_flair),
     };
   });
 }
@@ -1665,7 +1669,9 @@ export async function markNotificationsReadWeb(notificationId: string | null = n
 export async function sendPasswordResetEmailWeb(email: string): Promise<boolean> {
   const clean = email.trim();
   if (!clean || !clean.includes('@')) return false;
-  const { error } = await supabase.auth.resetPasswordForEmail(clean);
+  const { error } = await supabase.auth.resetPasswordForEmail(clean, {
+    redirectTo: 'https://app.kruzsocial.xyz?reset_password=1',
+  });
   return !error;
 }
 
@@ -2424,7 +2430,10 @@ export async function fetchSinglePostByIdWithComments(
         authorIsGov: !r.anonymous_mask && Boolean(author.isGov),
         anonymousMask: Boolean(r.anonymous_mask),
         timeAgo: relativeTime(r.created_at),
-        flair: r.flair || 'Discussion',
+        flair: r.flair || (r.anonymous_mask ? 'Anonymous' : ''),
+        flairId: r.flair_id || null,
+        flairColor: r.flair_color || null,
+        flairTextColor: r.flair_text_color || null,
         title: String(r.title || ''),
         body: String(r.body || ''),
         mediaItems,
@@ -3289,6 +3298,7 @@ export async function listPostDrafts(userId?: string | null): Promise<import('..
     title: d.title ?? null,
     community_slug: d.community_slug ?? null,
     flair: d.flair ?? null,
+    flair_id: d.flair_id ?? null,
     anonymous_mask: Boolean(d.anonymous_mask),
     poll_json: d.poll_json ?? null,
     reply_policy: (d.reply_policy || 'everyone') as 'everyone' | 'following' | 'verified' | 'mentioned',
@@ -3321,6 +3331,7 @@ export async function upsertPostDraft(
     title: draft.title ?? null,
     community_slug: draft.community_slug ?? null,
     flair: draft.flair ?? null,
+    flair_id: draft.flair_id ?? null,
     anonymous_mask: Boolean(draft.anonymous_mask),
     poll_json: draft.poll_json ?? null,
     reply_policy: draft.reply_policy || 'everyone',
@@ -3351,6 +3362,7 @@ export async function upsertPostDraft(
     title: d.title ?? null,
     community_slug: d.community_slug ?? null,
     flair: d.flair ?? null,
+    flair_id: d.flair_id ?? null,
     anonymous_mask: Boolean(d.anonymous_mask),
     poll_json: d.poll_json ?? null,
     reply_policy: d.reply_policy || 'everyone',
@@ -3383,7 +3395,7 @@ export async function listMyScheduledPosts(userId?: string | null): Promise<impo
   if (!userId) return [];
   const { data, error } = await supabase
     .from('posts')
-    .select('id,kind,title,body,community_slug,flair,anonymous_mask,reply_policy,media_json,poll_json,scheduled_for,created_at,status')
+    .select('id,kind,title,body,community_slug,flair,flair_id,anonymous_mask,reply_policy,media_json,poll_json,scheduled_for,created_at,status')
     .eq('author_id', userId)
     .eq('status', 'scheduled')
     .is('deleted_at', null)
@@ -3464,4 +3476,118 @@ export async function publishScheduledPostNow(postId: string): Promise<{ ok: boo
 export async function deleteOwnScheduledPost(postId: string): Promise<boolean> {
   const { error } = await supabase.rpc('delete_own_post', { p_post_id: postId });
   return !error;
+}
+
+export async function fetchPostAnalytics(postId: string): Promise<import('../types').PostAnalyticsData> {
+  const { data, error } = await supabase.rpc('fetch_post_analytics', { p_post_id: postId });
+  if (error) throw new Error(error.message);
+  if (!data || typeof data !== 'object') throw new Error('Post analytics unavailable.');
+  return data as import('../types').PostAnalyticsData;
+}
+
+export async function recordPostAnalyticsEvent(
+  postId: string,
+  kind: 'detail_expand' | 'profile_visit' | 'link_click' | 'follow',
+): Promise<void> {
+  if (!postId || !/^[0-9a-f-]{36}$/i.test(postId)) return;
+  try {
+    await supabase.rpc('record_post_analytics_event', { p_post_id: postId, p_kind: kind });
+  } catch {
+    // Non-blocking telemetry
+  }
+}
+
+export async function listProfileReplies(
+  handle: string,
+  limit = 40,
+): Promise<import('../types').ProfileReplyThread[]> {
+  const clean = handle.trim().replace(/^@+/, '');
+  if (!clean) return [];
+  const { data, error } = await supabase.rpc('list_profile_replies', { p_handle: clean, p_limit: limit });
+  if (error || !Array.isArray(data)) return [];
+  return data as import('../types').ProfileReplyThread[];
+}
+
+export async function listCommunityFlairs(communitySlug: string): Promise<{
+  ok: boolean;
+  communitySlug: string;
+  requirePostFlair: boolean;
+  isAdmin: boolean;
+  flairs: import('../types').CommunityFlair[];
+}> {
+  const { data, error } = await supabase.rpc('list_community_flairs', { p_community_slug: communitySlug });
+  if (error || !data || typeof data !== 'object') {
+    return { ok: false, communitySlug, requirePostFlair: false, isAdmin: false, flairs: [] };
+  }
+  const d = data as Record<string, any>;
+  return {
+    ok: Boolean(d.ok),
+    communitySlug: String(d.community_slug || communitySlug),
+    requirePostFlair: Boolean(d.require_post_flair),
+    isAdmin: Boolean(d.is_admin),
+    flairs: Array.isArray(d.flairs) ? (d.flairs as import('../types').CommunityFlair[]) : [],
+  };
+}
+
+export async function createCommunityFlair(args: {
+  communitySlug: string;
+  name: string;
+  bgColor?: string;
+  textColor?: string;
+  emoji?: string | null;
+  modOnly?: boolean;
+}): Promise<{ ok: boolean; flair?: import('../types').CommunityFlair; error?: string }> {
+  const { data, error } = await supabase.rpc('create_community_flair', {
+    p_community_slug: args.communitySlug,
+    p_name: args.name,
+    p_bg_color: args.bgColor || '#FF4F04',
+    p_text_color: args.textColor || '#FFFFFF',
+    p_emoji: args.emoji ?? null,
+    p_mod_only: Boolean(args.modOnly),
+  });
+  if (error) return { ok: false, error: error.message };
+  const d = data as Record<string, any>;
+  if (!d?.ok) return { ok: false, error: String(d?.error || 'Could not create tag.') };
+  return { ok: true, flair: d.flair as import('../types').CommunityFlair };
+}
+
+export async function updateCommunityFlair(args: {
+  flairId: string;
+  name?: string;
+  bgColor?: string;
+  textColor?: string;
+  emoji?: string | null;
+  modOnly?: boolean;
+}): Promise<{ ok: boolean; flair?: import('../types').CommunityFlair; error?: string }> {
+  const { data, error } = await supabase.rpc('update_community_flair', {
+    p_flair_id: args.flairId,
+    p_name: args.name ?? null,
+    p_bg_color: args.bgColor ?? null,
+    p_text_color: args.textColor ?? null,
+    p_emoji: args.emoji ?? null,
+    p_mod_only: typeof args.modOnly === 'boolean' ? args.modOnly : null,
+    p_sort_order: null,
+  });
+  if (error) return { ok: false, error: error.message };
+  const d = data as Record<string, any>;
+  if (!d?.ok) return { ok: false, error: String(d?.error || 'Could not update tag.') };
+  return { ok: true, flair: d.flair as import('../types').CommunityFlair };
+}
+
+export async function deleteCommunityFlair(flairId: string): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('delete_community_flair', { p_flair_id: flairId });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
+export async function setCommunityFlairSettings(
+  communitySlug: string,
+  requirePostFlair: boolean,
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.rpc('set_community_flair_settings', {
+    p_community_slug: communitySlug,
+    p_require_post_flair: requirePostFlair,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 }
