@@ -1,7 +1,9 @@
 package com.kruz.app.ui.components
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -24,6 +26,7 @@ import android.media.MediaMuxer
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -45,6 +48,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -59,7 +63,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,18 +88,22 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.core.graphics.PathParser
+import androidx.core.view.WindowCompat
 import com.kruz.app.util.KruzBarcodeEncoder
 import com.kruz.app.util.KruzQrEncoder
 import com.kruz.app.util.KruzShareHelper
@@ -109,6 +119,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val STAGE_W = 780f
+
+private tailrec fun Context.findKruzActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findKruzActivity()
+    else -> null
+}
+
+@Suppress("DEPRECATION")
+private val PassNoFontPadStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
 private const val STAGE_H = 1068f
 private const val VIDEO_FPS = 30
 private const val VIDEO_SECONDS = 5
@@ -495,354 +516,522 @@ fun KruzProfileShareCardDialog(
     )
     val effectivePhase = if (isPlaying) animPhase else 0f
 
-    Dialog(
-        onDismissRequest = { if (exportMenu != null) exportMenu = null else onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    BackHandler(enabled = true) {
+        if (exportMenu != null) exportMenu = null else onDismiss()
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        DisposableEffect(view) {
+            val activity = view.context.findKruzActivity()
+            val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
+            val prevLightStatus = controller?.isAppearanceLightStatusBars
+            val prevLightNav = controller?.isAppearanceLightNavigationBars
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+            onDispose {
+                if (controller != null) {
+                    if (prevLightStatus != null) controller.isAppearanceLightStatusBars = prevLightStatus
+                    if (prevLightNav != null) controller.isAppearanceLightNavigationBars = prevLightNav
+                }
+            }
+        }
+        SideEffect {
+            val activity = view.context.findKruzActivity()
+            val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
+            controller?.isAppearanceLightStatusBars = false
+            controller?.isAppearanceLightNavigationBars = false
+        }
+    }
+
+    KruzOverlayContainer(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0B0E)),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0B0B0E)),
-            contentAlignment = Alignment.TopCenter,
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
+            // Top studio bar: Close + Card/Video switch + Download shortcut
+            Row(
                 modifier = Modifier
                     .widthIn(max = 420.dp)
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Top studio bar: Close + Card/Video switch + Download shortcut
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1B1B20))
+                        .border(1.dp, Color(0x14FFFFFF), CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1B1B20))
-                            .border(1.dp, Color(0x14FFFFFF), CircleShape)
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
-                    }
+                    Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF16161C))
-                            .border(1.dp, Color(0x17FFFFFF), CircleShape)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        listOf("card" to "Card", "video" to "Video").forEach { (id, label) ->
-                            val selected = viewMode == id
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (selected) Color(0xFFFF4F04) else Color.Transparent)
-                                    .clickable { viewMode = id }
-                                    .padding(horizontal = 14.dp, vertical = 5.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    label,
-                                    color = if (selected) Color.White else Color(0x9EF5F5F7),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF16161C))
+                        .border(1.dp, Color(0x17FFFFFF), CircleShape)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    listOf("card" to "Card", "video" to "Video").forEach { (id, label) ->
+                        val selected = viewMode == id
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) Color(0xFFFF4F04) else Color.Transparent)
+                                .clickable { viewMode = id }
+                                .padding(horizontal = 14.dp, vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                color = if (selected) Color.White else Color(0x9EF5F5F7),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF1B1B20))
-                            .border(1.dp, Color(0x14FFFFFF), CircleShape)
-                            .clickable(enabled = busy == null) { exportMenu = "download" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        PassDownloadGlyph(tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
                     }
                 }
 
-                // Unified 27:37 Pass Frame (identical proportions across Card, Image, Video)
-                BoxWithConstraints(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(STAGE_W / STAGE_H)
-                        .clip(RoundedCornerShape(22.dp))
-                        .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(22.dp))
-                        .background(Color(0xFF0B0B0E)),
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1B1B20))
+                        .border(1.dp, Color(0x14FFFFFF), CircleShape)
+                        .clickable(enabled = busy == null) { exportMenu = "download" },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    val s = maxWidth / 780f
-                    val stageScale = maxWidth.value / 780f
-                    if (viewMode == "card") {
-                        Box(modifier = Modifier.fillMaxSize()) {
+                    PassDownloadGlyph(tint = Color(0xFFF5F5F7), modifier = Modifier.size(16.dp))
+                }
+            }
+
+            // Vertically balanced main pass stage filling remaining viewport
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val availWidth = maxWidth
+                val availHeight = maxHeight
+                if (viewMode == "card") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 420.dp)
+                                .fillMaxWidth()
+                                .heightIn(min = availHeight)
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             // Header wordmark
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = s * 38f),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                PassKruzMarkBox(size = s * 28f, fill = Color(0xFFFF4F04), eyeFill = Color.White)
-                                Spacer(modifier = Modifier.width(s * 10f))
+                                PassKruzMarkBox(size = 20.dp, fill = Color(0xFFFF4F04), eyeFill = Color.White)
+                                Spacer(modifier = Modifier.width(7.dp))
                                 Text(
                                     text = "Kruz Pass",
                                     color = Color(0xFFF5F5F7),
-                                    fontSize = (28f * stageScale).sp,
+                                    fontSize = 19.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = (-0.5).sp,
+                                    letterSpacing = (-0.4).sp,
+                                    style = PassNoFontPadStyle,
                                 )
                             }
 
-                            // Unified Clipped Card Shell (52, 92, 676x732, r=52)
-                            Box(
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Full-width Hero Kruz Pass Ticket (exact 676:732 ticket ratio, aligned with top bar)
+                            BoxWithConstraints(
                                 modifier = Modifier
-                                    .offset(x = s * 52f, y = s * 92f)
-                                    .size(width = s * 676f, height = s * 732f)
-                                    .shadow(elevation = 16.dp, shape = RoundedCornerShape(s * 52f))
-                                    .clip(RoundedCornerShape(s * 52f))
-                                    .background(finish.lowerBg),
+                                    .fillMaxWidth()
+                                    .aspectRatio(676f / 732f),
                             ) {
-                                // Upper warm alabaster plate with dot grid
+                                val ticketW = maxWidth
+                                val s = ticketW / 676f
+                                val density = LocalDensity.current
+                                fun passSp(px: Float): TextUnit = with(density) { (s * px).toSp() }
+
+                                // Unified Clipped Card Shell (676x732, r=52)
                                 Box(
                                     modifier = Modifier
-                                        .size(width = s * 676f, height = s * 250f)
-                                        .background(Color(0xFFF6F6F4)),
+                                        .fillMaxSize()
+                                        .shadow(elevation = 16.dp, shape = RoundedCornerShape(s * 52f))
+                                        .clip(RoundedCornerShape(s * 52f))
+                                        .background(finish.lowerBg),
                                 ) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val step = 22f * size.width / 676f
-                                        val r = 1.35f * size.width / 676f
-                                        var gx = 18f * size.width / 676f
-                                        while (gx < size.width) {
-                                            var gy = 18f * size.width / 676f
-                                            while (gy < size.height) {
-                                                drawCircle(Color(0x0E0C0C0E), radius = r, center = Offset(gx, gy))
-                                                gy += step
-                                            }
-                                            gx += step
-                                        }
-                                    }
-
-                                    // Name + Verified seal + SINGLE Affiliate badge (Premium+ only)
-                                    Row(
+                                    // Upper warm alabaster plate with dot grid
+                                    Box(
                                         modifier = Modifier
-                                            .offset(x = s * 40f, y = s * 42f)
-                                            .widthIn(max = s * 460f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(s * 8f),
+                                            .size(width = s * 676f, height = s * 250f)
+                                            .background(Color(0xFFF6F6F4)),
                                     ) {
-                                        Text(
-                                            text = safeDisplayName,
-                                            color = Color(0xFF0C0C0E),
-                                            fontSize = (43f * stageScale).sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (hasSeal) {
-                                            VerifiedBadge(size = s * 32f, isOrg = isOrg, isGov = isGov)
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            val step = 22f * size.width / 676f
+                                            val r = 1.35f * size.width / 676f
+                                            var gx = 18f * size.width / 676f
+                                            while (gx < size.width) {
+                                                var gy = 18f * size.width / 676f
+                                                while (gy < size.height) {
+                                                    drawCircle(Color(0x0E0C0C0E), radius = r, center = Offset(gx, gy))
+                                                    gy += step
+                                                }
+                                                gx += step
+                                            }
                                         }
-                                        if (canShowAffiliate && cleanAffOrg != null) {
-                                            KruzAffiliateBadge(
-                                                orgName = cleanAffOrg,
-                                                avatarUrl = affiliatedOrgAvatarUrl,
-                                                size = s * 30f,
+
+                                        // Name + Verified seal + SINGLE Affiliate badge (Premium+ only)
+                                        Row(
+                                            modifier = Modifier
+                                                .offset(x = s * 40f, y = s * 42f)
+                                                .widthIn(max = s * 460f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(s * 8f),
+                                        ) {
+                                            Text(
+                                                text = safeDisplayName,
+                                                color = Color(0xFF0C0C0E),
+                                                fontSize = passSp(43f),
+                                                lineHeight = passSp(48f),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = PassNoFontPadStyle,
+                                            )
+                                            if (hasSeal) {
+                                                VerifiedBadge(size = s * 32f, isOrg = isOrg, isGov = isGov)
+                                            }
+                                            if (canShowAffiliate && cleanAffOrg != null) {
+                                                KruzAffiliateBadge(
+                                                    orgName = cleanAffOrg,
+                                                    avatarUrl = affiliatedOrgAvatarUrl,
+                                                    size = s * 30f,
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = joinedLabel,
+                                            color = Color(0xFF5E5E66),
+                                            fontSize = passSp(19f),
+                                            lineHeight = passSp(22f),
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            style = PassNoFontPadStyle,
+                                            modifier = Modifier.offset(x = s * 40f, y = s * 98f),
+                                        )
+
+                                        // Top-right borderless finish-adaptive Kruz logo + campus stamp
+                                        Column(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(end = s * 41f, top = s * 33f)
+                                                .width(s * 66f),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            PassKruzMarkBox(size = s * 62f, fill = finish.logoFill, eyeFill = finish.logoEye)
+                                            Spacer(modifier = Modifier.height(s * 6f))
+                                            Text(
+                                                text = campusLabel.take(10).uppercase(Locale.US),
+                                                color = Color(0xFF5E5E66),
+                                                fontSize = passSp(15f),
+                                                lineHeight = passSp(17f),
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = PassNoFontPadStyle,
+                                            )
+                                        }
+
+                                        // Unified white badge count pill inside upper plate
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(end = s * 40f, bottom = s * 22f)
+                                                .height(s * 40f)
+                                                .clip(CircleShape)
+                                                .background(Color.White)
+                                                .border(s * 1.5f, Color(0x1A0C0C0E), CircleShape)
+                                                .padding(start = s * 6f, end = s * 14f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(s * 9f),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(s * 28f)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF0C0C0E)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                PassKruzMarkBox(size = s * 14f, fill = Color(0xFFFF4F04), eyeFill = Color.White)
+                                            }
+                                            Text(
+                                                text = clusterLabel,
+                                                color = Color(0xFF0C0C0E),
+                                                fontSize = passSp(18f),
+                                                lineHeight = passSp(20f),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = PassNoFontPadStyle,
                                             )
                                         }
                                     }
 
-                                    Text(
-                                        text = joinedLabel,
-                                        color = Color(0xFF5E5E66),
-                                        fontSize = (19f * stageScale).sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.offset(x = s * 40f, y = s * 98f),
-                                    )
-
-                                    // Top-right borderless finish-adaptive Kruz logo + campus stamp
-                                    Column(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(end = s * 41f, top = s * 33f)
-                                            .width(s * 66f),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        PassKruzMarkBox(size = s * 62f, fill = finish.logoFill, eyeFill = finish.logoEye)
-                                        Spacer(modifier = Modifier.height(s * 6f))
-                                        Text(
-                                            text = campusLabel.take(10).uppercase(Locale.US),
-                                            color = Color(0xFF5E5E66),
-                                            fontSize = (15f * stageScale).sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.sp,
-                                            maxLines = 1,
-                                        )
-                                    }
-
-                                    // Unified white badge count pill inside upper plate
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(end = s * 40f, bottom = s * 22f)
-                                            .height(s * 40f)
-                                            .clip(CircleShape)
-                                            .background(Color.White)
-                                            .border(s * 1.5f, Color(0x1A0C0C0E), CircleShape)
-                                            .padding(start = s * 6f, end = s * 14f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(s * 9f),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(s * 28f)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFF0C0C0E)),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            PassKruzMarkBox(size = s * 14f, fill = Color(0xFFFF4F04), eyeFill = Color.White)
-                                        }
-                                        Text(
-                                            text = clusterLabel,
-                                            color = Color(0xFF0C0C0E),
-                                            fontSize = (18f * stageScale).sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                        )
-                                    }
-                                }
-
-                                // Lower solid matte accent plate
-                                Box(
-                                    modifier = Modifier
-                                        .offset(y = s * 250f)
-                                        .size(width = s * 676f, height = s * 482f)
-                                        .background(finish.lowerBg),
-                                ) {
-                                    // Dashed ticket perforation seam
-                                    Canvas(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = s * 26f)
-                                            .height(s * 2f),
-                                    ) {
-                                        val dash = 8f * size.width / 624f
-                                        drawLine(
-                                            color = finish.seamDash,
-                                            start = Offset(0f, 1f),
-                                            end = Offset(size.width, 1f),
-                                            strokeWidth = 2f * size.width / 624f,
-                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash), 0f),
-                                        )
-                                    }
-
-                                    // Header labels (no bullet dot)
-                                    Column(modifier = Modifier.offset(x = s * 40f, y = s * 108f)) {
-                                        Text(
-                                            text = identityLabel.uppercase(Locale.US),
-                                            color = finish.muted,
-                                            fontSize = (15f * stageScale).sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.6.sp,
-                                        )
-                                        Text(
-                                            text = "Profile Pass",
-                                            color = finish.ink,
-                                            fontSize = (35f * stageScale).sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            maxLines = 1,
-                                        )
-                                    }
-
-                                    // Interactive Copy / Share / Download buttons
-                                    Row(
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(end = s * 40f, top = s * 110f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(s * 12f),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(s * 52f)
-                                                .clip(CircleShape)
-                                                .border(s * 2f, finish.outline, CircleShape)
-                                                .clickable {
-                                                    KruzShareHelper.copyToClipboard(context, "Kruz profile link", shareUrl)
-                                                    copied = true
-                                                    onToast("Profile link copied")
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            if (copied) {
-                                                Icon(KruzIcons.CheckBold, contentDescription = "Copied", tint = finish.ink, modifier = Modifier.size(s * 22f))
-                                            } else {
-                                                PassLinkGlyph(tint = finish.ink, modifier = Modifier.size(s * 22f))
-                                            }
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(s * 58f)
-                                                .clip(CircleShape)
-                                                .background(finish.primaryBtnBg)
-                                                .clickable(enabled = busy == null) { exportMenu = "share" },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            PassShareUpGlyph(tint = finish.primaryBtnInk, modifier = Modifier.size(s * 24f))
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(s * 52f)
-                                                .clip(CircleShape)
-                                                .border(s * 2f, finish.outline, CircleShape)
-                                                .clickable(enabled = busy == null) { exportMenu = "download" },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            PassDownloadGlyph(tint = finish.ink, modifier = Modifier.size(s * 22f))
-                                        }
-                                    }
-
-                                    // Corner-bracketed QR code
+                                    // Lower solid matte accent plate
                                     Box(
                                         modifier = Modifier
-                                            .offset(x = s * 40f, y = s * 190f)
-                                            .size(s * 216f),
+                                            .offset(y = s * 250f)
+                                            .size(width = s * 676f, height = s * 482f)
+                                            .background(finish.lowerBg),
                                     ) {
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val sc = size.width / 216f
-                                            val bLen = 18f * sc
-                                            val sw = 3f * sc
-                                            val c = finish.muted
-                                            drawLine(c, Offset(0f, bLen), Offset(0f, 0f), sw)
-                                            drawLine(c, Offset(0f, 0f), Offset(bLen, 0f), sw)
-                                            drawLine(c, Offset(size.width - bLen, 0f), Offset(size.width, 0f), sw)
-                                            drawLine(c, Offset(size.width, 0f), Offset(size.width, bLen), sw)
-                                            drawLine(c, Offset(0f, size.height - bLen), Offset(0f, size.height), sw)
-                                            drawLine(c, Offset(0f, size.height), Offset(bLen, size.height), sw)
-                                            drawLine(c, Offset(size.width - bLen, size.height), Offset(size.width, size.height), sw)
-                                            drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - bLen), sw)
+                                        // Dashed ticket perforation seam
+                                        Canvas(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = s * 26f)
+                                                .height(s * 2f),
+                                        ) {
+                                            val dash = 8f * size.width / 624f
+                                            drawLine(
+                                                color = finish.seamDash,
+                                                start = Offset(0f, 1f),
+                                                end = Offset(size.width, 1f),
+                                                strokeWidth = 2f * size.width / 624f,
+                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash), 0f),
+                                            )
+                                        }
 
-                                            val pad = 14f * sc
-                                            val inner = size.width - pad * 2f
-                                            val mod = inner / qr.size.toFloat()
-                                            for (r in 0 until qr.size) {
-                                                val row = qr.modules[r]
-                                                for (col in 0 until qr.size) {
-                                                    if (row[col]) {
+                                        // Header labels (no bullet dot)
+                                        Column(modifier = Modifier.offset(x = s * 40f, y = s * 108f)) {
+                                            Text(
+                                                text = identityLabel.uppercase(Locale.US),
+                                                color = finish.muted,
+                                                fontSize = passSp(15f),
+                                                lineHeight = passSp(18f),
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.6.sp,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = PassNoFontPadStyle,
+                                            )
+                                            Text(
+                                                text = "Profile Pass",
+                                                color = finish.ink,
+                                                fontSize = passSp(35f),
+                                                lineHeight = passSp(40f),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = PassNoFontPadStyle,
+                                            )
+                                        }
+
+                                        // Interactive Copy / Share / Download buttons
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(end = s * 40f, top = s * 110f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(s * 12f),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(s * 52f)
+                                                    .clip(CircleShape)
+                                                    .border(s * 2f, finish.outline, CircleShape)
+                                                    .clickable {
+                                                        KruzShareHelper.copyToClipboard(context, "Kruz profile link", shareUrl)
+                                                        copied = true
+                                                        onToast("Profile link copied")
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (copied) {
+                                                    Icon(KruzIcons.CheckBold, contentDescription = "Copied", tint = finish.ink, modifier = Modifier.size(s * 22f))
+                                                } else {
+                                                    PassLinkGlyph(tint = finish.ink, modifier = Modifier.size(s * 22f))
+                                                }
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(s * 58f)
+                                                    .clip(CircleShape)
+                                                    .background(finish.primaryBtnBg)
+                                                    .clickable(enabled = busy == null) { exportMenu = "share" },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                PassShareUpGlyph(tint = finish.primaryBtnInk, modifier = Modifier.size(s * 24f))
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(s * 52f)
+                                                    .clip(CircleShape)
+                                                    .border(s * 2f, finish.outline, CircleShape)
+                                                    .clickable(enabled = busy == null) { exportMenu = "download" },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                PassDownloadGlyph(tint = finish.ink, modifier = Modifier.size(s * 22f))
+                                            }
+                                        }
+
+                                        // Corner-bracketed QR code
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = s * 40f, y = s * 190f)
+                                                .size(s * 216f),
+                                        ) {
+                                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                                val sc = size.width / 216f
+                                                val bLen = 18f * sc
+                                                val sw = 3f * sc
+                                                val c = finish.muted
+                                                drawLine(c, Offset(0f, bLen), Offset(0f, 0f), sw)
+                                                drawLine(c, Offset(0f, 0f), Offset(bLen, 0f), sw)
+                                                drawLine(c, Offset(size.width - bLen, 0f), Offset(size.width, 0f), sw)
+                                                drawLine(c, Offset(size.width, 0f), Offset(size.width, bLen), sw)
+                                                drawLine(c, Offset(0f, size.height - bLen), Offset(0f, size.height), sw)
+                                                drawLine(c, Offset(0f, size.height), Offset(bLen, size.height), sw)
+                                                drawLine(c, Offset(size.width - bLen, size.height), Offset(size.width, size.height), sw)
+                                                drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - bLen), sw)
+
+                                                val pad = 14f * sc
+                                                val inner = size.width - pad * 2f
+                                                val mod = inner / qr.size.toFloat()
+                                                for (r in 0 until qr.size) {
+                                                    val row = qr.modules[r]
+                                                    for (col in 0 until qr.size) {
+                                                        if (row[col]) {
+                                                            drawRect(
+                                                                color = finish.qrColor,
+                                                                topLeft = Offset(pad + col * mod, pad + r * mod),
+                                                                size = androidx.compose.ui.geometry.Size(mod + 0.5f, mod + 0.5f),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // 3-row hairline-divided spec stack
+                                        Column(
+                                            modifier = Modifier
+                                                .offset(x = s * 290f, y = s * 198f)
+                                                .width(s * 346f),
+                                        ) {
+                                            PassSpecRow(
+                                                label = "USERNAME",
+                                                value = "@$cleanHandle",
+                                                finish = finish,
+                                                labelFontSize = passSp(15f),
+                                                valueFontSize = passSp(24f),
+                                                labelLineHeight = passSp(18f),
+                                                valueLineHeight = passSp(27f),
+                                                showDivider = true,
+                                                s = s,
+                                            )
+                                            PassSpecRow(
+                                                label = "CAMPUS",
+                                                value = campusLabel,
+                                                finish = finish,
+                                                labelFontSize = passSp(15f),
+                                                valueFontSize = passSp(24f),
+                                                labelLineHeight = passSp(18f),
+                                                valueLineHeight = passSp(27f),
+                                                showDivider = true,
+                                                s = s,
+                                            )
+                                            PassSpecRow(
+                                                label = "KRUZ ID",
+                                                value = passId,
+                                                finish = finish,
+                                                labelFontSize = passSp(15f),
+                                                valueFontSize = passSp(24f),
+                                                labelLineHeight = passSp(18f),
+                                                valueLineHeight = passSp(27f),
+                                                showDivider = false,
+                                                s = s,
+                                            )
+                                        }
+
+                                        // Footer bar: plain affiliation text (no duplicate icon) + borderless real Code 128B barcode
+                                        Box(
+                                            modifier = Modifier
+                                                .offset(x = s * 40f, y = s * 424f)
+                                                .size(width = s * 596f, height = s * 58f),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(s * 1.5f)
+                                                    .background(finish.divider),
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxSize(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                if (canShowAffiliate && cleanAffOrg != null) {
+                                                    Text(
+                                                        text = buildAnnotatedString {
+                                                            withStyle(SpanStyle(color = finish.muted, fontWeight = FontWeight.SemiBold)) {
+                                                                append("Affiliated with ")
+                                                            }
+                                                            withStyle(SpanStyle(color = finish.ink, fontWeight = FontWeight.ExtraBold)) {
+                                                                append(cleanAffOrg)
+                                                            }
+                                                        },
+                                                        fontSize = passSp(17f),
+                                                        lineHeight = passSp(20f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = PassNoFontPadStyle,
+                                                        modifier = Modifier.weight(1f).padding(end = s * 12f),
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = "KRUZ PASS · EST. 2026",
+                                                        color = finish.muted,
+                                                        fontSize = passSp(13.5f),
+                                                        lineHeight = passSp(16f),
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        letterSpacing = 1.6.sp,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        style = PassNoFontPadStyle,
+                                                    )
+                                                }
+
+                                                Canvas(modifier = Modifier.size(width = s * 226f, height = s * 24f)) {
+                                                    val modW = size.width / barcode.totalModules.toFloat()
+                                                    for (bar in barcode.bars) {
                                                         drawRect(
                                                             color = finish.qrColor,
-                                                            topLeft = Offset(pad + col * mod, pad + r * mod),
-                                                            size = androidx.compose.ui.geometry.Size(mod + 0.5f, mod + 0.5f),
+                                                            topLeft = Offset(bar.x * modW, 0f),
+                                                            size = androidx.compose.ui.geometry.Size(bar.width * modW, size.height),
                                                         )
                                                     }
                                                 }
@@ -850,156 +1039,92 @@ fun KruzProfileShareCardDialog(
                                         }
                                     }
 
-                                    // 3-row hairline-divided spec stack
-                                    Column(
-                                        modifier = Modifier
-                                            .offset(x = s * 290f, y = s * 198f)
-                                            .width(s * 346f),
-                                    ) {
-                                        PassSpecRow(label = "USERNAME", value = "@$cleanHandle", finish = finish, scaleFont = stageScale, showDivider = true, s = s)
-                                        PassSpecRow(label = "CAMPUS", value = campusLabel, finish = finish, scaleFont = stageScale, showDivider = true, s = s)
-                                        PassSpecRow(label = "KRUZ ID", value = passId, finish = finish, scaleFont = stageScale, showDivider = false, s = s)
-                                    }
-
-                                    // Footer bar: plain affiliation text (no duplicate icon) + borderless real Code 128B barcode
+                                    // Semicircular punch notches (r=12)
                                     Box(
                                         modifier = Modifier
-                                            .offset(x = s * 40f, y = s * 424f)
-                                            .size(width = s * 596f, height = s * 58f),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(s * 1.5f)
-                                                .background(finish.divider),
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxSize(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            if (canShowAffiliate && cleanAffOrg != null) {
-                                                Text(
-                                                    text = buildAnnotatedString {
-                                                        withStyle(SpanStyle(color = finish.muted, fontWeight = FontWeight.SemiBold)) {
-                                                            append("Affiliated with ")
-                                                        }
-                                                        withStyle(SpanStyle(color = finish.ink, fontWeight = FontWeight.ExtraBold)) {
-                                                            append(cleanAffOrg)
-                                                        }
-                                                    },
-                                                    fontSize = (17f * stageScale).sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f).padding(end = s * 12f),
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = "KRUZ PASS · EST. 2026",
-                                                    color = finish.muted,
-                                                    fontSize = (13.5f * stageScale).sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    letterSpacing = 1.6.sp,
-                                                    maxLines = 1,
-                                                )
-                                            }
+                                            .offset(x = -(s * 12f), y = s * 238f)
+                                            .size(s * 24f)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0B0B0E)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = s * 12f, y = s * 238f)
+                                            .size(s * 24f)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0B0B0E)),
+                                    )
+                                }
 
-                                            Canvas(modifier = Modifier.size(width = s * 226f, height = s * 24f)) {
-                                                val modW = size.width / barcode.totalModules.toFloat()
-                                                for (bar in barcode.bars) {
-                                                    drawRect(
-                                                        color = finish.qrColor,
-                                                        topLeft = Offset(bar.x * modW, 0f),
-                                                        size = androidx.compose.ui.geometry.Size(bar.width * modW, size.height),
-                                                    )
-                                                }
-                                            }
+                                // Elevated Portrait resting across seam
+                                val outerShape = if (effectiveSquare) RoundedCornerShape(s * 49f) else CircleShape
+                                val innerShape = if (effectiveSquare) RoundedCornerShape(s * 42f) else CircleShape
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = s * 243f, y = s * 151f)
+                                        .size(s * 190f)
+                                        .shadow(elevation = 10.dp, shape = outerShape)
+                                        .clip(outerShape)
+                                        .background(Color(0xFFF6F6F4))
+                                        .padding(s * 7f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(innerShape)
+                                            .background(Color(0xFF16161B)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (!avatarUrl.isNullOrBlank() || avatarRes != null) {
+                                            KruzMediaImage(
+                                                resId = avatarRes,
+                                                url = avatarUrl,
+                                                contentDescription = safeDisplayName,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        } else {
+                                            Text(
+                                                text = initials,
+                                                color = Color(0xFFF6F6F4),
+                                                fontSize = passSp(64f),
+                                                lineHeight = passSp(68f),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                style = PassNoFontPadStyle,
+                                            )
                                         }
                                     }
                                 }
-
-                                // Semicircular punch notches (r=12)
-                                Box(
-                                    modifier = Modifier
-                                        .offset(x = -(s * 12f), y = s * 238f)
-                                        .size(s * 24f)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF0B0B0E)),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = s * 12f, y = s * 238f)
-                                        .size(s * 24f)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF0B0B0E)),
-                                )
                             }
 
-                            // Elevated Portrait resting across seam
-                            val outerShape = if (effectiveSquare) RoundedCornerShape(s * 49f) else CircleShape
-                            val innerShape = if (effectiveSquare) RoundedCornerShape(s * 42f) else CircleShape
-                            Box(
-                                modifier = Modifier
-                                    .offset(x = s * 295f, y = s * 243f)
-                                    .size(s * 190f)
-                                    .shadow(elevation = 10.dp, shape = outerShape)
-                                    .clip(outerShape)
-                                    .background(Color(0xFFF6F6F4))
-                                    .padding(s * 7f),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(innerShape)
-                                        .background(Color(0xFF16161B)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (!avatarUrl.isNullOrBlank() || avatarRes != null) {
-                                        KruzMediaImage(
-                                            resId = avatarRes,
-                                            url = avatarUrl,
-                                            contentDescription = safeDisplayName,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = initials,
-                                            color = Color(0xFFF6F6F4),
-                                            fontSize = (64f * stageScale).sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                        )
-                                    }
-                                }
-                            }
+                            Spacer(modifier = Modifier.height(18.dp))
 
-                            // Profile Snapshot strip + finish selector dots
-                            Column(
-                                modifier = Modifier
-                                    .offset(x = s * 52f, y = s * 858f)
-                                    .width(s * 676f),
-                            ) {
+                            // Native responsive Profile Snapshot strip + finish selector dots (zero text clipping)
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = s * 4f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
                                         text = "Profile Snapshot",
                                         color = Color(0x8FF5F5F7),
-                                        fontSize = (20f * stageScale).sp,
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
+                                        style = PassNoFontPadStyle,
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(s * 12f)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         KruzPassFinish.entries.forEach { item ->
                                             val sel = item == finish
                                             Box(
                                                 modifier = Modifier
-                                                    .size(s * 28f)
+                                                    .size(22.dp)
                                                     .clip(CircleShape)
                                                     .background(item.swatch)
                                                     .border(
-                                                        width = if (sel) s * 3.5f else s * 2f,
+                                                        width = if (sel) 2.5.dp else 1.5.dp,
                                                         color = if (sel) Color.White else Color(0x47FFFFFF),
                                                         shape = CircleShape,
                                                     )
@@ -1008,10 +1133,10 @@ fun KruzProfileShareCardDialog(
                                         }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(s * 16f))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(s * 16f),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     listOf(
                                         compactPassCount(followersCount) to "Followers",
@@ -1021,159 +1146,205 @@ fun KruzProfileShareCardDialog(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(s * 104f)
-                                                .clip(RoundedCornerShape(s * 24f))
+                                                .heightIn(min = 74.dp)
+                                                .clip(RoundedCornerShape(16.dp))
                                                 .background(if (idx == 0) Color(0xFF18181E) else Color(0xFF131318))
-                                                .border(s * 1.5f, Color(0x14FFFFFF), RoundedCornerShape(s * 24f))
-                                                .padding(horizontal = s * 22f, vertical = s * 20f),
+                                                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp))
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
                                             verticalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            Text(num, color = Color(0xFFF5F5F7), fontSize = (34f * stageScale).sp, fontWeight = FontWeight.ExtraBold)
-                                            Text(lbl, color = Color(0x80F5F5F7), fontSize = (18f * stageScale).sp, fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                text = num,
+                                                color = Color(0xFFF5F5F7),
+                                                fontSize = 21.sp,
+                                                lineHeight = 24.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                style = PassNoFontPadStyle,
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = lbl,
+                                                color = Color(0x80F5F5F7),
+                                                fontSize = 12.sp,
+                                                lineHeight = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = PassNoFontPadStyle,
+                                            )
                                         }
                                     }
                                 }
                             }
-
-                            // Quiet footer URL
-                            Text(
-                                text = shareUrl.removePrefix("https://").removePrefix("http://"),
-                                color = Color(0x61F5F5F7),
-                                fontSize = (18f * stageScale).sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset(y = s * 1018f),
-                            )
-                        }
-                    } else {
-                        // Live seamless 5-second video preview (exact same renderer as MP4 export!)
-                        val params = remember(
-                            finish, safeDisplayName, cleanHandle, shareUrl, passId, campusLabel,
-                            joinedLabel, identityLabel, clusterLabel, hasSeal, isOrg, isGov,
-                            effectiveSquare, cleanAffOrg, followersCount, followingCount, karmaCount,
-                            previewAvatarBmp, previewAffBmp,
-                        ) {
-                            makeDrawParams(previewAvatarBmp, previewAffBmp)
-                        }
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val nc = drawContext.canvas.nativeCanvas
-                            nc.save()
-                            nc.scale(size.width / STAGE_W, size.height / STAGE_H)
-                            drawKruzPassFrame(nc, params, effectivePhase, animated = true)
-                            nc.restore()
                         }
                     }
-                }
-
-                if (viewMode == "video") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(Color(0xFF16161C))
-                            .border(1.dp, Color(0x17FFFFFF), CircleShape)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                } else {
+                    // Live seamless 5-second video preview (exact same renderer as MP4 export!)
+                    val maxStageH = (availHeight - 68.dp).coerceAtLeast(220.dp)
+                    val stageWFromH = maxStageH * (STAGE_W / STAGE_H)
+                    val videoW = minOf((availWidth - 28.dp).coerceAtLeast(180.dp), stageWFromH, 420.dp)
+                    val params = remember(
+                        finish, safeDisplayName, cleanHandle, shareUrl, passId, campusLabel,
+                        joinedLabel, identityLabel, clusterLabel, hasSeal, isOrg, isGov,
+                        effectiveSquare, cleanAffOrg, followersCount, followingCount, karmaCount,
+                        previewAvatarBmp, previewAffBmp,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF4F04))
-                                .clickable { isPlaying = !isPlaying },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (isPlaying) "❚❚" else "▶",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(5.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x1FFFFFFF)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(effectivePhase.coerceIn(0f, 1f))
-                                    .height(5.dp)
-                                    .background(Color(0xFFFF4F04)),
-                            )
-                        }
-                        Text(
-                            text = "0:0${(effectivePhase * VIDEO_SECONDS).toInt().coerceIn(0, 4)}",
-                            color = Color(0xADF5F5F7),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        makeDrawParams(previewAvatarBmp, previewAffBmp)
                     }
-                }
-            }
-
-            // Export Option Sheet (no resolution or format specs mentioned)
-            if (exportMenu != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0x9E000000))
-                        .clickable { exportMenu = null },
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
                     Column(
-                        modifier = Modifier
-                            .widthIn(max = 400.dp)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 22.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0xFF141418))
-                            .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(22.dp))
-                            .clickable(enabled = false) {}
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.width(videoW),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(STAGE_W / STAGE_H)
+                                .clip(RoundedCornerShape(22.dp))
+                                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(22.dp))
+                                .background(Color(0xFF0B0B0E)),
                         ) {
-                            Text(
-                                text = if (exportMenu == "download") "Download Kruz Pass" else "Share Kruz Pass",
-                                color = Color(0xFFF5F5F7),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                            )
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val nc = drawContext.canvas.nativeCanvas
+                                nc.save()
+                                nc.scale(size.width / STAGE_W, size.height / STAGE_H)
+                                drawKruzPassFrame(nc, params, effectivePhase, animated = true)
+                                nc.restore()
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .background(Color(0xFF16161C))
+                                .border(1.dp, Color(0x17FFFFFF), CircleShape)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x14FFFFFF))
-                                    .clickable { exportMenu = null },
+                                    .background(Color(0xFFFF4F04))
+                                    .clickable { isPlaying = !isPlaying },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color(0xFFF5F5F7), modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = if (isPlaying) "❚❚" else "▶",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x1FFFFFFF)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(effectivePhase.coerceIn(0f, 1f))
+                                        .height(5.dp)
+                                        .background(Color(0xFFFF4F04)),
+                                )
+                            }
+                            Text(
+                                text = "0:0${(effectivePhase * VIDEO_SECONDS).toInt().coerceIn(0, 4)}",
+                                color = Color(0xADF5F5F7),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
+                    }
+                }
+            }
 
-                        if (exportMenu == "download") {
-                            PassExportRow("Image (PNG)", "Save pass as image", accent = true, glyph = { t, m -> PassImageGlyph(t, m) }) { exportPassPng(saveOnly = true) }
-                            PassExportRow("Video", "Animated motion pass", accent = false, glyph = { t, m -> PassVideoGlyph(t, m) }) { exportPassVideo(saveOnly = true) }
-                            PassExportRow("PDF Document", "Print & share-ready PDF", accent = false, glyph = { t, m -> PassPdfGlyph(t, m) }) { exportPassPdf(saveOnly = true) }
-                        } else {
-                            PassExportRow("Share as Image (PNG)", "Best for socials & chats", accent = true, glyph = { t, m -> PassImageGlyph(t, m) }) { exportPassPng(saveOnly = false) }
-                            PassExportRow("Share as Video", "Smooth looping card video", accent = false, glyph = { t, m -> PassVideoGlyph(t, m) }) { exportPassVideo(saveOnly = false) }
-                            PassExportRow("Share as PDF", "Send as printable document", accent = false, glyph = { t, m -> PassPdfGlyph(t, m) }) { exportPassPdf(saveOnly = false) }
-                            PassExportRow("Share Profile Link", shareUrl.removePrefix("https://").removePrefix("http://"), accent = false, glyph = { t, m -> PassLinkGlyph(t, m) }) {
-                                exportMenu = null
-                                KruzShareHelper.shareLink(context, "$safeDisplayName (@$cleanHandle) on Kruz", bio, shareUrl)
-                            }
+            // Quiet footer URL anchored cleanly above navigation bar in Card mode
+            if (viewMode == "card") {
+                Text(
+                    text = shareUrl.removePrefix("https://").removePrefix("http://"),
+                    color = Color(0x61F5F5F7),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = PassNoFontPadStyle,
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .fillMaxWidth()
+                        .clickable {
+                            KruzShareHelper.copyToClipboard(context, "Kruz profile link", shareUrl)
+                            copied = true
+                            onToast("Profile link copied")
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        // Export Option Sheet (no resolution or format specs mentioned)
+        if (exportMenu != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x9E000000))
+                    .clickable { exportMenu = null },
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 400.dp)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 22.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF141418))
+                        .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(22.dp))
+                        .clickable(enabled = false) {}
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (exportMenu == "download") "Download Kruz Pass" else "Share Kruz Pass",
+                            color = Color(0xFFF5F5F7),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x14FFFFFF))
+                                .clickable { exportMenu = null },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(KruzIcons.XBold, contentDescription = "Close", tint = Color(0xFFF5F5F7), modifier = Modifier.size(13.dp))
+                        }
+                    }
+
+                    if (exportMenu == "download") {
+                        PassExportRow("Image (PNG)", "Save pass as image", accent = true, glyph = { t, m -> PassImageGlyph(t, m) }) { exportPassPng(saveOnly = true) }
+                        PassExportRow("Video", "Animated motion pass", accent = false, glyph = { t, m -> PassVideoGlyph(t, m) }) { exportPassVideo(saveOnly = true) }
+                        PassExportRow("PDF Document", "Print & share-ready PDF", accent = false, glyph = { t, m -> PassPdfGlyph(t, m) }) { exportPassPdf(saveOnly = true) }
+                    } else {
+                        PassExportRow("Share as Image (PNG)", "Best for socials & chats", accent = true, glyph = { t, m -> PassImageGlyph(t, m) }) { exportPassPng(saveOnly = false) }
+                        PassExportRow("Share as Video", "Smooth looping card video", accent = false, glyph = { t, m -> PassVideoGlyph(t, m) }) { exportPassVideo(saveOnly = false) }
+                        PassExportRow("Share as PDF", "Send as printable document", accent = false, glyph = { t, m -> PassPdfGlyph(t, m) }) { exportPassPdf(saveOnly = false) }
+                        PassExportRow("Share Profile Link", shareUrl.removePrefix("https://").removePrefix("http://"), accent = false, glyph = { t, m -> PassLinkGlyph(t, m) }) {
+                            exportMenu = null
+                            KruzShareHelper.shareLink(context, "$safeDisplayName (@$cleanHandle) on Kruz", bio, shareUrl)
                         }
                     }
                 }
@@ -1187,7 +1358,10 @@ private fun PassSpecRow(
     label: String,
     value: String,
     finish: KruzPassFinish,
-    scaleFont: Float,
+    labelFontSize: TextUnit,
+    valueFontSize: TextUnit,
+    labelLineHeight: TextUnit,
+    valueLineHeight: TextUnit,
     showDivider: Boolean,
     s: androidx.compose.ui.unit.Dp,
 ) {
@@ -1199,9 +1373,28 @@ private fun PassSpecRow(
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Column {
-            Text(label, color = finish.muted, fontSize = (15f * scaleFont).sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = label,
+                color = finish.muted,
+                fontSize = labelFontSize,
+                lineHeight = labelLineHeight,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                style = PassNoFontPadStyle,
+            )
             Spacer(modifier = Modifier.height(s * 2f))
-            Text(value, color = finish.ink, fontSize = (24f * scaleFont).sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = value,
+                color = finish.ink,
+                fontSize = valueFontSize,
+                lineHeight = valueLineHeight,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = PassNoFontPadStyle,
+            )
         }
         if (showDivider) {
             Box(modifier = Modifier.fillMaxWidth().height(s * 1.5f).background(finish.divider))
