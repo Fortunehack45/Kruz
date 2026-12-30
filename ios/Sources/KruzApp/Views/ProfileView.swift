@@ -209,7 +209,7 @@ struct ProfileView: View {
     var body: some View {
         let prof = activeProfile
         if !isSelf && prof.isSuspended {
-            let isOrgShape = prof.avatarShape == "square" || prof.accountTier.hasPrefix("org_")
+            let isOrgShape = prof.tier.isOrg && prof.isSquareAvatar
             let outerRadius: CGFloat = isOrgShape ? (80 * 0.24 + 4) : 44
             let innerRadius: CGFloat = isOrgShape ? (80 * 0.24) : 40
             VStack(spacing: 0) {
@@ -299,7 +299,7 @@ struct ProfileView: View {
             .background(palette.bgCanvas)
             .sheet(isPresented: $showRulesSheet) { KruzRulesSheetView(palette: palette) }
         } else if !isSelf && prof.isRestricted && !revealedRestricted {
-            let isOrgShape = prof.avatarShape == "square" || prof.accountTier.hasPrefix("org_")
+            let isOrgShape = prof.tier.isOrg && prof.isSquareAvatar
             let outerRadius: CGFloat = isOrgShape ? (80 * 0.24 + 4) : 44
             let innerRadius: CGFloat = isOrgShape ? (80 * 0.24) : 40
             VStack(spacing: 0) {
@@ -555,7 +555,7 @@ struct ProfileView: View {
                                         }
                                         .buttonStyle(.plain)
                                     }
-                                    if let org = prof.affiliatedOrg, !org.isEmpty {
+                                    if prof.tier.isVerified, let org = prof.affiliatedOrg, !org.isEmpty {
                                         Button { showVerifiedSheet = true } label: {
                                             KruzAffiliateBadge(orgName: org, avatarUrl: prof.affiliatedOrgAvatarUrl, size: 16, palette: palette)
                                         }
@@ -772,6 +772,13 @@ struct ProfileView: View {
                 palette: palette,
                 profile: prof,
                 achievementsCount: achievementsSummary?.unlockedCount ?? 0,
+                isSelf: isSelf,
+                onFinishChange: { nextFinish in
+                    guard isSelf else { return }
+                    Task {
+                        _ = await KruzBackendClient.shared.updateProfile(["pass_finish": nextFinish])
+                    }
+                },
                 onToast: onToast
             )
         }
@@ -1348,6 +1355,7 @@ struct EditProfileSheet: View {
     @State private var academicLevel = ""
     @State private var location = ""
     @State private var website = ""
+    @State private var editSquare = false
     @State private var avatarPicker: PhotosPickerItem? = nil
     @State private var avatarData: Data? = nil
     @State private var saving = false
@@ -1364,6 +1372,13 @@ struct EditProfileSheet: View {
                                 }
                             }
                         }
+                    if profile.tier.isOrg {
+                        Picker("Profile frame", selection: $editSquare) {
+                            Text("Circle").tag(false)
+                            Text("Square").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
                 }
                 Section("Profile Info") {
                     TextField("Display name", text: $displayName)
@@ -1389,6 +1404,7 @@ struct EditProfileSheet: View {
                 academicLevel = profile.academicLevel
                 location = profile.location
                 website = profile.website
+                editSquare = profile.tier.isOrg && profile.isSquareAvatar
             }
         }
     }
@@ -1403,6 +1419,7 @@ struct EditProfileSheet: View {
                 "academic_level": academicLevel,
                 "location": location,
                 "website": website,
+                "avatar_shape": (profile.tier.isOrg && editSquare) ? "square" : "circle",
             ]
             if let avatarData,
                let url = await KruzBackendClient.shared.uploadMedia(folder: "avatars", fileName: "avatar.jpg", data: avatarData, contentType: "image/jpeg") {

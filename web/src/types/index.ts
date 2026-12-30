@@ -46,6 +46,7 @@ export interface UserProfile {
   bannerUrl?: string;
   accentColor: string;
   avatarShape: AvatarShape;
+  passFinish?: 'flame' | 'obsidian' | 'chalk';
   verified: boolean;
   isGov?: boolean;
   kycVerified: boolean;

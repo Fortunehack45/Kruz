@@ -30,6 +30,7 @@ import {
   normalizePhoneE164,
   phoneSyntheticEmail,
   refreshAccessToken,
+  resolveKruzPass,
   signInWithPassword,
   signUpWithPassword,
   updateProfile,
@@ -2028,6 +2029,7 @@ const server = http.createServer(async (req, res) => {
           avatar_url: body.avatarUrl ?? body.avatar_url,
           banner_url: body.bannerUrl ?? body.banner_url,
           avatar_shape: body.avatarShape ?? body.avatar_shape,
+          pass_finish: body.passFinish ?? body.pass_finish,
           ai_preferences: body.aiPreferences ?? body.ai_preferences,
           notification_preferences: body.notificationPreferences ?? body.notification_preferences,
           data_saver: body.dataSaver ?? body.data_saver,
@@ -2042,6 +2044,24 @@ const server = http.createServer(async (req, res) => {
         });
       }
       return sendJson(req, res, 200, updated);
+    }
+
+    const passMatch = req.method === 'GET' ? url.pathname.match(/^\/v1\/pass\/([^/]+)$/) : null;
+    if (passMatch) {
+      let decodedCode = '';
+      try {
+        decodedCode = decodeURIComponent(passMatch[1]);
+      } catch {
+        return sendJson(req, res, 400, { ok: false, error: 'Invalid Kruz Pass code' });
+      }
+      const resolved = await resolveKruzPass(decodedCode);
+      if (!resolved.ok) {
+        return sendJson(req, res, resolved.status || 404, {
+          ok: false,
+          error: resolved.error || 'Kruz Pass not found',
+        });
+      }
+      return sendJson(req, res, 200, { ok: true, profile: resolved.profile });
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/onboarding/suggestions') {

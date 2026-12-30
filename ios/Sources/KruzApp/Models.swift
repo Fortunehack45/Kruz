@@ -124,6 +124,7 @@ public struct KruzUserProfile: Identifiable, Hashable {
     public var restrictionReason: String?
     public var restrictedFeatures: [String]
     public var suspendedAt: String?
+    public var passFinish: String
 
     public var isSuspended: Bool { isBanned || accountStatus.lowercased() == "suspended" }
     public var isRestricted: Bool { !isSuspended && accountStatus.lowercased() == "restricted" }
@@ -162,7 +163,8 @@ public struct KruzUserProfile: Identifiable, Hashable {
         restrictedUntil: String? = nil,
         restrictionReason: String? = nil,
         restrictedFeatures: [String] = [],
-        suspendedAt: String? = nil
+        suspendedAt: String? = nil,
+        passFinish: String = "flame"
     ) {
         self.id = id
         self.handle = handle
@@ -198,6 +200,7 @@ public struct KruzUserProfile: Identifiable, Hashable {
         self.restrictionReason = restrictionReason
         self.restrictedFeatures = restrictedFeatures
         self.suspendedAt = suspendedAt
+        self.passFinish = passFinish
     }
 }
 

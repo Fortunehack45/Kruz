@@ -436,10 +436,10 @@ fun ProfileScreen(
                             avatarUrl = KruzSupabaseClient.optClean(o, "avatar_url"),
                             bio = KruzSupabaseClient.optClean(o, "bio").orEmpty().ifBlank { "${KruzSupabaseClient.optClean(o, "campus") ?: "ALL"} on Kruz" },
                             verified = t != SubscriptionTier.FREE,
-                            isOrg = t.isOrg || KruzSupabaseClient.optClean(o, "avatar_shape") == "square",
+                            isOrg = t.isOrg,
                             isGov = t.isGov,
-                            affiliatedOrg = KruzSupabaseClient.optClean(o, "affiliated_org"),
-                            affiliatedOrgAvatarUrl = KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url"),
+                            affiliatedOrg = if (t != SubscriptionTier.FREE) KruzSupabaseClient.optClean(o, "affiliated_org") else null,
+                            affiliatedOrgAvatarUrl = if (t != SubscriptionTier.FREE) KruzSupabaseClient.optClean(o, "affiliated_org_avatar_url") else null,
                             isFollowing = o.optBoolean("is_following", false),
                             followsMe = o.optBoolean("follows_me", isSelf && activeC.equals("Followers", ignoreCase = true)),
                         ),
@@ -1561,7 +1561,9 @@ fun ProfileScreen(
                                         VerifiedBadge(size = 17.dp, isOrg = effTier.isOrg, isGov = effTier.isGov)
                                     }
                                 }
-                                val cleanAffil = effAffilOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                                val cleanAffil = if (effTier != SubscriptionTier.FREE) {
+                                    effAffilOrg?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+                                } else null
                                 if (cleanAffil != null) {
                                     KruzAffiliateBadge(
                                         orgName = cleanAffil,
@@ -2507,6 +2509,8 @@ fun ProfileScreen(
         }
 
         if (showProfileShareCard) {
+            val rawFinish = KruzSupabaseClient.optClean(remoteProf, "pass_finish")?.lowercase().orEmpty()
+            val initFinish = com.kruz.app.ui.components.KruzPassFinish.fromId(rawFinish)
             com.kruz.app.ui.components.KruzProfileShareCardDialog(
                 displayName = effUserName,
                 handle = handle,
@@ -2516,10 +2520,18 @@ fun ProfileScreen(
                 location = effLocation,
                 avatarUrl = effAvatarUrl,
                 avatarRes = userAvatarRes,
-                isSquareAvatar = effSquare,
+                isSquareAvatar = effSquare && effTier.isOrg,
                 verified = effTier != SubscriptionTier.FREE,
                 isOrg = effTier.isOrg,
                 isGov = effTier.isGov,
+                affiliatedOrg = if (effTier != SubscriptionTier.FREE) effAffilOrg else null,
+                affiliatedOrgAvatarUrl = if (effTier != SubscriptionTier.FREE) effAffilOrgAvatar else null,
+                initialFinish = initFinish,
+                onFinishChange = if (isSelf) { next ->
+                    scope.launch {
+                        KruzSupabaseClient.updateProfile(org.json.JSONObject().put("pass_finish", next.id))
+                    }
+                } else null,
                 joinedDate = effJoinedDate,
                 followersCount = liveFollowersCount,
                 followingCount = liveFollowingCount,

@@ -130,7 +130,7 @@ fun SettingsPrivacySheet(
     BackHandler(enabled = section != null) { section = null }
 
     val aiEnabled = aiSwitches.count { it.enabled }
-    val showOrgAffiliates = isOrgAccount || isSquareAvatar
+    val showOrgAffiliates = isOrgAccount
     val isVerified = subscriptionTier != SubscriptionTier.FREE
     val notifSummary = if (!osNotificationsEnabled) {
         "Device alerts turned off · Tap to enable"
@@ -888,7 +888,7 @@ fun SettingsPrivacySheet(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Invite an account", color = p.inkPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                "Invited accounts receive a notification to accept and display your organization's official affiliate badge.",
+                                "Only Premium or higher accounts not already affiliated with another organization can be invited. Users can hold one affiliation at a time.",
                                 color = p.inkMuted,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp,

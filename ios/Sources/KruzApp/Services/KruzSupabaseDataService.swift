@@ -340,8 +340,8 @@ public enum KruzSupabaseDataService {
             bannerUrl: isSusp ? nil : optStr(row, "banner_url"),
             isSquareAvatar: !isSusp && tier.isOrg && shape == "square",
             tier: isSusp ? .free : tier,
-            affiliatedOrg: isSusp ? nil : optStr(row, "affiliated_org"),
-            affiliatedOrgAvatarUrl: isSusp ? nil : optStr(row, "affiliated_org_avatar_url"),
+            affiliatedOrg: (isSusp || tier == .free) ? nil : optStr(row, "affiliated_org"),
+            affiliatedOrgAvatarUrl: (isSusp || tier == .free) ? nil : optStr(row, "affiliated_org_avatar_url"),
             followersCount: isSusp ? 0 : optInt(row, "followers_count"),
             followingCount: isSusp ? 0 : optInt(row, "following_count"),
             karmaCount: isSusp ? 0 : optInt(row, "karma_count"),
@@ -359,7 +359,8 @@ public enum KruzSupabaseDataService {
             restrictedUntil: optStr(row, "restricted_until"),
             restrictionReason: optStr(row, "restriction_reason"),
             restrictedFeatures: rf,
-            suspendedAt: optStr(row, "suspended_at")
+            suspendedAt: optStr(row, "suspended_at"),
+            passFinish: (optStr(row, "pass_finish") ?? "flame").lowercased()
         )
         if !prof.handle.isEmpty { KruzFastCache.shared.store(profile: prof) }
         return prof

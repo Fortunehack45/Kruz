@@ -54,7 +54,7 @@ struct SettingsPrivacyView: View {
                         showAccountSwitcher = true
                     }
 
-                    if profile.tier.isOrg || isSquareAvatar {
+                    if profile.tier.isOrg {
                         NavigationLink("Organization Affiliates") {
                             orgAffiliatesView
                         }
@@ -147,7 +147,7 @@ struct SettingsPrivacyView: View {
 
     private var orgAffiliatesView: some View {
         Form {
-            Section("Invite Affiliate Account") {
+            Section {
                 TextField("@username to invite", text: $affiliateHandle)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -160,10 +160,14 @@ struct SettingsPrivacyView: View {
                         await MainActor.run {
                             affiliates = updated
                             affiliateHandle = ""
-                            onToast(ok ? "Invited @\(h)" : "Could not invite @\(h)")
+                            onToast(ok ? "Invited @\(h)" : "Could not invite @\(h). Must be Premium or higher and not affiliated elsewhere.")
                         }
                     }
                 }
+            } header: {
+                Text("Invite Affiliate Account")
+            } footer: {
+                Text("Only Premium or higher accounts not already affiliated with another organization can receive an affiliate badge. Each user can hold one affiliation at a time.")
             }
             Section("Current Affiliates") {
                 if affiliates.isEmpty {

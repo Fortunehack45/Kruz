@@ -513,7 +513,7 @@ export function ProfilePage({
   };
 
   const isOrgAccount = Boolean(profile.subscriptionTier?.startsWith('org_'));
-  const effectiveShape: AvatarShape = isOrgAccount ? 'square' : 'circle';
+  const effectiveShape: AvatarShape = isOrgAccount && profile.avatarShape === 'square' ? 'square' : 'circle';
 
   const saveEdit = async () => {
     let nextAvatarUrl = editAvatar || undefined;
@@ -1415,7 +1415,7 @@ export function ProfilePage({
               <VerifiedSeal size={17} variant={sealVariant} />
             </button>
           )}
-          {profile.affiliatedOrg && (
+          {profile.verified && profile.affiliatedOrg && (
             <AffiliateBadge
               orgName={profile.affiliatedOrg}
               avatarUrl={profile.affiliatedOrgAvatarUrl}
@@ -2350,6 +2350,10 @@ export function ProfilePage({
           followingCount={followingLive ?? profile.following}
           karmaCount={profile.karmaScore ?? (profile as any).karma ?? 0}
           achievementsCount={achievementsSummary?.unlockedCount ?? 0}
+          isSelf={isSelf}
+          onFinishChange={(next) => {
+            if (isSelf) onUpdateProfile({ passFinish: next });
+          }}
           onToast={onToast}
           onClose={() => setShowShareCard(false)}
         />

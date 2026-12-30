@@ -1015,6 +1015,9 @@ object KruzSupabaseClient {
     suspend fun listOrgAffiliates(): Result<JSONArray> =
         rpc("list_org_affiliates", JSONObject()).mapCatching { JSONArray(it) }
 
+    suspend fun leaveOrgAffiliation(): Result<JSONObject> =
+        rpc("leave_org_affiliation", JSONObject()).mapCatching { JSONObject(it) }
+
     suspend fun editOwnPost(postId: String, body: String, title: String? = null): Result<JSONObject> =
         rpc(
             "edit_own_post",

@@ -590,14 +590,14 @@ export async function renderPostOgPng(post) {
           x: 78,
           y: 78,
           size: 86,
-          isSquare: isOrg,
+          isSquare: isOrg && String(author.avatar_shape || 'circle').toLowerCase() === 'square',
           dataUri: avatarUri,
           initials: initialsOf(displayName),
           bgHex: '#2E323B',
         })}
         <text x="186" y="116" font-family="Inter" font-size="31" font-weight="800" fill="#F4F4F6">${escXml(displayName)}</text>
         ${renderSealSvg(tier, badgeX, 92, 28)}
-        ${affUri ? renderAffiliateBadgeSvg('post-aff', affUri, affX, 92, 28) : ''}
+        ${hasSeal && affUri ? renderAffiliateBadgeSvg('post-aff', affUri, affX, 92, 28) : ''}
         <text x="186" y="150" font-family="Inter" font-size="23" font-weight="500" fill="#8C8C9A">@${escXml(handle)}</text>
         <rect x="78" y="182" width="${pillW}" height="32" rx="16" fill="#231612" />
         <text x="${78 + pillW / 2}" y="204" text-anchor="middle" font-family="Inter" font-size="16" font-weight="700" fill="#FF6E33">${escXml(pillText)}</text>
@@ -657,7 +657,7 @@ export async function renderProfileOgPng(profile) {
           x: 84,
           y: 162,
           size: 146,
-          isSquare: isOrg,
+          isSquare: isOrg && String(profile.avatar_shape || 'circle').toLowerCase() === 'square',
           dataUri: avatarUri,
           initials: initialsOf(displayName),
           bgHex: '#2E323B',
@@ -666,7 +666,7 @@ export async function renderProfileOgPng(profile) {
         <text x="1046" y="295" text-anchor="middle" font-family="Inter" font-size="18" font-weight="700" fill="#FF6E33">${escXml(campus)}</text>
         <text x="84" y="368" font-family="Inter" font-size="44" font-weight="800" fill="#F4F4F6">${escXml(displayName)}</text>
         ${renderSealSvg(tier, badgeX, 336, 36)}
-        ${affUri ? renderAffiliateBadgeSvg('prof-aff', affUri, affX, 336, 36) : ''}
+        ${hasSeal && affUri ? renderAffiliateBadgeSvg('prof-aff', affUri, affX, 336, 36) : ''}
         <text x="84" y="408" font-family="Inter" font-size="25" font-weight="500" fill="#8C8C9A">@${escXml(handle)}</text>
         ${bioLines.map((line, i) => `
           <text x="84" y="${456 + i * 36}" font-family="Inter" font-size="26" font-weight="500" fill="#D4D4DC">${escXml(line)}</text>

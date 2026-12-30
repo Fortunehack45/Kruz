@@ -157,15 +157,16 @@ export function mapProfileRow(row: Record<string, any>): UserProfile {
     avatarUrl: (row.avatar_url && row.avatar_url !== 'null') ? row.avatar_url : undefined,
     bannerUrl: (row.banner_url && row.banner_url !== 'null') ? row.banner_url : undefined,
     avatarShape: resolveAvatarShape(tier, row.avatar_shape),
+    passFinish: row.pass_finish === 'obsidian' || row.pass_finish === 'chalk' ? row.pass_finish : 'flame',
     verified: (tier || 'free') !== 'free' && effStatus !== 'suspended',
     kycVerified: (tier || 'free') !== 'free' && effStatus !== 'suspended',
     subscriptionTier: tier || 'free',
-    affiliatedOrg: effStatus === 'suspended' ? undefined : (
+    affiliatedOrg: (effStatus === 'suspended' || (tier || 'free') === 'free') ? undefined : (
       (row.affiliated_org && String(row.affiliated_org).trim() !== '' && String(row.affiliated_org).trim().toLowerCase() !== 'null')
         ? String(row.affiliated_org).trim()
         : undefined
     ),
-    affiliatedOrgAvatarUrl: effStatus === 'suspended' ? undefined : (
+    affiliatedOrgAvatarUrl: (effStatus === 'suspended' || (tier || 'free') === 'free') ? undefined : (
       (row.affiliated_org_avatar_url && String(row.affiliated_org_avatar_url).trim() !== '' && String(row.affiliated_org_avatar_url).trim().toLowerCase() !== 'null')
         ? String(row.affiliated_org_avatar_url).trim()
         : undefined
@@ -613,7 +614,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               authorAvatarUrl: isAnonC ? undefined : ca?.avatarUrl,
               authorAvatarShape: isAnonC ? undefined : ca?.avatarShape,
               authorVerified: !isAnonC && cTier !== 'free' && cTier !== '',
-              authorIsOrg: !isAnonC && (cTier.startsWith('org_') || ca?.avatarShape === 'square'),
+              authorIsOrg: !isAnonC && cTier.startsWith('org_'),
               authorIsGov: !isAnonC && (cTier === 'gov' || cTier === 'gov_school'),
               affiliatedOrg: isAnonC ? undefined : ca?.affiliatedOrg,
               affiliatedOrgAvatarUrl: isAnonC ? undefined : ca?.affiliatedOrgAvatarUrl,
@@ -642,7 +643,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
         authorAvatarUrl: isAnonPost ? undefined : author.avatarUrl,
         authorAvatarShape: isAnonPost ? undefined : author.avatarShape,
         authorVerified: !isAnonPost && aTier !== 'free' && aTier !== '',
-        authorIsOrg: !isAnonPost && (aTier.startsWith('org_') || author.avatarShape === 'square'),
+        authorIsOrg: !isAnonPost && aTier.startsWith('org_'),
         authorIsGov: !isAnonPost && (aTier === 'gov' || aTier === 'gov_school'),
         campus: r.campus || 'ALL',
         timeAgo: relativeTime(r.created_at),
@@ -1516,7 +1517,7 @@ export async function listGroupMembers(conversationId: string, limit = 60): Prom
       avatarUrl: o.avatar_url || undefined,
       role: String(o.role || 'member').toLowerCase(),
       verified: tier !== 'free' && tier !== '',
-      isOrg: tier.startsWith('org_') || o.avatar_shape === 'square',
+      isOrg: tier.startsWith('org_'),
       isGov: tier === 'gov' || tier === 'gov_school',
       affiliatedOrg: o.affiliated_org || undefined,
       affiliatedOrgAvatarUrl: o.affiliated_org_avatar_url || undefined,
@@ -2364,7 +2365,7 @@ export async function fetchSinglePostByIdWithComments(
             color: ca.accentColor,
             avatarUrl: ca.avatarUrl,
             verified: ca.verified,
-            isOrg: Boolean(ca.subscriptionTier?.startsWith('org_') || ca.avatarShape === 'square'),
+            isOrg: Boolean(ca.subscriptionTier?.startsWith('org_')),
             isGov: ca.isGov,
             isCreator: Boolean(reelAuthorId && cAuthorId === reelAuthorId),
             affiliatedOrg: ca.affiliatedOrg,

@@ -446,7 +446,7 @@ export async function fetchProfileForOg(handle) {
   if (!clean || !/^[a-z0-9_]{1,32}$/.test(clean)) return null;
   const qs =
     `handle=ilike.${encodeURIComponent(clean)}` +
-    `&select=id,handle,display_name,bio,campus,avatar_url,banner_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,followers_count,following_count,karma_score` +
+    `&select=id,handle,display_name,bio,campus,avatar_url,banner_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url,pass_finish,followers_count,following_count,karma_score` +
     `&limit=1`;
   const rows = await fetchSupabaseTable('profiles', qs);
   return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
@@ -541,7 +541,27 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   }
   if (typeof fields.avatar_url === 'string' && /^https?:\/\//i.test(fields.avatar_url)) allowed.avatar_url = fields.avatar_url;
   if (typeof fields.banner_url === 'string' && /^https?:\/\//i.test(fields.banner_url)) allowed.banner_url = fields.banner_url;
-  if (fields.avatar_shape === 'circle' || fields.avatar_shape === 'square') allowed.avatar_shape = fields.avatar_shape;
+  if (fields.avatar_shape === 'circle' || fields.avatar_shape === 'square') {
+    if (fields.avatar_shape === 'square') {
+      const checkKey = userBearerToken ? (getAnonKey() || getServiceKey()) : (getServiceKey() || getAnonKey());
+      const tierRes = await fetch(`${getSupabaseUrl()}/rest/v1/profiles?id=eq.${encodeURIComponent(id)}&select=account_tier&limit=1`, {
+        headers: {
+          apikey: checkKey,
+          Authorization: `Bearer ${userBearerToken || checkKey}`,
+        },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      const tierRows = await tierRes.json().catch(() => []);
+      const currentTier = String((Array.isArray(tierRows) && tierRows[0]?.account_tier) || '').toLowerCase();
+      if (!currentTier.startsWith('org_')) {
+        return { ok: false, status: 403, error: 'Square profile frame is only available for organization accounts' };
+      }
+    }
+    allowed.avatar_shape = fields.avatar_shape;
+  }
+  if (fields.pass_finish === 'flame' || fields.pass_finish === 'obsidian' || fields.pass_finish === 'chalk') {
+    allowed.pass_finish = fields.pass_finish;
+  }
   if (fields.ai_preferences && typeof fields.ai_preferences === 'object' && !Array.isArray(fields.ai_preferences)) {
     allowed.ai_preferences = fields.ai_preferences;
   }
@@ -567,6 +587,16 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   });
   const data = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, data };
+}
+
+export async function resolveKruzPass(code) {
+  const clean = String(code || '').trim();
+  if (!clean) return { ok: false, status: 404, error: 'Kruz Pass not found' };
+  const rpc = await callSupabaseRpc('resolve_kruz_pass', { p_code: clean });
+  if (!rpc.ok || !rpc.data?.ok || !rpc.data?.profile) {
+    return { ok: false, status: 404, error: rpc.data?.error || 'Kruz Pass not found' };
+  }
+  return { ok: true, status: 200, profile: rpc.data.profile };
 }
 
 export function normalizePhoneE164(raw, defaultDialCode = '+234') {

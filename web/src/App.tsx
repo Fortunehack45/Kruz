@@ -2575,7 +2575,7 @@ export function App() {
           const handle = String(u.handle || 'kruz_user');
           const tier = String(u.account_tier || 'free');
           if (u.is_following && handle) preFol[handle.toLowerCase()] = true;
-          const shape = (tier.startsWith('org_') || u.avatar_shape === 'square') ? 'square' : 'circle';
+          const shape = (tier.startsWith('org_') && u.avatar_shape === 'square') ? 'square' : 'circle';
           return {
             id: String(u.id || handle),
             name,
@@ -3209,7 +3209,8 @@ export function App() {
                     ...(patch.website !== undefined ? { website: patch.website } : {}),
                     ...(patch.avatarUrl !== undefined ? { avatar_url: patch.avatarUrl || null } : {}),
                     ...(patch.bannerUrl !== undefined ? { banner_url: patch.bannerUrl || null } : {}),
-                    ...(patch.avatarShape !== undefined ? { avatar_shape: patch.avatarShape } : {}),
+                    ...(patch.avatarShape !== undefined ? { avatar_shape: user.subscriptionTier?.startsWith('org_') && patch.avatarShape === 'square' ? 'square' : 'circle' } : {}),
+                    ...(patch.passFinish !== undefined ? { pass_finish: patch.passFinish } : {}),
                   }).eq('id', authUserId).then(({ error }) => {
                     if (error) {
                       showToast(friendlyError(error, 'Could not update profile'));
@@ -5544,8 +5545,9 @@ export function App() {
               });
             }}
             onChangeAvatarShape={(shape: AvatarShape) => {
-              setUser((u) => ({ ...u, avatarShape: shape }));
-              if (authUserId) void supabase.from('profiles').update({ avatar_shape: shape }).eq('id', authUserId);
+              const safeShape: AvatarShape = user.subscriptionTier?.startsWith('org_') && shape === 'square' ? 'square' : 'circle';
+              setUser((u) => ({ ...u, avatarShape: safeShape }));
+              if (authUserId) void supabase.from('profiles').update({ avatar_shape: safeShape }).eq('id', authUserId);
             }}
             onToggleAiSwitch={(key) => {
               setAiSwitches((prev) => {
