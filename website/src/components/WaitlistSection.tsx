@@ -8,7 +8,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { WaitlistPassCard } from './WaitlistPassCard';
-import { KRUZ_CAMPUSES } from '../data/yuboData';
+import { WaitlistCampusPicker } from './WaitlistCampusPicker';
 import {
   checkWaitlistHandle,
   DIAL_CODES,
@@ -128,12 +128,6 @@ function LightPillDropdown({
     </div>
   );
 }
-
-const CAMPUS_OPTIONS: BuiltInOption[] = [
-  { value: 'ALL', label: 'Any campus' },
-  ...KRUZ_CAMPUSES.map((c) => ({ value: c.toUpperCase(), label: c })),
-  { value: 'OTHER', label: 'Other' },
-];
 
 export function WaitlistSection() {
   const reveal = useScrollReveal<HTMLElement>(0.15);
@@ -579,11 +573,9 @@ export function WaitlistSection() {
                       aria-label="Full name"
                       className="w-full h-12 sm:h-[52px] px-5 rounded-full bg-[#F4F4F5] focus:bg-white border border-transparent focus:border-[#0C0C0E] text-[#0C0C0E] placeholder:text-[#0C0C0E]/40 text-[15px] font-medium outline-none transition-colors"
                     />
-                    <LightPillDropdown
+                    <WaitlistCampusPicker
                       value={campus}
-                      options={CAMPUS_OPTIONS}
                       onChange={setCampus}
-                      ariaLabel="Select campus"
                     />
                   </div>
 

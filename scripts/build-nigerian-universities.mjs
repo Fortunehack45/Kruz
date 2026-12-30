@@ -716,6 +716,20 @@ const tsLines = [
 ];
 fs.writeFileSync(path.join(root, 'web/src/data/nigerianUniversities.ts'), tsLines.join('\n'), 'utf8');
 
+const websiteTsLines = [
+  "import type { WebsiteCampusInfo } from '../utils/campusFilter';",
+  "export { OTHER_CAMPUS_OPTION, type WebsiteCampusInfo } from '../utils/campusFilter';",
+  '',
+  `/** Complete Nigerian tertiary institutions directory (${counts.total} institutions: ${counts.University} Universities, ${counts.Polytechnic} Polytechnics, ${counts.College} Colleges of Education — ${counts.Federal} Federal, ${counts.State} State, ${counts.Private} Private). */`,
+  'export const NIGERIAN_UNIVERSITIES: WebsiteCampusInfo[] = [',
+  ...finalList.map(
+    (u) => `  { code: '${escTs(u.code)}', fullName: '${escTs(u.fullName)}', city: '${escTs(u.city)}', studentsCount: '', category: '${escTs(u.category)}', institutionType: '${escTs(u.institutionType)}', logoUrl: '${escTs(verifiedLogoMap[u.code] || '')}' },`,
+  ),
+  '];',
+  '',
+];
+fs.writeFileSync(path.join(root, 'website/src/data/nigerianUniversities.ts'), websiteTsLines.join('\n'), 'utf8');
+
 const swLines = [
   'import Foundation',
   '',

@@ -59,21 +59,21 @@ export function StickyTopBar({
           <button
             type="button"
             onClick={() => onOpenDownload('ios')}
-            className="px-3 py-1 hover:text-[#FF5A36] transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-3 py-1 hover:text-[#FF5A36] transition-colors cursor-pointer"
             aria-label="Kruz for iOS — Coming soon"
             title="iOS app coming soon"
           >
-            <AppleIcon className="w-[18px] h-[18px]" />
+            <AppleIcon className="w-[18px] h-[18px] shrink-0" />
           </button>
           <span className="w-[1px] h-4 bg-white/25" aria-hidden="true" />
           <button
             type="button"
             onClick={() => onOpenDownload('android')}
-            className="px-3 py-1 hover:text-[#FF5A36] transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center px-3 py-1 hover:text-[#FF5A36] transition-colors cursor-pointer"
             aria-label="Kruz for Android — Coming soon"
             title="Android app coming soon"
           >
-            <AndroidIcon className="w-[18px] h-[18px]" />
+            <AndroidIcon className="w-[18px] h-[18px] shrink-0" />
           </button>
         </div>
       </div>
