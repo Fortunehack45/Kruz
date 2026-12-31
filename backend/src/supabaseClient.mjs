@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { validateKruzHandle } from './handleValidator.mjs';
 
 export function getSupabaseUrl() {
   return (process.env.SUPABASE_URL || 'https://zdtajtdueppkadhjqvgb.supabase.co').replace(/\/+$/, '');
@@ -509,10 +510,14 @@ export async function upsertProfile({ id, handle, displayName, campus, homeHub, 
   if (!isSupabaseConfigured()) {
     return { ok: false, configured: false, error: 'Supabase not configured on server' };
   }
+  const handleCheck = validateKruzHandle(handle);
+  if (!handleCheck.valid) {
+    return { ok: false, status: 400, error: handleCheck.error };
+  }
   const key = userBearerToken ? (getAnonKey() || getServiceKey()) : (getServiceKey() || getAnonKey());
   const payload = {
     id,
-    handle: String(handle || '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24),
+    handle: handleCheck.handle,
     display_name: String(displayName || '').trim().slice(0, 16) || 'Kruz User',
     campus: String(campus || 'ALL').slice(0, 24),
     home_hub: String(homeHub || campus || 'Lagos').slice(0, 40),
@@ -550,7 +555,13 @@ export async function updateProfile({ id, fields, userBearerToken }) {
   }
   const allowed = {};
   if (typeof fields.display_name === 'string') allowed.display_name = fields.display_name.trim().slice(0, 16);
-  if (typeof fields.handle === 'string') allowed.handle = fields.handle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+  if (typeof fields.handle === 'string') {
+    const handleCheck = validateKruzHandle(fields.handle);
+    if (!handleCheck.valid) {
+      return { ok: false, status: 400, error: handleCheck.error };
+    }
+    allowed.handle = handleCheck.handle;
+  }
   if (typeof fields.bio === 'string') allowed.bio = fields.bio.slice(0, 160);
   if (typeof fields.campus === 'string') allowed.campus = fields.campus.slice(0, 24);
   if (typeof fields.department === 'string') allowed.department = fields.department.slice(0, 80);

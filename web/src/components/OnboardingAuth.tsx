@@ -27,6 +27,7 @@ import { KruzLogoMark, KruzOfficialLogo } from './KruzBrandMotion';
 import { CampusLogoBadge, campusMonoColor, campusMonogram } from './CampusPickerSheet';
 import type { CampusInfo } from '../types';
 import { KRUZ_SUPABASE_PUBLISHABLE_KEY, KRUZ_SUPABASE_URL, supabase, uploadKruzMedia } from '../services/supabase';
+import { validateKruzHandle } from '../utils/handleValidation';
 import {
   buildWhoToFollowList,
   checkHandleAvailabilityWeb,
@@ -277,6 +278,7 @@ export function OnboardingAuth({
   const [signupErr, setSignupErr] = useState<string | null>(null);
   const [signupBusy, setSignupBusy] = useState(false);
   const [handleStatus, setHandleStatus] = useState<'idle' | 'checking' | 'available' | 'reserved_for_you' | 'waitlist_reserved' | 'public_figure_reserved' | 'taken' | 'reserved' | 'invalid' | 'error'>('idle');
+  const [handleErrMsg, setHandleErrMsg] = useState<string | null>(null);
   const [handleRetryNonce, setHandleRetryNonce] = useState(0);
   const [verifiedSuggestions, setVerifiedSuggestions] = useState<string[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
@@ -323,35 +325,44 @@ export function OnboardingAuth({
   const [creators, setCreators] = useState<string[]>([]);
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
+  const handleValidation = useMemo(() => validateKruzHandle(handle), [handle]);
+
   useEffect(() => {
     if (stage !== 'signup_3') return;
     let cancelled = false;
-    const clean = handle.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-    if (clean.length === 0) {
+    if (!handle.trim()) {
       setHandleStatus('idle');
+      setHandleErrMsg(null);
       return;
     }
-    if (clean.length < 3 || clean.length > 24) {
+    if (!handleValidation.valid) {
       setHandleStatus('invalid');
+      setHandleErrMsg(handleValidation.error);
       return;
     }
+    const clean = handleValidation.handle;
     if (justPickedHandleRef.current === clean && handleRetryNonce === 0) {
       justPickedHandleRef.current = null;
       setHandleStatus('available');
+      setHandleErrMsg(null);
       return;
     }
     setHandleStatus('checking');
+    setHandleErrMsg(null);
     const timer = window.setTimeout(async () => {
       const normalized = normalizePhoneE164(phoneNumber.trim(), dialCode) || undefined;
       const cleanEmail = optionalEmail.trim().toLowerCase() || undefined;
       const res = await checkHandleAvailabilityWeb(clean, cleanEmail, normalized);
-      if (!cancelled) setHandleStatus(res.reason);
+      if (!cancelled) {
+        setHandleStatus(res.reason);
+        setHandleErrMsg(res.reason === 'invalid' ? (res.message || null) : null);
+      }
     }, 260);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [handle, stage, handleRetryNonce, optionalEmail, phoneNumber, dialCode]);
+  }, [handle, handleValidation, stage, handleRetryNonce, optionalEmail, phoneNumber, dialCode]);
 
   useEffect(() => {
     if (stage !== 'signup_3') return;
@@ -505,7 +516,13 @@ export function OnboardingAuth({
   const finishSignup = async () => {
     if (signupBusy) return;
     const cleanName = fullName.trim().slice(0, 50) || 'Kruz User';
-    const cleanHandle = handle.replace(/^@/, '').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15) || 'kruz_user';
+    const hv = validateKruzHandle(handle);
+    if (!hv.valid) {
+      setSignupErr(hv.error || 'Choose a valid username.');
+      setStage('signup_3');
+      return;
+    }
+    const cleanHandle = hv.handle;
     const normalizedPhone = normalizePhoneE164(phoneNumber.trim(), dialCode);
     const cleanOptionalEmail = optionalEmail.trim().toLowerCase();
     if (!normalizedPhone) {
@@ -1237,7 +1254,7 @@ export function OnboardingAuth({
                 value={handle}
                 onChange={(e) => {
                   justPickedHandleRef.current = null;
-                  setHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15));
+                  setHandle(e.target.value.replace(/[\r\n]/g, '').slice(0, 24));
                 }}
                 onFocus={() => setFocusedField('handle')}
                 onBlur={() => setFocusedField(null)}
@@ -1247,7 +1264,7 @@ export function OnboardingAuth({
               {handleStatus === 'checking' && (
                 <span className="kruz-spin" style={{ width: 16, height: 16, borderRadius: '50%', border: '2px solid var(--border-strong)', borderTopColor: 'var(--ink-muted)', flexShrink: 0 }} />
               )}
-              {(handleStatus === 'available' || handleStatus === 'reserved_for_you') && handle.length >= 3 && (
+              {(handleStatus === 'available' || handleStatus === 'reserved_for_you') && handleValidation.valid && (
                 <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#10B981', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                   <Check size={11} weight="bold" color="#FFFFFF" />
                 </span>
@@ -1283,7 +1300,7 @@ export function OnboardingAuth({
                           : handleStatus === 'reserved'
                             ? `@${handle} is reserved by Kruz. Pick another username.`
                             : handleStatus === 'invalid'
-                              ? 'Use 4 to 15 letters, numbers, or underscores'
+                              ? (handleErrMsg || 'Only letters, numbers, and underscores (_) are allowed — no spaces or signs.')
                               : handleStatus === 'error'
                                 ? "Couldn't check username · Tap to retry"
                                 : `@${handle} is available`}
@@ -1320,7 +1337,7 @@ export function OnboardingAuth({
               </button>
             )}
           </div>
-          {primaryBtn('Next', () => setStage('signup_4'), handle.length >= 3 && handle.length <= 24 && (handleStatus === 'available' || handleStatus === 'reserved_for_you'))}
+          {primaryBtn('Next', () => setStage('signup_4'), handleValidation.valid && (handleStatus === 'available' || handleStatus === 'reserved_for_you'))}
         </>
       )}
 

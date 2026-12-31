@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { validateKruzHandle } from '../utils/handleValidation';
 import {
   getCachedAchievementsSummary,
   getCachedMonetization,
@@ -48,6 +49,7 @@ import {
 import { EMPTY_PROFILE } from '../data/constants';
 import { kzSpotPrice } from '../engine/rustCore';
 import {
+  checkHandleAvailabilityWeb,
   checkHandleAvailableWeb,
   fetchAchievementsSummary,
   fetchProfileByHandle,
@@ -456,6 +458,8 @@ export function ProfilePage({
   const [editName, setEditName] = useState(profile.name);
   const [editHandle, setEditHandle] = useState(profile.handle);
   const [handleState, setHandleState] = useState<'current' | 'checking' | 'available' | 'taken' | 'invalid'>('current');
+  const [handleErrMsg, setHandleErrMsg] = useState<string | null>(null);
+  const editHandleCheck = useMemo(() => validateKruzHandle(editHandle), [editHandle]);
   const [editBio, setEditBio] = useState(profile.bio);
   const [editCampus, setEditCampus] = useState(profile.campus);
   const [showEditCampusPicker, setShowEditCampusPicker] = useState(false);
@@ -495,22 +499,36 @@ export function ProfilePage({
 
   useEffect(() => {
     if (!editOpen) return;
-    const clean = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15);
-    if (clean === profile.handle.toLowerCase()) {
+    if (editHandleCheck.valid && editHandleCheck.handle === profile.handle.toLowerCase()) {
       setHandleState('current');
+      setHandleErrMsg(null);
       return;
     }
-    if (clean.length < 4) {
+    if (!editHandleCheck.valid) {
       setHandleState('invalid');
+      setHandleErrMsg(editHandleCheck.error);
       return;
     }
     setHandleState('checking');
+    setHandleErrMsg(null);
     const timer = window.setTimeout(async () => {
-      const ok = await checkHandleAvailableWeb(clean);
-      setHandleState(ok === 'error' ? 'current' : ok ? 'available' : 'taken');
+      const res = await checkHandleAvailabilityWeb(editHandleCheck.handle);
+      if (res.reason === 'error') {
+        setHandleState('current');
+        setHandleErrMsg(null);
+      } else if (res.reason === 'invalid') {
+        setHandleState('invalid');
+        setHandleErrMsg(res.message || null);
+      } else if (res.available) {
+        setHandleState('available');
+        setHandleErrMsg(null);
+      } else {
+        setHandleState('taken');
+        setHandleErrMsg(res.message || null);
+      }
     }, 360);
     return () => window.clearTimeout(timer);
-  }, [editHandle, editOpen, profile.handle]);
+  }, [editHandleCheck, editOpen, profile.handle]);
 
   const userPosts = posts.filter((p) => p.author.handle === profile.handle);
   const userMedia = [
@@ -552,10 +570,9 @@ export function ProfilePage({
       const uploaded = await uploadKruzMedia(profile.id, editBannerFile, 'banners');
       if (uploaded) nextBannerUrl = uploaded;
     }
-    const cleanHandle = editHandle.trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15);
     onUpdateProfile({
       name: (editName.trim() || profile.name).slice(0, 50),
-      handle: cleanHandle.length >= 3 ? cleanHandle : profile.handle,
+      handle: editHandleCheck.valid ? editHandleCheck.handle : profile.handle,
       bio: editBio.trim(),
       campus: editCampus,
       department: editDept.trim() || profile.department,
@@ -688,7 +705,7 @@ export function ProfilePage({
               <div className="edit-field-head">
                 <span>Username</span>
                 <span style={{ color: handleState === 'available' ? 'var(--emerald)' : handleState === 'taken' || handleState === 'invalid' ? 'var(--crimson)' : 'var(--ink-muted)' }}>
-                  {handleState === 'checking' ? 'Checking...' : handleState === 'available' ? 'Available' : handleState === 'taken' ? 'Already taken' : handleState === 'invalid' ? 'Min 3 chars' : 'Current'}
+                  {handleState === 'checking' ? 'Checking...' : handleState === 'available' ? 'Available' : handleState === 'taken' ? 'Unavailable' : handleState === 'invalid' ? 'Invalid' : 'Current'}
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
@@ -698,9 +715,14 @@ export function ProfilePage({
                   maxLength={24}
                   placeholder="username"
                   value={editHandle}
-                  onChange={(e) => setEditHandle(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 15))}
+                  onChange={(e) => setEditHandle(e.target.value.replace(/[\r\n]/g, '').slice(0, 24))}
                 />
               </div>
+              {(handleState === 'invalid' || handleState === 'taken') && handleErrMsg && (
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--crimson)', marginTop: 6 }}>
+                  {handleErrMsg}
+                </div>
+              )}
             </label>
 
             <label className="edit-field-group">

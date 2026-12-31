@@ -654,6 +654,84 @@ public final class KruzBackendClient {
 
     // MARK: - Onboarding, Handles & Profile Sync
 
+    public struct HandleValidationResult {
+        public let valid: Bool
+        public let handle: String
+        public let code: String
+        public let error: String?
+    }
+
+    public enum KruzHandleValidator {
+        public static let minLen = 4
+        public static let maxLen = 15
+
+        public static func normalizeRaw(_ raw: String) -> String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stripped = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+            return stripped.lowercased()
+        }
+
+        private static func isAllowedAscii(_ ch: Character) -> Bool {
+            guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+            let v = scalar.value
+            return (v >= 0x61 && v <= 0x7A) || (v >= 0x30 && v <= 0x39) || v == 0x5F
+        }
+
+        private static func isAsciiLetter(_ ch: Character) -> Bool {
+            guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+            let v = scalar.value
+            return v >= 0x61 && v <= 0x7A
+        }
+
+        public static func validate(_ raw: String) -> HandleValidationResult {
+            let handle = normalizeRaw(raw)
+            if handle.isEmpty {
+                return HandleValidationResult(valid: false, handle: "", code: "empty", error: "Enter a username.")
+            }
+            if !handle.allSatisfy(isAllowedAscii) {
+                return HandleValidationResult(
+                    valid: false,
+                    handle: handle,
+                    code: "invalid_chars",
+                    error: "Only letters, numbers, and underscores (_) are allowed — no spaces or signs."
+                )
+            }
+            if handle.hasPrefix("_") || handle.hasSuffix("_") {
+                return HandleValidationResult(
+                    valid: false,
+                    handle: handle,
+                    code: "edge_underscore",
+                    error: "Username cannot start or end with an underscore."
+                )
+            }
+            if handle.contains("__") {
+                return HandleValidationResult(
+                    valid: false,
+                    handle: handle,
+                    code: "double_underscore",
+                    error: "Username cannot contain consecutive underscores."
+                )
+            }
+            if handle.count < minLen || handle.count > maxLen {
+                return HandleValidationResult(
+                    valid: false,
+                    handle: handle,
+                    code: "invalid_length",
+                    error: "Username must be 4 to 15 characters."
+                )
+            }
+            if !handle.contains(where: isAsciiLetter) {
+                return HandleValidationResult(
+                    valid: false,
+                    handle: handle,
+                    code: "needs_letter",
+                    error: "Username must include at least one letter."
+                )
+            }
+            return HandleValidationResult(valid: true, handle: handle, code: "ok", error: nil)
+        }
+    }
+
     public struct HandleCheckResult {
         public let handle: String
         public let valid: Bool
@@ -664,14 +742,11 @@ public final class KruzBackendClient {
     }
 
     public func checkHandleAvailability(_ handle: String, email: String? = nil, phoneE164: String? = nil) async -> HandleCheckResult {
-        let clean = handle
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "^@+", with: "", options: .regularExpression)
-            .filter { $0.isLetter || $0.isNumber || $0 == "_" }
-        guard clean.count >= 3 && clean.count <= 24 else {
-            return HandleCheckResult(handle: clean, valid: false, available: false, reason: "invalid", reservedForYou: false, message: nil)
+        let v = KruzHandleValidator.validate(handle)
+        guard v.valid else {
+            return HandleCheckResult(handle: v.handle, valid: false, available: false, reason: "invalid", reservedForYou: false, message: v.error)
         }
+        let clean = v.handle
         var payload: [String: Any] = ["p_handle": clean]
         if let email, !email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             payload["p_email"] = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -743,10 +818,16 @@ public final class KruzBackendClient {
         avatarUrl: String? = nil
     ) async -> Bool {
         guard let uid = currentUserId, !uid.isEmpty else { return false }
-        let safeHandle = String(handle.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
+        let v = KruzHandleValidator.validate(handle)
+        let uidAscii = String(uid.lowercased().filter { ch in
+            guard let sc = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+            let val = sc.value
+            return (val >= 0x61 && val <= 0x7A) || (val >= 0x30 && val <= 0x39)
+        }.prefix(6))
+        let safeHandle = v.valid ? v.handle : "kruz_\(uidAscii.isEmpty ? "user01" : uidAscii)"
         var payload: [String: Any] = [
             "id": uid,
-            "handle": safeHandle.isEmpty ? "kruz_\(uid.prefix(6))" : safeHandle,
+            "handle": safeHandle,
             "display_name": String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(16)),
             "campus": campus.isEmpty ? "ALL" : campus,
             "home_hub": homeHub.isEmpty ? "Lagos" : homeHub,

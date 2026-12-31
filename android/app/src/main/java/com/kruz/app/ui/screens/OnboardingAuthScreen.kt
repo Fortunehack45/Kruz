@@ -1,6 +1,7 @@
 package com.kruz.app.ui.screens
 
 import android.net.Uri
+import com.kruz.app.util.KruzHandleValidator
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -315,6 +316,7 @@ fun OnboardingAuthScreen(
     var signupError by remember { mutableStateOf<String?>(null) }
     var signupBusy by remember { mutableStateOf(false) }
     var handleStatus by remember { mutableStateOf("idle") } // "idle" | "checking" | "available" | "taken" | "reserved" | "invalid" | "error"
+    var handleError by remember { mutableStateOf<String?>(null) }
     var handleRetryNonce by remember { mutableIntStateOf(0) }
     var verifiedSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var suggestionsLoading by remember { mutableStateOf(false) }
@@ -476,32 +478,44 @@ fun OnboardingAuthScreen(
 
     LaunchedEffect(stage, handle, handleRetryNonce) {
         if (stage != "signup_3") return@LaunchedEffect
-        val clean = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
-        if (clean.isEmpty()) {
+        if (handle.trim().isEmpty()) {
             handleStatus = "idle"
+            handleError = null
             return@LaunchedEffect
         }
-        if (clean.length < 3 || clean.length > 24) {
+        val v = KruzHandleValidator.validate(handle)
+        if (!v.valid) {
             handleStatus = "invalid"
+            handleError = v.error
             return@LaunchedEffect
         }
+        val clean = v.handle
         if (isRobolectric) {
             handleStatus = "available"
+            handleError = null
             return@LaunchedEffect
         }
         if (justPickedHandle == clean && handleRetryNonce == 0) {
             handleStatus = "available"
+            handleError = null
             justPickedHandle = null
             return@LaunchedEffect
         }
         handleStatus = "checking"
+        handleError = null
         delay(260)
         val normPhone = com.kruz.app.data.KruzContactsManager.normalizePhoneE164(phoneNumber.trim(), selectedDialCode)
         val cleanOptEmail = optionalEmail.trim().lowercase().takeIf { it.isNotBlank() }
         val res = KruzSupabaseClient.checkHandleStatus(clean, cleanOptEmail, normPhone)
-        handleStatus = res.fold(
-            onSuccess = { it.reason },
-            onFailure = { "error" },
+        res.fold(
+            onSuccess = {
+                handleStatus = it.reason
+                handleError = if (it.reason == "invalid") it.message else null
+            },
+            onFailure = {
+                handleStatus = "error"
+                handleError = null
+            },
         )
     }
 
@@ -537,7 +551,8 @@ fun OnboardingAuthScreen(
         val normalizedPhone = com.kruz.app.data.KruzContactsManager.normalizePhoneE164(phoneNumber.trim(), selectedDialCode)
         val cleanOptionalEmail = optionalEmail.trim().lowercase()
         val finalName = fullName.trim().take(16)
-        val finalHandle = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
+        val handleValidation = KruzHandleValidator.validate(handle)
+        val finalHandle = handleValidation.handle
         if (finalName.isBlank() || normalizedPhone == null) {
             signupError = "Enter your name and a valid phone number to create an account."
             stage = "signup_1"
@@ -553,8 +568,8 @@ fun OnboardingAuthScreen(
             stage = "signup_2"
             return
         }
-        if (finalHandle.length < 4 || (handleStatus != "available" && handleStatus != "reserved_for_you")) {
-            signupError = "Choose an available @username first."
+        if (!handleValidation.valid || (handleStatus != "available" && handleStatus != "reserved_for_you")) {
+            signupError = handleValidation.error ?: "Choose an available @username first."
             stage = "signup_3"
             return
         }
@@ -846,11 +861,12 @@ fun OnboardingAuthScreen(
                             fullName = fullName.trim().ifBlank { "Kruz" },
                             handle = handle,
                             handleStatus = handleStatus,
+                            handleError = handleError,
                             suggestions = verifiedSuggestions,
                             suggestionsLoading = suggestionsLoading,
                             onHandleChange = {
                                 justPickedHandle = null
-                                handle = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(15)
+                                handle = it.replace("\n", "").replace("\r", "").take(24)
                                 signupError = null
                             },
                             onPickSuggestion = { s ->
@@ -2250,6 +2266,7 @@ private fun ColumnScope.SignupUsernameStep(
     fullName: String,
     handle: String,
     handleStatus: String,
+    handleError: String? = null,
     suggestions: List<String>,
     suggestionsLoading: Boolean,
     onHandleChange: (String) -> Unit,
@@ -2262,7 +2279,8 @@ private fun ColumnScope.SignupUsernameStep(
     onNext: () -> Unit,
 ) {
     val p = LocalKruzPalette.current
-    val available = handle.length in 4..15 && (handleStatus == "available" || handleStatus == "reserved_for_you")
+    val validation = remember(handle) { KruzHandleValidator.validate(handle) }
+    val available = validation.valid && (handleStatus == "available" || handleStatus == "reserved_for_you")
 
     Column(
         modifier = Modifier
@@ -2380,7 +2398,7 @@ private fun ColumnScope.SignupUsernameStep(
                         strokeWidth = 1.8.dp,
                         color = p.inkMuted,
                     )
-                    "available" -> if (available) {
+                    "available", "reserved_for_you" -> if (available) {
                         Box(
                             modifier = Modifier
                                 .size(20.dp)
@@ -2412,7 +2430,7 @@ private fun ColumnScope.SignupUsernameStep(
                 "waitlist_reserved" -> "@$handle has been reserved on the waitlist. Please choose another." to p.crimson
                 "taken" -> "@$handle has already been used. Please choose another." to p.crimson
                 "reserved" -> "@$handle is reserved by Kruz. Pick another username." to p.crimson
-                "invalid" -> "Use 4 to 15 letters, numbers, or underscores" to p.crimson
+                "invalid" -> (handleError ?: "Only letters, numbers, and underscores (_) are allowed — no spaces or signs.") to p.crimson
                 "error" -> "Couldn't check username · Tap to retry" to KruzBrandOrange
                 else -> "@$handle is available" to Color(0xFF10B981)
             }

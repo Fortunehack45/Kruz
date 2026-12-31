@@ -1,4 +1,5 @@
 import { supabase, uploadKruzMedia } from './supabase';
+import { validateKruzHandle } from '../utils/handleValidation';
 import {
   assemblePulseReplyTree,
   assembleReelCommentTree,
@@ -1229,10 +1230,17 @@ export async function checkHandleAvailabilityWeb(
   email?: string,
   phoneE164?: string,
 ): Promise<HandleCheckResult> {
-  const clean = handle.trim().replace(/^@+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-  if (!/^[a-z0-9_]{3,24}$/.test(clean)) {
-    return { handle: clean, valid: false, available: false, reason: 'invalid' };
+  const v = validateKruzHandle(handle);
+  if (!v.valid) {
+    return {
+      handle: v.handle,
+      valid: false,
+      available: false,
+      reason: 'invalid',
+      message: v.error || undefined,
+    };
   }
+  const clean = v.handle;
   try {
     const { data, error } = await supabase.rpc('check_handle_availability', {
       p_handle: clean,

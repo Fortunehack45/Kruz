@@ -1,4 +1,5 @@
 import { detectNotableHandle } from '../src/utils/notabilityDetector.ts';
+import { validateKruzHandle } from '../src/utils/handleValidation.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -42,7 +43,13 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
   }
 
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const handle = String(body.handle || '').trim();
+  const rawHandle = String(body.handle || '').trim();
+  const v = validateKruzHandle(rawHandle);
+  if (!v.valid) {
+    res.status(400).json({ ok: false, reason: 'invalid', error: v.error });
+    return;
+  }
+  const handle = v.handle;
   const email = String(body.email || '').trim().toLowerCase();
   const phoneE164 = String(body.phone_e164 || body.phone || '').trim();
   const fullName = String(body.full_name || body.fullName || '').trim();

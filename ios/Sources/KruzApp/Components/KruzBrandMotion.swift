@@ -401,6 +401,7 @@ struct KruzOnboardingAuthView: View {
     @State private var showPw = false
     @State private var handle = ""
     @State private var handleStatus = "idle" // idle | checking | available | taken | reserved | invalid | error
+    @State private var handleError: String? = nil
     @State private var verifiedSuggestions: [String] = []
     @State private var suggestionsLoading = false
     @State private var justPickedHandle: String? = nil
@@ -782,18 +783,20 @@ default:
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .onChange(of: handle) { _, newValue in
-                                let clean = String(newValue.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(15))
+                                let clean = String(newValue.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "").prefix(24))
                                 if clean != newValue { handle = clean; return }
-                                if justPickedHandle == clean {
+                                let v = KruzBackendClient.KruzHandleValidator.validate(clean)
+                                if v.valid && justPickedHandle == v.handle {
                                     justPickedHandle = nil
                                     handleStatus = "available"
+                                    handleError = nil
                                     return
                                 }
                                 scheduleHandleCheck(clean)
                             }
                         if handleStatus == "checking" {
                             ProgressView().controlSize(.small)
-                        } else if (handleStatus == "available" || handleStatus == "reserved_for_you") && handle.count >= 3 {
+                        } else if (handleStatus == "available" || handleStatus == "reserved_for_you") && KruzBackendClient.KruzHandleValidator.validate(handle).valid {
                             Circle().fill(Color(red: 0.06, green: 0.73, blue: 0.51)).frame(width: 20, height: 20)
                                 .overlay(Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundColor(.white))
                         } else if ["taken", "waitlist_reserved", "public_figure_reserved", "reserved", "invalid"].contains(handleStatus) {
@@ -820,7 +823,7 @@ default:
                             case "waitlist_reserved": return "@\(handle) has been reserved on the waitlist. Please choose another."
                             case "taken": return "@\(handle) has already been used. Please choose another."
                             case "reserved": return "@\(handle) is reserved by Kruz. Pick another username."
-                            case "invalid": return "Use 4 to 15 letters, numbers, or underscores"
+                            case "invalid": return handleError ?? "Only letters, numbers, and underscores (_) are allowed — no spaces or signs."
                             case "error": return "Couldn't check username · Tap to retry"
                             default: return "@\(handle) is available"
                             }
@@ -869,7 +872,7 @@ default:
                         }
                     }
                     Spacer()
-                    nextButton("Next", enabled: handle.count >= 3 && handle.count <= 24 && (handleStatus == "available" || handleStatus == "reserved_for_you")) { stage = "signup_4" }
+                    nextButton("Next", enabled: KruzBackendClient.KruzHandleValidator.validate(handle).valid && (handleStatus == "available" || handleStatus == "reserved_for_you")) { stage = "signup_4" }
                 }
             case 4:
                 VStack(alignment: .leading, spacing: 12) {
@@ -1179,26 +1182,31 @@ default:
                             authError = "Follow at least 1 person to continue."
                             return
                         }
-                        guard handle.count >= 3, (handleStatus == "available" || handleStatus == "reserved_for_you") else {
-                            authError = "Choose an available @username first."
+                        let handleVal = KruzBackendClient.KruzHandleValidator.validate(handle)
+                        guard handleVal.valid, (handleStatus == "available" || handleStatus == "reserved_for_you") else {
+                            authError = handleVal.error ?? "Choose an available @username first."
                             stage = "signup_3"
                             return
                         }
+                        let finalHandle = handleVal.handle
                         authBusy = true
                         authError = nil
                         Task {
-                            let recheck = await KruzBackendClient.shared.checkHandleAvailability(handle, email: cleanOptEmail, phoneE164: normalizedPhone)
+                            let recheck = await KruzBackendClient.shared.checkHandleAvailability(finalHandle, email: cleanOptEmail, phoneE164: normalizedPhone)
                             if !recheck.available && recheck.reason != "error" {
                                 await MainActor.run {
                                     handleStatus = recheck.reason
+                                    handleError = recheck.reason == "invalid" ? recheck.message : nil
                                     if recheck.reason == "public_figure_reserved" {
-                                        authError = "@\(handle) is reserved for a notable public figure or brand. Contact verification to claim it."
+                                        authError = "@\(finalHandle) is reserved for a notable public figure or brand. Contact verification to claim it."
                                     } else if recheck.reason == "waitlist_reserved" {
-                                        authError = "@\(handle) has been reserved on the waitlist. Please choose another."
+                                        authError = "@\(finalHandle) has been reserved on the waitlist. Please choose another."
                                     } else if recheck.reason == "reserved" {
-                                        authError = "@\(handle) is reserved by Kruz. Pick another username."
+                                        authError = "@\(finalHandle) is reserved by Kruz. Pick another username."
+                                    } else if recheck.reason == "invalid" {
+                                        authError = recheck.message ?? "Choose a valid username."
                                     } else {
-                                        authError = "@\(handle) has already been used. Pick one of the available suggestions."
+                                        authError = "@\(finalHandle) has already been used. Pick one of the available suggestions."
                                     }
                                     authBusy = false
                                     stage = "signup_3"
@@ -1206,7 +1214,7 @@ default:
                                 return
                             }
                             let meta: [String: Any] = [
-                                "handle": handle,
+                                "handle": finalHandle,
                                 "display_name": String(fullName.prefix(50)),
                                 "campus": selectedHub,
                                 "home_hub": selectedHub,
@@ -1237,7 +1245,7 @@ default:
                                     #endif
                                     let dobIso = String(format: "%04d-%02d-%02d", dobYear, dobMonthIdx + 1, min(dobDay, daysInMonth(monthIdx: dobMonthIdx, year: dobYear)))
                                     _ = await KruzBackendClient.shared.upsertProfile(
-                                        handle: handle,
+                                        handle: finalHandle,
                                         displayName: String(fullName.prefix(50)),
                                         campus: selectedHub,
                                         homeHub: selectedHub,
@@ -1260,7 +1268,7 @@ default:
                                     }
                                     await MainActor.run {
                                         authBusy = false
-                                        onComplete(String(fullName.prefix(50)), handle, selectedHub, pickedAvatarImage, true)
+                                        onComplete(String(fullName.prefix(50)), finalHandle, selectedHub, pickedAvatarImage, true)
                                     }
                                 } else {
                                     await MainActor.run {
@@ -1281,30 +1289,36 @@ default:
 
     private func scheduleHandleCheck(_ raw: String) {
         handleCheckTask?.cancel()
-        if raw.isEmpty {
+        if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             handleStatus = "idle"
+            handleError = nil
             return
         }
-        if raw.count < 3 || raw.count > 24 {
+        let v = KruzBackendClient.KruzHandleValidator.validate(raw)
+        if !v.valid {
             handleStatus = "invalid"
+            handleError = v.error
             return
         }
+        let clean = v.handle
         handleStatus = "checking"
+        handleError = nil
         handleCheckTask = Task {
             try? await Task.sleep(nanoseconds: 260_000_000)
             guard !Task.isCancelled else { return }
             let cleanEmail = optionalEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let normPhone = KruzContactsManager.normalizePhoneE164(phoneNumber, defaultDialCode: selectedDialCode)
             let res = await KruzBackendClient.shared.checkHandleAvailability(
-                raw,
+                clean,
                 email: cleanEmail.isEmpty ? nil : cleanEmail,
                 phoneE164: normPhone
             )
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 handleStatus = res.reason
+                handleError = res.reason == "invalid" ? res.message : nil
                 if res.reason == "taken" || res.reason == "reserved" || res.reason == "waitlist_reserved" || res.reason == "public_figure_reserved" {
-                    loadHandleSuggestions(base: raw, exclude: raw)
+                    loadHandleSuggestions(base: clean, exclude: clean)
                 }
             }
         }

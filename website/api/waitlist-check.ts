@@ -1,4 +1,5 @@
 import { detectNotableHandle } from '../src/utils/notabilityDetector.ts';
+import { validateKruzHandle } from '../src/utils/handleValidation.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -50,14 +51,30 @@ export default async function handler(req: ServerlessRequest, res: ServerlessRes
   const email = pick(req.query?.email).trim() || null;
   const phone = pick(req.query?.phone_e164 || req.query?.phone).trim() || null;
 
-  const base = await checkHandleRpc(handle, email, phone);
+  const v = validateKruzHandle(handle);
+  if (!v.valid) {
+    res.status(200).json({
+      handle: v.handle,
+      valid: false,
+      available: false,
+      reason: 'invalid',
+      error_code: v.code,
+      reserved_for_you: false,
+      override_allowed: false,
+      cached_notability_clear: true,
+      message: v.error,
+    });
+    return;
+  }
+
+  const base = await checkHandleRpc(v.handle, email, phone);
   if (!base) {
     res.status(502).json({ ok: false, error: 'Could not check username availability.' });
     return;
   }
 
   if (base.available && !base.override_allowed && !base.cached_notability_clear) {
-    const det = await detectNotableHandle(String(base.handle || handle));
+    const det = await detectNotableHandle(String(base.handle || v.handle));
     if (det.reserved) {
       res.status(200).json({
         ...base,

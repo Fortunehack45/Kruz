@@ -75,12 +75,31 @@ import {
 import { drainPushOutboxNow, getPushHealth, sendTestPushForUser, startExpiredStoriesCleanupWorker, startPushOutboxWorker } from './fcmPush.mjs';
 import { startSchedulerWorker } from './schedulerWorker.mjs';
 import { detectNotableHandle } from './notabilityDetector.mjs';
+import { validateKruzHandle } from './handleValidator.mjs';
 
 async function checkHandleWithDynamicNotability(rawHandle, emailParam = null, phoneParam = null) {
+  const localCheck = validateKruzHandle(rawHandle);
+  if (!localCheck.valid) {
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        handle: localCheck.handle,
+        valid: false,
+        available: false,
+        reason: 'invalid',
+        error_code: localCheck.code,
+        reserved_for_you: false,
+        override_allowed: false,
+        cached_notability_clear: true,
+        message: localCheck.error,
+      },
+    };
+  }
   const email = emailParam ? String(emailParam).trim().toLowerCase() : null;
   const phone = phoneParam ? String(phoneParam).trim() : null;
   const rpc = await callSupabaseRpc('check_handle_availability', {
-    p_handle: rawHandle,
+    p_handle: localCheck.handle,
     p_email: email || null,
     p_phone_e164: phone || null,
   });
@@ -2415,7 +2434,7 @@ const server = http.createServer(async (req, res) => {
           phoneE164,
         );
         if (handleCheck.ok && handleCheck.data && handleCheck.data.available === false) {
-          return sendJson(req, res, 409, {
+          return sendJson(req, res, handleCheck.data.reason === 'invalid' ? 400 : 409, {
             ok: false,
             reason: handleCheck.data.reason || 'taken',
             error: handleCheck.data.message || 'This username is not available. Please choose another.',
@@ -2596,14 +2615,14 @@ const server = http.createServer(async (req, res) => {
         phoneE164,
       );
       if (handleCheck.ok && handleCheck.data && handleCheck.data.available === false) {
-        return sendJson(req, res, 409, {
+        return sendJson(req, res, handleCheck.data.reason === 'invalid' ? 400 : 409, {
           ok: false,
           reason: handleCheck.data.reason || 'taken',
           error: handleCheck.data.message || 'This username is not available. Please choose another.',
         });
       }
       const rpc = await callSupabaseRpc('reserve_waitlist_username', {
-        p_handle: String(body.handle || ''),
+        p_handle: handleCheck.data?.handle || String(body.handle || ''),
         p_email: String(body.email || ''),
         p_phone_e164: phoneE164,
         p_full_name: String(body.full_name ?? body.fullName ?? ''),

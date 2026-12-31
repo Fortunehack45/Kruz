@@ -1,6 +1,7 @@
 package com.kruz.app.data
 
 import android.content.Context
+import com.kruz.app.util.KruzHandleValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
@@ -648,8 +649,21 @@ object KruzSupabaseClient {
         email: String? = null,
         phoneE164: String? = null,
     ): Result<HandleCheckResult> = withContext(Dispatchers.IO) {
+        val check = KruzHandleValidator.validate(handle)
+        if (!check.valid) {
+            return@withContext Result.success(
+                HandleCheckResult(
+                    handle = check.handle,
+                    valid = false,
+                    available = false,
+                    reason = "invalid",
+                    reservedForYou = false,
+                    message = check.error,
+                ),
+            )
+        }
         runCatching {
-            val clean = handle.trim().removePrefix("@").lowercase().replace(Regex("[^a-z0-9_]"), "")
+            val clean = check.handle
             val payload = JSONObject().put("p_handle", clean)
             if (!email.isNullOrBlank()) payload.put("p_email", email.trim().lowercase())
             if (!phoneE164.isNullOrBlank()) payload.put("p_phone_e164", phoneE164.trim())
@@ -798,7 +812,9 @@ object KruzSupabaseClient {
     ): Boolean = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext false
         runCatching {
-            val safeHandle = handle.lowercase().replace(Regex("[^a-z0-9_]"), "").take(15).ifBlank { "kruz_${uid.take(6)}" }
+            val check = KruzHandleValidator.validate(handle)
+            val uidFallback = uid.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }.lowercase().take(6).ifBlank { "user01" }
+            val safeHandle = if (check.valid) check.handle else "kruz_$uidFallback"
             val payload = JSONObject()
                 .put("id", uid)
                 .put("handle", safeHandle)

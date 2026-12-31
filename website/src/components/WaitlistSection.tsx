@@ -26,6 +26,7 @@ import type {
   WaitlistReservationResult,
 } from '../services/kruzWebsiteApi';
 import { useScrollReveal } from '../utils/useScrollReveal';
+import { validateKruzHandle } from '../utils/handleValidation';
 
 interface BuiltInOption {
   value: string;
@@ -186,26 +187,23 @@ export function WaitlistSection() {
     }
   }, []);
 
-  const cleanHandle = handle
-    .replace(/^@+/, '')
-    .replace(/[^a-zA-Z0-9_]/g, '')
-    .toLowerCase()
-    .slice(0, 15);
+  const handleValidation = useMemo(() => validateKruzHandle(handle), [handle]);
+  const cleanHandle = handleValidation.handle;
 
   useEffect(() => {
-    if (!cleanHandle) {
+    if (!handle.trim()) {
       setHandleCheck(null);
       setSuggestions([]);
       setChecking(false);
       return;
     }
-    if (cleanHandle.length < 4) {
+    if (!handleValidation.valid) {
       setHandleCheck({
         handle: cleanHandle,
         valid: false,
         available: false,
         reason: 'invalid',
-        message: 'Use 4 to 15 letters, numbers, or underscores.',
+        message: handleValidation.error || 'Only letters, numbers, and underscores (_) are allowed — no spaces or signs.',
       });
       setSuggestions([]);
       setChecking(false);
@@ -232,12 +230,12 @@ export function WaitlistSection() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [cleanHandle, email, phone, activeDial]);
+  }, [handle, handleValidation, cleanHandle, email, phone, activeDial]);
 
   const handleOpenStepTwo = () => {
     setSubmitError('');
-    if (cleanHandle.length < 4) {
-      setSubmitError('Enter at least 4 characters to reserve a username.');
+    if (!handleValidation.valid) {
+      setSubmitError(handleValidation.error || 'Choose a valid username.');
       handleInputRef.current?.focus();
       return;
     }
@@ -255,8 +253,8 @@ export function WaitlistSection() {
     e.preventDefault();
     setSubmitError('');
 
-    if (cleanHandle.length < 4) {
-      setSubmitError('Choose a username between 4 and 15 characters.');
+    if (!handleValidation.valid) {
+      setSubmitError(handleValidation.error || 'Choose a valid username.');
       handleInputRef.current?.focus();
       return;
     }
@@ -449,7 +447,7 @@ export function WaitlistSection() {
                   }}
                   placeholder="yourhandle"
                   autoComplete="username"
-                  maxLength={16}
+                  maxLength={24}
                   aria-label="Desired username"
                   className="flex-1 min-w-0 bg-transparent text-[20px] sm:text-[25px] font-extrabold text-[#0C0C0E] placeholder:text-[#0C0C0E]/25 tracking-tight outline-none"
                 />

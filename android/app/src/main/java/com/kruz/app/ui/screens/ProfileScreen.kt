@@ -1,6 +1,7 @@
 package com.kruz.app.ui.screens
 
 import android.net.Uri
+import com.kruz.app.util.KruzHandleValidator
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -518,6 +519,7 @@ fun ProfileScreen(
     var editHandleField by remember(handle) { mutableStateOf(com.kruz.app.ui.components.textFieldValueAtEnd(handle)) }
     val editHandle = editHandleField.text
     var handleState by remember { mutableStateOf("current") } // current | checking | available | taken | invalid
+    var handleError by remember { mutableStateOf<String?>(null) }
     var editBio by remember(userBio) { mutableStateOf(userBio) }
     var editCampus by remember(campus) { mutableStateOf(campus) }
     var showEditCampusPicker by remember { mutableStateOf(false) }
@@ -536,25 +538,50 @@ fun ProfileScreen(
     var pendingBannerBmp by remember { mutableStateOf<ImageBitmap?>(null) }
     var pendingBannerBytes by remember { mutableStateOf<ByteArray?>(null) }
 
-    val cleanEditHandle = editHandle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
-    LaunchedEffect(cleanEditHandle, handle, editOpen) {
+    val editHandleValidation = remember(editHandle) { KruzHandleValidator.validate(editHandle) }
+    val cleanEditHandle = editHandleValidation.handle
+    LaunchedEffect(editHandle, handle, editOpen) {
         if (!editOpen) return@LaunchedEffect
-        if (cleanEditHandle == handle.lowercase()) {
+        if (editHandleValidation.valid && cleanEditHandle == handle.lowercase()) {
             handleState = "current"
+            handleError = null
             return@LaunchedEffect
         }
-        if (cleanEditHandle.length < 4) {
+        if (!editHandleValidation.valid) {
             handleState = "invalid"
+            handleError = editHandleValidation.error
             return@LaunchedEffect
         }
         handleState = "checking"
+        handleError = null
         delay(360)
         if (!KruzSupabaseClient.isSignedIn) {
             handleState = "available"
+            handleError = null
             return@LaunchedEffect
         }
-        handleState = KruzSupabaseClient.checkHandleAvailable(cleanEditHandle)
-            .fold(onSuccess = { if (it) "available" else "taken" }, onFailure = { "current" })
+        KruzSupabaseClient.checkHandleStatus(cleanEditHandle).fold(
+            onSuccess = {
+                when {
+                    it.reason == "invalid" -> {
+                        handleState = "invalid"
+                        handleError = it.message
+                    }
+                    it.available -> {
+                        handleState = "available"
+                        handleError = null
+                    }
+                    else -> {
+                        handleState = "taken"
+                        handleError = it.message
+                    }
+                }
+            },
+            onFailure = {
+                handleState = "current"
+                handleError = null
+            },
+        )
     }
 
     var liveOrgAffiliates by remember(handle, subscriptionTier) { mutableStateOf<List<com.kruz.app.model.KruzOrgAffiliateItem>>(emptyList()) }
@@ -754,7 +781,7 @@ fun ProfileScreen(
                                     if (pendingBannerBmp != null && pendingBannerBytes != null) {
                                         onPickBannerCropped(pendingBannerBmp!!, pendingBannerBytes!!)
                                     }
-                                    if (cleanEditHandle.length >= 4 && cleanEditHandle != handle.lowercase()) {
+                                    if (editHandleValidation.valid && cleanEditHandle != handle.lowercase()) {
                                         onUpdateHandle(cleanEditHandle)
                                     }
                                     onUpdateProfile(
@@ -932,8 +959,8 @@ fun ProfileScreen(
                                 val hLabel = when (handleState) {
                                     "checking" -> "Checking..."
                                     "available" -> "Available"
-                                    "taken" -> "Already taken"
-                                    "invalid" -> "Min 3 chars"
+                                    "taken" -> "Unavailable"
+                                    "invalid" -> "Invalid"
                                     else -> "Current"
                                 }
                                 val hColor = when (handleState) {
@@ -948,7 +975,7 @@ fun ProfileScreen(
                                 BasicTextField(
                                     value = editHandleField,
                                     onValueChange = { next ->
-                                        val sanitized = next.text.lowercase().replace(Regex("[^a-z0-9_]"), "").take(15)
+                                        val sanitized = next.text.replace("\n", "").replace("\r", "").take(24)
                                         val cursor = next.selection.end.coerceIn(0, sanitized.length)
                                         editHandleField = androidx.compose.ui.text.input.TextFieldValue(
                                             text = sanitized,
@@ -963,6 +990,14 @@ fun ProfileScreen(
                                         if (editHandle.isEmpty()) Text("username", color = p.inkMuted, fontSize = 15.sp)
                                         inner()
                                     },
+                                )
+                            }
+                            if ((handleState == "invalid" || handleState == "taken") && !handleError.isNullOrBlank()) {
+                                Text(
+                                    handleError.orEmpty(),
+                                    color = p.crimson,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
                             }
                         }
