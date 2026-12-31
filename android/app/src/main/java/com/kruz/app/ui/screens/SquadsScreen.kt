@@ -137,11 +137,11 @@ fun SquadsScreen(
     initialFocusCommentId: String? = null,
     focusCommentNonce: Int = 0,
     initialSelectedCommunity: String? = null,
-    initialOpenCommunityPage: String? = null,
+    openCommunitySlug: String? = null,
+    onOpenCommunitySlugChange: ((String?) -> Unit)? = null,
     initialEditorMode: String? = null, // null | "create" | "edit"
     rankingSignals: com.kruz.app.core.KruzRankingSignals = com.kruz.app.core.KruzRankingSignals(),
     rankingEpoch: Int = 0,
-    onClearInitialCommunityPage: () -> Unit = {},
     onOpenPost: (String?) -> Unit,
     onOpenProfile: (String) -> Unit = {},
     onSearchHashtag: (String) -> Unit = {},
@@ -169,7 +169,6 @@ fun SquadsScreen(
     onRequestEditCommunity: (CommunityItem) -> Unit = {},
     onEditPost: ((SquadThreadItem) -> Unit)? = null,
     onEditorOpenChange: (Boolean) -> Unit = {},
-    onCommunityOpenChange: (Boolean) -> Unit = {},
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
     onToast: (String) -> Unit = {},
@@ -193,24 +192,18 @@ fun SquadsScreen(
             selected = initialSelectedCommunity
         }
     }
-    var openCommunitySlug by remember(initialOpenCommunityPage) {
-        mutableStateOf(initialOpenCommunityPage?.takeIf { it.isNotBlank() })
-    }
-    LaunchedEffect(openCommunitySlug) {
-        onCommunityOpenChange(!openCommunitySlug.isNullOrBlank())
-    }
-    DisposableEffect(Unit) {
-        onDispose { onCommunityOpenChange(false) }
-    }
-    LaunchedEffect(initialOpenCommunityPage) {
-        if (!initialOpenCommunityPage.isNullOrBlank()) {
-            openCommunitySlug = initialOpenCommunityPage
-            selected = initialOpenCommunityPage
-            onClearInitialCommunityPage()
+    var localOpenCommunitySlug by remember { mutableStateOf(openCommunitySlug?.takeIf { it.isNotBlank() }) }
+    val activeCommunitySlug = if (onOpenCommunitySlugChange != null) openCommunitySlug?.takeIf { it.isNotBlank() } else localOpenCommunitySlug
+    val setOpenCommunitySlug: (String?) -> Unit = { next ->
+        val norm = next?.trim()?.takeIf { it.isNotBlank() }?.let {
+            if (it.startsWith("k/", ignoreCase = true)) it else "k/$it"
         }
+        if (norm != null) selected = norm
+        if (onOpenCommunitySlugChange != null) onOpenCommunitySlugChange(norm)
+        else localOpenCommunitySlug = norm
     }
-    BackHandler(enabled = openCommunitySlug != null && openPostId == null) {
-        openCommunitySlug = null
+    BackHandler(enabled = activeCommunitySlug != null && openPostId == null) {
+        setOpenCommunitySlug(null)
     }
     var sortBy by remember { mutableStateOf("Hot") }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -340,7 +333,7 @@ fun SquadsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { openCommunitySlug = activePost.community }
+                                .clickable { setOpenCommunitySlug(activePost.community) }
                                 .padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
                         ) {
                             val activeCommAvatarUrl = activePost.communityAvatarUrl
@@ -526,7 +519,7 @@ fun SquadsScreen(
                                 lineHeight = 21.5.sp,
                                 onMentionClick = onOpenProfile,
                                 onHashtagClick = { onSearchHashtag("#$it") },
-                                onCommunityClick = { openCommunitySlug = it },
+                                onCommunityClick = { setOpenCommunitySlug(it) },
                             )
                         }
                         val activeSqMedia = activePost.effectiveMedia
@@ -757,7 +750,7 @@ fun SquadsScreen(
                                 onShare = { target -> onShareComment(activePost, target) },
                                 onMentionClick = onOpenProfile,
                                 onHashtagClick = { onSearchHashtag("#$it") },
-                                onCommunityClick = { openCommunitySlug = it },
+                                onCommunityClick = { setOpenCommunitySlug(it) },
                                 highlightedCommentId = highlightedCommentId,
                             )
                             if (idx < sortedComments.lastIndex) {
@@ -966,7 +959,7 @@ fun SquadsScreen(
     }
 
     // Dedicated Full-Screen Community Page
-    val viewedSlug = openCommunitySlug
+    val viewedSlug = activeCommunitySlug
     if (!viewedSlug.isNullOrBlank()) {
         val normSlug = if (viewedSlug.startsWith("k/", ignoreCase = true)) viewedSlug else "k/$viewedSlug"
         val comm = communities.find { it.slug.equals(normSlug, ignoreCase = true) }
@@ -987,11 +980,14 @@ fun SquadsScreen(
         val commCtx = LocalContext.current
 
         LaunchedEffect(normSlug) {
-            val res = KruzSupabaseClient.listCommunityFlairs(normSlug).getOrNull()
-            if (res != null) {
-                commFlairs = res.flairs
-                commRequireFlair = res.requirePostFlair
-                commFlairAdmin = res.isAdmin
+            if (normSlug.isNotBlank()) {
+                runCatching {
+                    KruzSupabaseClient.listCommunityFlairs(normSlug).getOrNull()
+                }.getOrNull()?.let { res ->
+                    commFlairs = res.flairs
+                    commRequireFlair = res.requirePostFlair
+                    commFlairAdmin = res.isAdmin
+                }
             }
         }
         val filteredCommPosts = remember(commPosts, selectedFlairFilter) {
@@ -1066,7 +1062,7 @@ fun SquadsScreen(
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(p.bgCard)
-                            .clickable { openCommunitySlug = null },
+                            .clickable { setOpenCommunitySlug(null) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(KruzIcons.ArrowLeftBold, contentDescription = "Back", tint = p.inkPrimary, modifier = Modifier.size(18.dp))
@@ -1142,16 +1138,17 @@ fun SquadsScreen(
                             .background(p.bgSubtle)
                             .border(0.5.dp, p.borderHairline),
                     ) {
+                        val bannerUrl = comm?.bannerUrl
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(116.dp)
                                 .background(Color(cAccent).copy(alpha = 0.28f)),
                         ) {
-                            if (!comm?.bannerUrl.isNullOrBlank()) {
+                            if (!bannerUrl.isNullOrBlank()) {
                                 KruzMediaImage(
                                     resId = null,
-                                    url = comm!!.bannerUrl,
+                                    url = bannerUrl,
                                     contentDescription = "$cTitle banner",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize(),
@@ -1189,24 +1186,26 @@ fun SquadsScreen(
                                     }
                                 }
                             }
-                            if (!comm?.description.isNullOrBlank()) {
+                            val commDesc = comm?.description
+                            if (!commDesc.isNullOrBlank()) {
                                 KruzRichText(
-                                    text = comm!!.description,
+                                    text = commDesc,
                                     color = p.inkSecondary,
                                     fontSize = 13.5.sp,
                                     lineHeight = 19.5.sp,
                                     onMentionClick = onOpenProfile,
                                     onHashtagClick = { onSearchHashtag("#$it") },
-                                    onCommunityClick = { openCommunitySlug = it },
+                                    onCommunityClick = { setOpenCommunitySlug(it) },
                                 )
                             }
-                            if (!comm?.rules.isNullOrEmpty()) {
+                            val commRules = comm?.rules.orEmpty()
+                            if (commRules.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().clickable { commRulesOpen = !commRulesOpen }.padding(top = 2.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("Community rules (${comm!!.rules.size})", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Community rules (${commRules.size})", color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                                     Icon(
                                         if (commRulesOpen) KruzIcons.CaretDownBold else KruzIcons.CaretRightBold,
                                         contentDescription = null,
@@ -1216,7 +1215,7 @@ fun SquadsScreen(
                                 }
                                 if (commRulesOpen) {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        comm.rules.forEachIndexed { idx, r ->
+                                        commRules.forEachIndexed { idx, r ->
                                             Text("${idx + 1}. $r", color = p.inkSecondary, fontSize = 12.5.sp, lineHeight = 18.sp)
                                         }
                                     }
@@ -1379,7 +1378,8 @@ fun SquadsScreen(
                             }
                         }
                     } else {
-                        items(filteredCommPosts, key = { "cp-${it.id}" }) { item ->
+                        items(filteredCommPosts.size, key = { idx -> "cp-${filteredCommPosts[idx].id}-$idx" }) { idx ->
+                            val item = filteredCommPosts[idx]
                             KruzSquadPostCard(
                                 item = item,
                                 communities = communities,
@@ -1388,7 +1388,7 @@ fun SquadsScreen(
                                 canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
                                 menuActions = squadMenuActions(item),
                                 onOpenPost = { onOpenPost(it) },
-                                onOpenCommunity = { openCommunitySlug = it },
+                                onOpenCommunity = { setOpenCommunitySlug(it) },
                                 onClickFlair = { _, flairName -> selectedFlairFilter = if (selectedFlairFilter.equals(flairName, ignoreCase = true)) null else flairName },
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
@@ -1420,7 +1420,8 @@ fun SquadsScreen(
                             }
                         }
                     } else {
-                        items(membersList, key = { "mem-${it.userId}" }) { member ->
+                        items(membersList.size, key = { idx -> val m = membersList[idx]; "mem-${m.userId.ifBlank { m.handle }}-$idx" }) { idx ->
+                            val member = membersList[idx]
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1814,7 +1815,7 @@ fun SquadsScreen(
                             .fillMaxWidth()
                             .height(92.dp)
                             .background(Color(activeCommunity.accentHex).copy(alpha = 0.25f))
-                            .clickable { openCommunitySlug = activeCommunity.slug },
+                            .clickable { setOpenCommunitySlug(activeCommunity.slug) },
                     ) {
                         if (!activeCommunity.bannerUrl.isNullOrBlank()) {
                             KruzMediaImage(resId = null, url = activeCommunity.bannerUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -1832,7 +1833,7 @@ fun SquadsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { openCommunitySlug = activeCommunity.slug },
+                                    .clickable { setOpenCommunitySlug(activeCommunity.slug) },
                             ) {
                                 KruzAvatar(cMono, activeCommunity.accentHex, null, avatarUrl = activeCommunity.avatarUrl, size = 44.dp)
                                 Column {
@@ -1978,7 +1979,7 @@ fun SquadsScreen(
                                 canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
                                 menuActions = squadMenuActions(item),
                                 onOpenPost = { onOpenPost(it) },
-                                onOpenCommunity = { openCommunitySlug = it },
+                                onOpenCommunity = { setOpenCommunitySlug(it) },
                                 onOpenProfile = onOpenProfile,
                                 onSearchHashtag = onSearchHashtag,
                                 onToggleJoin = onToggleJoin,
@@ -2006,7 +2007,7 @@ fun SquadsScreen(
                     canOpenCrosspostSource = item.crosspostSourceId != null && threads.any { it.id == item.crosspostSourceId },
                     menuActions = squadMenuActions(item),
                     onOpenPost = { onOpenPost(it) },
-                    onOpenCommunity = { openCommunitySlug = it },
+                    onOpenCommunity = { setOpenCommunitySlug(it) },
                     onOpenProfile = onOpenProfile,
                     onSearchHashtag = onSearchHashtag,
                     onToggleJoin = onToggleJoin,

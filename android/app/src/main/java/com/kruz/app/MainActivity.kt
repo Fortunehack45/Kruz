@@ -1021,7 +1021,7 @@ fun KruzAppRoot(
     var userBannerUrl by remember { mutableStateOf<String?>(KruzSupabaseClient.optClean(cachedProf, "banner_url")) }
     var userAffiliatedOrg by remember { mutableStateOf(previewData?.affiliatedOrg ?: KruzSupabaseClient.optClean(cachedProf, "affiliated_org")) }
     var userAffiliatedOrgAvatarUrl by remember { mutableStateOf(KruzSupabaseClient.optClean(cachedProf, "affiliated_org_avatar_url")) }
-    var openCommunityPageSlug by remember { mutableStateOf<String?>(null) }
+    var openCommunityPageSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var initialOpenChatThreadId by remember { mutableStateOf<String?>(null) }
     fun fmtIsoDayMonthYear(iso: String?): String {
         if (iso.isNullOrBlank()) return ""
@@ -1271,7 +1271,6 @@ fun KruzAppRoot(
         if (activeTab != KruzTab.REELS) reelsCommentOpen = false
     }
     var selectedSquadCommunity by remember { mutableStateOf<String?>(null) }
-    var squadCommunityOpen by remember { mutableStateOf(false) }
     var showSquadSearch by remember { mutableStateOf(false) }
 
     var activeSheet by rememberSaveable(initialPreviewRoute) {
@@ -3198,7 +3197,7 @@ fun KruzAppRoot(
     val isExpanded = layoutInfo.widthClass == KruzWidthClass.EXPANDED
     val isFullBleed = activeTab == KruzTab.VIBE || activeTab == KruzTab.REELS
     val isThreadOpen = (activeTab == KruzTab.PULSE && openPulsePostId != null) ||
-        (activeTab == KruzTab.SQUADS && (openSquadPostId != null || squadEditorOpen || squadCommunityOpen))
+        (activeTab == KruzTab.SQUADS && (openSquadPostId != null || squadEditorOpen || !openCommunityPageSlug.isNullOrBlank()))
     val isChatRoomOpen = activeTab == KruzTab.CHAT && (chatRoomOpen || groupEditorOpen)
     val useFloatingChrome = isCompact && !isFullBleed && !isThreadOpen &&
         (activeTab == KruzTab.PULSE || activeTab == KruzTab.SQUADS)
@@ -4332,6 +4331,7 @@ fun KruzAppRoot(
             showProfile -> { profileInitialEdit = false; showProfile = false }
             openPulsePostId != null -> openPulsePostId = null
             openSquadPostId != null -> openSquadPostId = null
+            !openCommunityPageSlug.isNullOrBlank() -> openCommunityPageSlug = null
             drawerState.isOpen -> scope.launch { drawerState.close() }
         }
     }
@@ -5250,11 +5250,11 @@ fun KruzAppRoot(
                             initialFocusCommentId = openSquadCommentId,
                             focusCommentNonce = commentFocusNonce,
                             initialSelectedCommunity = selectedSquadCommunity,
-                            initialOpenCommunityPage = openCommunityPageSlug,
+                            openCommunitySlug = openCommunityPageSlug,
                             initialEditorMode = null,
                             rankingSignals = rankingSignals,
                             rankingEpoch = rankingEpoch,
-                            onClearInitialCommunityPage = { openCommunityPageSlug = null },
+                            onOpenCommunitySlugChange = { openCommunityPageSlug = it },
                             onOpenPost = { nextId ->
                                 openSquadPostId = nextId
                                 if (!nextId.isNullOrBlank() && !isRobolectric && KruzSupabaseClient.isSignedIn) {
@@ -5302,7 +5302,6 @@ fun KruzAppRoot(
                                 )
                             },
                             onEditorOpenChange = { squadEditorOpen = it },
-                            onCommunityOpenChange = { squadCommunityOpen = it },
                             onCreateCommunity = { form ->
                                 scope.launch {
                                     val iconUrl = form.avatarBytes?.let { KruzSupabaseClient.uploadMedia("communities", "icon.jpg", it) }
@@ -5653,6 +5652,7 @@ fun KruzAppRoot(
                                     onSelectTab = {
                                         openPulsePostId = null
                                         openSquadPostId = null
+                                        openCommunityPageSlug = null
                                         chatRoomOpen = false
                                         activeTab = it
                                     },
@@ -7010,6 +7010,7 @@ fun KruzAppRoot(
                                             showProfile = false
                                             openPulsePostId = null
                                             openSquadPostId = null
+                                            openCommunityPageSlug = null
                                             if (it != KruzTab.CHAT) chatRoomOpen = false
                                             activeTab = it
                                         },
@@ -7203,6 +7204,7 @@ fun KruzAppRoot(
                                     unavailablePostReason = null
                                     openPulsePostId = null
                                     openSquadPostId = null
+                                    openCommunityPageSlug = null
                                     openReelId = null
                                     activeTab = KruzTab.PULSE
                                 },
@@ -10628,6 +10630,7 @@ fun KruzAppRoot(
                                 showSearch = false
                                 openPulsePostId = null
                                 openSquadPostId = null
+                                openCommunityPageSlug = null
                                 if (tab != KruzTab.CHAT) chatRoomOpen = false
                                 activeTab = tab
                             },
@@ -10999,6 +11002,7 @@ fun KruzAppRoot(
                                     showSearch = false
                                     openPulsePostId = null
                                     openSquadPostId = null
+                                    openCommunityPageSlug = null
                                     if (tab != KruzTab.CHAT) chatRoomOpen = false
                                     activeTab = tab
                                 },

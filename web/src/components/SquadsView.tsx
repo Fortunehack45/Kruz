@@ -1665,7 +1665,7 @@ export function SquadsView({
                 />
               </div>
             )}
-            {comm && comm.rules.length > 0 && (
+            {comm && Array.isArray(comm.rules) && comm.rules.length > 0 && (
               <div style={{ marginTop: 10 }}>
                 <button
                   type="button"
@@ -1702,7 +1702,7 @@ export function SquadsView({
             </button>
           </div>
 
-          {communityTab === 'posts' && commFlairs.length > 0 && (
+          {communityTab === 'posts' && Array.isArray(commFlairs) && commFlairs.length > 0 && (
             <div className="h-scroll" style={{ padding: '0 16px 10px', gap: 6 }}>
               <button
                 type="button"
@@ -2038,7 +2038,7 @@ export function SquadsView({
                 </div>
               </div>
               {activeComm.description && <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>{activeComm.description}</div>}
-              {activeComm.rules.length > 0 && (
+              {Array.isArray(activeComm.rules) && activeComm.rules.length > 0 && (
                 <div>
                   <button type="button" onClick={() => setShowRulesExpanded((v) => !v)} style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
                     Rules ({activeComm.rules.length}) <CaretDown size={12} weight="bold" style={{ transform: showRulesExpanded ? 'rotate(180deg)' : 'none' }} />
