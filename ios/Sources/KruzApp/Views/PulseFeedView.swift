@@ -1035,7 +1035,13 @@ struct PulseFeedView: View {
                     }
                     Text("@\(reply.handle) · \(reply.timeAgo)").font(.system(size: 12.5)).foregroundColor(palette.inkMuted).lineLimit(1)
                 }
-                Text(reply.body).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
+                let replyBodyText = reply.linkPreview != nil ? kruzStripPreviewURL(from: reply.body, previewUrl: reply.linkPreview?.url) : reply.body
+                if !replyBodyText.isEmpty {
+                    Text(replyBodyText).font(.system(size: 14.5)).foregroundColor(palette.inkPrimary)
+                }
+                if let rlp = reply.linkPreview {
+                    KruzLinkPreviewCard(palette: palette, preview: rlp, compact: true)
+                }
                 HStack {
                     HStack(spacing: 18) {
                         Button {

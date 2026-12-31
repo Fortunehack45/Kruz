@@ -182,7 +182,7 @@ public enum KruzRustEngine {
     }
 
     public static func kzSpotPrice(sharesSupply: Double, heatScore: Double, ageHours: Double) -> Double {
-        let raw = max(kzFloor, curvePrice(sharesSupply) * heatMult(heatScore: heatScore, ageHours: ageHours))
+        let raw = max(kzFloor, 1.0 + 0.04 * sanitizeNonneg(sharesSupply))
         return (sanitizeNonneg(raw) * 100.0).rounded() / 100.0
     }
 

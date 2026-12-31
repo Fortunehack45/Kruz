@@ -960,7 +960,13 @@ struct SquadsView: View {
                         Spacer().frame(width: 24)
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(comment.body).font(.system(size: 14)).foregroundColor(palette.inkPrimary)
+                        let commentBodyText = comment.linkPreview != nil ? kruzStripPreviewURL(from: comment.body, previewUrl: comment.linkPreview?.url) : comment.body
+                        if !commentBodyText.isEmpty {
+                            Text(commentBodyText).font(.system(size: 14)).foregroundColor(palette.inkPrimary)
+                        }
+                        if let clp = comment.linkPreview {
+                            KruzLinkPreviewCard(palette: palette, preview: clp, compact: true)
+                        }
                         HStack(spacing: 16) {
                             HStack(spacing: 5) {
                                 Button {

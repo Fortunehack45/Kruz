@@ -268,10 +268,17 @@ struct ChatRichBubbleContent: View {
                 }
             }
 
-            if !message.text.isEmpty {
-                Text(message.text)
+            let cleanText = message.linkPreview != nil
+                ? kruzStripPreviewURL(from: message.text, previewUrl: message.linkPreview?.url)
+                : message.text
+            if !cleanText.isEmpty {
+                Text(cleanText)
                     .font(.system(size: 14.5))
                     .foregroundColor(isMine ? .white : palette.inkPrimary)
+            }
+            if let lp = message.linkPreview {
+                KruzLinkPreviewCard(palette: palette, preview: lp, compact: true)
+                    .frame(maxWidth: 250)
             }
         }
     }

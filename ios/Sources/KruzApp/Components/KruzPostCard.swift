@@ -141,8 +141,11 @@ struct KruzPulsePostCard: View, Equatable {
                     } else {
                         Button { onOpenPost(post.id) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                if !post.body.isEmpty {
-                                    Text(post.body)
+                                let postDisplayBody = (post.linkPreviewUrl?.isEmpty == false)
+                                    ? kruzStripPreviewURL(from: post.body, previewUrl: post.linkPreviewUrl)
+                                    : post.body
+                                if !postDisplayBody.isEmpty {
+                                    Text(postDisplayBody)
                                         .font(.system(size: 15))
                                         .foregroundColor(palette.inkPrimary)
                                         .multilineTextAlignment(.leading)

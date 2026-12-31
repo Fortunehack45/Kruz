@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { normalizeLinkPreview } from './utils/linkPreview';
 import {
   Bell,
   BookmarkSimple,
@@ -441,7 +442,7 @@ export function App() {
   const [browserUrl, setBrowserUrl] = useState<string | null>(null);
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [spaces, setSpaces] = useState<AudioSpace[]>([]);
-  const [authStage, setAuthStage] = useState<null | 'welcome' | 'login' | 'signup_1' | 'signup_2' | 'signup_3' | 'signup_4' | 'signup_5' | 'signup_6'>(() => {
+  const [authStage, setAuthStage] = useState<null | 'welcome' | 'login' | 'signup_1' | 'signup_2' | 'signup_3' | 'signup_4' | 'signup_5' | 'signup_6' | 'signup_7'>(() => {
     if (initialView === 'welcome') return 'welcome';
     if (initialView === 'login') return 'login';
     if (initialView === 'signup' || initialView === 'signup-account') return 'signup_1';
@@ -1354,6 +1355,7 @@ export function App() {
                     time: row.created_at ? new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'now',
                     mediaUrl,
                     mediaType,
+                    linkPreview: normalizeLinkPreview(row.link_preview_json),
                     isVoiceNote,
                     voiceDuration: row.voice_duration ? String(row.voice_duration) : undefined,
                     attachment: att,
@@ -2845,7 +2847,15 @@ export function App() {
   const topMarketMovers = useMemo(
     () =>
       [...marketAssets]
-        .sort((a, b) => Math.abs(b.change24hPct) + b.volumeKz * 0.01 - (Math.abs(a.change24hPct) + a.volumeKz * 0.01))
+        .sort((a, b) => {
+          const volDiff = (b.volume24hKz ?? 0) - (a.volume24hKz ?? 0);
+          if (volDiff !== 0) return volDiff;
+          const activeDiff = (b.sharesSupply > 0 ? 1 : 0) - (a.sharesSupply > 0 ? 1 : 0);
+          if (activeDiff !== 0) return activeDiff;
+          const chgDiff = Math.abs(b.change24hPct) - Math.abs(a.change24hPct);
+          if (chgDiff !== 0) return chgDiff;
+          return b.volumeKz - a.volumeKz;
+        })
         .slice(0, 3),
     [marketAssets],
   );
@@ -2855,7 +2865,11 @@ export function App() {
       {authStage && (
         <section className="desktop-auth-hero" aria-hidden="true">
           <div className="desktop-auth-hero-inner">
-            <KruzOfficialLogo size={260} radius={56} className="desktop-auth-mascot" />
+            <KruzOfficialLogo size={240} radius={52} className="desktop-auth-mascot" />
+            <div className="desktop-auth-wordmark">
+              kruz<span style={{ color: '#FF4F04' }}>.</span>
+            </div>
+            <p className="desktop-auth-tagline">Your crowd, all right here.</p>
           </div>
         </section>
       )}
@@ -3012,6 +3026,7 @@ export function App() {
             <OnboardingAuth
               initialStage={authStage}
             initialCampus={campus}
+            onStageChange={(next) => setAuthStage(next)}
             onCancelToApp={authUserId ? () => setAuthStage(null) : undefined}
             onOpenUrl={(url) => setBrowserUrl(url)}
             onComplete={(name, handle, chosenCampus, chosenAvatarUrl, isNewSignup) => {
@@ -3760,7 +3775,7 @@ export function App() {
                       }),
                     );
                   }}
-                  onAddReply={(postId, body, parentReplyId, imageUrl) => {
+                  onAddReply={(postId, body, parentReplyId, imageUrl, linkPreview) => {
                     const tempId = `r-${Date.now()}`;
                     const newEntry: PostReply = {
                       id: tempId,
@@ -3777,6 +3792,7 @@ export function App() {
                       },
                       body,
                       imageUrl,
+                      linkPreview: linkPreview ?? null,
                       timeAgo: 'now',
                       likes: 0,
                       reposts: 0,
@@ -3794,7 +3810,7 @@ export function App() {
                     if (authUserId && isUuid(postId)) {
                       const mappedParent = parentReplyId ? (tempToRealCommentIdRef.current.get(parentReplyId) || parentReplyId) : null;
                       const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
-                      void insertComment(postId, authUserId, body, resolvedParent, false, imageUrl || null).then((res) => {
+                      void insertComment(postId, authUserId, body, resolvedParent, false, imageUrl || null, linkPreview).then((res) => {
                         if (res?.id) {
                           tempToRealCommentIdRef.current.set(tempId, res.id);
                           setPosts((prev) =>
@@ -4015,7 +4031,7 @@ export function App() {
                     const target = squadPosts.find((p) => p.id === id);
                     if (target) void toggleJoinCommunityBySlug(target.community);
                   }}
-                  onAddComment={(id, body, mask, parentCommentId) => {
+                  onAddComment={(id, body, mask, parentCommentId, linkPreview) => {
                     const tempId = `sc-${Date.now()}`;
                     const isOrg = Boolean(user.subscriptionTier?.startsWith('org_') || user.avatarShape === 'square');
                     const newComment: SquadComment = {
@@ -4032,6 +4048,7 @@ export function App() {
                       campus,
                       timeAgo: 'now',
                       body,
+                      linkPreview: linkPreview ?? null,
                       score: 1,
                       anonymousMask: mask,
                     };
@@ -4067,7 +4084,7 @@ export function App() {
                     if (authUserId && isUuid(id)) {
                       const mappedParent = parentCommentId ? (tempToRealCommentIdRef.current.get(parentCommentId) || parentCommentId) : null;
                       const resolvedParent = mappedParent && isUuid(mappedParent) ? mappedParent : null;
-                      void insertComment(id, authUserId, body, resolvedParent, mask).then((res) => {
+                      void insertComment(id, authUserId, body, resolvedParent, mask, null, linkPreview).then((res) => {
                         if (res?.id) {
                           tempToRealCommentIdRef.current.set(tempId, res.id);
                           setSquadPosts((prev) =>
@@ -4536,6 +4553,7 @@ export function App() {
                   servers={servers}
                   isLoading={isHydratingFeed}
                   initialThreadId={chatInitialThreadId}
+                  onOpenUrl={(url) => setBrowserUrl(url)}
                   onLoadOlderMessages={async (threadId: string) => {
                     if (!authUserId || !isUuid(threadId)) return false;
                     const targetThread = threadsRef.current.find((t) => t.id === threadId);
@@ -4847,7 +4865,7 @@ export function App() {
                     void hydrateLiveData(authUserId);
                     showToast(`Started chat with ${peer?.name || dName}`);
                   }}
-                  onSendMessage={(threadId, text, replyTo) => {
+                  onSendMessage={(threadId, text, replyTo, linkPreview) => {
                     const msgId = `m-${Date.now()}`;
                     const targetThread = threads.find((t) => t.id === threadId);
                     if (authUserId) {
@@ -4861,7 +4879,7 @@ export function App() {
                           showToast('Message could not be sent. Please try again.');
                           return;
                         }
-                        const res = await sendMessage(targetConvId, authUserId, text, null, { replyToId: replyTo?.messageId || null });
+                        const res = await sendMessage(targetConvId, authUserId, text, null, { replyToId: replyTo?.messageId || null, linkPreview: linkPreview ?? null });
                         if (res?.id) {
                           setThreads((prev) =>
                             prev.map((t) =>
@@ -4894,6 +4912,7 @@ export function App() {
                                   senderAffiliatedOrg: user.affiliatedOrg,
                                   senderAffiliatedOrgAvatarUrl: user.affiliatedOrgAvatarUrl,
                                   text,
+                                  linkPreview: linkPreview ?? null,
                                   time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                                   replyTo,
                                   status: 'sent',
@@ -7030,8 +7049,28 @@ export function App() {
                 </button>
               </div>
               {topMarketMovers.map((asset) => {
-                const spot = kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
-                const up = asset.change24hPct >= 0;
+                const spot = asset.spotKz != null && Number.isFinite(asset.spotKz)
+                  ? asset.spotKz
+                  : kzSpotPrice(asset.sharesSupply, asset.heatScore, asset.ageHours);
+                const chg = Number(asset.change24hPct || 0);
+                const isFlat = Math.abs(chg) < 0.05;
+                const up = chg > 0;
+                const vol24 = Number(asset.volume24hKz || 0);
+                const pts = Array.isArray(asset.sparkline) ? asset.sparkline.filter((n) => Number.isFinite(n)) : [];
+                let sparkPath = '';
+                if (pts.length >= 2) {
+                  const minP = Math.min(...pts);
+                  const maxP = Math.max(...pts);
+                  const span = maxP - minP;
+                  sparkPath = pts
+                    .map((p, idx) => {
+                      const x = (idx / (pts.length - 1)) * 44;
+                      const y = span < 0.0001 ? 10 : 18 - ((p - minP) / span) * 16;
+                      return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+                    })
+                    .join(' ');
+                }
+                const deltaColor = isFlat ? 'var(--ink-muted)' : up ? 'var(--emerald)' : 'var(--crimson, var(--danger, #FF453A))';
                 return (
                   <button
                     key={asset.id}
@@ -7039,18 +7078,37 @@ export function App() {
                     className="desktop-market-row"
                     onClick={() => setOpenMarketAssetId(asset.id)}
                   >
+                    <Avatar
+                      initials={asset.authorInitials || (asset.authorName || asset.authorHandle || 'K').slice(0, 2).toUpperCase()}
+                      color={asset.authorColor || '#2E323B'}
+                      src={asset.authorAvatarUrl}
+                      shape={asset.authorIsSquare ? 'square' : 'circle'}
+                      size={32}
+                    />
                     <span style={{ minWidth: 0, textAlign: 'left', flex: 1 }}>
                       <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--ink-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {asset.authorName || asset.authorHandle}
                       </strong>
                       <span style={{ display: 'block', fontSize: 11.5, color: 'var(--ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        @{asset.authorHandle}
+                        {vol24 > 0 ? `@${asset.authorHandle} · ${vol24.toFixed(1)} KZ 24h` : `@${asset.authorHandle}`}
                       </span>
                     </span>
+                    {sparkPath && (
+                      <svg width="44" height="20" viewBox="0 0 44 20" aria-hidden="true" style={{ flexShrink: 0, overflow: 'visible' }}>
+                        <path
+                          d={sparkPath}
+                          fill="none"
+                          stroke={isFlat ? 'var(--ink-muted)' : up ? 'var(--emerald)' : 'var(--crimson, #FF453A)'}
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    )}
                     <span style={{ textAlign: 'right', flexShrink: 0 }}>
                       <strong style={{ display: 'block', fontSize: 13, color: 'var(--ink-primary)' }}>{spot.toFixed(2)} KZ</strong>
-                      <span style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: up ? 'var(--emerald)' : 'var(--danger)' }}>
-                        {up ? '+' : ''}{asset.change24hPct.toFixed(1)}%
+                      <span style={{ display: 'block', fontSize: 11.5, fontWeight: 700, color: deltaColor }}>
+                        {up ? '+' : ''}{chg.toFixed(1)}%
                       </span>
                     </span>
                   </button>

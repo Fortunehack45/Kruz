@@ -37,6 +37,7 @@ import { Avatar } from './Avatar';
 import { KruzMoreMenu } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripPreviewUrlFromText, type LinkPreviewData } from '../utils/linkPreview';
 import { EmbeddedQuoteCard, PulsePostCard, RepostedCommentCard } from './PulsePostCard';
 import { PulsePostSkeleton } from './KruzSkeleton';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
@@ -101,7 +102,7 @@ interface PulseFeedViewProps {
   onQuoteReply?: (post: PulsePost, reply: PostReply) => void;
   onShareReply?: (post: PulsePost, reply: PostReply) => void;
   onVotePoll: (postId: string, optionId: string) => void;
-  onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string) => void;
+  onAddReply: (postId: string, body: string, parentReplyId?: string, imageUrl?: string, linkPreview?: LinkPreviewData | null) => void;
   onDeleteReply?: (postId: string, replyId: string, body: string) => void;
   onAppendToThread?: (rootPostId: string, lastPostId: string, nextPosition: number, body: string) => void;
   onOpenPostMarket?: (post: PulsePost) => void;
@@ -219,7 +220,29 @@ export function PulseFeedView({
   const [quickDraft, setQuickDraft] = useState('');
   const [replyText, setReplyText] = useState('');
   const [replyImage, setReplyImage] = useState<string | null>(null);
+  const [replyLinkPreview, setReplyLinkPreview] = useState<LinkPreviewData | null>(null);
+  const [replyFetchingPreview, setReplyFetchingPreview] = useState(false);
+  const [replyDismissedUrls, setReplyDismissedUrls] = useState<Set<string>>(() => new Set());
   const [replyTarget, setReplyTarget] = useState<{ id: string; handle: string } | null>(null);
+  useEffect(() => {
+    const detected = extractFirstUrl(replyText);
+    if (!detected || !shouldAutoFetchPreview(detected) || replyDismissedUrls.has(detected)) {
+      if (!detected) setReplyLinkPreview(null);
+      return;
+    }
+    if (replyLinkPreview?.url === detected) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      setReplyFetchingPreview(true);
+      void fetchLinkPreviewClient(detected, ctrl.signal)
+        .then((res) => { if (res) setReplyLinkPreview(res); })
+        .finally(() => setReplyFetchingPreview(false));
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [replyDismissedUrls, replyLinkPreview?.url, replyText]);
   const [focusedReplyId, setFocusedReplyId] = useState<string | null>(initialFocusedReplyId);
   const [expandedAncestorsForId, setExpandedAncestorsForId] = useState<string | null>(null);
   const [expandedReplyIds, setExpandedReplyIds] = useState<Record<string, boolean>>({});
@@ -678,9 +701,11 @@ export function PulseFeedView({
           return next;
         });
       }
-      onAddReply(activePost.id, replyText.trim(), parentId, replyImage || undefined);
+      onAddReply(activePost.id, replyText.trim(), parentId, replyImage || undefined, replyLinkPreview);
       setReplyText('');
       setReplyImage(null);
+      setReplyLinkPreview(null);
+      setReplyDismissedUrls(new Set());
       setReplyTarget(null);
     };
 
@@ -834,9 +859,19 @@ export function PulseFeedView({
                 ariaLabel="Reply options"
               />
             </div>
-            <p className="t-body" style={{ fontSize: 14.5, lineHeight: 1.44, marginBottom: reply.imageUrl ? 8 : 6 }}>
-              <RichText text={reply.body} onHashtagClick={(t) => onToast(`#${t}`)} />
-            </p>
+            {(() => {
+              const rBody = reply.linkPreview ? stripPreviewUrlFromText(reply.body, reply.linkPreview) : reply.body;
+              return rBody ? (
+                <p className="t-body" style={{ fontSize: 14.5, lineHeight: 1.44, marginBottom: reply.imageUrl || reply.linkPreview ? 6 : 6 }}>
+                  <RichText text={rBody} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+                </p>
+              ) : null;
+            })()}
+            {reply.linkPreview && (
+              <div style={{ marginBottom: 8 }} onClick={(e) => e.stopPropagation()}>
+                <LinkPreviewCard preview={reply.linkPreview} onOpen={onOpenUrl} compact />
+              </div>
+            )}
             {reply.imageUrl && (
               <div className="x-media-frame" style={{ marginTop: 2, marginBottom: 8 }}>
                 <img src={reply.imageUrl} alt="" />
@@ -1279,13 +1314,23 @@ export function PulseFeedView({
               </div>
             )}
 
-            <p style={{ margin: 0, fontSize: 17, lineHeight: 1.48, color: 'var(--ink-primary)', wordBreak: 'break-word' }}>
-              <RichText text={focalBody} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
-            </p>
-
-            {!focalReply && activePost.linkPreview && !activePost.quotedPost && (
-              <LinkPreviewCard preview={activePost.linkPreview} onOpen={onOpenUrl} />
-            )}
+            {(() => {
+              const showFocalPreview = !focalReply && Boolean(activePost.linkPreview) && !activePost.quotedPost;
+              const activePreview = focalReply ? focalReply.linkPreview : (showFocalPreview ? activePost.linkPreview : null);
+              const displayFocalBody = activePreview ? stripPreviewUrlFromText(focalBody, activePreview) : focalBody;
+              return (
+                <>
+                  {displayFocalBody ? (
+                    <p style={{ margin: 0, fontSize: 17, lineHeight: 1.48, color: 'var(--ink-primary)', wordBreak: 'break-word' }}>
+                      <RichText text={displayFocalBody} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+                    </p>
+                  ) : null}
+                  {activePreview && (
+                    <LinkPreviewCard preview={activePreview} onOpen={onOpenUrl} />
+                  )}
+                </>
+              );
+            })()}
 
             {!focalReply && activePost.mediaItems?.length ? (
               <div style={{ margin: '2px 0' }}>
@@ -1525,11 +1570,16 @@ export function PulseFeedView({
                         )}
                         <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>@{child.author.handle} · {child.timeAgo}</span>
                       </div>
-                      {child.body && (
-                        <p className="t-body" style={{ marginTop: 4 }}>
-                          <RichText text={child.body} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
-                        </p>
-                      )}
+                      {(() => {
+                        const childBody = child.linkPreview && !child.quotedPost
+                          ? stripPreviewUrlFromText(child.body, child.linkPreview)
+                          : child.body;
+                        return childBody ? (
+                          <p className="t-body" style={{ marginTop: 4 }}>
+                            <RichText text={childBody} onHashtagClick={(t) => onToast(`#${t}`)} onUrlClick={onOpenUrl} />
+                          </p>
+                        ) : null;
+                      })()}
                       {child.linkPreview && !child.quotedPost && (
                         <LinkPreviewCard preview={child.linkPreview} onOpen={onOpenUrl} compact />
                       )}
@@ -1705,6 +1755,27 @@ export function PulseFeedView({
               <button onClick={() => setReplyTarget(null)} style={{ color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center' }} aria-label="Reset reply target">
                 <X size={13} weight="bold" />
               </button>
+            </div>
+          )}
+          {replyFetchingPreview && !replyLinkPreview && (
+            <div style={{ paddingLeft: 44, fontSize: 11.5, color: 'var(--ink-muted)' }}>Loading link preview...</div>
+          )}
+          {replyLinkPreview && (
+            <div style={{ paddingLeft: 44 }}>
+              <LinkPreviewCard
+                preview={replyLinkPreview}
+                compact
+                onRemove={() => {
+                  const typed = extractFirstUrl(replyText);
+                  setReplyDismissedUrls((prev) => {
+                    const next = new Set(prev);
+                    next.add(replyLinkPreview.url);
+                    if (typed) next.add(typed);
+                    return next;
+                  });
+                  setReplyLinkPreview(null);
+                }}
+              />
             </div>
           )}
           {replyImage && (

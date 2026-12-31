@@ -241,7 +241,7 @@ public enum KruzSupabaseDataService {
             let inList = postIds.joined(separator: ",")
             let cRows = await client.fetchTable(
                 "post_comments",
-                query: "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=in.(\(inList))&order=created_at.asc"
+                query: "select=id,post_id,parent_comment_id,author_id,body,media_url,link_preview_json,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=in.(\(inList))&order=created_at.asc"
             )
             commentsByPostId = Dictionary(grouping: cRows, by: { optStr($0, "post_id") ?? "" })
         }
@@ -489,19 +489,21 @@ public enum KruzSupabaseDataService {
         let ticker = optStr(row, "cashtag")
         if let ticker, !ticker.isEmpty {
             let price = KruzRustEngine.kzSpotPrice(
-                sharesSupply: optDouble(row, "shares_supply", fallback: 1),
+                sharesSupply: optDouble(row, "shares_supply", fallback: 0),
                 heatScore: optDouble(row, "likes_count"),
                 ageHours: 1
             )
+            let changePct = optDouble(row, "change_24h_pct", fallback: 0.0)
+            let rawSpark = (row["sparkline_json"] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
             cashtag = PulseCashtag(
                 symbol: ticker,
                 label: ticker,
                 priceNgn: Int(price * 100),
                 price: String(format: "%.2f KZ", price),
-                change: "+4.2%",
-                changePct: 4.2,
-                positive: true,
-                points: [0.35, 0.42, 0.4, 0.56, 0.64, 0.78]
+                change: String(format: "%@%.1f%%", changePct >= 0 ? "+" : "", changePct),
+                changePct: changePct,
+                positive: changePct >= 0,
+                points: rawSpark
             )
         }
 
@@ -680,7 +682,8 @@ public enum KruzSupabaseDataService {
                 likes: optInt(row, "likes_count"),
                 reposts: optInt(row, "reposts_count"),
                 quotes: optInt(row, "quotes_count"),
-                bookmarks: optInt(row, "bookmarks_count")
+                bookmarks: optInt(row, "bookmarks_count"),
+                linkPreview: KruzLinkPreviewData.fromJSON(row["link_preview_json"] as? [String: Any])
             )
             return (optStr(row, "parent_comment_id"), item)
         }
@@ -731,6 +734,7 @@ public enum KruzSupabaseDataService {
                 campus: postCampus,
                 timeAgo: relativeTime(from: optStr(c, "created_at")),
                 body: optStr(c, "body") ?? "",
+                linkPreview: KruzLinkPreviewData.fromJSON(c["link_preview_json"] as? [String: Any]),
                 score: optInt(c, "likes_count"),
                 reposts: optInt(c, "reposts_count"),
                 quotes: optInt(c, "quotes_count"),
@@ -1497,6 +1501,7 @@ public enum KruzSupabaseDataService {
             voiceDuration: optStr(m, "voice_duration"),
             mediaUrl: optStr(m, "media_url"),
             mediaType: mediaType,
+            linkPreview: mediaType == "system" || optStr(m, "unsent_at") != nil ? nil : KruzLinkPreviewData.fromJSON(m["link_preview_json"] as? [String: Any]),
             attachment: att,
             replyTo: replyRef,
             storyReply: storyReply,

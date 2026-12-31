@@ -235,20 +235,26 @@ export type AuthStage =
 export function OnboardingAuth({
   initialStage = 'welcome',
   initialCampus = 'Lagos',
+  onStageChange,
   onCancelToApp,
   onComplete,
   onOpenUrl: _onOpenUrl,
 }: {
   initialStage?: AuthStage;
   initialCampus?: string;
+  onStageChange?: (stage: AuthStage) => void;
   onCancelToApp?: () => void;
   onComplete: (name: string, handle: string, campus: string, avatarUrl: string, isNewSignup: boolean) => void;
   onOpenUrl?: (url: string) => void;
 }) {
-  const [stage, setStage] = useState<AuthStage>(initialStage);
+  const [stage, setStageState] = useState<AuthStage>(initialStage);
+  const setStage = (next: AuthStage) => {
+    setStageState(next);
+    onStageChange?.(next);
+  };
   const [introP, setIntroP] = useState(0);
   useEffect(() => {
-    setStage(initialStage);
+    setStageState(initialStage);
   }, [initialStage]);
 
   useEffect(() => {
@@ -491,9 +497,10 @@ export function OnboardingAuth({
     transition: 'border-color 0.14s',
   });
 
-  const primaryBtn = (label: string, onClick: () => void, enabled = true) => (
+  const primaryBtn = (label: string, onClick: () => void, enabled = true, type: 'button' | 'submit' = 'button') => (
     <button
-      onClick={onClick}
+      type={type}
+      onClick={type === 'submit' ? undefined : onClick}
       disabled={!enabled}
       style={{
         width: '100%',
@@ -700,12 +707,21 @@ export function OnboardingAuth({
 
         <div className="auth-welcome-actions" style={{ position: 'absolute', left: 0, right: 0, bottom: 0, padding: '0 24px 28px', zIndex: 3, display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', opacity: ctaAlpha }}>
           <button
+            type="button"
+            className="auth-welcome-primary-btn"
             onClick={() => setStage('signup_1')}
             style={{ width: '100%', height: 52, borderRadius: 999, background: '#FFFFFF', color: '#000000', fontWeight: 800, fontSize: 16, border: 'none', cursor: 'pointer' }}
           >
             Get Started
           </button>
-          <button onClick={() => setStage('login')} style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.9)', background: 'none', border: 'none', cursor: 'pointer' }}>
+          <button
+            type="button"
+            className="auth-welcome-secondary-btn"
+            onClick={() => setStage('login')}
+          >
+            Log in
+          </button>
+          <button type="button" className="auth-welcome-mobile-login-link" onClick={() => setStage('login')} style={{ fontSize: 13.5, color: 'rgba(255,255,255,0.9)', background: 'none', border: 'none', cursor: 'pointer' }}>
             Already have an account? <strong style={{ color: '#FFFFFF', textDecoration: 'underline' }}>Log in</strong>
           </button>
         </div>
@@ -716,149 +732,163 @@ export function OnboardingAuth({
   // --- LOGIN ---
   if (stage === 'login') {
     const canLogin = loginId.trim().length >= 2 && loginPw.length >= 4;
+    const handleLoginSubmit = async () => {
+      if (loginBusy || !canLogin) return;
+      const rawId = loginId.trim();
+      const isPhone = looksLikePhoneNumber(rawId);
+      if (!isPhone && !rawId.includes('@')) {
+        setLoginErr('Enter your email address or phone number.');
+        return;
+      }
+      if (loginPw.length < 6) {
+        setLoginErr('Password must be at least 6 characters.');
+        return;
+      }
+      setLoginBusy(true);
+      setLoginErr(null);
+      try {
+        let uid: string | undefined;
+        if (isPhone) {
+          const res = await signInWithPhoneWeb({ phone: rawId, dial_code: dialCode, password: loginPw });
+          if (!res.ok) {
+            setLoginErr(res.error || 'Incorrect phone number or password.');
+            return;
+          }
+          uid = (res.user as { id?: string } | undefined)?.id;
+        } else {
+          const { data, error } = await supabase.auth.signInWithPassword({ email: rawId, password: loginPw });
+          if (error) {
+            setLoginErr(friendlyError(error, 'Unable to log in right now.'));
+            return;
+          }
+          uid = data.user?.id;
+        }
+        const { data: prof } = uid
+          ? await supabase.from('profiles').select('display_name, handle, campus, avatar_url').eq('id', uid).maybeSingle()
+          : { data: null };
+        onComplete(
+          String(prof?.display_name || 'Kruz User').slice(0, 50),
+          String(prof?.handle || rawId.split('@')[0] || 'kruz_user'),
+          String(prof?.campus || hub),
+          String(prof?.avatar_url || ''),
+          false,
+        );
+      } catch (err) {
+        setLoginErr(friendlyError(err, 'Unable to log in right now.'));
+      } finally {
+        setLoginBusy(false);
+      }
+    };
     return (
-      <div className="auth-step-container" style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '28px 24px 24px' }}>
-        <div style={{ height: 48, position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <button className="top-circle-btn" onClick={() => (onCancelToApp ? onCancelToApp() : setStage('welcome'))} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
+      <div className="auth-step-container" style={{ position: 'absolute', inset: 0, zIndex: 120, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column', padding: '24px 24px 20px' }}>
+        <div style={{ height: 48, flexShrink: 0, position: 'relative', display: 'flex', alignItems: 'center' }}>
+          <button type="button" className="top-circle-btn" onClick={() => (onCancelToApp ? onCancelToApp() : setStage('welcome'))} aria-label="Back"><ArrowLeft size={16} weight="bold" /></button>
           <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)' }}>
             <KruzOfficialLogo size={34} radius={9} />
           </div>
         </div>
 
-        <div style={{ flex: 1, overflowY: 'auto' }}>
-          <h1 style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.9px', margin: '26px 0 5px', color: 'var(--ink-primary)' }}>Welcome back</h1>
-          <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 28px' }}>Pick up right where you left off.</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleLoginSubmit();
+          }}
+          style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+        >
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 12 }}>
+            <h1 style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.9px', margin: '20px 0 5px', color: 'var(--ink-primary)' }}>Welcome back</h1>
+            <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 24px' }}>Pick up right where you left off.</p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={fieldStyle('loginId')}>
-              <input
-                value={loginId}
-                onChange={(e) => { setLoginId(e.target.value); setLoginErr(null); setForgotSent(false); }}
-                onFocus={() => setFocusedField('loginId')}
-                onBlur={() => setFocusedField(null)}
-                placeholder="Email, phone, or @username"
-                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
-              />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={fieldStyle('loginId')}>
+                <input
+                  value={loginId}
+                  onChange={(e) => { setLoginId(e.target.value); setLoginErr(null); setForgotSent(false); }}
+                  onFocus={() => setFocusedField('loginId')}
+                  onBlur={() => setFocusedField(null)}
+                  placeholder="Email, phone, or @username"
+                  autoComplete="username"
+                  style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+                />
+              </div>
+              <div style={fieldStyle('loginPw')}>
+                <input
+                  type={loginShowPw ? 'text' : 'password'}
+                  value={loginPw}
+                  onChange={(e) => { setLoginPw(e.target.value); setLoginErr(null); }}
+                  onFocus={() => setFocusedField('loginPw')}
+                  onBlur={() => setFocusedField(null)}
+                  placeholder="Password"
+                  autoComplete="current-password"
+                  style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setLoginShowPw((v) => !v)}
+                  aria-label={loginShowPw ? 'Hide password' : 'Show password'}
+                  style={{ color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}
+                >
+                  {loginShowPw ? <EyeSlash size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
             </div>
-            <div style={fieldStyle('loginPw')}>
-              <input
-                type={loginShowPw ? 'text' : 'password'}
-                value={loginPw}
-                onChange={(e) => { setLoginPw(e.target.value); setLoginErr(null); }}
-                onFocus={() => setFocusedField('loginPw')}
-                onBlur={() => setFocusedField(null)}
-                placeholder="Password"
-                style={{ width: '100%', background: 'none', border: 'none', outline: 'none', color: 'var(--ink-primary)', fontSize: 15 }}
-              />
+
+            {loginErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>{loginErr}</div>}
+
+            <div style={{ textAlign: 'right', margin: '12px 0 20px' }}>
               <button
-                onClick={() => setLoginShowPw((v) => !v)}
-                aria-label={loginShowPw ? 'Hide password' : 'Show password'}
-                style={{ color: 'var(--ink-muted)', display: 'flex', alignItems: 'center', background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}
+                type="button"
+                onClick={async () => {
+                  const email = loginId.trim();
+                  if (!email.includes('@')) {
+                    setLoginErr('Enter your account email to receive a reset link.');
+                    return;
+                  }
+                  const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                    redirectTo: 'https://app.kruzsocial.xyz?reset_password=1',
+                  });
+                  if (error) setLoginErr(friendlyError(error, 'Could not send reset link.'));
+                  else setForgotSent(true);
+                }}
+                style={{ color: forgotSent ? '#10B981' : '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
               >
-                {loginShowPw ? <EyeSlash size={18} /> : <Eye size={18} />}
+                {forgotSent ? 'Reset link sent' : 'Forgot password?'}
+              </button>
+            </div>
+
+            {primaryBtn(loginBusy ? 'Signing in...' : 'Log in', () => { void handleLoginSubmit(); }, canLogin && !loginBusy, 'submit')}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '22px 0 16px', color: 'var(--ink-muted)', fontSize: 12, fontWeight: 500 }}>
+              <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
+              or continue with
+              <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setLoginErr('Continue with Google is currently unavailable. Please sign in with your phone number or email.')}
+                style={{ height: 48, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', opacity: 0.52, cursor: 'not-allowed' }}
+              >
+                <GoogleLogoMark />
+                Google
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoginErr('Sign in with Apple is coming soon.')}
+                style={{ height: 48, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
+              >
+                <AppleLogoMark />
+                Apple
               </button>
             </div>
           </div>
 
-          {loginErr && <div style={{ color: '#FF4F04', fontSize: 12.5, marginTop: 8 }}>{loginErr}</div>}
-
-          <div style={{ textAlign: 'right', margin: '12px 0 20px' }}>
-            <button
-              onClick={async () => {
-                const email = loginId.trim();
-                if (!email.includes('@')) {
-                  setLoginErr('Enter your account email to receive a reset link.');
-                  return;
-                }
-                const { error } = await supabase.auth.resetPasswordForEmail(email, {
-                  redirectTo: 'https://app.kruzsocial.xyz?reset_password=1',
-                });
-                if (error) setLoginErr(friendlyError(error, 'Could not send reset link.'));
-                else setForgotSent(true);
-              }}
-              style={{ color: forgotSent ? '#10B981' : '#FF4F04', fontSize: 13, fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer' }}
-            >
-              {forgotSent ? 'Reset link sent' : 'Forgot password?'}
-            </button>
+          <div style={{ flexShrink: 0, textAlign: 'center', paddingTop: 12, borderTop: '1px solid var(--border-hairline)', fontSize: 13.5, color: 'var(--ink-muted)' }}>
+            Don&apos;t have an account?{' '}
+            <button type="button" onClick={() => setStage('signup_1')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Sign up</button>
           </div>
-
-          {primaryBtn(loginBusy ? 'Signing in...' : 'Log in', async () => {
-            if (loginBusy) return;
-            const rawId = loginId.trim();
-            const isPhone = looksLikePhoneNumber(rawId);
-            if (!isPhone && !rawId.includes('@')) {
-              setLoginErr('Enter your email address or phone number.');
-              return;
-            }
-            if (loginPw.length < 6) {
-              setLoginErr('Password must be at least 6 characters.');
-              return;
-            }
-            setLoginBusy(true);
-            setLoginErr(null);
-            try {
-              let uid: string | undefined;
-              if (isPhone) {
-                const res = await signInWithPhoneWeb({ phone: rawId, dial_code: dialCode, password: loginPw });
-                if (!res.ok) {
-                  setLoginErr(res.error || 'Incorrect phone number or password.');
-                  return;
-                }
-                uid = (res.user as { id?: string } | undefined)?.id;
-              } else {
-                const { data, error } = await supabase.auth.signInWithPassword({ email: rawId, password: loginPw });
-                if (error) {
-                  setLoginErr(friendlyError(error, 'Unable to log in right now.'));
-                  return;
-                }
-                uid = data.user?.id;
-              }
-              const { data: prof } = uid
-                ? await supabase.from('profiles').select('display_name, handle, campus, avatar_url').eq('id', uid).maybeSingle()
-                : { data: null };
-              onComplete(
-                String(prof?.display_name || 'Kruz User').slice(0, 50),
-                String(prof?.handle || rawId.split('@')[0] || 'kruz_user'),
-                String(prof?.campus || hub),
-                String(prof?.avatar_url || ''),
-                false,
-              );
-            } catch (err) {
-              setLoginErr(friendlyError(err, 'Unable to log in right now.'));
-            } finally {
-              setLoginBusy(false);
-            }
-          }, canLogin && !loginBusy)}
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '24px 0 16px', color: 'var(--ink-muted)', fontSize: 12, fontWeight: 500 }}>
-            <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
-            or continue with
-            <div style={{ flex: 1, height: 1, background: 'var(--border-hairline)' }} />
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <button
-              type="button"
-              onClick={() => setLoginErr('Continue with Google is currently unavailable. Please sign in with your phone number or email.')}
-              style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', opacity: 0.52, cursor: 'not-allowed' }}
-            >
-              <GoogleLogoMark />
-              Google
-            </button>
-            <button
-              onClick={() => setLoginErr('Sign in with Apple is coming soon.')}
-              style={{ height: 50, borderRadius: 999, background: 'var(--bg-subtle)', border: '1px solid var(--border-hairline)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 9, fontWeight: 600, fontSize: 14.5, color: 'var(--ink-primary)', cursor: 'pointer' }}
-            >
-              <AppleLogoMark />
-              Apple
-            </button>
-          </div>
-        </div>
-
-        <div style={{ textAlign: 'center', paddingTop: 14, fontSize: 13.5, color: 'var(--ink-muted)' }}>
-          Don&apos;t have an account?{' '}
-          <button onClick={() => setStage('signup_1')} style={{ color: '#FF4F04', fontWeight: 700, background: 'none', border: 'none', cursor: 'pointer' }}>Sign up</button>
-        </div>
+        </form>
       </div>
     );
   }
@@ -1138,7 +1168,7 @@ export function OnboardingAuth({
       {/* Step 2: Password */}
       {step === 2 && (
         <>
-          <div style={{ flex: 1 }}>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 12 }}>
             <h1 style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.8px', margin: '0 0 4px', color: 'var(--ink-primary)' }}>You&apos;ll need a password</h1>
             <p style={{ fontSize: 14, color: 'var(--ink-muted)', margin: '0 0 24px' }}>Make sure it&apos;s 8 characters or more.</p>
 

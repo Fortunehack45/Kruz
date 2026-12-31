@@ -411,6 +411,7 @@ public struct PulseReplyItem: Identifiable, Hashable {
     public var bookmarks: Int = 0
     public var bookmarked: Bool = false
     public var mediaItems: [PostMediaItem] = []
+    public var linkPreview: KruzLinkPreviewData? = nil
     public var views: Int = 0
     public var replies: [PulseReplyItem] = []
     public var editedAt: String? = nil
@@ -514,6 +515,7 @@ public struct SquadCommentItem: Identifiable, Hashable {
     public let campus: String
     public let timeAgo: String
     public var body: String
+    public var linkPreview: KruzLinkPreviewData? = nil
     public var score: Int
     public var userVote: Int = 0
     public var liked: Bool = false
@@ -1075,6 +1077,7 @@ public struct ChatMessageItem: Identifiable, Hashable {
     public var voiceDuration: String? = nil
     public var mediaUrl: String? = nil
     public var mediaType: String? = nil
+    public var linkPreview: KruzLinkPreviewData? = nil
     public var attachment: ChatAttachment? = nil
     public var reactions: [String] = []
     public var discordReactions: [ChatReactionItem] = []

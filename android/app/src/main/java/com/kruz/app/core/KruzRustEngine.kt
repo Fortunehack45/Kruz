@@ -222,40 +222,32 @@ object KruzRustEngine {
     fun version(): Int = if (isNativeLoaded) nativeEngineVersion() else 170
 
     fun kzSpotPrice(sharesSupply: Double, heatScore: Int, ageHours: Double): Double {
-        if (isNativeLoaded) {
-            return (nativeKzSpotPriceF64(sharesSupply, heatScore.toDouble(), ageHours) * 100.0).roundToLong() / 100.0
-        }
-        return (curvePrice(sharesSupply) * heatMult(heatScore, ageHours)).coerceAtLeast(KZ_FLOOR).let { (it * 100.0).roundToLong() / 100.0 }
+        val s = if (sharesSupply.isFinite() && sharesSupply > 0.0) sharesSupply else 0.0
+        val spot = (1.0 + 0.04 * s).coerceAtLeast(KZ_FLOOR)
+        return (spot * 100.0).roundToLong() / 100.0
     }
 
     fun kzBuyShares(sharesSupply: Double, spendKz: Double, heatScore: Int, ageHours: Double, feeBps: Long = 300L): Double {
-        val feeFrac = (feeBps.toDouble() / 10_000.0).coerceIn(0.0, 1.0)
-        if (isNativeLoaded) {
-            return floor(nativeKzBuySharesF64(sharesSupply, spendKz, heatScore.toDouble(), ageHours, feeFrac) * 100.0) / 100.0
-        }
-        val net = spendKz * (1.0 - feeFrac)
-        if (net <= 0.0) return 0.0
-        return floor(buySharesNewton(sharesSupply, net, heatMult(heatScore, ageHours)) * 100.0) / 100.0
+        return floor(kzBuySharesExact(sharesSupply, spendKz, heatScore, ageHours, feeBps) * 100.0) / 100.0
     }
 
     fun kzBuySharesExact(sharesSupply: Double, spendKz: Double, heatScore: Int, ageHours: Double, feeBps: Long = 300L): Double {
         val feeFrac = (feeBps.toDouble() / 10_000.0).coerceIn(0.0, 1.0)
-        if (isNativeLoaded) {
-            return nativeKzBuySharesF64(sharesSupply, spendKz, heatScore.toDouble(), ageHours, feeFrac)
-        }
-        val net = spendKz * (1.0 - feeFrac)
-        return buySharesNewton(sharesSupply, net, heatMult(heatScore, ageHours))
+        val s = if (sharesSupply.isFinite() && sharesSupply > 0.0) sharesSupply else 0.0
+        val spend = if (spendKz.isFinite() && spendKz > 0.0) spendKz else 0.0
+        val net = spend * (1.0 - feeFrac)
+        if (net <= 0.0) return 0.0
+        val b = 1.0 + 0.04 * s
+        return ((-b + kotlin.math.sqrt(b * b + 0.08 * net)) / 0.04).coerceAtLeast(0.0)
     }
 
     fun kzSellProceeds(sharesSupply: Double, sellShares: Double, heatScore: Int, ageHours: Double, feeBps: Long = 300L): Double {
         val feeFrac = (feeBps.toDouble() / 10_000.0).coerceIn(0.0, 1.0)
-        if (isNativeLoaded) {
-            return (nativeKzSellProceedsF64(sharesSupply, sellShares, heatScore.toDouble(), ageHours, feeFrac) * 100.0).roundToLong() / 100.0
-        }
-        val qty = sellShares.coerceIn(0.0, sharesSupply.coerceAtLeast(0.0))
+        val s0 = if (sharesSupply.isFinite() && sharesSupply > 0.0) sharesSupply else 0.0
+        val qty = if (sellShares.isFinite()) sellShares.coerceIn(0.0, s0) else 0.0
         if (qty <= 0.0) return 0.0
-        val hm = heatMult(heatScore, ageHours)
-        val gross = ((curveIntegral(sharesSupply) - curveIntegral(sharesSupply - qty)) * hm).coerceAtLeast(qty * KZ_FLOOR)
+        val nextS = (s0 - qty).coerceAtLeast(0.0)
+        val gross = qty * (1.0 + 0.04 * nextS) + 0.02 * qty * qty
         return (gross * (1.0 - feeFrac) * 100.0).roundToLong() / 100.0
     }
 

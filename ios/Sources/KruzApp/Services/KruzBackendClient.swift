@@ -1174,7 +1174,7 @@ public final class KruzBackendClient {
         await callRPC("set_squad_vote", body: ["p_post_id": postId, "p_direction": max(-1, min(1, direction))])
     }
 
-    public func insertComment(postId: String, body: String, parentId: String? = nil, anonymousMask: Bool = false) async -> [String: Any]? {
+    public func insertComment(postId: String, body: String, parentId: String? = nil, anonymousMask: Bool = false, linkPreview: [String: Any]? = nil) async -> [String: Any]? {
         guard let uid = currentUserId, !uid.isEmpty else { return nil }
         var payload: [String: Any] = [
             "post_id": postId,
@@ -1183,6 +1183,7 @@ public final class KruzBackendClient {
             "anonymous_mask": anonymousMask,
         ]
         if let parentId, !parentId.isEmpty { payload["parent_comment_id"] = parentId }
+        if let linkPreview { payload["link_preview_json"] = linkPreview }
         return await insertRow("post_comments", payload: payload)
     }
 
@@ -1391,7 +1392,7 @@ public final class KruzBackendClient {
         async let pRows = fetchTable("posts", query: "select=*,author:profiles!posts_author_id_fkey(*)&id=eq.\(postId)&status=eq.published&deleted_at=is.null&limit=1")
         async let cRows = fetchTable(
             "post_comments",
-            query: "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=eq.\(postId)&deleted_at=is.null&order=created_at.asc"
+            query: "select=id,post_id,parent_comment_id,author_id,body,media_url,link_preview_json,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=eq.\(postId)&deleted_at=is.null&order=created_at.asc"
         )
         let fetchedPosts = await pRows
         let fetchedComments = await cRows
@@ -1537,7 +1538,8 @@ public final class KruzBackendClient {
         mediaType: String? = nil,
         isVoiceNote: Bool = false,
         voiceDuration: String? = nil,
-        attachment: [String: Any]? = nil
+        attachment: [String: Any]? = nil,
+        linkPreview: [String: Any]? = nil
     ) async -> [String: Any]? {
         guard let uid = currentUserId, !uid.isEmpty else { return nil }
         var payload: [String: Any] = [
@@ -1567,6 +1569,7 @@ public final class KruzBackendClient {
             if let voiceDuration { payload["voice_duration"] = voiceDuration }
         }
         if let attachment { payload["attachment"] = attachment }
+        if let linkPreview { payload["link_preview_json"] = linkPreview }
         return await insertRow("messages", payload: payload)
     }
 

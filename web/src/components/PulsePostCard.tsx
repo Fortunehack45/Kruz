@@ -19,6 +19,7 @@ import {
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { stripPreviewUrlFromText } from '../utils/linkPreview';
 import { InlinePostTombstone, resolveTombstoneReason } from './PostTombstone';
 import { RichText } from './RichText';
 
@@ -409,14 +410,21 @@ export const PulsePostCard = memo(function PulsePostCard({
             <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />
           </div>
 
-          <p className="t-body">
-            <RichText
-              text={post.body}
-              onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
-              onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
-              onUrlClick={onOpenUrl}
-            />
-          </p>
+          {(() => {
+            const displayBody = post.linkPreview && !post.quotedPost
+              ? stripPreviewUrlFromText(post.body, post.linkPreview)
+              : post.body;
+            return displayBody ? (
+              <p className="t-body">
+                <RichText
+                  text={displayBody}
+                  onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
+                  onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
+                  onUrlClick={onOpenUrl}
+                />
+              </p>
+            ) : null;
+          })()}
 
           {post.mediaItems?.length ? (
             <div style={{ marginTop: 6 }}>
@@ -747,16 +755,21 @@ export const PulsePostCard = memo(function PulsePostCard({
                     {idx === 0 && <KruzMoreMenu items={resolvedMenuItems} iconSize={19} ariaLabel="Post options" />}
                   </div>
 
-                  {part.body && (
-                    <p className="t-body" style={{ marginTop: 2 }}>
-                      <RichText
-                        text={part.body}
-                        onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
-                        onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
-                        onUrlClick={onOpenUrl}
-                      />
-                    </p>
-                  )}
+                  {(() => {
+                    const partBody = part.linkPreview && !part.quotedPost
+                      ? stripPreviewUrlFromText(part.body, part.linkPreview)
+                      : part.body;
+                    return partBody ? (
+                      <p className="t-body" style={{ marginTop: 2 }}>
+                        <RichText
+                          text={partBody}
+                          onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
+                          onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
+                          onUrlClick={onOpenUrl}
+                        />
+                      </p>
+                    ) : null;
+                  })()}
 
                   {part.mediaItems?.length ? (
                     <div style={{ marginTop: 6 }}>

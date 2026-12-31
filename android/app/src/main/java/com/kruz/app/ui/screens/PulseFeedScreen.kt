@@ -162,7 +162,7 @@ fun PulseFeedScreen(
     onQuoteReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onShareReply: (PulsePostItem, PulseReplyItem) -> Unit = { _, _ -> },
     onVotePoll: (String, String) -> Unit,
-    onAddReply: (String, String, String?, String?) -> Unit,
+    onAddReply: (String, String, String?, String?, com.kruz.app.ui.components.KruzLinkPreview?) -> Unit,
     onDeleteReply: (String, String, String) -> Unit = { _, _, _ -> },
     onAppendToThread: (rootPostId: String, lastPostId: String, nextPosition: Int, body: String) -> Unit = { _, _, _, _ -> },
     topContentPadding: Dp = 0.dp,
@@ -184,6 +184,23 @@ fun PulseFeedScreen(
     var showSpaces by remember { mutableStateOf(false) }
     var replyDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     val replyDraft = replyDraftField.text
+    var replyLinkPreview by remember { mutableStateOf<com.kruz.app.ui.components.KruzLinkPreview?>(null) }
+    var replyFetchingPreview by remember { mutableStateOf(false) }
+    var replyDismissedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(replyDraft, replyDismissedUrls) {
+        val detected = com.kruz.app.ui.components.kruzExtractFirstUrl(replyDraft)
+        if (detected == null || !com.kruz.app.ui.components.kruzShouldAutoFetchPreview(detected) || detected in replyDismissedUrls) {
+            if (detected == null) replyLinkPreview = null
+            replyFetchingPreview = false
+            return@LaunchedEffect
+        }
+        if (replyLinkPreview?.url == detected) return@LaunchedEffect
+        kotlinx.coroutines.delay(450)
+        replyFetchingPreview = true
+        val fetched = com.kruz.app.data.KruzSupabaseClient.fetchLinkPreview(detected)
+        replyFetchingPreview = false
+        if (fetched != null) replyLinkPreview = fetched
+    }
     var replyImageUri by remember { mutableStateOf<android.net.Uri?>(null) }
     val replyPhotoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
@@ -705,15 +722,27 @@ fun PulseFeedScreen(
                             )
                         }
 
-                        KruzRichText(
-                            text = focalBody,
-                            color = p.inkPrimary,
-                            fontSize = 17.sp,
-                            lineHeight = 25.sp,
-                            onMentionClick = { onOpenProfile(it) },
-                            onHashtagClick = { onSearchHashtag("#$it") },
-                            onCommunityClick = onOpenCommunity,
-                        )
+                        val activePreview = focalReply?.linkPreview ?: if (focalReply == null && activePost.quotedPost == null) activePost.linkPreview else null
+                        val focalDisplayBody = if (activePreview != null) {
+                            com.kruz.app.ui.components.kruzStripPreviewUrl(focalBody, activePreview)
+                        } else focalBody
+                        if (focalDisplayBody.isNotBlank()) {
+                            KruzRichText(
+                                text = focalDisplayBody,
+                                color = p.inkPrimary,
+                                fontSize = 17.sp,
+                                lineHeight = 25.sp,
+                                onMentionClick = { onOpenProfile(it) },
+                                onHashtagClick = { onSearchHashtag("#$it") },
+                                onCommunityClick = onOpenCommunity,
+                            )
+                        }
+                        if (activePreview != null) {
+                            com.kruz.app.ui.components.KruzLinkPreviewCard(
+                                preview = activePreview,
+                                compact = false,
+                            )
+                        }
                         val focalMedia = focalReply?.let { r ->
                             if (r.mediaItems.isNotEmpty()) r.mediaItems else r.imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList()
                         } ?: activePost.effectiveMedia
@@ -1240,6 +1269,31 @@ fun PulseFeedScreen(
                         }
                     }
                 }
+                if (replyFetchingPreview && replyLinkPreview == null) {
+                    Text(
+                        "Loading link preview...",
+                        color = p.inkMuted,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(start = 42.dp, bottom = 2.dp),
+                    )
+                }
+                val curReplyLp = replyLinkPreview
+                if (curReplyLp != null) {
+                    com.kruz.app.ui.components.KruzLinkPreviewCard(
+                        preview = curReplyLp,
+                        compact = true,
+                        modifier = Modifier.padding(start = 42.dp, bottom = 4.dp),
+                        onRemove = {
+                            val typed = com.kruz.app.ui.components.kruzExtractFirstUrl(replyDraft)
+                            replyDismissedUrls = buildSet {
+                                addAll(replyDismissedUrls)
+                                add(curReplyLp.url)
+                                if (typed != null) add(typed)
+                            }
+                            replyLinkPreview = null
+                        },
+                    )
+                }
                 val canSend = replyDraft.isNotBlank() || replyImageUri != null
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     KruzAvatar(currentUserHandle.take(2).uppercase().ifBlank { "K" }, 0xFF2E323B, userAvatarRes, isSelfAvatar = true, size = 34.dp)
@@ -1318,9 +1372,11 @@ fun PulseFeedScreen(
                                     val ancestorChainIds = findReplyChain(activePost.replies, targetPid)?.map { it.id }.orEmpty()
                                     expandedReplyIds = expandedReplyIds + ancestorChainIds + targetPid
                                 }
-                                onAddReply(activePost.id, replyDraft.trim(), targetPid ?: focalReply?.id, replyImageUri?.toString())
+                                onAddReply(activePost.id, replyDraft.trim(), targetPid ?: focalReply?.id, replyImageUri?.toString(), replyLinkPreview)
                                 replyDraftField = androidx.compose.ui.text.input.TextFieldValue("")
                                 replyImageUri = null
+                                replyLinkPreview = null
+                                replyDismissedUrls = emptySet()
                                 replyTarget = null
                             },
                         contentAlignment = Alignment.Center,
@@ -2051,15 +2107,26 @@ private fun ReplyRow(
                 }
                 KruzMoreMenu(items = menuActions, iconSize = 18.dp)
             }
-            KruzRichText(
-                text = reply.body,
-                color = p.inkPrimary,
-                fontSize = 14.5.sp,
-                lineHeight = 20.5.sp,
-                onMentionClick = onOpenProfile,
-                onHashtagClick = { onSearchHashtag("#$it") },
-                onCommunityClick = onOpenCommunity,
-            )
+            val replyDisplayBody = if (reply.linkPreview != null) {
+                com.kruz.app.ui.components.kruzStripPreviewUrl(reply.body, reply.linkPreview)
+            } else reply.body
+            if (replyDisplayBody.isNotBlank()) {
+                KruzRichText(
+                    text = replyDisplayBody,
+                    color = p.inkPrimary,
+                    fontSize = 14.5.sp,
+                    lineHeight = 20.5.sp,
+                    onMentionClick = onOpenProfile,
+                    onHashtagClick = { onSearchHashtag("#$it") },
+                    onCommunityClick = onOpenCommunity,
+                )
+            }
+            if (reply.linkPreview != null) {
+                com.kruz.app.ui.components.KruzLinkPreviewCard(
+                    preview = reply.linkPreview,
+                    compact = true,
+                )
+            }
             val replyMedia = if (reply.mediaItems.isNotEmpty()) reply.mediaItems else reply.imageRes?.let { listOf(com.kruz.app.model.PostMediaItem(it)) } ?: emptyList()
             if (replyMedia.isNotEmpty()) {
                 KruzMediaGrid(

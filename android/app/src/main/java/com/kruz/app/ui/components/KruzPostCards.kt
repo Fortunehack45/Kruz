@@ -299,12 +299,15 @@ fun KruzPulsePostCard(
     fun PulsePartBody(part: PulsePostItem) {
         val partRepostTotal = part.reposts + part.quotes
         val partReplyTotal = pulseReplyTreeCount(part.replies)
-        if (part.body.isNotBlank()) {
+        val partDisplayBody = if (part.linkPreview != null && part.quotedPost == null) {
+            kruzStripPreviewUrl(part.body, part.linkPreview)
+        } else part.body
+        if (partDisplayBody.isNotBlank()) {
             var expanded by remember(part.id) { mutableStateOf(false) }
-            val isLongBody = part.body.length > 260 || part.body.count { it == '\n' } >= 5
+            val isLongBody = partDisplayBody.length > 260 || partDisplayBody.count { it == '\n' } >= 5
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 KruzRichText(
-                    text = part.body,
+                    text = partDisplayBody,
                     color = p.inkPrimary,
                     fontSize = 15.sp,
                     lineHeight = 22.sp,
@@ -830,29 +833,32 @@ fun KruzSquadPostCard(
                 reposted = item.reposted,
                 bookmarked = item.bookmarked,
             )
-        } else if (item.body.isNotBlank()) {
+        } else if (item.body.isNotBlank() || item.linkPreview != null) {
+            val sqDisplayBody = if (item.linkPreview != null) kruzStripPreviewUrl(item.body, item.linkPreview) else item.body
             var expanded by remember(item.id) { mutableStateOf(false) }
-            val isLongBody = item.body.length > 140 || item.body.count { it == '\n' } >= 3
+            val isLongBody = sqDisplayBody.length > 140 || sqDisplayBody.count { it == '\n' } >= 3
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                KruzRichText(
-                    text = item.body,
-                    color = p.inkSecondary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    maxLines = if (isLongBody && !expanded) 3 else Int.MAX_VALUE,
-                    overflow = TextOverflow.Ellipsis,
-                    onMentionClick = onOpenProfile,
-                    onHashtagClick = { onSearchHashtag("#$it") },
-                    onCommunityClick = onOpenCommunity,
-                    onTextClick = { onOpenPost(item.id) },
-                )
+                if (sqDisplayBody.isNotBlank()) {
+                    KruzRichText(
+                        text = sqDisplayBody,
+                        color = p.inkSecondary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        maxLines = if (isLongBody && !expanded) 3 else Int.MAX_VALUE,
+                        overflow = TextOverflow.Ellipsis,
+                        onMentionClick = onOpenProfile,
+                        onHashtagClick = { onSearchHashtag("#$it") },
+                        onCommunityClick = onOpenCommunity,
+                        onTextClick = { onOpenPost(item.id) },
+                    )
+                }
                 if (item.linkPreview != null) {
-                KruzLinkPreviewCard(
-                    preview = item.linkPreview,
-                    compact = true,
-                )
-            }
-            if (isLongBody) {
+                    KruzLinkPreviewCard(
+                        preview = item.linkPreview,
+                        compact = true,
+                    )
+                }
+                if (isLongBody && sqDisplayBody.isNotBlank()) {
                     Text(
                         text = if (expanded) "Show less" else "Read more",
                         color = p.brand,

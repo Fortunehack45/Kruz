@@ -376,7 +376,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   const commentRes = mergedPostIds.length
     ? await supabase
         .from('post_comments')
-        .select('id,post_id,author_id,parent_comment_id,body,media_url,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,edited_at,edit_count,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+        .select('id,post_id,author_id,parent_comment_id,body,media_url,link_preview_json,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,edited_at,edit_count,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
         .in('post_id', mergedPostIds.slice(0, 100))
         .order('created_at', { ascending: true })
     : { data: [] as any[] };
@@ -539,6 +539,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               timeAgo: relativeTime(c.created_at),
               imageUrl: c.media_url ? String(c.media_url) : undefined,
               mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
+              linkPreview: normalizeLinkPreview(c.link_preview_json),
               likes: Number(c.likes_count || 0),
               liked: likedComments.has(cid),
               reposts: Number(c.reposts_count || 0),
@@ -628,6 +629,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
               campus: r.campus || 'ALL',
               timeAgo: relativeTime(c.created_at),
               body: String(c.body || ''),
+              linkPreview: normalizeLinkPreview(c.link_preview_json),
               score: Number(c.likes_count || 0),
               liked: likedComments.has(cid),
               reposts: Number(c.reposts_count || 0),
@@ -859,13 +861,19 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       sharesSupply: Number(m.shares_supply || 0),
       heatScore: Number(m.heat_score || 0),
       ageHours: Math.max(0.2, (Date.now() - Date.parse(m.created_at || '')) / 3_600_000 || 1),
+      spotKz: m.spot_kz != null ? Number(m.spot_kz) : undefined,
       priceFloorKz: Number(m.price_floor_kz || 0.1),
-      change24hPct: 0,
+      change24hPct: Number(m.change_24h_pct || 0),
       volumeKz: Number(m.volume_kz || 0),
+      volume24hKz: Number(m.volume_24h_kz || 0),
+      trades24h: Number(m.trades_24h || 0),
+      marketCapKz: Number(m.market_cap_kz || 0),
       holders: Number(m.holders_count || 0),
       ownedShares: 0,
       avgEntryKz: 0,
-      sparkline: [],
+      sparkline: Array.isArray(m.sparkline_json)
+        ? m.sparkline_json.map(Number).filter((n: number) => Number.isFinite(n))
+        : [],
       views: Number(m.views_count || 0),
       category: 'campus',
       mediaUrl: mUrl,
@@ -1088,6 +1096,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           voiceDuration: m.voice_duration || undefined,
           mediaUrl: m.media_url || undefined,
           mediaType: isSysEvent ? undefined : ((m.media_type || undefined) as 'image' | 'video' | 'audio' | undefined),
+          linkPreview: isSysEvent || m.unsent_at ? null : normalizeLinkPreview(m.link_preview_json),
           attachment,
           replyTo,
           storyReply,
@@ -1761,6 +1770,7 @@ export async function insertComment(
   parentId?: string | null,
   anonymousMask = false,
   mediaUrl?: string | null,
+  linkPreview?: LinkPreviewData | null,
 ): Promise<{ id: string } | null> {
   const payload: Record<string, unknown> = {
     post_id: postId,
@@ -1770,6 +1780,7 @@ export async function insertComment(
     anonymous_mask: anonymousMask,
   };
   if (mediaUrl) payload.media_url = mediaUrl;
+  if (linkPreview) payload.link_preview_json = linkPreview;
   const { data, error } = await supabase
     .from('post_comments')
     .insert(payload)
@@ -1995,6 +2006,7 @@ export async function sendMessage(
     isVoiceNote?: boolean;
     voiceDuration?: string;
     attachment?: Record<string, any> | null;
+    linkPreview?: LinkPreviewData | null;
   },
 ): Promise<{ id: string } | null> {
   const payload: Record<string, any> = { conversation_id: conversationId, sender_id: senderId, body };
@@ -2009,6 +2021,7 @@ export async function sendMessage(
     if (opts.voiceDuration) payload.voice_duration = opts.voiceDuration;
   }
   if (opts?.attachment) payload.attachment = opts.attachment;
+  if (opts?.linkPreview) payload.link_preview_json = opts.linkPreview;
   const { data, error } = await supabase
     .from('messages')
     .insert(payload)
@@ -2390,7 +2403,7 @@ export async function fetchSinglePostByIdWithComments(
     supabase.from('posts').select('*, author:profiles!posts_author_id_fkey(*)').eq('id', postId).maybeSingle(),
     supabase
       .from('post_comments')
-      .select('id,post_id,author_id,parent_comment_id,body,media_url,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
+      .select('id,post_id,author_id,parent_comment_id,body,media_url,link_preview_json,likes_count,reposts_count,bookmarks_count,quotes_count,anonymous_mask,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)')
       .eq('post_id', postId)
       .order('created_at', { ascending: true }),
   ]);
@@ -2484,6 +2497,7 @@ export async function fetchSinglePostByIdWithComments(
             campus: r.campus || 'ALL',
             timeAgo: relativeTime(c.created_at),
             body: String(c.body || ''),
+            linkPreview: normalizeLinkPreview(c.link_preview_json),
             score: Number(c.likes_count || 0),
             reposts: Number(c.reposts_count || 0),
             quotes: Number(c.quotes_count || 0),
@@ -2517,6 +2531,7 @@ export async function fetchSinglePostByIdWithComments(
         body: String(r.body || ''),
         mediaItems,
         imageUrl: mediaItems[0]?.url,
+        linkPreview: normalizeLinkPreview(r.link_preview_json),
         score: Number(r.upvotes_count || 0),
         downvotes: Number(r.downvotes_count || 0),
         replyCount: Math.max(Number(r.replies_count || 0), cRows.length),
@@ -2543,6 +2558,7 @@ export async function fetchSinglePostByIdWithComments(
           quotes: Number(c.quotes_count || 0),
           imageUrl: c.media_url ? String(c.media_url) : undefined,
           mediaItems: c.media_url ? [{ url: String(c.media_url), type: 'image' }] : undefined,
+          linkPreview: normalizeLinkPreview(c.link_preview_json),
           replies: [],
         },
       };

@@ -28,16 +28,64 @@ struct KruzLinkPreviewData: Equatable, Codable {
               rawUrl.lowercased().hasPrefix("http://") || rawUrl.lowercased().hasPrefix("https://") else {
             return nil
         }
+        let siteName = ((dict["siteName"] as? String) ?? (dict["site_name"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let desc = (dict["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawImg = (dict["image"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let validImg = rawImg.flatMap { ($0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://")) ? $0 : nil }
+        let hasContent = (title?.isEmpty == false) || (desc?.isEmpty == false) || (validImg?.isEmpty == false)
+        guard hasContent else { return nil }
         return KruzLinkPreviewData(
             url: rawUrl,
-            siteName: (dict["siteName"] as? String) ?? (dict["site_name"] as? String),
-            title: dict["title"] as? String,
-            description: dict["description"] as? String,
+            siteName: siteName?.isEmpty == false ? siteName : nil,
+            title: title?.isEmpty == false ? title : nil,
+            description: desc?.isEmpty == false ? desc : nil,
             image: validImg
         )
     }
+}
+
+private func kruzNormalizeURLForCompare(_ raw: String) -> String {
+    let withProto = (raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://")) ? raw : "https://\(raw)"
+    guard let u = URL(string: withProto) else {
+        return raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+    let host = (u.host ?? "").lowercased().replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
+    let path = u.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    let q = u.query.map { "?\($0)" } ?? ""
+    return "\(host)\(path)\(q)".lowercased()
+}
+
+/// Strips the previewed URL from displayed text ONLY when a preview card is shown.
+func kruzStripPreviewURL(from text: String, previewUrl: String?) -> String {
+    guard !text.isEmpty, let pUrl = previewUrl, !pUrl.isEmpty else { return text }
+    let target = kruzNormalizeURLForCompare(pUrl)
+    guard !target.isEmpty else { return text }
+    let pattern = #"\b((?:https?://|www\.)[^\s<>()"']+)"#
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return text }
+    let ns = text as NSString
+    let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+    guard !matches.isEmpty else { return text }
+    var removed = false
+    let result = NSMutableString(string: text)
+    for m in matches {
+        let raw = ns.substring(with: m.range(at: 1))
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:)]"))
+        if !removed && kruzNormalizeURLForCompare(trimmed) == target {
+            removed = true
+            let suffix = String(raw.dropFirst(trimmed.count))
+            let replacement = (suffix == "." || suffix == ",") ? "" : suffix
+            result.replaceCharacters(in: m.range(at: 1), with: replacement)
+            break
+        }
+    }
+    guard removed else { return text }
+    return (result as String)
+        .replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+        .replacingOccurrences(of: #"[ \t]+\n"#, with: "\n", options: .regularExpression)
+        .replacingOccurrences(of: #"\n[ \t]+"#, with: "\n", options: .regularExpression)
+        .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
 func kruzExtractFirstURL(from text: String) -> String? {
@@ -54,6 +102,25 @@ func kruzExtractFirstURL(from text: String) -> String? {
           let scheme = u.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
           let host = u.host, host.contains(".") else { return nil }
     return raw
+}
+
+func kruzFetchLinkPreview(_ urlString: String) async -> KruzLinkPreviewData? {
+    let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+          let endpoint = URL(string: "https://kruz-production.up.railway.app/v1/link-preview?url=\(encoded)") else {
+        return nil
+    }
+    do {
+        let (data, response) = try await URLSession.shared.data(from: endpoint)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["ok"] as? Bool) == true else {
+            return nil
+        }
+        return KruzLinkPreviewData.fromJSON(json)
+    } catch {
+        return nil
+    }
 }
 
 struct KruzLinkPreviewCard: View {

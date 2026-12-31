@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { LinkPreviewCard } from './LinkPreviewCard';
+import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripPreviewUrlFromText, type LinkPreviewData } from '../utils/linkPreview';
 import {
   ArrowBendUpLeft,
   ArrowLeft,
@@ -189,7 +191,8 @@ interface ChatHubViewProps {
   currentUserIsGov?: boolean;
   currentUserAffiliatedOrg?: string;
   currentUserAffiliatedOrgAvatarUrl?: string;
-  onSendMessage: (threadId: string, text: string, replyTo?: ChatReplyRef) => void;
+  onSendMessage: (threadId: string, text: string, replyTo?: ChatReplyRef, linkPreview?: LinkPreviewData | null) => void;
+  onOpenUrl?: (url: string) => void;
   onSendServerMessage: (serverId: string, channelId: string, text: string, replyTo?: ChatReplyRef) => void;
   onMarkRead: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
@@ -249,6 +252,7 @@ export function ChatHubView({
   currentUserAffiliatedOrg,
   currentUserAffiliatedOrgAvatarUrl,
   onSendMessage,
+  onOpenUrl,
   onSendServerMessage,
   onMarkRead,
   onMarkUnread,
@@ -320,6 +324,28 @@ export function ChatHubView({
     return () => { active = false; };
   }, [dmFilter]);
   const [draft, setDraft] = useState('');
+  const [draftLinkPreview, setDraftLinkPreview] = useState<LinkPreviewData | null>(null);
+  const [draftFetchingPreview, setDraftFetchingPreview] = useState(false);
+  const [draftDismissedUrls, setDraftDismissedUrls] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    const detected = extractFirstUrl(draft);
+    if (!detected || !shouldAutoFetchPreview(detected) || draftDismissedUrls.has(detected)) {
+      if (!detected) setDraftLinkPreview(null);
+      return;
+    }
+    if (draftLinkPreview?.url === detected) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      setDraftFetchingPreview(true);
+      void fetchLinkPreviewClient(detected, ctrl.signal)
+        .then((res) => { if (res) setDraftLinkPreview(res); })
+        .finally(() => setDraftFetchingPreview(false));
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [draft, draftDismissedUrls, draftLinkPreview?.url]);
   const [replyTarget, setReplyTarget] = useState<ChatReplyRef | null>(null);
   const selfBadge: ChatSenderBadge = {
     verified: Boolean(currentUserVerified || (currentUserTier && currentUserTier !== 'free')),
@@ -665,11 +691,13 @@ export function ChatHubView({
       return;
     }
     if (openThread) {
-      onSendMessage(openThread.id, txt, replyTarget || undefined);
+      onSendMessage(openThread.id, txt, replyTarget || undefined, draftLinkPreview);
     } else if (activeServer && openChannel) {
       onSendServerMessage(activeServer.id, openChannel.id, txt, replyTarget || undefined);
     }
     setDraft('');
+    setDraftLinkPreview(null);
+    setDraftDismissedUrls(new Set());
     setReplyTarget(null);
   };
 
@@ -1666,9 +1694,20 @@ export function ChatHubView({
                                         {att.mediaUrl && <img src={att.mediaUrl} alt="" style={{ width: '100%', height: 104, objectFit: 'cover', borderRadius: 8 }} />}
                                       </div>
                                     );
-                                  })() : (
-                                    <span>{displayText || m.text}</span>
-                                  )}
+                                  })() : (() => {
+                                    const rawMsgText = displayText || m.text;
+                                    const msgBody = m.linkPreview ? stripPreviewUrlFromText(rawMsgText, m.linkPreview) : rawMsgText;
+                                    return (
+                                      <span style={{ display: 'flex', flexDirection: 'column', gap: msgBody ? 4 : 0 }}>
+                                        {msgBody ? <span>{msgBody}</span> : null}
+                                        {m.linkPreview && (
+                                          <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 260, textAlign: 'left' }}>
+                                            <LinkPreviewCard preview={m.linkPreview} onOpen={onOpenUrl} compact />
+                                          </div>
+                                        )}
+                                      </span>
+                                    );
+                                  })()}
                                 </button>
                               </>
                             );
@@ -2131,6 +2170,27 @@ export function ChatHubView({
           </div>
         ) : (
         <>
+        {draftFetchingPreview && !draftLinkPreview && !stagedMedia && !editingMsg && (
+          <div style={{ padding: '6px 14px 0', fontSize: 11.5, color: 'var(--ink-muted)' }}>Loading link preview...</div>
+        )}
+        {draftLinkPreview && !stagedMedia && !editingMsg && (
+          <div style={{ padding: '4px 14px 6px' }}>
+            <LinkPreviewCard
+              preview={draftLinkPreview}
+              compact
+              onRemove={() => {
+                const typed = extractFirstUrl(draft);
+                setDraftDismissedUrls((prev) => {
+                  const next = new Set(prev);
+                  next.add(draftLinkPreview.url);
+                  if (typed) next.add(typed);
+                  return next;
+                });
+                setDraftLinkPreview(null);
+              }}
+            />
+          </div>
+        )}
         {stagedMedia && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', background: 'var(--bg-subtle)', borderTop: '1px solid var(--border-hairline)' }}>
             <div style={{ position: 'relative', width: 46, height: 46, borderRadius: 10, overflow: 'hidden', background: '#000', flexShrink: 0 }}>

@@ -43,14 +43,54 @@ export function normalizeLinkPreview(raw: any): LinkPreviewData | null {
   if (!raw || typeof raw !== 'object') return null;
   const url = String(raw.url || '').trim();
   if (!isSafeHttpUrl(url)) return null;
-  const image = String(raw.image || '').trim();
-  return {
-    url,
-    siteName: String(raw.siteName || raw.site_name || '').trim() || undefined,
-    title: String(raw.title || '').trim() || undefined,
-    description: String(raw.description || '').trim() || undefined,
-    image: isSafeHttpUrl(image) ? image : undefined,
-  };
+  const siteName = String(raw.siteName || raw.site_name || '').trim() || undefined;
+  const title = String(raw.title || '').trim() || undefined;
+  const description = String(raw.description || '').trim() || undefined;
+  const imageRaw = String(raw.image || '').trim();
+  const image = isSafeHttpUrl(imageRaw) ? imageRaw : undefined;
+  if (!title && !description && !image) return null;
+  return { url, siteName, title, description, image };
+}
+
+function normalizeUrlForCompare(raw: string): string {
+  try {
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const u = new URL(withProto);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const path = u.pathname.replace(/\/+$/, '');
+    return `${host}${path}${u.search}`.toLowerCase();
+  } catch {
+    return raw.trim().toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+const URL_GLOBAL_RE = /\b((?:https?:\/\/|www\.)[^\s<>()"']+)/gi;
+
+/**
+ * Removes the previewed URL from displayed text ONLY when a preview card is rendered.
+ * Returns original text unchanged if preview is null/missing.
+ */
+export function stripPreviewUrlFromText(text: string, preview?: LinkPreviewData | null): string {
+  if (!text || !preview?.url) return text;
+  const target = normalizeUrlForCompare(preview.url);
+  if (!target) return text;
+  let removed = false;
+  const stripped = text.replace(URL_GLOBAL_RE, (match) => {
+    const trimmed = match.replace(/[.,!?;:)\]]+$/, '');
+    const suffix = match.slice(trimmed.length);
+    if (!removed && normalizeUrlForCompare(trimmed) === target) {
+      removed = true;
+      return suffix === '.' || suffix === ',' ? '' : suffix;
+    }
+    return match;
+  });
+  if (!removed) return text;
+  return stripped
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function shouldAutoFetchPreview(url: string): boolean {

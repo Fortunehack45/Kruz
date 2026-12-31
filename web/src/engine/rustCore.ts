@@ -257,33 +257,28 @@ if (typeof window !== 'undefined') {
   void initRustCore();
 }
 
-export function kzSpotPrice(sharesSupply: number, heatScore: number, ageHours: number): number {
-  if (wasmExports && typeof wasmExports.kruz_kz_spot_price_f64 === 'function') {
-    return Math.round(wasmExports.kruz_kz_spot_price_f64(sharesSupply, heatScore, ageHours) * 100) / 100;
-  }
-  return Math.max(KZ_FLOOR, Math.round(curvePrice(sharesSupply) * heatMult(heatScore, ageHours) * 100) / 100);
+export function kzSpotPrice(sharesSupply: number, _heatScore: number, _ageHours: number): number {
+  const s = nonNeg(sharesSupply);
+  return Math.max(KZ_FLOOR, Math.round((1.0 + 0.04 * s) * 100) / 100);
 }
 
-export function kzBuyShares(sharesSupply: number, spendKz: number, heatScore: number, ageHours: number, feeBps = 300): number {
+export function kzBuyShares(sharesSupply: number, spendKz: number, _heatScore: number, _ageHours: number, feeBps = 300): number {
   const feeFrac = clamp(feeBps / 10_000, 0, 1);
-  if (wasmExports && typeof wasmExports.kruz_kz_buy_shares_f64 === 'function') {
-    return Math.floor(wasmExports.kruz_kz_buy_shares_f64(sharesSupply, spendKz, heatScore, ageHours, feeFrac) * 100) / 100;
-  }
+  const s = nonNeg(sharesSupply);
   const net = nonNeg(spendKz) * (1 - feeFrac);
   if (net <= 0) return 0;
-  return Math.floor(buySharesNewton(sharesSupply, net, heatMult(heatScore, ageHours)) * 100) / 100;
+  const b = 1.0 + 0.04 * s;
+  const shares = (-b + Math.sqrt(b * b + 0.08 * net)) / 0.04;
+  return Math.max(0, Math.floor(shares * 100) / 100);
 }
 
-export function kzSellProceeds(sharesSupply: number, sellShares: number, heatScore: number, ageHours: number, feeBps = 300): number {
+export function kzSellProceeds(sharesSupply: number, sellShares: number, _heatScore: number, _ageHours: number, feeBps = 300): number {
   const feeFrac = clamp(feeBps / 10_000, 0, 1);
-  if (wasmExports && typeof wasmExports.kruz_kz_sell_proceeds_f64 === 'function') {
-    return Math.round(wasmExports.kruz_kz_sell_proceeds_f64(sharesSupply, sellShares, heatScore, ageHours, feeFrac) * 100) / 100;
-  }
   const s0 = nonNeg(sharesSupply);
-  const qty = Math.min(nonNeg(sellShares), s0);
-  if (qty <= 0) return 0;
-  const hm = heatMult(heatScore, ageHours);
-  const gross = Math.max(qty * KZ_FLOOR, (curveIntegral(s0) - curveIntegral(s0 - qty)) * hm);
+  const d = Math.min(nonNeg(sellShares), s0);
+  if (d <= 0) return 0;
+  const nextS = Math.max(0, s0 - d);
+  const gross = d * (1.0 + 0.04 * nextS) + 0.02 * d * d;
   return Math.round(gross * (1 - feeFrac) * 100) / 100;
 }
 

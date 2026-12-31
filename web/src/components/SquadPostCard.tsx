@@ -16,7 +16,9 @@ import { Avatar } from './Avatar';
 import { AffiliateBadge, KzCoinMark, VerifiedSeal, ViewsGlyph, VoteDownGlyph, VoteUpGlyph } from './Icons';
 import { KruzMoreMenu, type KruzMenuAction } from './KruzMoreMenu';
 import { MediaGrid } from './MediaGrid';
+import { LinkPreviewCard } from './LinkPreviewCard';
 import { RichText } from './RichText';
+import { stripPreviewUrlFromText } from '../utils/linkPreview';
 
 export function countSquadCommentsTree(c: SquadComment): number {
   return 1 + (c.children ? c.children.reduce((s, ch) => s + countSquadCommentsTree(ch), 0) : 0);
@@ -415,17 +417,29 @@ export const SquadPostCard = memo(function SquadPostCard({
         >
           <img src={post.imageUrl} alt="" loading="lazy" />
         </div>
-      ) : post.body ? (
-        <p className="r-body-preview">
-          <RichText
-            text={post.body}
-            onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast?.(`@${h}`))}
-            onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
-            onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
-            onUrlClick={onOpenUrl}
-          />
-        </p>
-      ) : null}
+      ) : (() => {
+        const displayBody = post.linkPreview ? stripPreviewUrlFromText(post.body, post.linkPreview) : post.body;
+        return (
+          <>
+            {displayBody ? (
+              <p className="r-body-preview">
+                <RichText
+                  text={displayBody}
+                  onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast?.(`@${h}`))}
+                  onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast?.(`#${t}`))}
+                  onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast?.(s))}
+                  onUrlClick={onOpenUrl}
+                />
+              </p>
+            ) : null}
+            {post.linkPreview && (
+              <div onClick={(e) => e.stopPropagation()} style={{ marginTop: displayBody ? 6 : 2 }}>
+                <LinkPreviewCard preview={post.linkPreview} onOpen={onOpenUrl} compact />
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       <div className="r-actions" onClick={(e) => e.stopPropagation()}>
         <div className="r-actions-scroll">

@@ -148,7 +148,7 @@ fun SquadsScreen(
     onComposeInCommunity: (String) -> Unit = {},
     onVote: (String, Int) -> Unit,
     onToggleJoin: (String) -> Unit,
-    onAddComment: (String, String, Boolean, String?) -> Unit,
+    onAddComment: (String, String, Boolean, String?, com.kruz.app.ui.components.KruzLinkPreview?) -> Unit,
     onDeleteComment: (String, String, String) -> Unit = { _, _, _ -> },
     onToggleCommentLike: (String, String) -> Unit = { _, _ -> },
     onToggleCommentRepost: (String, String) -> Unit = { _, _ -> },
@@ -221,6 +221,23 @@ fun SquadsScreen(
     var commentVotes by remember { mutableStateOf(mapOf<String, Int>()) }
     var commentDraftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     val commentDraft = commentDraftField.text
+    var commentLinkPreview by remember { mutableStateOf<com.kruz.app.ui.components.KruzLinkPreview?>(null) }
+    var commentFetchingPreview by remember { mutableStateOf(false) }
+    var commentDismissedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(commentDraft, commentDismissedUrls) {
+        val detected = com.kruz.app.ui.components.kruzExtractFirstUrl(commentDraft)
+        if (detected == null || !com.kruz.app.ui.components.kruzShouldAutoFetchPreview(detected) || detected in commentDismissedUrls) {
+            if (detected == null) commentLinkPreview = null
+            commentFetchingPreview = false
+            return@LaunchedEffect
+        }
+        if (commentLinkPreview?.url == detected) return@LaunchedEffect
+        kotlinx.coroutines.delay(450)
+        commentFetchingPreview = true
+        val fetched = com.kruz.app.data.KruzSupabaseClient.fetchLinkPreview(detected)
+        commentFetchingPreview = false
+        if (fetched != null) commentLinkPreview = fetched
+    }
     var useMask by remember { mutableStateOf(false) }
     var replyTarget by remember(openPostId) { mutableStateOf<Pair<String, String>?>(null) }
     var hiddenIds by remember { mutableStateOf(setOf<String>()) }
@@ -498,15 +515,20 @@ fun SquadsScreen(
                             lineHeight = 25.sp,
                             letterSpacing = (-0.3).sp,
                         )
-                        KruzRichText(
-                            text = activePost.body,
-                            color = p.inkSecondary,
-                            fontSize = 14.5.sp,
-                            lineHeight = 21.5.sp,
-                            onMentionClick = onOpenProfile,
-                            onHashtagClick = { onSearchHashtag("#$it") },
-                            onCommunityClick = { openCommunitySlug = it },
-                        )
+                        val activeSqBody = if (activePost.linkPreview != null) {
+                            com.kruz.app.ui.components.kruzStripPreviewUrl(activePost.body, activePost.linkPreview)
+                        } else activePost.body
+                        if (activeSqBody.isNotBlank()) {
+                            KruzRichText(
+                                text = activeSqBody,
+                                color = p.inkSecondary,
+                                fontSize = 14.5.sp,
+                                lineHeight = 21.5.sp,
+                                onMentionClick = onOpenProfile,
+                                onHashtagClick = { onSearchHashtag("#$it") },
+                                onCommunityClick = { openCommunitySlug = it },
+                            )
+                        }
                         val activeSqMedia = activePost.effectiveMedia
                         if (activePost.linkPreview != null) {
                             com.kruz.app.ui.components.KruzLinkPreviewCard(
@@ -808,6 +830,30 @@ fun SquadsScreen(
                         )
                     }
                 }
+                if (commentFetchingPreview && commentLinkPreview == null) {
+                    Text(
+                        "Loading link preview...",
+                        color = p.inkMuted,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+                val curCommentLp = commentLinkPreview
+                if (curCommentLp != null) {
+                    com.kruz.app.ui.components.KruzLinkPreviewCard(
+                        preview = curCommentLp,
+                        compact = true,
+                        onRemove = {
+                            val typed = com.kruz.app.ui.components.kruzExtractFirstUrl(commentDraft)
+                            commentDismissedUrls = buildSet {
+                                addAll(commentDismissedUrls)
+                                add(curCommentLp.url)
+                                if (typed != null) add(typed)
+                            }
+                            commentLinkPreview = null
+                        },
+                    )
+                }
                 val canSendComment = commentDraft.isNotBlank()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -883,8 +929,10 @@ fun SquadsScreen(
                             .background(if (canSendComment) p.brand else p.bgCard)
                             .border(if (canSendComment) 0.dp else 1.dp, if (canSendComment) Color.Transparent else p.borderHairline, CircleShape)
                             .clickable(enabled = canSendComment) {
-                                onAddComment(activePost.id, commentDraft.trim(), useMask, replyTarget?.first)
+                                onAddComment(activePost.id, commentDraft.trim(), useMask, replyTarget?.first, commentLinkPreview)
                                 commentDraftField = androidx.compose.ui.text.input.TextFieldValue("")
+                                commentLinkPreview = null
+                                commentDismissedUrls = emptySet()
                                 replyTarget = null
                             },
                         contentAlignment = Alignment.Center,
@@ -2167,15 +2215,26 @@ private fun CommentBranch(
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    KruzRichText(
-                        text = comment.body,
-                        color = p.inkPrimary,
-                        fontSize = 14.sp,
-                        lineHeight = 20.5.sp,
-                        onMentionClick = onMentionClick,
-                        onHashtagClick = onHashtagClick,
-                        onCommunityClick = onCommunityClick,
-                    )
+                    val cDisplayBody = if (comment.linkPreview != null) {
+                        com.kruz.app.ui.components.kruzStripPreviewUrl(comment.body, comment.linkPreview)
+                    } else comment.body
+                    if (cDisplayBody.isNotBlank()) {
+                        KruzRichText(
+                            text = cDisplayBody,
+                            color = p.inkPrimary,
+                            fontSize = 14.sp,
+                            lineHeight = 20.5.sp,
+                            onMentionClick = onMentionClick,
+                            onHashtagClick = onHashtagClick,
+                            onCommunityClick = onCommunityClick,
+                        )
+                    }
+                    if (comment.linkPreview != null) {
+                        com.kruz.app.ui.components.KruzLinkPreviewCard(
+                            preview = comment.linkPreview,
+                            compact = true,
+                        )
+                    }
                     CommentActionStrip(
                         score = score,
                         vote = vote,
@@ -2209,15 +2268,26 @@ private fun CommentBranch(
                     .padding(start = 32.dp, top = 5.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                KruzRichText(
-                    text = comment.body,
-                    color = p.inkPrimary,
-                    fontSize = 14.sp,
-                    lineHeight = 20.5.sp,
-                    onMentionClick = onMentionClick,
-                    onHashtagClick = onHashtagClick,
-                    onCommunityClick = onCommunityClick,
-                )
+                val cDisplayBody = if (comment.linkPreview != null) {
+                    com.kruz.app.ui.components.kruzStripPreviewUrl(comment.body, comment.linkPreview)
+                } else comment.body
+                if (cDisplayBody.isNotBlank()) {
+                    KruzRichText(
+                        text = cDisplayBody,
+                        color = p.inkPrimary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.5.sp,
+                        onMentionClick = onMentionClick,
+                        onHashtagClick = onHashtagClick,
+                        onCommunityClick = onCommunityClick,
+                    )
+                }
+                if (comment.linkPreview != null) {
+                    com.kruz.app.ui.components.KruzLinkPreviewCard(
+                        preview = comment.linkPreview,
+                        compact = true,
+                    )
+                }
                 CommentActionStrip(
                     score = score,
                     vote = vote,

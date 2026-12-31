@@ -1851,6 +1851,7 @@ object KruzSupabaseClient {
         mediaUrl: String? = null,
         userIdOverride: String? = null,
         bearerOverride: String? = null,
+        linkPreviewJson: JSONObject? = null,
     ): JSONObject? = withContext(Dispatchers.IO) {
         val uid = userIdOverride ?: currentUserId ?: return@withContext null
         val uuidRe = Regex("^[0-9a-fA-F-]{36}$")
@@ -1866,6 +1867,9 @@ object KruzSupabaseClient {
         if (!mediaUrl.isNullOrBlank()) {
             payload.put("media_url", mediaUrl)
         }
+        if (linkPreviewJson != null) {
+            payload.put("link_preview_json", linkPreviewJson)
+        }
         insertRow("post_comments", payload, bearerOverride = bearerOverride)
     }
 
@@ -1875,7 +1879,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "post_comments",
-            "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=in.($inList)&order=created_at.asc",
+            "select=id,post_id,parent_comment_id,author_id,body,media_url,link_preview_json,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,upvotes_count,downvotes_count,liked_by_creator,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url)&post_id=in.($inList)&order=created_at.asc",
         )
     }
 
@@ -1885,7 +1889,7 @@ object KruzSupabaseClient {
         val inList = clean.joinToString(",")
         fetchTable(
             "post_comments",
-            "select=id,post_id,parent_comment_id,author_id,body,media_url,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),post:posts!post_comments_post_id_fkey(id,kind,community_slug)&id=in.($inList)",
+            "select=id,post_id,parent_comment_id,author_id,body,media_url,link_preview_json,anonymous_mask,likes_count,reposts_count,bookmarks_count,quotes_count,created_at,author:profiles!post_comments_author_id_fkey(id,handle,display_name,avatar_url,avatar_shape,account_tier,affiliated_org,affiliated_org_avatar_url),post:posts!post_comments_post_id_fkey(id,kind,community_slug)&id=in.($inList)",
         )
     }
 
@@ -2393,6 +2397,7 @@ object KruzSupabaseClient {
         attachment: JSONObject? = null,
         userIdOverride: String? = null,
         bearerOverride: String? = null,
+        linkPreviewJson: JSONObject? = null,
     ): JSONObject? =
         withContext(Dispatchers.IO) {
             val uid = userIdOverride ?: currentUserId ?: return@withContext null
@@ -2413,6 +2418,7 @@ object KruzSupabaseClient {
                 if (!voiceDuration.isNullOrBlank()) payload.put("voice_duration", voiceDuration)
             }
             if (attachment != null) payload.put("attachment", attachment)
+            if (linkPreviewJson != null) payload.put("link_preview_json", linkPreviewJson)
             insertRow("messages", payload, bearerOverride = bearerOverride)
         }
 

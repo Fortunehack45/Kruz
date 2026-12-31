@@ -2603,6 +2603,7 @@ fun KruzAppRoot(
                                 affiliatedOrgAvatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
                                 timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
                                 body = KruzSupabaseClient.optClean(co, "body") ?: "",
+                                linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(co.optJSONObject("link_preview_json")),
                                 likes = co.optInt("likes_count", 0),
                                 liked = cId in myLikedComments,
                                 reposts = co.optInt("reposts_count", 0),
@@ -2719,6 +2720,7 @@ fun KruzAppRoot(
                                 campus = KruzSupabaseClient.optClean(r, "campus") ?: campus,
                                 timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
                                 body = KruzSupabaseClient.optClean(co, "body") ?: "",
+                                linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(co.optJSONObject("link_preview_json")),
                                 score = co.optInt("likes_count", 0),
                                 liked = cId in myLikedComments,
                                 reposted = cId in myRepostedComments,
@@ -3062,6 +3064,7 @@ fun KruzAppRoot(
                     senderAffiliatedOrg = senderAffOrgVal,
                     senderAffiliatedOrgAvatarUrl = senderAffUrlVal,
                     text = if (isSysEvent) formatSystemGroupText(rawBody, isMine) else rawBody,
+                    linkPreview = if (isSysEvent || m.optString("unsent_at").isNotBlank() && m.optString("unsent_at") != "null") null else com.kruz.app.ui.components.KruzLinkPreview.fromJson(m.optJSONObject("link_preview_json")),
                     time = m.optString("created_at").take(16).substringAfter("T", "now"),
                     isVoiceNote = m.optBoolean("is_voice_note", false),
                     voiceDuration = KruzSupabaseClient.optClean(m, "voice_duration"),
@@ -3466,6 +3469,7 @@ fun KruzAppRoot(
                                     campus = KruzSupabaseClient.optClean(row, "campus") ?: campus,
                                     timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
                                     body = KruzSupabaseClient.optClean(co, "body").orEmpty(),
+                                    linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(co.optJSONObject("link_preview_json")),
                                     score = co.optInt("likes_count", 0),
                                     reposts = co.optInt("reposts_count", 0),
                                     quotes = co.optInt("quotes_count", 0),
@@ -3526,6 +3530,7 @@ fun KruzAppRoot(
                                     affiliatedOrgAvatarUrl = ca?.let { KruzSupabaseClient.optClean(it, "affiliated_org_avatar_url") },
                                     timeAgo = fmtRelativeTime(KruzSupabaseClient.optClean(co, "created_at")),
                                     body = KruzSupabaseClient.optClean(co, "body").orEmpty(),
+                                    linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(co.optJSONObject("link_preview_json")),
                                     mediaItems = cMedia?.let { listOf(PostMediaItem(url = it)) } ?: emptyList(),
                                     likes = co.optInt("likes_count", 0),
                                     reposts = co.optInt("reposts_count", 0),
@@ -5097,7 +5102,7 @@ fun KruzAppRoot(
                                     scope.launch { KruzSupabaseClient.togglePollVote(postId, optionId) }
                                 }
                             },
-                            onAddReply = { postId, body, parentReplyId, imageUrl ->
+                            onAddReply = { postId, body, parentReplyId, imageUrl, linkPreview ->
                                 val tempId = "r-${System.currentTimeMillis()}"
                                 val entry = PulseReplyItem(
                                     id = tempId,
@@ -5114,6 +5119,7 @@ fun KruzAppRoot(
                                     affiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                     timeAgo = "now",
                                     body = body,
+                                    linkPreview = linkPreview,
                                     likes = 0,
                                     mediaItems = imageUrl?.let { listOf(PostMediaItem(url = it)) } ?: emptyList(),
                                 )
@@ -5134,6 +5140,7 @@ fun KruzAppRoot(
                                             body = body,
                                             parentId = resolvedParentId,
                                             mediaUrl = imageUrl,
+                                            linkPreviewJson = linkPreview?.toJsonObject(),
                                         )
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
                                         if (realId != null) {
@@ -5373,7 +5380,7 @@ fun KruzAppRoot(
                             onToggleJoinCommunity = { slug -> toggleJoinCommunityBySlug(slug) },
                             onVote = voteSquad,
                             onToggleJoin = toggleJoinSquad,
-                            onAddComment = { id, body, mask, parentCommentId ->
+                            onAddComment = { id, body, mask, parentCommentId, linkPreview ->
                                 val tempId = "sc-${System.currentTimeMillis()}"
                                 val entry = SquadCommentItem(
                                     id = tempId,
@@ -5388,6 +5395,7 @@ fun KruzAppRoot(
                                     campus = campus,
                                     timeAgo = "now",
                                     body = body,
+                                    linkPreview = linkPreview,
                                     score = 1,
                                     anonymousMask = mask,
                                 )
@@ -5411,6 +5419,7 @@ fun KruzAppRoot(
                                             body = body,
                                             parentId = resolvedParentId,
                                             anonymousMask = mask,
+                                            linkPreviewJson = linkPreview?.toJsonObject(),
                                         )
                                         val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
                                         if (realId != null) {
@@ -6579,7 +6588,7 @@ fun KruzAppRoot(
                                             }
                                             showToast("Message unsent")
                                         },
-                                        onSendMessage = { id, text, replyTo ->
+                                        onSendMessage = { id, text, replyTo, linkPreview ->
                                             val newMsgId = "m-${System.currentTimeMillis()}"
                                             val isOnline = chats.find { it.id == id }?.online == true
                                             chats = chats.map { t ->
@@ -6597,6 +6606,7 @@ fun KruzAppRoot(
                                                             senderAffiliatedOrg = userAffiliatedOrg,
                                                             senderAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                                             text = text,
+                                                            linkPreview = linkPreview,
                                                             time = "now",
                                                             replyTo = replyTo,
                                                             status = "sent",
@@ -6617,6 +6627,7 @@ fun KruzAppRoot(
                                                         conversationId = targetConvId,
                                                         body = text,
                                                         replyToId = replyTo?.messageId?.takeIf { it.isNotBlank() },
+                                                        linkPreviewJson = linkPreview?.toJsonObject(),
                                                     )
                                                     val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
                                                     if (realId != null) {

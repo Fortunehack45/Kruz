@@ -47,6 +47,7 @@ import { KruzMoreMenu } from './KruzMoreMenu';
 import { SquadCommunityChipsSkeleton, SquadThreadSkeleton } from './KruzSkeleton';
 import { MediaGrid } from './MediaGrid';
 import { LinkPreviewCard } from './LinkPreviewCard';
+import { extractFirstUrl, fetchLinkPreviewClient, shouldAutoFetchPreview, stripPreviewUrlFromText, type LinkPreviewData } from '../utils/linkPreview';
 import { formatVoteScore, SquadPostCard } from './SquadPostCard';
 import { activeMentionQuery, insertMentionHandle, MentionSuggestions, RichText } from './RichText';
 
@@ -94,7 +95,7 @@ interface SquadsViewProps {
   onComposeInCommunity?: (slug: string) => void;
   onVote: (postId: string, direction: 1 | -1) => void;
   onToggleJoin: (postId: string) => void;
-  onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string) => void;
+  onAddComment: (postId: string, body: string, anonymousMask: boolean, parentCommentId?: string, linkPreview?: LinkPreviewData | null) => void;
   onDeleteComment?: (postId: string, commentId: string, body: string) => void;
   onToggleCommentLike?: (postId: string, commentId: string) => void;
   onToggleCommentRepost?: (postId: string, commentId: string) => void;
@@ -306,15 +307,25 @@ function CommentNode({
             <span style={{ width: 1.5, height: '100%', borderRadius: 99, background: railColor }} />
           </button>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.46 }}>
-              <RichText
-                text={comment.body}
-                onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
-                onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
-                onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
-                onUrlClick={onOpenUrl}
-              />
-            </div>
+            {(() => {
+              const cBody = comment.linkPreview ? stripPreviewUrlFromText(comment.body, comment.linkPreview) : comment.body;
+              return cBody ? (
+                <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.46 }}>
+                  <RichText
+                    text={cBody}
+                    onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                    onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                    onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
+                    onUrlClick={onOpenUrl}
+                  />
+                </div>
+              ) : null;
+            })()}
+            {comment.linkPreview && (
+              <div style={{ marginTop: 4, marginBottom: 4 }} onClick={(e) => e.stopPropagation()}>
+                <LinkPreviewCard preview={comment.linkPreview} onOpen={onOpenUrl} compact />
+              </div>
+            )}
             <div className="k-comment-actions-left" style={{ flexWrap: 'wrap', gap: 12 }}>
               <div className={`r-comment-vote ${curVote === 1 ? 'up' : curVote === -1 ? 'down' : ''}`}>
                 <button type="button" onClick={() => onVoteComment(comment.id, 1)} aria-label="Upvote comment">
@@ -410,15 +421,25 @@ function CommentNode({
       ) : (
         /* Leaf comment: zero dangling vertical rail */
         <div style={{ paddingLeft: 32, marginTop: 5 }}>
-          <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.46 }}>
-            <RichText
-              text={comment.body}
-              onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
-              onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
-              onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
-              onUrlClick={onOpenUrl}
-            />
-          </div>
+          {(() => {
+            const cBody = comment.linkPreview ? stripPreviewUrlFromText(comment.body, comment.linkPreview) : comment.body;
+            return cBody ? (
+              <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.46 }}>
+                <RichText
+                  text={cBody}
+                  onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                  onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                  onCommunityClick={(s) => (onOpenCommunity ? onOpenCommunity(s) : onToast(s))}
+                  onUrlClick={onOpenUrl}
+                />
+              </div>
+            ) : null;
+          })()}
+          {comment.linkPreview && (
+            <div style={{ marginTop: 4, marginBottom: 4 }} onClick={(e) => e.stopPropagation()}>
+              <LinkPreviewCard preview={comment.linkPreview} onOpen={onOpenUrl} compact />
+            </div>
+          )}
           <div className="k-comment-actions-left" style={{ flexWrap: 'wrap', gap: 12 }}>
             <div className={`r-comment-vote ${curVote === 1 ? 'up' : curVote === -1 ? 'down' : ''}`}>
               <button type="button" onClick={() => onVoteComment(comment.id, 1)} aria-label="Upvote comment">
@@ -632,6 +653,28 @@ export function SquadsView({
   const [showFeedSortMenu, setShowFeedSortMenu] = useState(false);
   const [query, setQuery] = useState('');
   const [commentText, setCommentText] = useState('');
+  const [commentLinkPreview, setCommentLinkPreview] = useState<LinkPreviewData | null>(null);
+  const [commentFetchingPreview, setCommentFetchingPreview] = useState(false);
+  const [commentDismissedUrls, setCommentDismissedUrls] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    const detected = extractFirstUrl(commentText);
+    if (!detected || !shouldAutoFetchPreview(detected) || commentDismissedUrls.has(detected)) {
+      if (!detected) setCommentLinkPreview(null);
+      return;
+    }
+    if (commentLinkPreview?.url === detected) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => {
+      setCommentFetchingPreview(true);
+      void fetchLinkPreviewClient(detected, ctrl.signal)
+        .then((res) => { if (res) setCommentLinkPreview(res); })
+        .finally(() => setCommentFetchingPreview(false));
+    }, 450);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [commentDismissedUrls, commentLinkPreview?.url, commentText]);
   const [useMask, setUseMask] = useState(false);
   const [commentSort, setCommentSort] = useState<CommentSort>('Best');
   const [showSortSheet, setShowSortSheet] = useState(false);
@@ -873,8 +916,10 @@ export function SquadsView({
 
   const submitComment = () => {
     if (!activePost || !commentText.trim()) return;
-    onAddComment(activePost.id, commentText.trim(), useMask, replyTarget?.id);
+    onAddComment(activePost.id, commentText.trim(), useMask, replyTarget?.id, commentLinkPreview);
     setCommentText('');
+    setCommentLinkPreview(null);
+    setCommentDismissedUrls(new Set());
     setReplyTarget(null);
   };
 
@@ -1089,18 +1134,27 @@ export function SquadsView({
             <h1 style={{ margin: 0, fontSize: 19, fontWeight: 700, lineHeight: 1.3, letterSpacing: '-0.02em' }}>
               {activePost.title}
             </h1>
-            <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.48, color: 'var(--ink-secondary)' }}>
-              <RichText
-                text={activePost.body}
-                onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
-                onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
-                onCommunityClick={(s) => { onOpenPost(null); openCommunityPage(s); }}
-                onUrlClick={onOpenUrl}
-              />
-            </p>
-            {activePost.linkPreview && (
-              <LinkPreviewCard preview={activePost.linkPreview} onOpen={onOpenUrl} />
-            )}
+            {(() => {
+              const sqBody = activePost.linkPreview ? stripPreviewUrlFromText(activePost.body, activePost.linkPreview) : activePost.body;
+              return (
+                <>
+                  {sqBody ? (
+                    <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.48, color: 'var(--ink-secondary)' }}>
+                      <RichText
+                        text={sqBody}
+                        onMentionClick={(h) => (onOpenProfile ? onOpenProfile(h) : onToast(`@${h}`))}
+                        onHashtagClick={(t) => (onSearchHashtag ? onSearchHashtag(`#${t}`) : onToast(`#${t}`))}
+                        onCommunityClick={(s) => { onOpenPost(null); openCommunityPage(s); }}
+                        onUrlClick={onOpenUrl}
+                      />
+                    </p>
+                  ) : null}
+                  {activePost.linkPreview && (
+                    <LinkPreviewCard preview={activePost.linkPreview} onOpen={onOpenUrl} />
+                  )}
+                </>
+              );
+            })()}
             {activePost.mediaItems?.length ? (
               <div style={{ margin: '2px 0 0' }}>
                 <MediaGrid
@@ -1304,6 +1358,25 @@ export function SquadsView({
                 Turn off
               </button>
             </div>
+          )}
+          {commentFetchingPreview && !commentLinkPreview && (
+            <div style={{ fontSize: 11.5, color: 'var(--ink-muted)', padding: '0 4px' }}>Loading link preview...</div>
+          )}
+          {commentLinkPreview && (
+            <LinkPreviewCard
+              preview={commentLinkPreview}
+              compact
+              onRemove={() => {
+                const typed = extractFirstUrl(commentText);
+                setCommentDismissedUrls((prev) => {
+                  const next = new Set(prev);
+                  next.add(commentLinkPreview.url);
+                  if (typed) next.add(typed);
+                  return next;
+                });
+                setCommentLinkPreview(null);
+              }}
+            />
           )}
           {replyTarget && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, color: 'var(--ink-muted)', padding: '0 4px' }}>

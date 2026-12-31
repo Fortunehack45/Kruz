@@ -353,7 +353,7 @@ fun ChatHubScreen(
     onToggleReaction: (threadId: String, msgId: String, emoji: String, isServer: Boolean, serverId: String?, channelId: String?) -> Unit = { _, _, _, _, _, _ -> },
     onEditMessage: (threadId: String, msgId: String, newText: String, isServer: Boolean, serverId: String?, channelId: String?) -> Unit = { _, _, _, _, _, _ -> },
     onUnsendMessage: (threadId: String, msgId: String, isServer: Boolean, serverId: String?, channelId: String?) -> Unit = { _, _, _, _, _ -> },
-    onSendMessage: (String, String, ReplyRef?) -> Unit = { _, _, _ -> },
+    onSendMessage: (String, String, ReplyRef?, com.kruz.app.ui.components.KruzLinkPreview?) -> Unit = { _, _, _, _ -> },
     onSendServerMessage: (String, String, String, ReplyRef?) -> Unit = { _, _, _, _ -> },
     feedPosts: List<PulsePostItem> = emptyList(),
     feedSquads: List<SquadThreadItem> = emptyList(),
@@ -445,6 +445,23 @@ fun ChatHubScreen(
     var dmFilter by remember { mutableStateOf("All") }
     var draftField by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue("")) }
     val draft = draftField.text
+    var draftLinkPreview by remember { mutableStateOf<com.kruz.app.ui.components.KruzLinkPreview?>(null) }
+    var draftFetchingPreview by remember { mutableStateOf(false) }
+    var draftDismissedUrls by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(draft, draftDismissedUrls) {
+        val detected = com.kruz.app.ui.components.kruzExtractFirstUrl(draft)
+        if (detected == null || !com.kruz.app.ui.components.kruzShouldAutoFetchPreview(detected) || detected in draftDismissedUrls) {
+            if (detected == null) draftLinkPreview = null
+            draftFetchingPreview = false
+            return@LaunchedEffect
+        }
+        if (draftLinkPreview?.url == detected) return@LaunchedEffect
+        kotlinx.coroutines.delay(450)
+        draftFetchingPreview = true
+        val fetched = com.kruz.app.data.KruzSupabaseClient.fetchLinkPreview(detected)
+        draftFetchingPreview = false
+        if (fetched != null) draftLinkPreview = fetched
+    }
     var replyTarget by remember { mutableStateOf<ReplyRef?>(null) }
     var playingVoiceId by remember { mutableStateOf<String?>(null) }
     var reactedMap by remember { mutableStateOf(mapOf<String, Boolean>()) }
@@ -1765,7 +1782,22 @@ fun ChatHubScreen(
                                                     }
                                                 }
                                             } else {
-                                                Text(displayBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                val msgLp = m.linkPreview
+                                                val msgCleanBody = if (msgLp != null) com.kruz.app.ui.components.kruzStripPreviewUrl(displayBody, msgLp) else displayBody
+                                                if (msgLp != null) {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(if (msgCleanBody.isNotBlank()) 6.dp else 0.dp)) {
+                                                        if (msgCleanBody.isNotBlank()) {
+                                                            Text(msgCleanBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                        }
+                                                        com.kruz.app.ui.components.KruzLinkPreviewCard(
+                                                            preview = msgLp,
+                                                            compact = true,
+                                                            modifier = Modifier.widthIn(max = 260.dp),
+                                                        )
+                                                    }
+                                                } else {
+                                                    Text(displayBody, color = textInk, fontSize = 14.5.sp, lineHeight = 20.sp)
+                                                }
                                             }
                                         }
                                         }
@@ -2074,6 +2106,31 @@ fun ChatHubScreen(
                 }
 
                 // Editing message banner
+                if (draftFetchingPreview && draftLinkPreview == null && stagedMediaUri == null && editingMsg == null) {
+                    Text(
+                        "Loading link preview...",
+                        color = p.inkMuted,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+                val curDraftLp = draftLinkPreview
+                if (curDraftLp != null && stagedMediaUri == null && editingMsg == null) {
+                    com.kruz.app.ui.components.KruzLinkPreviewCard(
+                        preview = curDraftLp,
+                        compact = true,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        onRemove = {
+                            val typed = com.kruz.app.ui.components.kruzExtractFirstUrl(draft)
+                            draftDismissedUrls = buildSet {
+                                addAll(draftDismissedUrls)
+                                add(curDraftLp.url)
+                                if (typed != null) add(typed)
+                            }
+                            draftLinkPreview = null
+                        },
+                    )
+                }
                 editingMsg?.let { em ->
                     Row(
                         modifier = Modifier
@@ -2354,11 +2411,13 @@ fun ChatHubScreen(
                                         onEditMessage(roomKey, ed.id, txt, !isDmRoom, activeServer?.id, openChannel?.id)
                                         editingMsg = null
                                     } else if (openThread != null) {
-                                        onSendMessage(openThread.id, txt, replyTarget)
+                                        onSendMessage(openThread.id, txt, replyTarget, draftLinkPreview)
                                     } else {
                                         onSendServerMessage(activeServer!!.id, openChannel!!.id, txt, replyTarget)
                                     }
                                     draftField = androidx.compose.ui.text.input.TextFieldValue("")
+                                    draftLinkPreview = null
+                                    draftDismissedUrls = emptySet()
                                     replyTarget = null
                                 } else {
                                     val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED

@@ -42,19 +42,64 @@ data class KruzLinkPreview(
             obj ?: return null
             val url = obj.optString("url").trim()
             if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return null
+            val siteName = obj.optString("siteName").ifBlank { obj.optString("site_name") }.trim()
+            val title = obj.optString("title").trim()
+            val description = obj.optString("description").trim()
             val img = obj.optString("image").trim()
+            val safeImg = if (img.startsWith("http://", true) || img.startsWith("https://", true)) img else ""
+            if (title.isBlank() && description.isBlank() && safeImg.isBlank()) return null
             return KruzLinkPreview(
                 url = url,
-                siteName = obj.optString("siteName").ifBlank { obj.optString("site_name") }.trim(),
-                title = obj.optString("title").trim(),
-                description = obj.optString("description").trim(),
-                image = if (img.startsWith("http://", true) || img.startsWith("https://", true)) img else "",
+                siteName = siteName,
+                title = title,
+                description = description,
+                image = safeImg,
             )
         }
     }
 }
 
 private val KRUZ_URL_REGEX = Regex("""\b((?:https?://|www\.)[^\s<>()"']+)""", RegexOption.IGNORE_CASE)
+
+private fun kruzNormalizeUrlForCompare(raw: String): String {
+    val withProto = if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) raw else "https://$raw"
+    return runCatching {
+        val uri = URI(withProto)
+        val host = (uri.host ?: "").lowercase().removePrefix("www.")
+        val path = (uri.rawPath ?: "").trimEnd('/')
+        val q = uri.rawQuery?.let { "?$it" } ?: ""
+        "$host$path$q".lowercase()
+    }.getOrElse { raw.trim().lowercase().trimEnd('/') }
+}
+
+/**
+ * Strips the previewed URL from displayed text ONLY when a preview card is shown.
+ * If [preview] is null (dismissed or no preview metadata), returns [text] unchanged.
+ */
+fun kruzStripPreviewUrl(text: String, preview: KruzLinkPreview?): String {
+    if (text.isBlank() || preview == null || preview.url.isBlank()) return text
+    val target = kruzNormalizeUrlForCompare(preview.url)
+    if (target.isBlank()) return text
+    var removed = false
+    val stripped = KRUZ_URL_REGEX.replace(text) { m ->
+        val raw = m.groupValues[1]
+        val trimmed = raw.trimEnd('.', ',', '!', '?', ';', ':', ')', ']')
+        val suffix = raw.substring(trimmed.length)
+        if (!removed && kruzNormalizeUrlForCompare(trimmed) == target) {
+            removed = true
+            if (suffix == "." || suffix == ",") "" else suffix
+        } else {
+            m.value
+        }
+    }
+    if (!removed) return text
+    return stripped
+        .replace(Regex("""[ \t]{2,}"""), " ")
+        .replace(Regex("""[ \t]+\n"""), "\n")
+        .replace(Regex("""\n[ \t]+"""), "\n")
+        .replace(Regex("""\n{3,}"""), "\n\n")
+        .trim()
+}
 
 fun kruzExtractFirstUrl(text: String): String? {
     val match = KRUZ_URL_REGEX.find(text) ?: return null

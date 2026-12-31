@@ -22,6 +22,9 @@ struct ChatHubView: View {
     @State private var query = ""
     @State private var showRoomInfo = false
     @State private var draft = ""
+    @State private var draftLinkPreview: KruzLinkPreviewData? = nil
+    @State private var draftDismissedPreviewURLs: Set<String> = []
+    @State private var draftPreviewTask: Task<Void, Never>? = nil
     @State private var replyTarget: (id: String, author: String, text: String)? = nil
     @State private var editingMsgId: String? = nil
     @State private var dragOffsets: [String: CGFloat] = [:]
@@ -892,6 +895,22 @@ struct ChatHubView: View {
             }
 
             // Composer Bar with Media, Location, Voice Note & Send
+            if let dlp = draftLinkPreview, editingMsgId == nil {
+                KruzLinkPreviewCard(
+                    palette: palette,
+                    preview: dlp,
+                    compact: true,
+                    onRemove: {
+                        if let typed = kruzExtractFirstURL(from: draft) {
+                            draftDismissedPreviewURLs.insert(typed)
+                        }
+                        draftDismissedPreviewURLs.insert(dlp.url)
+                        draftLinkPreview = nil
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+            }
             HStack(spacing: 8) {
                 PhotosPicker(selection: $photoPickerItem, matching: .images) {
                     Image(systemName: "photo")
@@ -941,6 +960,25 @@ struct ChatHubView: View {
                     .padding(.horizontal, 14)
                     .frame(height: 40)
                     .background(Capsule().fill(palette.bgCard))
+                    .onChange(of: draft) { newVal in
+                        draftPreviewTask?.cancel()
+                        guard let detected = kruzExtractFirstURL(from: newVal), !draftDismissedPreviewURLs.contains(detected) else {
+                            if kruzExtractFirstURL(from: newVal) == nil { draftLinkPreview = nil }
+                            return
+                        }
+                        if draftLinkPreview?.url == detected { return }
+                        draftPreviewTask = Task {
+                            try? await Task.sleep(nanoseconds: 450_000_000)
+                            guard !Task.isCancelled else { return }
+                            if let fetched = await kruzFetchLinkPreview(detected) {
+                                await MainActor.run {
+                                    if kruzExtractFirstURL(from: draft) == detected && !draftDismissedPreviewURLs.contains(detected) {
+                                        draftLinkPreview = fetched
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                 if draft.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button {
@@ -1034,12 +1072,16 @@ struct ChatHubView: View {
         }
         let replyId = replyTarget?.id
         let replyObj = replyTarget.map { ReplyRef(author: $0.author, text: $0.text, messageId: $0.id) }
+        let lp = draftLinkPreview
         thread.wrappedValue.messages.append(
-            ChatMessageItem(id: UUID().uuidString, sender: "me", text: trimmed, time: "now", isMe: true, replyTo: replyObj, status: "sent")
+            ChatMessageItem(id: UUID().uuidString, sender: "me", text: trimmed, time: "now", isMe: true, linkPreview: lp, replyTo: replyObj, status: "sent")
         )
         thread.wrappedValue.subtitle = trimmed
         draft = ""
+        draftLinkPreview = nil
+        draftDismissedPreviewURLs = []
+        draftPreviewTask?.cancel()
         replyTarget = nil
-        Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: tid, body: trimmed, replyToId: replyId) }
+        Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: tid, body: trimmed, replyToId: replyId, linkPreview: lp?.jsonDictionary) }
     }
 }

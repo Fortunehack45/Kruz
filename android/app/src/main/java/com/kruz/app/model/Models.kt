@@ -201,6 +201,7 @@ data class PulseReplyItem(
     val bookmarked: Boolean = false,
     @DrawableRes val imageRes: Int? = null,
     val mediaItems: List<PostMediaItem> = emptyList(),
+    val linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
     val views: Int = 0,
     val replies: List<PulseReplyItem> = emptyList(),
     val editedAt: String? = null,
@@ -296,6 +297,7 @@ data class SquadCommentItem(
     val campus: String,
     val timeAgo: String,
     val body: String,
+    val linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
     val score: Int,
     val userVote: Int = 0,
     val liked: Boolean = false,
@@ -644,6 +646,7 @@ data class ChatMessageItem(
     val voiceDuration: String? = null,
     val mediaUrl: String? = null,
     val mediaType: String? = null, // "image" | "video" | "audio"
+    val linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
     val attachment: ChatAttachment? = null,
     val reactions: List<String> = emptyList(),
     val discordReactions: List<ChatReactionItem> = emptyList(),

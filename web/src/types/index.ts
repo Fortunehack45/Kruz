@@ -194,6 +194,7 @@ export interface PostReply {
   bookmarked?: boolean;
   imageUrl?: string;
   mediaItems?: PostMediaItem[];
+  linkPreview?: LinkPreviewData | null;
   views?: number;
   editedAt?: string;
   editCount?: number;
@@ -303,6 +304,7 @@ export interface SquadComment {
   anonymousMask?: boolean;
   editedAt?: string;
   editCount?: number;
+  linkPreview?: LinkPreviewData | null;
   children?: SquadComment[];
 }
 
@@ -594,6 +596,7 @@ export interface ChatMessage {
   voiceDuration?: string;
   mediaUrl?: string;
   mediaType?: 'image' | 'video' | 'audio';
+  linkPreview?: LinkPreviewData | null;
   attachment?: ChatAttachment;
   reactions?: string[];
   discordReactions?: ChatReaction[];
@@ -860,9 +863,13 @@ export interface PostMarketAsset {
   sharesSupply: number;
   heatScore: number;
   ageHours: number;
+  spotKz?: number;
   priceFloorKz: number;
   change24hPct: number;
   volumeKz: number;
+  volume24hKz?: number;
+  trades24h?: number;
+  marketCapKz?: number;
   holders: number;
   ownedShares: number;
   avgEntryKz: number;
