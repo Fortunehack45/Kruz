@@ -1886,7 +1886,7 @@ fun ProfileScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(aff.displayName, color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                                         if (aff.verified) VerifiedBadge(size = 13.5.dp, isOrg = aff.isSquare, isGov = aff.isGov)
-                                        KruzAffiliateBadge(orgName = userName, avatarUrl = avatarUrl, size = 14.dp)
+                                        KruzAffiliateBadge(orgName = effUserName, avatarUrl = effAvatarUrl, size = 14.dp)
                                     }
                                     Text("@${aff.handle}", color = p.inkMuted, fontSize = 12.5.sp)
                                 }

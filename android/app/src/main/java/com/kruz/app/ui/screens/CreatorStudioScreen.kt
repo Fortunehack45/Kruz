@@ -268,7 +268,7 @@ fun CreatorStudioScreen(
                                         anonymousMask = o.optBoolean("anonymous_mask", false),
                                         upvotes = o.optInt("upvotes_count", 0),
                                         downvotes = o.optInt("downvotes_count", 0),
-                                        mediaItems = if (parsedMedia.isNotEmpty()) parsedMedia else fallbackMedia?.let { listOf(PostMediaItem(null, it, false)) } ?: emptyList(),
+                                        mediaItems = if (parsedMedia.isNotEmpty()) parsedMedia else fallbackMedia?.let { listOf(PostMediaItem(resId = null, url = it, isVideo = false)) } ?: emptyList(),
                                         editedAt = o.optString("edited_at").takeIf { it.isNotBlank() && it != "null" },
                                         editCount = o.optInt("edit_count", 0),
                                     ),

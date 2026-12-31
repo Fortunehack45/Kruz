@@ -144,7 +144,7 @@ fun KruzEditContentSheet(
                         .clickable(onClick = onClose),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(KruzIcons.X, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(16.dp))
+                    Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkPrimary, modifier = Modifier.size(16.dp))
                 }
                 Column {
                     Text(
@@ -178,16 +178,16 @@ fun KruzEditContentSheet(
                             for (item in media.take(if (isComment || isReel) 1 else 4)) {
                                 val u = item.url.orEmpty()
                                 if (u.startsWith("content://") || u.startsWith("file://")) {
-                                    val up = KruzSupabaseClient.uploadMediaUri(
+                                    val pubUrl = KruzSupabaseClient.uploadMediaUri(
                                         context = ctx,
                                         folder = if (isComment) "comments" else "posts",
                                         uriString = u,
                                         isVideo = item.isVideo,
                                     )
-                                    up.onSuccess { pubUrl ->
+                                    if (!pubUrl.isNullOrBlank()) {
                                         uploaded.add(item.copy(url = pubUrl))
-                                    }.onFailure { err ->
-                                        errorMsg = err.message ?: "Media upload failed"
+                                    } else {
+                                        errorMsg = "Media upload failed"
                                         saving = false
                                         return@launch
                                     }
@@ -460,7 +460,7 @@ fun KruzEditContentSheet(
                                     .clickable { media = media.filterIndexed { i, _ -> i != idx } },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(KruzIcons.X, contentDescription = "Remove media", tint = Color.White, modifier = Modifier.size(14.dp))
+                                Icon(KruzIcons.XBold, contentDescription = "Remove media", tint = Color.White, modifier = Modifier.size(14.dp))
                             }
                         }
                     }
@@ -500,10 +500,10 @@ fun KruzEditHistorySheet(
                         for (i in 0 until mediaArr.length()) {
                             val mo = mediaArr.optJSONObject(i) ?: continue
                             val u = KruzSupabaseClient.optClean(mo, "url") ?: continue
-                            add(PostMediaItem(null, u, mo.optString("type") == "video"))
+                            add(PostMediaItem(resId = null, url = u, isVideo = mo.optString("type") == "video"))
                         }
                     } else {
-                        KruzSupabaseClient.optClean(cur, "media_url")?.let { add(PostMediaItem(null, it, false)) }
+                        KruzSupabaseClient.optClean(cur, "media_url")?.let { add(PostMediaItem(resId = null, url = it, isVideo = false)) }
                     }
                 }
                 list.add(
@@ -529,10 +529,10 @@ fun KruzEditHistorySheet(
                             for (j in 0 until mediaArr.length()) {
                                 val mo = mediaArr.optJSONObject(j) ?: continue
                                 val u = KruzSupabaseClient.optClean(mo, "url") ?: continue
-                                add(PostMediaItem(null, u, mo.optString("type") == "video"))
+                                add(PostMediaItem(resId = null, url = u, isVideo = mo.optString("type") == "video"))
                             }
                         } else {
-                            KruzSupabaseClient.optClean(v, "media_url")?.let { add(PostMediaItem(null, it, false)) }
+                            KruzSupabaseClient.optClean(v, "media_url")?.let { add(PostMediaItem(resId = null, url = it, isVideo = false)) }
                         }
                     }
                     list.add(

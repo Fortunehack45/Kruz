@@ -1339,40 +1339,6 @@ fun KruzAppRoot(
             com.kruz.app.push.KruzFirebaseMessagingService.trySyncFcmToken(ctx)
         }
     }
-    LaunchedEffect(authStage) {
-        if (!isRobolectric && authStage == null && KruzSupabaseClient.isSignedIn) {
-            val revoked = KruzSupabaseClient.checkMyDeviceSession(ctx).getOrDefault(false)
-            if (revoked) {
-                KruzSupabaseClient.signOut(ctx)
-                resetAccountState()
-                posts = emptyList()
-                threads = emptyList()
-                reels = emptyList()
-                stories = emptyList()
-                marketAssets = emptyList()
-                walletTxs = emptyList()
-                selfHandle = ""
-                userName = ""
-                activeSheet = null
-                showProfile = false
-                authStage = "welcome"
-                toastMsg = "This device was signed out from another session."
-                return@LaunchedEffect
-            }
-            KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = false)
-        }
-        if (!isRobolectric && authStage == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val enabled = checkOsNotifEnabled(ctx)
-            osNotifEnabled = enabled
-            if (!enabled) {
-                val pPrefs = ctx.getSharedPreferences("kruz_ui_prefs", android.content.Context.MODE_PRIVATE)
-                if (!pPrefs.getBoolean("asked_post_notif", false)) {
-                    pPrefs.edit().putBoolean("asked_post_notif", true).apply()
-                    runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
-                }
-            }
-        }
-    }
 
     var openMediaPayload by remember {
         mutableStateOf<KruzMediaViewerPayload?>(
@@ -1454,6 +1420,41 @@ fun KruzAppRoot(
         notifications = emptyList()
         openCommunityPageSlug = null
         initialOpenChatThreadId = null
+    }
+
+    LaunchedEffect(authStage) {
+        if (!isRobolectric && authStage == null && KruzSupabaseClient.isSignedIn) {
+            val revoked = KruzSupabaseClient.checkMyDeviceSession(ctx).getOrDefault(false)
+            if (revoked) {
+                KruzSupabaseClient.signOut(ctx)
+                resetAccountState()
+                posts = emptyList()
+                threads = emptyList()
+                reels = emptyList()
+                stories = emptyList()
+                marketAssets = emptyList()
+                walletTxs = emptyList()
+                selfHandle = ""
+                userName = ""
+                activeSheet = null
+                showProfile = false
+                authStage = "welcome"
+                toastMsg = "This device was signed out from another session."
+                return@LaunchedEffect
+            }
+            KruzSupabaseClient.registerLoginSession(ctx, isNewLogin = false)
+        }
+        if (!isRobolectric && authStage == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val enabled = checkOsNotifEnabled(ctx)
+            osNotifEnabled = enabled
+            if (!enabled) {
+                val pPrefs = ctx.getSharedPreferences("kruz_ui_prefs", android.content.Context.MODE_PRIVATE)
+                if (!pPrefs.getBoolean("asked_post_notif", false)) {
+                    pPrefs.edit().putBoolean("asked_post_notif", true).apply()
+                    runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                }
+            }
+        }
     }
 
     /**

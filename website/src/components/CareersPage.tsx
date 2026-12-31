@@ -8,7 +8,6 @@ import {
   FileText,
   MapPin,
   Search,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -437,8 +436,7 @@ export function CareersPage({ initialRoleSlug, onSelectRoleSlug }: CareersPagePr
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 text-[12px] font-bold mb-2.5">
                           {role.featured && (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#0C0C0E] text-white">
-                              <Sparkles className="w-3 h-3 text-[#FF5A36]" />
+                            <span className="px-3 py-0.5 rounded-full bg-[#0C0C0E] text-white">
                               Featured
                             </span>
                           )}
