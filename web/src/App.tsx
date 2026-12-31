@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { normalizeLinkPreview } from './utils/linkPreview';
+import { useLocalYear } from './utils/useLocalYear';
 import {
   Bell,
   BookmarkSimple,
@@ -95,6 +96,7 @@ import {
   registerWebLoginSession,
   revokeDeviceSession,
   sendMessage,
+  sendMessageDetailed,
   sendPasswordResetEmailWeb,
   setSquadVote,
   startScheduledSpace,
@@ -310,6 +312,7 @@ function ConnectedBottomTabBar(
 }
 
 export function App() {
+  const localYear = useLocalYear();
   const params = new URLSearchParams(window.location.search);
   const initialTabParam = params.get('tab');
   const initialComposeRaw = params.get('compose');
@@ -2049,6 +2052,7 @@ export function App() {
       flair?: string | null;
       linkPreviewJson?: import('./utils/linkPreview').LinkPreviewData | null;
       clearLinkPreview?: boolean;
+      threadItems?: Array<{ id?: string; text: string; media_items: PostMediaItem[] }> | null;
     },
   ) => {
     const res = await updateOwnScheduledPost({ postId, ...patch });
@@ -4561,6 +4565,10 @@ export function App() {
                   servers={servers}
                   isLoading={isHydratingFeed}
                   initialThreadId={chatInitialThreadId}
+                  authUserId={authUserId}
+                  onRefreshChats={() => {
+                    if (authUserId) void hydrateLiveData(authUserId, { force: true });
+                  }}
                   onOpenUrl={(url) => setBrowserUrl(url)}
                   onLoadOlderMessages={async (threadId: string) => {
                     if (!authUserId || !isUuid(threadId)) return false;
@@ -4887,8 +4895,8 @@ export function App() {
                           showToast('Message could not be sent. Please try again.');
                           return;
                         }
-                        const res = await sendMessage(targetConvId, authUserId, text, null, { replyToId: replyTo?.messageId || null, linkPreview: linkPreview ?? null });
-                        if (res?.id) {
+                        const res = await sendMessageDetailed(targetConvId, authUserId, text, null, { replyToId: replyTo?.messageId || null, linkPreview: linkPreview ?? null });
+                        if (res.ok) {
                           setThreads((prev) =>
                             prev.map((t) =>
                               t.id !== threadId
@@ -4897,7 +4905,21 @@ export function App() {
                             ),
                           );
                         } else {
-                          showToast('Message could not be sent. Please try again.');
+                          setThreads((prev) =>
+                            prev.map((t) =>
+                              t.id !== threadId
+                                ? t
+                                : { ...t, messages: t.messages.filter((m) => m.id !== msgId) },
+                            ),
+                          );
+                          const rawErr = res.error || '';
+                          const cleanMsg =
+                            rawErr.includes('square_slow_mode') ? rawErr.replace(/^.*square_slow_mode:\s*/i, '')
+                            : rawErr.includes('square_muted') ? 'You are currently timed out in The Square.'
+                            : rawErr.includes('square_read_only') ? 'The Square is currently read-only.'
+                            : rawErr.includes('square_banned') ? 'You have been removed from The Square.'
+                            : 'Message could not be sent. Please try again.';
+                          showToast(cleanMsg);
                         }
                       })();
                     }
@@ -6065,8 +6087,27 @@ export function App() {
                       }
                     : null,
                   ...quotePayload,
-                }).then((realId) => {
-                  if (realId && authUserId) {
+                }).then(async (realRootId) => {
+                  if (realRootId && extraEntries.length > 0) {
+                    let prevSavedId = realRootId;
+                    for (let idx = 0; idx < extraEntries.length; idx += 1) {
+                      const entry = extraEntries[idx];
+                      const childMedia = entry.mediaItems ?? (entry.imageUrl ? [{ url: entry.imageUrl, type: 'image' }] : []);
+                      const realChildId = await handlePost('pulse', {
+                        body: entry.text || '',
+                        topic: opts?.topic || null,
+                        reply_policy: opts?.replyPolicy || 'everyone',
+                        scheduled_for: scheduledForIso,
+                        status: 'scheduled',
+                        media_json: childMedia,
+                        parent_post_id: prevSavedId,
+                        thread_root_id: realRootId,
+                        thread_position: idx + 1,
+                      });
+                      if (realChildId) prevSavedId = realChildId;
+                    }
+                  }
+                  if (realRootId && authUserId) {
                     void listMyScheduledPosts(authUserId).then(setScheduledPosts);
                   }
                 });
@@ -7254,7 +7295,7 @@ export function App() {
             >
               <MapPin size={12} weight="bold" /> {campus}
             </button>
-            <span>© 2026 Kruz</span>
+            <span>© {localYear} Kruz</span>
           </div>
         </aside>
       )}

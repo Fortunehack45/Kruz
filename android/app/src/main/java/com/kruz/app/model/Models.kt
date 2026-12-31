@@ -1115,6 +1115,11 @@ data class ChatThreadItem(
     val pinned: Boolean = false,
     val muted: Boolean = false,
     val pinnedMessageIds: List<String> = emptyList(),
+    val isGlobalSquare: Boolean = false,
+    val slowModeSeconds: Int = 0,
+    val isReadOnly: Boolean = false,
+    val myRole: String = "member",
+    val mutedUntil: String? = null,
     val messages: List<ChatMessageItem> = emptyList(),
 )
 
@@ -1251,8 +1256,12 @@ data class NotificationItem(
 data class DraftThreadItemPayload(
     val body: String = "",
     val mediaUrls: List<String> = emptyList(),
+    val id: String? = null,
 ) {
     fun toJson(): org.json.JSONObject = org.json.JSONObject()
+        .apply {
+            if (!id.isNullOrBlank()) put("id", id)
+        }
         .put("text", body)
         .put(
             "media_items",
@@ -1288,9 +1297,11 @@ data class DraftThreadItemPayload(
                 }
             }
             val textVal = obj.optString("text", "").ifBlank { obj.optString("body", "") }
+            val idVal = obj.optString("id").takeIf { it.isNotBlank() && it != "null" }
             return DraftThreadItemPayload(
                 body = textVal,
                 mediaUrls = urls,
+                id = idVal,
             )
         }
     }
@@ -1308,6 +1319,7 @@ data class PostDraftItem(
     val mediaUrls: List<String> = emptyList(),
     val threadItems: List<DraftThreadItemPayload> = emptyList(),
     val pollJson: org.json.JSONObject? = null,
+    val linkPreview: com.kruz.app.ui.components.KruzLinkPreview? = null,
     val reminderAt: String? = null,
     val reminderEnabled: Boolean = false,
     val updatedAt: String = "",
@@ -1324,6 +1336,7 @@ data class PostDraftItem(
         put("media_urls", org.json.JSONArray(mediaUrls))
         put("thread_items", org.json.JSONArray().apply { threadItems.forEach { put(it.toJson()) } })
         if (pollJson != null) put("poll_json", pollJson)
+        if (linkPreview != null) put("link_preview_json", linkPreview.toJsonObject())
         if (!reminderAt.isNullOrBlank()) put("reminder_at", reminderAt)
         put("reminder_enabled", reminderEnabled)
         if (updatedAt.isNotBlank()) put("updated_at", updatedAt)
@@ -1381,6 +1394,7 @@ data class PostDraftItem(
                 mediaUrls = primaryMedia,
                 threadItems = threads,
                 pollJson = obj.optJSONObject("poll_json"),
+                linkPreview = com.kruz.app.ui.components.KruzLinkPreview.fromJson(obj.optJSONObject("link_preview_json")),
                 reminderAt = reminderAtRaw,
                 reminderEnabled = obj.optBoolean("reminder_enabled", reminderAtRaw != null),
                 updatedAt = obj.optString("updated_at", ""),
@@ -1407,6 +1421,7 @@ data class ScheduledPostItem(
     val scheduledFor: String = "",
     val status: String = "scheduled",
     val createdAt: String = "",
+    val threadItems: List<DraftThreadItemPayload> = emptyList(),
 ) {
     val resolvedMediaItems: List<PostMediaItem>
         get() = if (mediaItems.isNotEmpty()) mediaItems else mediaUrls.map { u ->
@@ -1445,6 +1460,9 @@ data class ScheduledPostItem(
         put("scheduled_for", scheduledFor)
         put("status", status)
         if (createdAt.isNotBlank()) put("created_at", createdAt)
+        if (threadItems.isNotEmpty()) {
+            put("thread_items", org.json.JSONArray().apply { threadItems.forEach { put(it.toJson()) } })
+        }
     }
 
     companion object {
@@ -1480,6 +1498,14 @@ data class ScheduledPostItem(
             val flairIdRaw = obj.optString("flair_id").takeIf { it.isNotBlank() && it != "null" }
             val soundRaw = obj.optString("sound_title").takeIf { it.isNotBlank() && it != "null" }
             val parsedLp = com.kruz.app.ui.components.KruzLinkPreview.fromJson(obj.optJSONObject("link_preview_json"))
+            val parsedThreadArr = obj.optJSONArray("thread_items") ?: obj.optJSONArray("thread_items_json")
+            val parsedThreads = buildList {
+                if (parsedThreadArr != null) {
+                    for (i in 0 until parsedThreadArr.length()) {
+                        parsedThreadArr.optJSONObject(i)?.let { add(DraftThreadItemPayload.fromJson(it)) }
+                    }
+                }
+            }
             return ScheduledPostItem(
                 id = obj.optString("id"),
                 kind = obj.optString("kind", "pulse").ifBlank { "pulse" },
@@ -1498,6 +1524,7 @@ data class ScheduledPostItem(
                 scheduledFor = obj.optString("scheduled_for", ""),
                 status = obj.optString("status", "scheduled").ifBlank { "scheduled" },
                 createdAt = obj.optString("created_at", ""),
+                threadItems = parsedThreads,
             )
         }
     }

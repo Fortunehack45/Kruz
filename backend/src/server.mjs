@@ -1930,6 +1930,95 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, { ok: true, signedUrl: signed.signedUrl });
     }
 
+    // ─── v98 Admin The Square (Global Public Chat) Routes ─────────────────────
+    if (req.method === 'GET' && url.pathname === '/v1/admin/square') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const msgLimit = Math.min(150, Math.max(1, Number(url.searchParams.get('msg_limit') || 60)));
+      const q = String(url.searchParams.get('q') || '').trim();
+      const memberLimit = Math.min(200, Math.max(1, Number(url.searchParams.get('member_limit') || 80)));
+      const rpc = await callSupabaseRpc(
+        'get_the_square_admin_overview',
+        { p_msg_limit: msgLimit, p_member_query: q, p_member_limit: memberLimit },
+        auth.token,
+      );
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
+    if (req.method === 'PATCH' && url.pathname === '/v1/admin/square') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req, 64 * 1024);
+      const rpc = await callSupabaseRpc(
+        'update_the_square_settings',
+        {
+          p_title: typeof body.title === 'string' ? body.title : null,
+          p_description: typeof body.description === 'string' ? body.description : null,
+          p_avatar_url: body.avatar_url === null || typeof body.avatar_url === 'string' ? body.avatar_url : null,
+          p_slow_mode_seconds: Number.isInteger(Number(body.slow_mode_seconds)) ? Number(body.slow_mode_seconds) : null,
+          p_is_read_only: typeof body.is_read_only === 'boolean' ? body.is_read_only : null,
+        },
+        auth.token,
+      );
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/square/member') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req, 32 * 1024);
+      const targetUserId = String(body.user_id || body.target_user_id || '').trim();
+      const action = String(body.action || '').trim();
+      if (!targetUserId || !action) {
+        return sendJson(req, res, 400, { ok: false, error: 'user_id and action are required.' });
+      }
+      const rpc = await callSupabaseRpc(
+        'manage_square_member',
+        {
+          p_target_user_id: targetUserId,
+          p_action: action,
+          p_duration_minutes: body.duration_minutes != null ? Number(body.duration_minutes) : null,
+          p_reason: typeof body.reason === 'string' ? body.reason : '',
+        },
+        auth.token,
+      );
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/v1/admin/square/message') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req).catch(() => ({}));
+      const messageId = String(url.searchParams.get('id') || body.message_id || body.id || '').trim();
+      if (!messageId) return sendJson(req, res, 400, { ok: false, error: 'Missing message id.' });
+      const rpc = await callSupabaseRpc('square_delete_message', { p_message_id: messageId }, auth.token);
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/admin/square/pin') {
+      const auth = await requireAdmin(req, res);
+      if (!auth) return;
+      const body = await readJsonBody(req, 16 * 1024);
+      const messageId = String(body.message_id || body.id || '').trim();
+      if (!messageId) return sendJson(req, res, 400, { ok: false, error: 'Missing message id.' });
+      const rpc = await callSupabaseRpc(
+        'square_pin_message',
+        { p_message_id: messageId, p_pin: typeof body.pin === 'boolean' ? body.pin : null },
+        auth.token,
+      );
+      if (!rpc.ok) return sendJson(req, res, rpc.status || 400, rpc);
+      if (rpc.data && rpc.data.ok === false) return sendJson(req, res, 400, rpc.data);
+      return sendJson(req, res, 200, rpc.data || rpc);
+    }
+
     if (req.method === 'DELETE' && url.pathname.startsWith('/v1/posts/')) {
       const auth = await requireUser(req, res);
       if (!auth) return;

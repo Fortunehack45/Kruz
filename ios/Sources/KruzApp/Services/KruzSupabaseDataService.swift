@@ -1310,11 +1310,12 @@ public enum KruzSupabaseDataService {
 
     public static func hydrateChats(uid: String) async -> [ChatThreadItem] {
         let client = KruzBackendClient.shared
-        let memberships = await client.fetchTable("conversation_members", query: "select=conversation_id,unread_count,role,pinned,muted,snoozed_until&user_id=eq.\(uid)")
+        _ = await client.ensureTheSquareMembership()
+        let memberships = await client.fetchTable("conversation_members", query: "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until&user_id=eq.\(uid)")
         let convIds = memberships.compactMap { optStr($0, "conversation_id") }
         guard !convIds.isEmpty else { return [] }
         let inList = convIds.joined(separator: ",")
-        async let convsReq = client.fetchTable("conversations", query: "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count,created_by&id=in.(\(inList))")
+        async let convsReq = client.fetchTable("conversations", query: "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by&id=in.(\(inList))")
         async let membersReq = client.fetchTable("conversation_members", query: "select=conversation_id,user_id,role&conversation_id=in.(\(inList))")
         async let msgsReq = client.fetchTable("messages", query: "select=id,conversation_id,sender_id,body,media_url,media_type,is_voice_note,voice_duration,attachment,story_reply,reply_to_id,edited_at,unsent_at,status,created_at&conversation_id=in.(\(inList))&order=created_at.asc")
         async let pinsReq = client.fetchTable("pinned_messages", query: "select=conversation_id,message_id&conversation_id=in.(\(inList))&order=pinned_at.desc")
@@ -1398,6 +1399,11 @@ public enum KruzSupabaseDataService {
                 pinned: optBool(mem, "pinned"),
                 muted: optBool(mem, "muted"),
                 pinnedMessageIds: pinsByConv[cid] ?? [],
+                isGlobalSquare: optBool(c, "is_global_square"),
+                slowModeSeconds: optInt(c, "slow_mode_seconds"),
+                isReadOnly: optBool(c, "is_read_only"),
+                myRole: (optStr(mem, "role") ?? "member").lowercased(),
+                mutedUntilIso: optStr(mem, "muted_until"),
                 messages: parsedMsgs
             )
         }
@@ -1811,6 +1817,7 @@ public enum KruzSupabaseDataService {
             durationSec: optInt(row, "duration_sec"),
             isLivePk: optBool(row, "is_live_pk"),
             mediaItems: mediaRefs,
+            linkPreview: KruzLinkPreviewData.fromJSON(row["link_preview_json"] as? [String: Any]),
             scheduledForIso: optStr(row, "scheduled_for"),
             reminderAtIso: optStr(row, "reminder_at"),
             lastRemindedAtIso: optStr(row, "last_reminded_at"),

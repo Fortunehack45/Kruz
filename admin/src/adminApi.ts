@@ -490,6 +490,87 @@ async function trySupabaseV81Fallback<T>(
     return { ok: true, data: { ok: true, signedUrl } as T };
   }
 
+  if (pathname === '/v1/admin/square') {
+    if (method === 'GET') {
+      const msgLimit = Math.min(150, Math.max(1, Number(parsedUrl.searchParams.get('msg_limit') || 60)));
+      const q = String(parsedUrl.searchParams.get('q') || '').trim();
+      const memberLimit = Math.min(200, Math.max(1, Number(parsedUrl.searchParams.get('member_limit') || 80)));
+      const rpc = await callSupabaseAdminRpc(
+        'get_the_square_admin_overview',
+        { p_msg_limit: msgLimit, p_member_query: q, p_member_limit: memberLimit },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+        return { ok: false, status: 400, error: String(rpc.data.error || 'Could not load The Square.') };
+      }
+      return { ok: true, data: rpc.data as T };
+    }
+    if (method === 'PATCH') {
+      const body = parseBodyJson(options);
+      const rpc = await callSupabaseAdminRpc(
+        'update_the_square_settings',
+        {
+          p_title: typeof body.title === 'string' ? body.title : null,
+          p_description: typeof body.description === 'string' ? body.description : null,
+          p_avatar_url: body.avatar_url === null || typeof body.avatar_url === 'string' ? body.avatar_url : null,
+          p_slow_mode_seconds: Number.isInteger(Number(body.slow_mode_seconds)) ? Number(body.slow_mode_seconds) : null,
+          p_is_read_only: typeof body.is_read_only === 'boolean' ? body.is_read_only : null,
+        },
+        session.accessToken,
+      );
+      if (!rpc.ok) return rpc;
+      if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+        return { ok: false, status: 400, error: String(rpc.data.error || 'Could not update The Square.') };
+      }
+      return { ok: true, data: rpc.data as T };
+    }
+  }
+
+  if (pathname === '/v1/admin/square/member' && method === 'POST') {
+    const body = parseBodyJson(options);
+    const rpc = await callSupabaseAdminRpc(
+      'manage_square_member',
+      {
+        p_target_user_id: String(body.user_id || body.target_user_id || ''),
+        p_action: String(body.action || ''),
+        p_duration_minutes: body.duration_minutes != null ? Number(body.duration_minutes) : null,
+        p_reason: typeof body.reason === 'string' ? body.reason : '',
+      },
+      session.accessToken,
+    );
+    if (!rpc.ok) return rpc;
+    if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+      return { ok: false, status: 400, error: String(rpc.data.error || 'Could not update member.') };
+    }
+    return { ok: true, data: rpc.data as T };
+  }
+
+  if (pathname === '/v1/admin/square/message' && method === 'DELETE') {
+    const body = parseBodyJson(options);
+    const id = String(parsedUrl.searchParams.get('id') || body.message_id || body.id || '').trim();
+    const rpc = await callSupabaseAdminRpc('square_delete_message', { p_message_id: id }, session.accessToken);
+    if (!rpc.ok) return rpc;
+    if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+      return { ok: false, status: 400, error: String(rpc.data.error || 'Could not delete message.') };
+    }
+    return { ok: true, data: rpc.data as T };
+  }
+
+  if (pathname === '/v1/admin/square/pin' && method === 'POST') {
+    const body = parseBodyJson(options);
+    const rpc = await callSupabaseAdminRpc(
+      'square_pin_message',
+      { p_message_id: String(body.message_id || body.id || ''), p_pin: typeof body.pin === 'boolean' ? body.pin : null },
+      session.accessToken,
+    );
+    if (!rpc.ok) return rpc;
+    if (rpc.data && typeof rpc.data === 'object' && rpc.data.ok === false) {
+      return { ok: false, status: 400, error: String(rpc.data.error || 'Could not pin message.') };
+    }
+    return { ok: true, data: rpc.data as T };
+  }
+
   return null;
 }
 

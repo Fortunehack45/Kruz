@@ -3141,6 +3141,11 @@ fun KruzAppRoot(
                     pinned = mem.optBoolean("pinned", false),
                     muted = mem.optBoolean("muted", false) || isFutureIso(KruzSupabaseClient.optClean(mem, "snoozed_until")),
                     pinnedMessageIds = pinnedMsgIdsByConv[cid].orEmpty(),
+                    isGlobalSquare = conv?.optBoolean("is_global_square", false) ?: false,
+                    slowModeSeconds = conv?.optInt("slow_mode_seconds", 0) ?: 0,
+                    isReadOnly = conv?.optBoolean("is_read_only", false) ?: false,
+                    myRole = (KruzSupabaseClient.optClean(mem, "role") ?: "member").lowercase(),
+                    mutedUntil = KruzSupabaseClient.optClean(mem, "muted_until"),
                     messages = cMsgs,
                 ),
             )
@@ -6121,11 +6126,20 @@ fun KruzAppRoot(
                                         currentUserAffiliatedOrg = userAffiliatedOrg,
                                         currentUserAffiliatedOrgAvatarUrl = userAffiliatedOrgAvatarUrl,
                                         isRoomReportedOpen = chatRoomOpen,
+                                        onRefreshChats = {
+                                            if (!isRobolectric && KruzSupabaseClient.isSignedIn) {
+                                                feedRefreshNonce += 1
+                                            }
+                                        },
                                         onTogglePinThread = { tid ->
                                             val cur = chats.firstOrNull { it.id == tid } ?: return@ChatHubScreen
+                                            if (cur.isGlobalSquare) {
+                                                showToast("The Square stays pinned at the top.")
+                                                return@ChatHubScreen
+                                            }
                                             val nextPinned = !cur.pinned
                                             val maxPins = subscriptionTier.maxPinnedChats()
-                                            if (nextPinned && chats.count { it.pinned } >= maxPins) {
+                                            if (nextPinned && chats.count { it.pinned && !it.isGlobalSquare } >= maxPins) {
                                                 showToast("You can pin up to $maxPins chats on ${subscriptionTier.label}. Upgrade for more.")
                                                 return@ChatHubScreen
                                             }
@@ -6636,23 +6650,36 @@ fun KruzAppRoot(
                                                         showToast("Message could not be sent. Please try again.")
                                                         return@launch
                                                     }
-                                                    val inserted = KruzSupabaseClient.sendMessage(
+                                                    KruzSupabaseClient.sendMessageDetailed(
                                                         conversationId = targetConvId,
                                                         body = text,
                                                         replyToId = replyTo?.messageId?.takeIf { it.isNotBlank() },
                                                         linkPreviewJson = linkPreview?.toJsonObject(),
-                                                    )
-                                                    val realId = inserted?.optString("id")?.takeIf { it.isNotBlank() }
-                                                    if (realId != null) {
+                                                    ).onSuccess { inserted ->
+                                                        val realId = inserted.optString("id").takeIf { it.isNotBlank() }
+                                                        if (realId != null) {
+                                                            chats = chats.map { t ->
+                                                                if (t.id != id) t
+                                                                else t.copy(
+                                                                    id = targetConvId,
+                                                                    messages = t.messages.map { m -> if (m.id == newMsgId) m.copy(id = realId) else m },
+                                                                )
+                                                            }
+                                                        }
+                                                    }.onFailure { err ->
                                                         chats = chats.map { t ->
                                                             if (t.id != id) t
-                                                            else t.copy(
-                                                                id = targetConvId,
-                                                                messages = t.messages.map { m -> if (m.id == newMsgId) m.copy(id = realId) else m },
-                                                            )
+                                                            else t.copy(messages = t.messages.filterNot { m -> m.id == newMsgId })
                                                         }
-                                                    } else {
-                                                        showToast("Message could not be sent. Please try again.")
+                                                        val rawErr = err.message.orEmpty()
+                                                        val cleanMsg = when {
+                                                            rawErr.contains("square_slow_mode") -> rawErr.replace(Regex("^.*square_slow_mode:\\s*", RegexOption.IGNORE_CASE), "")
+                                                            rawErr.contains("square_muted") -> "You are currently timed out in The Square."
+                                                            rawErr.contains("square_read_only") -> "The Square is currently read-only."
+                                                            rawErr.contains("square_banned") -> "You have been removed from The Square."
+                                                            else -> "Message could not be sent. Please try again."
+                                                        }
+                                                        showToast(cleanMsg)
                                                     }
                                                 }
                                             } else if (isOnline) {
@@ -7283,8 +7310,8 @@ fun KruzAppRoot(
 
                     val handleSaveDraft: (
                         String?, String, String?, String, String?, String?, String,
-                        List<PostMediaItem>, List<ComposeThreadEntry>, String?, (PostDraftItem) -> Unit,
-                    ) -> Unit = { draftId, kind, dTitle, dBody, slug, flair, replyPolicy, mediaItems, threadEntries, reminderIso, onSaved ->
+                        List<PostMediaItem>, List<ComposeThreadEntry>, String?, com.kruz.app.ui.components.KruzLinkPreview?, (PostDraftItem) -> Unit,
+                    ) -> Unit = { draftId, kind, dTitle, dBody, slug, flair, replyPolicy, mediaItems, threadEntries, reminderIso, linkPreview, onSaved ->
                         val tempId = draftId ?: "draft-${System.currentTimeMillis()}"
                         val optimistic = PostDraftItem(
                             id = tempId,
@@ -7296,6 +7323,7 @@ fun KruzAppRoot(
                             replyPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicy),
                             mediaUrls = mediaItems.mapNotNull { it.url },
                             threadItems = threadEntries.map { DraftThreadItemPayload(it.text, it.resolvedMedia.mapNotNull { m -> m.url }) },
+                            linkPreview = linkPreview,
                             reminderAt = reminderIso,
                             reminderEnabled = !reminderIso.isNullOrBlank(),
                         )
@@ -7330,6 +7358,7 @@ fun KruzAppRoot(
                                     mediaUrls = uploadedUrls,
                                     threadItems = payloadThreads,
                                     reminderAt = reminderIso,
+                                    linkPreviewJson = linkPreview?.toJsonObject(),
                                 ).onSuccess { saved ->
                                     savedDrafts = listOf(saved) + savedDrafts.filterNot { it.id == tempId || it.id == saved.id }
                                     com.kruz.app.push.KruzDraftReminderScheduler.scheduleReminder(ctx, saved)
@@ -7483,8 +7512,12 @@ fun KruzAppRoot(
                         clearLinkPreview: Boolean,
                         scheduledForIso: String,
                         whenLabel: String,
-                    ) -> Unit = { postId, kind, sTitle, sBody, slug, flair, replyPolicy, mediaItems, linkPreview, clearLinkPreview, scheduledForIso, _ ->
+                        threadEntries: List<ComposeThreadEntry>?,
+                    ) -> Unit = { postId, kind, sTitle, sBody, slug, flair, replyPolicy, mediaItems, linkPreview, clearLinkPreview, scheduledForIso, _, threadEntries ->
                         val normPolicy = PostDraftItem.normalizeDraftReplyPolicy(replyPolicy)
+                        val optimisticThreads = threadEntries?.map {
+                            DraftThreadItemPayload(body = it.text, mediaUrls = it.resolvedMedia.mapNotNull { m -> m.url })
+                        }.orEmpty()
                         scheduledPosts = scheduledPosts.map {
                             if (it.id != postId) it else it.copy(
                                 kind = kind,
@@ -7497,6 +7530,7 @@ fun KruzAppRoot(
                                 mediaItems = mediaItems,
                                 linkPreview = linkPreview,
                                 scheduledFor = scheduledForIso,
+                                threadItems = if (optimisticThreads.isNotEmpty()) optimisticThreads else it.threadItems,
                             )
                         }
                         if (!isRobolectric && KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(postId)) {
@@ -7511,6 +7545,21 @@ fun KruzAppRoot(
                                     uploadedUrls.add(finalUrl)
                                     arr.put(JSONObject().put("url", finalUrl).put("type", if (item.isVideo) "video" else "image"))
                                 }
+                                val threadsJson = if (kind == "pulse" && !threadEntries.isNullOrEmpty()) {
+                                    org.json.JSONArray().apply {
+                                        threadEntries.forEach { entry ->
+                                            val emArr = org.json.JSONArray()
+                                            for (m in entry.resolvedMedia) {
+                                                val rawU = m.url ?: continue
+                                                val finU = if (rawU.startsWith("content://") || rawU.startsWith("file://") || rawU.startsWith("/")) {
+                                                    KruzSupabaseClient.uploadMediaUri(ctx, "posts", rawU, isVideo = m.isVideo, uploadLabel = "Uploading scheduled media...") ?: rawU
+                                                } else rawU
+                                                emArr.put(JSONObject().put("url", finU).put("type", if (m.isVideo) "video" else "image"))
+                                            }
+                                            put(JSONObject().put("text", entry.text).put("media_items", emArr))
+                                        }
+                                    }
+                                } else null
                                 KruzSupabaseClient.updateOwnScheduledPost(
                                     postId = postId,
                                     body = sBody,
@@ -7522,6 +7571,7 @@ fun KruzAppRoot(
                                     flair = flair,
                                     linkPreviewJson = linkPreview?.toJsonObject(),
                                     clearLinkPreview = clearLinkPreview,
+                                    threadItemsJson = threadsJson,
                                 ).onSuccess {
                                     val reloaded = runCatching { KruzSupabaseClient.fetchMyScheduledPosts() }.getOrNull()
                                     if (reloaded != null) scheduledPosts = reloaded

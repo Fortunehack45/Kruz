@@ -1120,6 +1120,11 @@ public struct ChatThreadItem: Identifiable, Hashable {
     public var pinned: Bool = false
     public var muted: Bool = false
     public var pinnedMessageIds: [String] = []
+    public var isGlobalSquare: Bool = false
+    public var slowModeSeconds: Int = 0
+    public var isReadOnly: Bool = false
+    public var myRole: String = "member"
+    public var mutedUntilIso: String? = nil
     public var messages: [ChatMessageItem] = []
 }
 
@@ -1599,6 +1604,7 @@ public struct PostDraftItem: Identifiable, Hashable {
     public var durationSec: Int = 0
     public var isLivePk: Bool = false
     public var mediaItems: [DraftMediaRef] = []
+    public var linkPreview: KruzLinkPreviewData? = nil
     public var scheduledForIso: String? = nil
     public var reminderAtIso: String? = nil
     public var lastRemindedAtIso: String? = nil
@@ -1634,6 +1640,7 @@ public struct ScheduledPostItem: Identifiable, Hashable {
     public var scheduledForIso: String = ""
     public var createdAtIso: String = ""
     public var threadItemsCount: Int = 1
+    public var threadItems: [DraftThreadItem] = []
 
     public var previewText: String {
         let t = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

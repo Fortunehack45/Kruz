@@ -31,6 +31,9 @@ struct ChatHubView: View {
 
     @State private var showDiscoverGroups = false
     @State private var showCreateGroup = false
+    @State private var showSquareManage = false
+    @State private var slowModeLeft = 0
+    @State private var slowModeTimer: Timer? = nil
     @State private var editingGroup: ChatThreadItem? = nil
     @State private var shareGroupTarget: ChatThreadItem? = nil
     @State private var readersMsgId: String? = nil
@@ -114,6 +117,13 @@ struct ChatHubView: View {
                 campus: campus,
                 mode: .createGroup,
                 onSaved: { onRefreshChats?() },
+                onToast: { onToast?($0) }
+            )
+        }
+        .sheet(isPresented: $showSquareManage) {
+            SquareManageSheet(
+                palette: palette,
+                onUpdated: { onRefreshChats?() },
                 onToast: { onToast?($0) }
             )
         }
@@ -328,6 +338,7 @@ struct ChatHubView: View {
                         }
                         .buttonStyle(.plain)
 
+                        if !t.isGlobalSquare {
                         Button(role: .destructive) {
                             Task {
                                 _ = await KruzBackendClient.shared.leaveGroupChat(conversationId: t.id)
@@ -346,6 +357,19 @@ struct ChatHubView: View {
                                 .background(RoundedRectangle(cornerRadius: 16).fill(palette.crimsonBg))
                         }
                         .buttonStyle(.plain)
+                        } else if t.isAdmin {
+                            Button {
+                                showSquareManage = true
+                            } label: {
+                                Label("Manage The Square", systemImage: "shield.checkered")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 48)
+                                    .background(RoundedRectangle(cornerRadius: 16).fill(palette.brand))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -474,7 +498,10 @@ struct ChatHubView: View {
                         await MainActor.run { pendingRequests = list }
                     }
 
-                    let sortedThreads = threads.sorted { ($0.pinned ? 0 : 1) < ($1.pinned ? 0 : 1) }
+                    let sortedThreads = threads.sorted {
+                        if $0.isGlobalSquare != $1.isGlobalSquare { return $0.isGlobalSquare }
+                        return ($0.pinned ? 0 : 1) < ($1.pinned ? 0 : 1)
+                    }
                     let visible = sortedThreads.filter { t in
                         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
                         let matchQ = q.isEmpty || t.name.lowercased().contains(q) || t.subtitle.lowercased().contains(q)
@@ -636,6 +663,17 @@ struct ChatHubView: View {
                                                     .font(.system(size: 14.5, weight: .bold))
                                                     .foregroundColor(palette.inkPrimary)
                                                     .lineLimit(1)
+                                                if item.isGlobalSquare {
+                                                    Text("Global")
+                                                        .font(.system(size: 10, weight: .heavy))
+                                                        .foregroundColor(palette.brand)
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 1)
+                                                        .background(Capsule().fill(palette.brand.opacity(0.14)))
+                                                }
+                                                if item.isGlobalSquare && item.isReadOnly {
+                                                    Image(systemName: "lock.fill").font(.system(size: 10)).foregroundColor(palette.inkMuted)
+                                                }
                                                 if item.verified { KruzVerifiedBadge(size: 12, isOrg: item.isOrg, isGov: item.isGov, palette: palette) }
                                                 if item.pinned { Image(systemName: "pin.fill").font(.system(size: 10)).foregroundColor(palette.brand) }
                                                 if item.muted { Image(systemName: "bell.slash").font(.system(size: 10)).foregroundColor(palette.inkMuted) }
@@ -700,7 +738,11 @@ struct ChatHubView: View {
                                 Text(t.name).font(.system(size: 15, weight: .bold)).foregroundColor(palette.inkPrimary).lineLimit(1)
                                 if t.verified { KruzVerifiedBadge(size: 12, isOrg: t.isOrg, isGov: t.isGov, palette: palette) }
                             }
-                            Text(t.type == "group" ? "\(t.memberCount) members" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz"))
+                            Text(
+                                t.isGlobalSquare
+                                    ? "\(t.memberCount) members\(t.isReadOnly ? " · Read-only" : (t.slowModeSeconds > 0 ? " · Slow mode \(t.slowModeSeconds)s" : " · Global public chat"))"
+                                    : (t.type == "group" ? "\(t.memberCount) members" : (t.online ? "Active now · Encrypted" : "Encrypted · Kruz"))
+                            )
                                 .font(.system(size: 11.5))
                                 .foregroundColor(t.online ? palette.emerald : palette.inkMuted)
                         }
@@ -709,19 +751,30 @@ struct ChatHubView: View {
                 .buttonStyle(.plain)
                 Spacer()
                 HStack(spacing: 8) {
-                    Button { onStartCallInConversation?(t, "voice") } label: {
-                        Image(systemName: "phone.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(palette.inkPrimary)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(palette.bgCard))
+                    if t.isGlobalSquare && t.isAdmin {
+                        Button { showSquareManage = true } label: {
+                            Image(systemName: "shield.checkered")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(palette.brand)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(palette.bgCard))
+                        }
                     }
-                    Button { onStartCallInConversation?(t, "video") } label: {
-                        Image(systemName: "video.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(palette.inkPrimary)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(palette.bgCard))
+                    if !t.isGlobalSquare {
+                        Button { onStartCallInConversation?(t, "voice") } label: {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(palette.bgCard))
+                        }
+                        Button { onStartCallInConversation?(t, "video") } label: {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(palette.inkPrimary)
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(palette.bgCard))
+                        }
                     }
                 }
             }
@@ -817,15 +870,66 @@ struct ChatHubView: View {
                                                     editingMsgId = nil
                                                     replyTarget = (m.id, isMine ? "You" : (m.senderName ?? t.name), m.text)
                                                 } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                                                Button {
-                                                    Task { _ = await KruzBackendClient.shared.togglePinMessage(conversationId: t.id, messageId: m.id) }
-                                                    if thread.wrappedValue.pinnedMessageIds.contains(m.id) {
-                                                        thread.wrappedValue.pinnedMessageIds.removeAll { $0 == m.id }
-                                                    } else {
-                                                        thread.wrappedValue.pinnedMessageIds.insert(m.id, at: 0)
+                                                if !t.isGlobalSquare || t.isAdmin {
+                                                    Button {
+                                                        if t.isGlobalSquare {
+                                                            Task {
+                                                                let res = await KruzBackendClient.shared.squarePinMessage(messageId: m.id)
+                                                                await MainActor.run {
+                                                                    if case .success = res {
+                                                                        onToast?("Updated pinned message")
+                                                                        onRefreshChats?()
+                                                                    } else {
+                                                                        onToast?("Could not update pin")
+                                                                    }
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Task { _ = await KruzBackendClient.shared.togglePinMessage(conversationId: t.id, messageId: m.id) }
+                                                        }
+                                                        if thread.wrappedValue.pinnedMessageIds.contains(m.id) {
+                                                            thread.wrappedValue.pinnedMessageIds.removeAll { $0 == m.id }
+                                                        } else {
+                                                            thread.wrappedValue.pinnedMessageIds.insert(m.id, at: 0)
+                                                        }
+                                                    } label: {
+                                                        Label(t.pinnedMessageIds.contains(m.id) ? "Unpin message" : "Pin message", systemImage: "pin")
                                                     }
-                                                } label: {
-                                                    Label(t.pinnedMessageIds.contains(m.id) ? "Unpin message" : "Pin message", systemImage: "pin")
+                                                }
+                                                if t.isGlobalSquare && t.isAdmin && !isMine {
+                                                    Button(role: .destructive) {
+                                                        Task {
+                                                            let res = await KruzBackendClient.shared.squareDeleteMessage(messageId: m.id)
+                                                            await MainActor.run {
+                                                                if case .success = res {
+                                                                    if let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == m.id }) {
+                                                                        thread.wrappedValue.messages[mi].unsent = true
+                                                                        thread.wrappedValue.messages[mi].text = ""
+                                                                    }
+                                                                    onToast?("Message deleted")
+                                                                } else {
+                                                                    onToast?("Could not delete message")
+                                                                }
+                                                            }
+                                                        }
+                                                    } label: { Label("Delete message (Mod)", systemImage: "trash") }
+                                                    if let sid = m.senderId, !sid.isEmpty {
+                                                        Button {
+                                                            Task {
+                                                                _ = await KruzBackendClient.shared.manageSquareMember(targetUserId: sid, action: "mute", durationMinutes: 60)
+                                                                await MainActor.run { onToast?("Timed out user for 1h") }
+                                                            }
+                                                        } label: { Label("Timeout 1h", systemImage: "speaker.slash") }
+                                                        Button(role: .destructive) {
+                                                            Task {
+                                                                _ = await KruzBackendClient.shared.manageSquareMember(targetUserId: sid, action: "ban", reason: "Violation of room guidelines")
+                                                                await MainActor.run {
+                                                                    onToast?("Removed & banned from The Square")
+                                                                    onRefreshChats?()
+                                                                }
+                                                            }
+                                                        } label: { Label("Remove & Ban", systemImage: "hand.raised.slash") }
+                                                    }
                                                 }
                                                 Button { readersMsgId = m.id } label: { Label("Seen by", systemImage: "eye") }
                                                 if isMine {
@@ -911,6 +1015,31 @@ struct ChatHubView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
             }
+            if t.isGlobalSquare && !t.isAdmin && t.isReadOnly {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.fill").font(.system(size: 13)).foregroundColor(palette.inkMuted)
+                    Text("The Square is currently read-only. Only admins can post.")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(palette.inkMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(palette.bgCanvas)
+            } else if t.isGlobalSquare && !t.isAdmin,
+                      let mutedIso = t.mutedUntilIso,
+                      let mutedDate = ISO8601DateFormatter().date(from: mutedIso),
+                      mutedDate > Date() {
+                let minsLeft = max(1, Int(ceil(mutedDate.timeIntervalSinceNow / 60)))
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.slash.fill").font(.system(size: 13)).foregroundColor(palette.crimson)
+                    Text("Timed out in The Square (\(minsLeft)m remaining)")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(palette.crimson)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(palette.bgCanvas)
+            } else {
             HStack(spacing: 8) {
                 PhotosPicker(selection: $photoPickerItem, matching: .images) {
                     Image(systemName: "photo")
@@ -954,7 +1083,14 @@ struct ChatHubView: View {
                         .background(Circle().fill(palette.bgCard))
                 }
 
-                TextField(recordingVoice ? "Recording voice \(voiceSeconds)s..." : "Message \(t.name.split(separator: " ").first.map(String.init) ?? t.name)", text: $draft)
+                TextField(
+                    recordingVoice
+                        ? "Recording voice \(voiceSeconds)s..."
+                        : (t.isGlobalSquare && !t.isAdmin && slowModeLeft > 0
+                            ? "Slow mode: wait \(slowModeLeft)s..."
+                            : "Message \(t.isGlobalSquare ? t.name : (t.name.split(separator: " ").first.map(String.init) ?? t.name))"),
+                    text: $draft
+                )
                     .font(.system(size: 14.5))
                     .foregroundColor(palette.inkPrimary)
                     .padding(.horizontal, 14)
@@ -1013,14 +1149,16 @@ struct ChatHubView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.white)
                             .frame(width: 38, height: 38)
-                            .background(Circle().fill(palette.brand))
+                            .background(Circle().fill((t.isGlobalSquare && !t.isAdmin && slowModeLeft > 0) ? palette.inkMuted : palette.brand))
                     }
+                    .disabled(t.isGlobalSquare && !t.isAdmin && slowModeLeft > 0)
                     .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(palette.bgCanvas)
+            }
         }
         .background(palette.bgCanvas)
     }
@@ -1046,7 +1184,8 @@ struct ChatHubView: View {
     private func sendTextMessage(thread: Binding<ChatThreadItem>) {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let tid = thread.wrappedValue.id
+        let t = thread.wrappedValue
+        let tid = t.id
         if let editId = editingMsgId, let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == editId }) {
             let prevText = thread.wrappedValue.messages[mi].text
             let prevEdited = thread.wrappedValue.messages[mi].edited
@@ -1070,11 +1209,40 @@ struct ChatHubView: View {
             }
             return
         }
+        if t.isGlobalSquare && !t.isAdmin {
+            if t.isReadOnly {
+                onToast?("The Square is currently read-only.")
+                return
+            }
+            if let mutedIso = t.mutedUntilIso,
+               let mutedDate = ISO8601DateFormatter().date(from: mutedIso),
+               mutedDate > Date() {
+                onToast?("You are currently timed out in The Square.")
+                return
+            }
+            if slowModeLeft > 0 {
+                onToast?("Slow mode active. Wait \(slowModeLeft)s.")
+                return
+            }
+            if t.slowModeSeconds > 0 {
+                slowModeLeft = t.slowModeSeconds
+                slowModeTimer?.invalidate()
+                slowModeTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+                    if slowModeLeft <= 1 {
+                        slowModeLeft = 0
+                        timer.invalidate()
+                    } else {
+                        slowModeLeft -= 1
+                    }
+                }
+            }
+        }
         let replyId = replyTarget?.id
         let replyObj = replyTarget.map { ReplyRef(author: $0.author, text: $0.text, messageId: $0.id) }
         let lp = draftLinkPreview
+        let localMsgId = UUID().uuidString
         thread.wrappedValue.messages.append(
-            ChatMessageItem(id: UUID().uuidString, sender: "me", text: trimmed, time: "now", isMe: true, linkPreview: lp, replyTo: replyObj, status: "sent")
+            ChatMessageItem(id: localMsgId, sender: "me", text: trimmed, time: "now", isMe: true, linkPreview: lp, replyTo: replyObj, status: "sent")
         )
         thread.wrappedValue.subtitle = trimmed
         draft = ""
@@ -1082,6 +1250,27 @@ struct ChatHubView: View {
         draftDismissedPreviewURLs = []
         draftPreviewTask?.cancel()
         replyTarget = nil
-        Task { _ = await KruzBackendClient.shared.sendMessage(conversationId: tid, body: trimmed, replyToId: replyId, linkPreview: lp?.jsonDictionary) }
+        Task {
+            let res = await KruzBackendClient.shared.sendMessageDetailed(conversationId: tid, body: trimmed, replyToId: replyId, linkPreview: lp?.jsonDictionary)
+            await MainActor.run {
+                switch res {
+                case .success(let row):
+                    if let rid = row["id"] as? String,
+                       let idx = thread.wrappedValue.messages.firstIndex(where: { $0.id == localMsgId }) {
+                        thread.wrappedValue.messages[idx].id = rid
+                    }
+                case .failure(let err):
+                    thread.wrappedValue.messages.removeAll { $0.id == localMsgId }
+                    let raw = err.localizedDescription
+                    let msg: String
+                    if raw.contains("square_slow_mode") { msg = raw.replacingOccurrences(of: #"^.*square_slow_mode:\s*"#, with: "", options: .regularExpression) }
+                    else if raw.contains("square_muted") { msg = "You are currently timed out in The Square." }
+                    else if raw.contains("square_read_only") { msg = "The Square is currently read-only." }
+                    else if raw.contains("square_banned") { msg = "You have been removed from The Square." }
+                    else { msg = "Message could not be sent." }
+                    onToast?(msg)
+                }
+            }
+        }
     }
 }

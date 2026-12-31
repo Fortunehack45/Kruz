@@ -4,6 +4,7 @@ import { SIDEBAR_NAV_GROUPS, SUPPORTED_LANGUAGES } from '../data/yuboData';
 import type { NavGroupItem, SupportedLanguage } from '../data/yuboData';
 import type { HubId } from '../data/yuboPagesData';
 import { YuboWordmark } from './YuboGraphics';
+import { useLocalYear } from '../utils/useLocalYear';
 
 interface YuboFooterProps {
   language: SupportedLanguage;
@@ -27,6 +28,7 @@ export function YuboFooter({
 }: YuboFooterProps) {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement | null>(null);
+  const localYear = useLocalYear();
 
   useEffect(() => {
     if (!langMenuOpen) return;
@@ -178,7 +180,7 @@ export function YuboFooter({
           </div>
 
           <div className="text-white/60 font-medium text-center">
-            © 2026 Kruz. All rights reserved.
+            © {localYear} Kruz. All rights reserved.
           </div>
 
           {/* Language Switcher backed by browser built-in Translator API */}

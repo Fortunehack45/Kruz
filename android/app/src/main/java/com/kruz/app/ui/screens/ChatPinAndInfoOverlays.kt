@@ -12,6 +12,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -396,6 +399,7 @@ internal fun KruzInboxThreadActionSheet(
                     Text("$pinnedChatsCount/$maxPinnedChats chats pinned", color = p.inkMuted, fontSize = 12.sp)
                 }
             }
+            if (!thread.isGlobalSquare) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -422,6 +426,7 @@ internal fun KruzInboxThreadActionSheet(
                     modifier = Modifier.size(16.dp),
                 )
             }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -438,6 +443,7 @@ internal fun KruzInboxThreadActionSheet(
                 Text("Mark as unread", color = p.inkPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 Icon(KruzIcons.ChatCircleDotsFill, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
             }
+            if (!thread.isGlobalSquare) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -460,6 +466,300 @@ internal fun KruzInboxThreadActionSheet(
                 )
                 Icon(KruzIcons.MinusBold, contentDescription = null, tint = p.crimson, modifier = Modifier.size(16.dp))
             }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun KruzSquareManageSheet(
+    onDismiss: () -> Unit,
+    onUpdated: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val p = LocalKruzPalette.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var activeTab by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var loading by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+    var saving by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var canAdmin by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var title by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("The Square") }
+    var description by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var avatarUrl by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    var slowMode by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var readOnly by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var members by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+    var bans by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<org.json.JSONObject>>(emptyList()) }
+    var memberQuery by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+
+    fun reload(q: String = memberQuery) {
+        scope.launch {
+            loading = true
+            com.kruz.app.data.KruzSupabaseClient.getTheSquareOverview(msgLimit = 20, memberQuery = q, memberLimit = 80)
+                .onSuccess { obj ->
+                    canAdmin = obj.optBoolean("can_admin", false)
+                    obj.optJSONObject("square")?.let { sq ->
+                        title = sq.optString("title", "The Square")
+                        description = sq.optString("description", "")
+                        avatarUrl = sq.optString("avatar_url", "").takeUnless { it == "null" }.orEmpty()
+                        slowMode = sq.optInt("slow_mode_seconds", 0)
+                        readOnly = sq.optBoolean("is_read_only", false)
+                    }
+                    val mArr = obj.optJSONArray("members")
+                    members = buildList {
+                        if (mArr != null) for (i in 0 until mArr.length()) mArr.optJSONObject(i)?.let(::add)
+                    }
+                    val bArr = obj.optJSONArray("bans")
+                    bans = buildList {
+                        if (bArr != null) for (i in 0 until bArr.length()) bArr.optJSONObject(i)?.let(::add)
+                    }
+                    if (!canAdmin && activeTab == 0) activeTab = 1
+                }
+                .onFailure { onToast(it.message ?: "Could not load The Square") }
+            loading = false
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { reload("") }
+
+    KruzDraggableSheet(
+        allowExpand = true,
+        scrimMaxAlpha = 0.56f,
+        sheetBg = p.sheetBg,
+        topCornerRadius = 24.dp,
+        onDismiss = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(KruzIcons.ShieldCheckFill, contentDescription = null, tint = p.brand, modifier = Modifier.size(18.dp))
+                    Text("Manage The Square", color = p.inkPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Icon(KruzIcons.XBold, contentDescription = "Close", tint = p.inkMuted, modifier = Modifier.size(18.dp).clickable(onClick = onDismiss))
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canAdmin) {
+                    Text(
+                        "Settings",
+                        color = if (activeTab == 0) p.btnSolidInk else p.inkSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(CircleShape).background(if (activeTab == 0) p.btnSolidBg else p.bgCard).clickable { activeTab = 0 }.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                Text(
+                    "Members (${members.size})",
+                    color = if (activeTab == 1) p.btnSolidInk else p.inkSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).background(if (activeTab == 1) p.btnSolidBg else p.bgCard).clickable { activeTab = 1 }.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                Text(
+                    "Banned (${bans.size})",
+                    color = if (activeTab == 2) p.btnSolidInk else p.inkSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).background(if (activeTab == 2) p.btnSolidBg else p.bgCard).clickable { activeTab = 2 }.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+
+            if (loading) {
+                Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                    Text("Loading...", color = p.inkMuted, fontSize = 13.5.sp)
+                }
+            } else if (activeTab == 0 && canAdmin) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Room name", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = title,
+                        onValueChange = { if (it.length <= 40) title = it },
+                        textStyle = androidx.compose.ui.text.TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgCard).padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    Text("Description", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = description,
+                        onValueChange = { if (it.length <= 240) description = it },
+                        textStyle = androidx.compose.ui.text.TextStyle(color = p.inkPrimary, fontSize = 14.sp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).background(p.bgCard).padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                    Text("Slow mode", color = p.inkMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0, 5, 15, 30, 60).forEach { sec ->
+                            val sel = slowMode == sec
+                            Text(
+                                if (sec == 0) "Off" else "${sec}s",
+                                color = if (sel) p.btnSolidInk else p.inkSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clip(CircleShape).background(if (sel) p.btnSolidBg else p.bgCard).clickable { slowMode = sec }.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.bgCard).padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Read-only lock", color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Only admins and mods can send", color = p.inkMuted, fontSize = 11.5.sp)
+                        }
+                        com.kruz.app.ui.components.KruzSwitch(checked = readOnly, onCheckedChange = { readOnly = it })
+                    }
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(42.dp).clip(CircleShape).background(p.btnSolidBg).clickable(enabled = !saving) {
+                            scope.launch {
+                                saving = true
+                                com.kruz.app.data.KruzSupabaseClient.updateTheSquareSettings(
+                                    title = title.trim().ifBlank { "The Square" },
+                                    description = description.trim(),
+                                    avatarUrl = avatarUrl.trim(),
+                                    slowModeSeconds = slowMode,
+                                    isReadOnly = readOnly,
+                                ).onSuccess {
+                                    onToast("The Square updated")
+                                    onUpdated()
+                                }.onFailure { onToast(it.message ?: "Could not save") }
+                                saving = false
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (saving) "Saving..." else "Save changes", color = p.btnSolidInk, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else if (activeTab == 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = memberQuery,
+                        onValueChange = { memberQuery = it },
+                        textStyle = androidx.compose.ui.text.TextStyle(color = p.inkPrimary, fontSize = 13.5.sp),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f).clip(CircleShape).background(p.bgCard).padding(horizontal = 12.dp, vertical = 8.dp),
+                        decorationBox = { inner ->
+                            if (memberQuery.isEmpty()) Text("Search @handle...", color = p.inkMuted, fontSize = 13.5.sp)
+                            inner()
+                        },
+                    )
+                    Text(
+                        "Find",
+                        color = p.brand,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(CircleShape).background(p.bgCard).clickable { reload(memberQuery) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f, fill = false)) {
+                    items(members, key = { it.optString("user_id") }) { m ->
+                        val uid = m.optString("user_id")
+                        val handle = m.optString("handle")
+                        val name = m.optString("display_name", handle)
+                        val role = m.optString("role", "member")
+                        val isAdminRole = role == "admin" || role == "owner"
+                        Column(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.bgCard).padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("$name (@$handle) · $role", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            if (!isAdminRole) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (canAdmin) {
+                                        Text(
+                                            if (role == "mod") "Demote" else "Make Mod",
+                                            color = p.brand,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.clickable {
+                                                scope.launch {
+                                                    com.kruz.app.data.KruzSupabaseClient.manageSquareMember(uid, if (role == "mod") "demote_mod" else "promote_mod")
+                                                        .onSuccess { onToast("Updated @$handle"); reload() }
+                                                        .onFailure { onToast(it.message ?: "Failed") }
+                                                }
+                                            },
+                                        )
+                                    }
+                                    Text(
+                                        "Timeout 1h",
+                                        color = p.inkSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable {
+                                            scope.launch {
+                                                com.kruz.app.data.KruzSupabaseClient.manageSquareMember(uid, "mute", 60)
+                                                    .onSuccess { onToast("Timed out @$handle for 1h"); reload() }
+                                                    .onFailure { onToast(it.message ?: "Failed") }
+                                            }
+                                        },
+                                    )
+                                    Text(
+                                        "Remove & Ban",
+                                        color = p.crimson,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable {
+                                            scope.launch {
+                                                com.kruz.app.data.KruzSupabaseClient.manageSquareMember(uid, "ban", reason = "Violation of room guidelines")
+                                                    .onSuccess { onToast("Banned @$handle"); onUpdated(); reload() }
+                                                    .onFailure { onToast(it.message ?: "Failed") }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (bans.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+                        Text("No banned accounts.", color = p.inkMuted, fontSize = 13.5.sp)
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f, fill = false)) {
+                        items(bans, key = { it.optString("user_id") }) { b ->
+                            val uid = b.optString("user_id")
+                            val handle = b.optString("handle")
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.bgCard).padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("@$handle", color = p.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(b.optString("reason", "Banned"), color = p.inkMuted, fontSize = 12.sp)
+                                }
+                                Text(
+                                    "Unban",
+                                    color = p.brand,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable {
+                                        scope.launch {
+                                            com.kruz.app.data.KruzSupabaseClient.manageSquareMember(uid, "unban")
+                                                .onSuccess { onToast("Unbanned @$handle"); onUpdated(); reload() }
+                                                .onFailure { onToast(it.message ?: "Failed") }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
         }
     }
 }

@@ -889,10 +889,11 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
   let threads: ChatThread[] = [];
 
   if (currentUserId) {
-    const [{ data: txRows }, { data: notifRows }, { data: memberRows }] = await Promise.all([
+    const [{ data: txRows }, { data: notifRows }, , { data: memberRows }] = await Promise.all([
       supabase.from('wallet_transactions').select('*').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
       supabase.from('notifications').select('*, actor:profiles!notifications_actor_id_fkey(*)').eq('user_id', currentUserId).order('created_at', { ascending: false }).limit(40),
-      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned').eq('user_id', currentUserId),
+      supabase.rpc('ensure_the_square_membership').then(() => null, () => null),
+      supabase.from('conversation_members').select('conversation_id, unread_count, role, pinned, muted_until').eq('user_id', currentUserId),
     ]);
 
     walletTxs = (txRows || []).map((t: any) => ({
@@ -913,7 +914,7 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
       const [{ data: convRows }, { data: allMembers }, perConvMsgResults, { data: pinnedRows }] = await Promise.all([
         supabase
           .from('conversations')
-          .select('id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count,created_by')
+          .select('id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by')
           .in('id', convIds),
         supabase
           .from('conversation_members')
@@ -1146,6 +1147,11 @@ export async function fetchAllLiveData(currentUserId?: string): Promise<{
           isPublic: isGroup ? Boolean(conv?.is_public) : undefined,
           isAdmin: isGroup ? (['owner', 'admin', 'mod'].includes(String(m.role || '').toLowerCase()) || conv?.created_by === currentUserId) : false,
           creatorId: conv?.created_by || undefined,
+          isGlobalSquare: Boolean(conv?.is_global_square),
+          slowModeSeconds: Number(conv?.slow_mode_seconds || 0),
+          isReadOnly: Boolean(conv?.is_read_only),
+          myRole: String(m.role || 'member').toLowerCase(),
+          mutedUntil: m.muted_until ? String(m.muted_until) : null,
           peerUserId: !isGroup && peerProfile?.id ? String(peerProfile.id) : undefined,
           peerHandle: !isGroup && peerProfile?.handle ? String(peerProfile.handle) : undefined,
           memberCount: isGroup ? Number(conv?.members_count || 1) : undefined,
@@ -1994,7 +2000,7 @@ export async function togglePollVote(postId: string, optionId: string): Promise<
   return !error;
 }
 
-export async function sendMessage(
+export async function sendMessageDetailed(
   conversationId: string,
   senderId: string,
   body: string,
@@ -2008,7 +2014,7 @@ export async function sendMessage(
     attachment?: Record<string, any> | null;
     linkPreview?: LinkPreviewData | null;
   },
-): Promise<{ id: string } | null> {
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const payload: Record<string, any> = { conversation_id: conversationId, sender_id: senderId, body };
   if (opts?.replyToId && /^[0-9a-f-]{36}$/i.test(opts.replyToId)) {
     payload.reply_to_id = opts.replyToId;
@@ -2027,8 +2033,106 @@ export async function sendMessage(
     .insert(payload)
     .select('id')
     .single();
-  if (error || !data) return null;
-  return { id: String(data.id) };
+  if (error || !data) {
+    return { ok: false, error: error?.message || 'Message could not be sent.' };
+  }
+  return { ok: true, id: String(data.id) };
+}
+
+export async function sendMessage(
+  conversationId: string,
+  senderId: string,
+  body: string,
+  storyReply?: Record<string, any> | null,
+  opts?: {
+    replyToId?: string | null;
+    mediaUrl?: string;
+    mediaType?: 'image' | 'video' | 'audio' | 'post';
+    isVoiceNote?: boolean;
+    voiceDuration?: string;
+    attachment?: Record<string, any> | null;
+    linkPreview?: LinkPreviewData | null;
+  },
+): Promise<{ id: string } | null> {
+  const res = await sendMessageDetailed(conversationId, senderId, body, storyReply, opts);
+  return res.ok ? { id: res.id } : null;
+}
+
+export async function getTheSquareOverview(args?: { msgLimit?: number; memberQuery?: string; memberLimit?: number }) {
+  const { data, error } = await supabase.rpc('get_the_square_admin_overview', {
+    p_msg_limit: args?.msgLimit ?? 60,
+    p_member_query: args?.memberQuery ?? '',
+    p_member_limit: args?.memberLimit ?? 80,
+  });
+  if (error || !data) return { ok: false as const, error: error?.message || 'Could not load The Square.' };
+  return data as {
+    ok: boolean;
+    error?: string;
+    can_admin?: boolean;
+    square?: {
+      id: string;
+      title: string;
+      description: string;
+      avatar_url?: string | null;
+      slow_mode_seconds: number;
+      is_read_only: boolean;
+      members_count: number;
+      moderators_count: number;
+      banned_count: number;
+    };
+    messages?: any[];
+    members?: any[];
+    bans?: any[];
+  };
+}
+
+export async function updateTheSquareSettings(patch: {
+  title?: string | null;
+  description?: string | null;
+  avatarUrl?: string | null;
+  slowModeSeconds?: number | null;
+  isReadOnly?: boolean | null;
+}) {
+  const { data, error } = await supabase.rpc('update_the_square_settings', {
+    p_title: patch.title ?? null,
+    p_description: patch.description ?? null,
+    p_avatar_url: patch.avatarUrl === undefined ? null : patch.avatarUrl,
+    p_slow_mode_seconds: patch.slowModeSeconds ?? null,
+    p_is_read_only: patch.isReadOnly ?? null,
+  });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not update The Square.' };
+  return data as { ok: boolean; error?: string; square?: any };
+}
+
+export async function manageSquareMember(args: {
+  targetUserId: string;
+  action: 'promote_mod' | 'demote_mod' | 'mute' | 'unmute' | 'ban' | 'unban';
+  durationMinutes?: number;
+  reason?: string;
+}) {
+  const { data, error } = await supabase.rpc('manage_square_member', {
+    p_target_user_id: args.targetUserId,
+    p_action: args.action,
+    p_duration_minutes: args.durationMinutes ?? null,
+    p_reason: args.reason ?? '',
+  });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not update member.' };
+  return data as { ok: boolean; error?: string; muted_until?: string | null; members_count?: number };
+}
+
+export async function squareDeleteMessage(messageId: string) {
+  const { data, error } = await supabase.rpc('square_delete_message', { p_message_id: messageId });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not delete message.' };
+  return data as { ok: boolean; error?: string };
+}
+
+export async function squarePinMessage(messageId: string, pin?: boolean | null) {
+  const { data, error } = await supabase.rpc('square_pin_message', {
+    p_message_id: messageId,
+    p_pin: pin ?? null,
+  });
+  if (error || !data) return { ok: false, error: error?.message || 'Could not pin message.' };
+  return data as { ok: boolean; pinned?: boolean; error?: string };
 }
 
 export async function editMessage(messageId: string, body: string): Promise<boolean> {
@@ -3413,6 +3517,7 @@ export async function listPostDrafts(userId?: string | null): Promise<import('..
     duration_sec: Number(d.duration_sec || 0),
     is_live_pk: Boolean(d.is_live_pk),
     media_json: Array.isArray(d.media_json) ? d.media_json : [],
+    link_preview_json: normalizeLinkPreview(d.link_preview_json),
     scheduled_for: d.scheduled_for ?? null,
     reminder_at: d.reminder_at ?? null,
     last_reminded_at: d.last_reminded_at ?? null,
@@ -3437,7 +3542,7 @@ export async function upsertPostDraft(
     flair_id: draft.flair_id ?? null,
     anonymous_mask: Boolean(draft.anonymous_mask),
     poll_json: draft.poll_json ?? null,
-    reply_policy: draft.reply_policy || 'everyone',
+    reply_policy: draft.reply_policy === 'mentioned' ? 'mentions' : (draft.reply_policy || 'everyone'),
     location_tag: draft.location_tag ?? null,
     quoted_post_id: draft.quoted_post_id ?? null,
     quoted_comment_id: draft.quoted_comment_id ?? null,
@@ -3446,6 +3551,7 @@ export async function upsertPostDraft(
     duration_sec: Number(draft.duration_sec || 0),
     is_live_pk: Boolean(draft.is_live_pk),
     media_json: draft.media_json || [],
+    link_preview_json: draft.link_preview_json ?? null,
     scheduled_for: draft.scheduled_for ?? null,
     reminder_at: draft.reminder_at ?? null,
     updated_at: nowIso,
@@ -3477,6 +3583,7 @@ export async function upsertPostDraft(
     duration_sec: Number(d.duration_sec || 0),
     is_live_pk: Boolean(d.is_live_pk),
     media_json: Array.isArray(d.media_json) ? d.media_json : [],
+    link_preview_json: normalizeLinkPreview(d.link_preview_json),
     scheduled_for: d.scheduled_for ?? null,
     reminder_at: d.reminder_at ?? null,
     last_reminded_at: d.last_reminded_at ?? null,
@@ -3506,24 +3613,57 @@ export async function listMyScheduledPosts(userId?: string | null): Promise<impo
     .order('scheduled_for', { ascending: true })
     .limit(50);
   if (error || !Array.isArray(data)) return [];
-  return data.map((r: any) => ({
-    id: String(r.id),
-    kind: (r.kind === 'squad' || r.kind === 'reel' ? r.kind : 'pulse') as 'pulse' | 'squad' | 'reel',
-    title: r.title ?? null,
-    body: String(r.body || ''),
-    community_slug: r.community_slug ?? null,
-    flair: r.flair ?? null,
-    flair_id: r.flair_id ?? null,
-    anonymous_mask: Boolean(r.anonymous_mask),
-    reply_policy: r.reply_policy ?? 'everyone',
-    media_json: Array.isArray(r.media_json) ? r.media_json : [],
-    poll_json: r.poll_json ?? null,
-    link_preview_json: normalizeLinkPreview(r.link_preview_json),
-    sound_title: r.sound_title ?? null,
-    scheduled_for: String(r.scheduled_for || r.created_at),
-    created_at: String(r.created_at || ''),
-    status: 'scheduled',
-  }));
+  const rootIds = data.map((r: any) => String(r.id));
+  const childrenByRoot = new Map<string, any[]>();
+  if (rootIds.length > 0) {
+    const { data: childRows } = await supabase
+      .from('posts')
+      .select('id,thread_root_id,thread_position,body,media_json,created_at')
+      .eq('author_id', userId)
+      .eq('status', 'scheduled')
+      .is('deleted_at', null)
+      .in('thread_root_id', rootIds)
+      .order('thread_position', { ascending: true });
+    for (const c of childRows || []) {
+      const rid = String((c as any).thread_root_id || '');
+      if (!rid) continue;
+      const list = childrenByRoot.get(rid) || [];
+      list.push(c);
+      childrenByRoot.set(rid, list);
+    }
+  }
+  return data.map((r: any) => {
+    const rid = String(r.id);
+    const rootMedia = Array.isArray(r.media_json) ? r.media_json : [];
+    const childList = childrenByRoot.get(rid) || [];
+    const threadItems = [
+      { id: rid, text: String(r.body || ''), media_items: rootMedia },
+      ...childList.map((c: any) => ({
+        id: String(c.id),
+        text: String(c.body || ''),
+        media_items: Array.isArray(c.media_json) ? c.media_json : [],
+      })),
+    ];
+    return {
+      id: rid,
+      kind: (r.kind === 'squad' || r.kind === 'reel' ? r.kind : 'pulse') as 'pulse' | 'squad' | 'reel',
+      title: r.title ?? null,
+      body: String(r.body || ''),
+      community_slug: r.community_slug ?? null,
+      flair: r.flair ?? null,
+      flair_id: r.flair_id ?? null,
+      anonymous_mask: Boolean(r.anonymous_mask),
+      reply_policy: r.reply_policy ?? 'everyone',
+      media_json: rootMedia,
+      poll_json: r.poll_json ?? null,
+      link_preview_json: normalizeLinkPreview(r.link_preview_json),
+      sound_title: r.sound_title ?? null,
+      scheduled_for: String(r.scheduled_for || r.created_at),
+      created_at: String(r.created_at || ''),
+      status: 'scheduled',
+      thread_items: threadItems,
+    };
+  });
 }
 
 export async function editOwnPost(
@@ -3867,6 +4007,7 @@ export async function updateOwnScheduledPost(args: {
   flair?: string | null;
   linkPreviewJson?: LinkPreviewData | null;
   clearLinkPreview?: boolean;
+  threadItems?: Array<{ id?: string; text: string; media_items?: PostMediaItem[] }> | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const { data, error } = await supabase.rpc('update_own_scheduled_post', {
     p_post_id: args.postId,
@@ -3875,10 +4016,11 @@ export async function updateOwnScheduledPost(args: {
     p_scheduled_for: args.scheduledFor ?? null,
     p_media_json: args.mediaJson ?? null,
     p_poll_json: args.pollJson ?? null,
-    p_reply_policy: args.replyPolicy ?? null,
+    p_reply_policy: args.replyPolicy === 'mentioned' ? 'mentions' : (args.replyPolicy ?? null),
     p_community_slug: args.communitySlug ?? null,
     p_flair: args.flair ?? null,
     p_link_preview_json: args.clearLinkPreview ? {} : (args.linkPreviewJson ?? null),
+    p_thread_items_json: args.threadItems ?? null,
   });
   if (error) return { ok: false, error: error.message };
   if (data && typeof data === 'object' && (data as any).ok === false) {

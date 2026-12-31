@@ -1318,6 +1318,7 @@ object KruzSupabaseClient {
         threadItems: List<com.kruz.app.model.DraftThreadItemPayload> = emptyList(),
         pollJson: JSONObject? = null,
         reminderAt: String? = null,
+        linkPreviewJson: JSONObject? = null,
     ): Result<com.kruz.app.model.PostDraftItem> = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext Result.failure(IllegalStateException("Sign in required"))
         runCatching {
@@ -1371,6 +1372,7 @@ object KruzSupabaseClient {
                 .put("reply_policy", com.kruz.app.model.PostDraftItem.normalizeDraftReplyPolicy(replyPolicy))
                 .put("media_json", mediaJsonArr)
                 .put("poll_json", pollJson ?: JSONObject.NULL)
+                .put("link_preview_json", linkPreviewJson ?: JSONObject.NULL)
                 .put("reminder_at", reminderAt?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
                 .put("updated_at", isoNowUtc())
 
@@ -1413,10 +1415,55 @@ object KruzSupabaseClient {
             "posts",
             "select=id,kind,title,body,community_slug,flair,flair_id,anonymous_mask,reply_policy,media_json,poll_json,link_preview_json,sound_title,scheduled_for,status,created_at&author_id=eq.$uid&status=eq.scheduled&deleted_at=is.null&thread_root_id=is.null&order=scheduled_for.asc&limit=${limit.coerceIn(1, 100)}",
         )
-        buildList {
+        val roots = buildList {
             for (i in 0 until arr.length()) {
                 arr.optJSONObject(i)?.let { add(com.kruz.app.model.ScheduledPostItem.fromJson(it)) }
             }
+        }
+        if (roots.isEmpty()) return@withContext emptyList()
+        val rootIds = roots.map { it.id }.filter { Regex("^[0-9a-fA-F-]{36}$").matches(it) }
+        val childrenByRoot = mutableMapOf<String, MutableList<com.kruz.app.model.DraftThreadItemPayload>>()
+        if (rootIds.isNotEmpty()) {
+            val childArr = runCatching {
+                fetchTable(
+                    "posts",
+                    "select=id,thread_root_id,thread_position,body,media_json&author_id=eq.$uid&status=eq.scheduled&deleted_at=is.null&thread_root_id=in.(${rootIds.joinToString(",")})&order=thread_position.asc",
+                )
+            }.getOrDefault(JSONArray())
+            val videoExt = Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE)
+            for (i in 0 until childArr.length()) {
+                val c = childArr.optJSONObject(i) ?: continue
+                val rid = c.optString("thread_root_id")
+                if (rid.isBlank()) continue
+                val mArr = c.optJSONArray("media_json")
+                val mUrls = buildList {
+                    if (mArr != null) {
+                        for (j in 0 until mArr.length()) {
+                            val entry = mArr.opt(j)
+                            val u = when (entry) {
+                                is JSONObject -> entry.optString("url").orEmpty().trim()
+                                is String -> entry.trim()
+                                else -> ""
+                            }
+                            if (u.isNotEmpty() && (u.startsWith("http") || !videoExt.containsMatchIn(u) || u.isNotEmpty())) add(u)
+                        }
+                    }
+                }
+                childrenByRoot.getOrPut(rid) { mutableListOf() }.add(
+                    com.kruz.app.model.DraftThreadItemPayload(
+                        body = c.optString("body", ""),
+                        mediaUrls = mUrls,
+                    ),
+                )
+            }
+        }
+        roots.map { r ->
+            val children = childrenByRoot[r.id].orEmpty()
+            val combined = buildList {
+                add(com.kruz.app.model.DraftThreadItemPayload(body = r.body, mediaUrls = r.mediaUrls))
+                addAll(children)
+            }
+            r.copy(threadItems = combined)
         }
     }
 
@@ -1432,6 +1479,7 @@ object KruzSupabaseClient {
         flair: String? = null,
         linkPreviewJson: JSONObject? = null,
         clearLinkPreview: Boolean = false,
+        threadItemsJson: JSONArray? = null,
     ): Result<JSONObject> = rpc(
         "update_own_scheduled_post",
         JSONObject().apply {
@@ -1448,6 +1496,7 @@ object KruzSupabaseClient {
             put("p_community_slug", communitySlug ?: JSONObject.NULL)
             put("p_flair", flair ?: JSONObject.NULL)
             put("p_link_preview_json", if (clearLinkPreview) JSONObject() else (linkPreviewJson ?: JSONObject.NULL))
+            put("p_thread_items_json", threadItemsJson ?: JSONObject.NULL)
         },
     ).mapCatching { JSONObject(it) }
 
@@ -2318,7 +2367,8 @@ object KruzSupabaseClient {
     suspend fun fetchMyConversations(): ConversationHydration = withContext(Dispatchers.IO) {
         val uid = currentUserId ?: return@withContext ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap())
         runCatching {
-            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,muted,snoozed_until&user_id=eq.$uid")
+            runCatching { rpc("ensure_the_square_membership", JSONObject()) }
+            val memberships = fetchTable("conversation_members", "select=conversation_id,unread_count,role,pinned,muted,snoozed_until,muted_until&user_id=eq.$uid")
             val ids = buildList {
                 for (i in 0 until memberships.length()) {
                     memberships.optJSONObject(i)?.optString("conversation_id")?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -2328,7 +2378,7 @@ object KruzSupabaseClient {
             val inList = ids.joinToString(",")
             val convs = fetchTable(
                 "conversations",
-                "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,members_count,created_by&id=in.($inList)",
+                "select=id,kind,title,description,rules,avatar_url,banner_url,accent_color,invite_code,is_public,is_global_square,slow_mode_seconds,is_read_only,members_count,created_by&id=in.($inList)",
             )
             val allMembers = fetchTable(
                 "conversation_members",
@@ -2388,7 +2438,64 @@ object KruzSupabaseClient {
         }.getOrDefault(ConversationHydration(JSONArray(), JSONArray(), JSONArray(), emptyMap()))
     }
 
-    suspend fun sendMessage(
+    suspend fun getTheSquareOverview(
+        msgLimit: Int = 40,
+        memberQuery: String = "",
+        memberLimit: Int = 80,
+    ): Result<JSONObject> = rpc(
+        "get_the_square_admin_overview",
+        JSONObject()
+            .put("p_msg_limit", msgLimit)
+            .put("p_member_query", memberQuery)
+            .put("p_member_limit", memberLimit),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun updateTheSquareSettings(
+        title: String? = null,
+        description: String? = null,
+        avatarUrl: String? = null,
+        slowModeSeconds: Int? = null,
+        isReadOnly: Boolean? = null,
+    ): Result<JSONObject> = rpc(
+        "update_the_square_settings",
+        JSONObject().apply {
+            put("p_title", title ?: JSONObject.NULL)
+            put("p_description", description ?: JSONObject.NULL)
+            put("p_avatar_url", avatarUrl ?: JSONObject.NULL)
+            put("p_slow_mode_seconds", slowModeSeconds ?: JSONObject.NULL)
+            put("p_is_read_only", isReadOnly ?: JSONObject.NULL)
+        },
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun manageSquareMember(
+        targetUserId: String,
+        action: String,
+        durationMinutes: Int? = null,
+        reason: String = "",
+    ): Result<JSONObject> = rpc(
+        "manage_square_member",
+        JSONObject().apply {
+            put("p_target_user_id", targetUserId)
+            put("p_action", action)
+            put("p_duration_minutes", durationMinutes ?: JSONObject.NULL)
+            put("p_reason", reason)
+        },
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun squareDeleteMessage(messageId: String): Result<JSONObject> = rpc(
+        "square_delete_message",
+        JSONObject().put("p_message_id", messageId),
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun squarePinMessage(messageId: String, pin: Boolean? = null): Result<JSONObject> = rpc(
+        "square_pin_message",
+        JSONObject().apply {
+            put("p_message_id", messageId)
+            put("p_pin", pin ?: JSONObject.NULL)
+        },
+    ).mapCatching { JSONObject(it) }
+
+    suspend fun sendMessageDetailed(
         conversationId: String,
         body: String,
         replyToId: String? = null,
@@ -2401,10 +2508,12 @@ object KruzSupabaseClient {
         userIdOverride: String? = null,
         bearerOverride: String? = null,
         linkPreviewJson: JSONObject? = null,
-    ): JSONObject? =
-        withContext(Dispatchers.IO) {
-            val uid = userIdOverride ?: currentUserId ?: return@withContext null
-            if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) return@withContext null
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        runCatching {
+            val uid = userIdOverride ?: currentUserId ?: throw IllegalStateException("Not signed in")
+            if (!Regex("^[0-9a-fA-F-]{36}$").matches(conversationId)) {
+                throw IllegalArgumentException("Invalid conversation")
+            }
             val payload = JSONObject()
                 .put("conversation_id", conversationId)
                 .put("sender_id", uid)
@@ -2422,8 +2531,48 @@ object KruzSupabaseClient {
             }
             if (attachment != null) payload.put("attachment", attachment)
             if (linkPreviewJson != null) payload.put("link_preview_json", linkPreviewJson)
-            insertRow("messages", payload, bearerOverride = bearerOverride)
+            val token = bearerOverride ?: accessToken ?: throw IllegalStateException("Not signed in")
+            val (code, resp) = request(
+                "POST",
+                "$SUPABASE_URL/rest/v1/messages",
+                payload.toString(),
+                token,
+                mapOf("Prefer" to "return=representation"),
+            )
+            if (code !in 200..299) {
+                throw IllegalStateException(parseErrorMessage(resp, "Message could not be sent."))
+            }
+            JSONArray(resp).optJSONObject(0) ?: throw IllegalStateException("Message could not be sent.")
         }
+    }
+
+    suspend fun sendMessage(
+        conversationId: String,
+        body: String,
+        replyToId: String? = null,
+        storyReply: JSONObject? = null,
+        mediaUrl: String? = null,
+        mediaType: String? = null,
+        isVoiceNote: Boolean = false,
+        voiceDuration: String? = null,
+        attachment: JSONObject? = null,
+        userIdOverride: String? = null,
+        bearerOverride: String? = null,
+        linkPreviewJson: JSONObject? = null,
+    ): JSONObject? = sendMessageDetailed(
+        conversationId = conversationId,
+        body = body,
+        replyToId = replyToId,
+        storyReply = storyReply,
+        mediaUrl = mediaUrl,
+        mediaType = mediaType,
+        isVoiceNote = isVoiceNote,
+        voiceDuration = voiceDuration,
+        attachment = attachment,
+        userIdOverride = userIdOverride,
+        bearerOverride = bearerOverride,
+        linkPreviewJson = linkPreviewJson,
+    ).getOrNull()
 
     suspend fun editChatMessage(messageId: String, newBody: String): Result<JSONObject> =
         rpc(

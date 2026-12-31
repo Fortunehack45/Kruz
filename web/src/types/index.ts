@@ -799,6 +799,11 @@ export interface ChatThread {
   memberCount?: number;
   pinned?: boolean;
   pinnedMessageIds?: string[];
+  isGlobalSquare?: boolean;
+  slowModeSeconds?: number;
+  isReadOnly?: boolean;
+  myRole?: string;
+  mutedUntil?: string | null;
   messages: ChatMessage[];
 }
 
@@ -1222,6 +1227,7 @@ export interface AchievementItem {
 }
 
 export interface DraftThreadEntry {
+  id?: string;
   text: string;
   media_items: PostMediaItem[];
 }
@@ -1250,6 +1256,7 @@ export interface PostDraftItem {
   duration_sec: number;
   is_live_pk: boolean;
   media_json: PostMediaItem[];
+  link_preview_json?: import('../utils/linkPreview').LinkPreviewData | null;
   scheduled_for?: string | null;
   reminder_at?: string | null;
   last_reminded_at?: string | null;
@@ -1275,6 +1282,7 @@ export interface ScheduledPostItem {
   scheduled_for: string;
   created_at: string;
   status: 'scheduled';
+  thread_items?: DraftThreadEntry[];
 }
 
 export interface EditHistoryVersion {

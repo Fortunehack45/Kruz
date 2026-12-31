@@ -10,7 +10,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -23,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kruz.app.model.CommunityItem
+import com.kruz.app.model.DraftThreadItemPayload
+import com.kruz.app.model.PostMediaItem
 import com.kruz.app.model.ScheduledPostItem
 import com.kruz.app.ui.theme.LocalKruzPalette
 import java.text.SimpleDateFormat
@@ -63,6 +68,207 @@ fun formatScheduledCountdown(iso: String?): String {
         diffMin < 60 -> "in ${diffMin}m"
         diffMin < 24 * 60 -> "in ${(diffMin / 60.0).roundToInt()}h"
         else -> "in ${(diffMin / (24.0 * 60.0)).roundToInt()}d"
+    }
+}
+
+/**
+ * Shared connected vertical-rail thread preview used on both Draft and Scheduled multi-part cards.
+ * Shows first 2 parts (or all 3 if length <= 3), with "Show N more" expand toggle when length > 3.
+ */
+@Composable
+fun KruzThreadPreviewRail(
+    items: List<DraftThreadItemPayload>,
+    authorName: String,
+    authorHandle: String,
+    authorAvatarUrl: String?,
+    authorIsSquare: Boolean = false,
+    authorVerified: Boolean = false,
+    authorIsOrg: Boolean = false,
+    authorIsGov: Boolean = false,
+    authorAffiliatedOrg: String? = null,
+    authorAffiliatedOrgAvatarUrl: String? = null,
+    statusLabel: String = "Scheduled",
+    pollJson: org.json.JSONObject? = null,
+    linkPreview: KruzLinkPreview? = null,
+    showActionRow: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalKruzPalette.current
+    var expanded by remember { mutableStateOf(false) }
+    val safeItems = if (items.isNotEmpty()) items else listOf(DraftThreadItemPayload(body = "", mediaUrls = emptyList()))
+    val visibleCount = if (expanded || safeItems.size <= 3) safeItems.size else 2
+    val visible = safeItems.take(visibleCount)
+    val hiddenCount = (safeItems.size - visible.size).coerceAtLeast(0)
+    val cleanHandle = authorHandle.trim().removePrefix("@").ifBlank { "you" }
+    val cleanName = authorName.trim().ifBlank { cleanHandle }
+    val initials = remember(cleanName) {
+        cleanName.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").take(2).ifBlank { "K" }
+    }
+    val videoExt = remember { Regex("\\.(mp4|mov|webm|mkv|m4v)(\\?|$)", RegexOption.IGNORE_CASE) }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        visible.forEachIndexed { idx, part ->
+            val hasLineBelow = idx < visible.lastIndex || hiddenCount > 0
+            val partText = if (idx == 0 && linkPreview != null) kruzStripPreviewUrl(part.body, linkPreview) else part.body
+            val partMedia = part.mediaUrls.map { u -> PostMediaItem(url = u, isVideo = videoExt.containsMatchIn(u)) }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(
+                    modifier = Modifier.width(38.dp).fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    KruzAvatar(
+                        initials = initials,
+                        colorHex = 0xFF2E323B,
+                        avatarUrl = authorAvatarUrl,
+                        isSquare = authorIsSquare,
+                        isSelfAvatar = true,
+                        size = if (idx == 0) 38.dp else 30.dp,
+                    )
+                    if (hasLineBelow) {
+                        Box(
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .width(2.dp)
+                                .weight(1f)
+                                .heightIn(min = 16.dp)
+                                .clip(CircleShape)
+                                .background(p.borderStrong),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = if (hasLineBelow) 12.dp else 0.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            cleanName,
+                            color = p.inkPrimary,
+                            fontSize = if (idx == 0) 14.5.sp else 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (authorVerified || authorIsOrg || authorIsGov) {
+                            VerifiedBadge(size = if (idx == 0) 13.dp else 11.5.dp, isOrg = authorIsOrg, isGov = authorIsGov)
+                        }
+                        if (!authorAffiliatedOrg.isNullOrBlank()) {
+                            KruzAffiliateBadge(orgName = authorAffiliatedOrg, avatarUrl = authorAffiliatedOrgAvatarUrl, size = if (idx == 0) 13.5.dp else 12.dp)
+                        }
+                        Text(
+                            "@$cleanHandle · ${if (idx == 0) statusLabel else "${idx + 1}/${safeItems.size}"}",
+                            color = p.inkMuted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (partText.isNotBlank()) {
+                        KruzRichText(
+                            text = partText,
+                            color = p.inkPrimary,
+                            fontSize = 14.25.sp,
+                            lineHeight = 20.sp,
+                            maxLines = 5,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (partMedia.isNotEmpty()) {
+                        KruzMediaGrid(media = partMedia, maxHeightDp = if (idx == 0) 210.dp else 155.dp)
+                    }
+                    if (idx == 0) {
+                        pollJson?.optJSONArray("options")?.let { opts ->
+                            if (opts.length() >= 2) {
+                                Column(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    for (i in 0 until minOf(opts.length(), 4)) {
+                                        val rawOpt = opts.opt(i)
+                                        val lbl = when (rawOpt) {
+                                            is org.json.JSONObject -> rawOpt.optString("label", "Option ${i + 1}")
+                                            is String -> rawOpt
+                                            else -> "Option ${i + 1}"
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(p.bgCard)
+                                                .border(1.dp, p.borderHairline, RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 12.dp),
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            Text(lbl, color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Text("Poll starts when published", color = p.inkMuted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        linkPreview?.let { lp ->
+                            KruzLinkPreviewCard(preview = lp, compact = true)
+                        }
+                        if (showActionRow && safeItems.size == 1) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp).alpha(0.42f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(KruzIcons.ChatCircle, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                                Icon(KruzIcons.Heart, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                                Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
+                                KzCoinMark(size = 14.dp)
+                                Icon(KruzIcons.BookmarkSimple, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                                Icon(KruzIcons.Export, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (hiddenCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = true }
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(modifier = Modifier.width(38.dp), contentAlignment = Alignment.Center) {
+                    Text("•••", color = p.inkMuted, fontSize = 11.sp)
+                }
+                Text(
+                    "Show $hiddenCount more ${if (hiddenCount == 1) "post" else "posts"}",
+                    color = p.brand,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        } else if (expanded && safeItems.size > 3) {
+            Text(
+                "Show less",
+                color = p.inkMuted,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .padding(start = 48.dp, top = 6.dp)
+                    .clickable { expanded = false },
+            )
+        }
     }
 }
 
@@ -420,110 +626,27 @@ fun KruzScheduledPostCard(
                 }
 
                 else -> {
-                    // Normal Pulse Post Preview
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        KruzAvatar(
-                            initials = initials,
-                            colorHex = 0xFF2E323B,
-                            avatarUrl = authorAvatarUrl,
-                            isSquare = authorIsSquare,
-                            isSelfAvatar = true,
-                            size = 38.dp,
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    cleanName,
-                                    color = p.inkPrimary,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (authorVerified || authorIsOrg || authorIsGov) {
-                                    VerifiedBadge(size = 13.dp, isOrg = authorIsOrg, isGov = authorIsGov)
-                                }
-                                if (!authorAffiliatedOrg.isNullOrBlank()) {
-                                    KruzAffiliateBadge(orgName = authorAffiliatedOrg, avatarUrl = authorAffiliatedOrgAvatarUrl, size = 13.5.dp)
-                                }
-                                Text(
-                                    "@$cleanHandle",
-                                    color = p.inkMuted,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (displayBody.isNotBlank()) {
-                                KruzRichText(
-                                    text = displayBody,
-                                    color = p.inkPrimary,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 20.sp,
-                                    maxLines = 5,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (resolvedMedia.isNotEmpty()) {
-                                KruzMediaGrid(media = resolvedMedia, maxHeightDp = 210.dp)
-                            }
-                            item.pollJson?.optJSONArray("options")?.let { opts ->
-                                if (opts.length() >= 2) {
-                                    Column(
-                                        modifier = Modifier.padding(top = 4.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        for (i in 0 until minOf(opts.length(), 4)) {
-                                            val rawOpt = opts.opt(i)
-                                            val lbl = when (rawOpt) {
-                                                is org.json.JSONObject -> rawOpt.optString("label", "Option ${i + 1}")
-                                                is String -> rawOpt
-                                                else -> "Option ${i + 1}"
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(34.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(p.bgCard)
-                                                    .border(1.dp, p.borderHairline, RoundedCornerShape(10.dp))
-                                                    .padding(horizontal = 12.dp),
-                                                contentAlignment = Alignment.CenterStart,
-                                            ) {
-                                                Text(lbl, color = p.inkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                        Text("Poll starts when published", color = p.inkMuted, fontSize = 11.sp)
-                                    }
-                                }
-                            }
-                            item.linkPreview?.let { lp ->
-                                KruzLinkPreviewCard(preview = lp, compact = true)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp).alpha(0.42f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Icon(KruzIcons.ChatCircle, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
-                                Icon(KruzIcons.Heart, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
-                                Icon(KruzIcons.Repeat, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(16.dp))
-                                KzCoinMark(size = 14.dp)
-                                Icon(KruzIcons.BookmarkSimple, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
-                                Icon(KruzIcons.Export, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
-                            }
-                        }
+                    val railItems = if (item.threadItems.isNotEmpty()) {
+                        item.threadItems
+                    } else {
+                        listOf(DraftThreadItemPayload(body = item.body, mediaUrls = resolvedMedia.mapNotNull { it.url }))
                     }
+                    KruzThreadPreviewRail(
+                        items = railItems,
+                        authorName = cleanName,
+                        authorHandle = cleanHandle,
+                        authorAvatarUrl = authorAvatarUrl,
+                        authorIsSquare = authorIsSquare,
+                        authorVerified = authorVerified,
+                        authorIsOrg = authorIsOrg,
+                        authorIsGov = authorIsGov,
+                        authorAffiliatedOrg = authorAffiliatedOrg,
+                        authorAffiliatedOrgAvatarUrl = authorAffiliatedOrgAvatarUrl,
+                        statusLabel = "Scheduled",
+                        pollJson = item.pollJson,
+                        linkPreview = item.linkPreview,
+                        showActionRow = true,
+                    )
                 }
             }
         }

@@ -181,7 +181,7 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
         tocLabel: '8. Intellectual Property',
         heading: '8. Kruz Intellectual Property',
         paragraphs: [
-          'All Kruz software, mobile and web applications, backend systems, Rust modules, schemas, visual designs, trademarks, logos, and documentation are the proprietary property of Kruz (Copyright © 2026 Kruz. All Rights Reserved).',
+          'All Kruz software, mobile and web applications, backend systems, Rust modules, schemas, visual designs, trademarks, logos, and documentation are the proprietary property of Kruz (Copyright © {{CURRENT_YEAR}} Kruz. All Rights Reserved).',
           'Except for the limited, revocable right to use the Services in accordance with these Terms, no license is granted to copy, modify, redistribute, decompile, scrape, or train machine learning models on any part of Kruz.',
         ],
       },
@@ -373,7 +373,7 @@ export const DOCUMENT_PAGES: Record<string, HubDocumentPageData> = {
     id: 'legal-notice',
     defaultHub: 'legal',
     title: 'Legal Notice',
-    lastUpdated: 'Copyright © 2026 Kruz. All Rights Reserved.',
+    lastUpdated: 'Copyright © {{CURRENT_YEAR}} Kruz. All Rights Reserved.',
     layout: 'two-column-toc',
     sections: [
       {

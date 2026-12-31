@@ -383,6 +383,7 @@ fun ChatHubScreen(
     onStartDirectCall: (peerHandle: String, peerName: String, mode: String) -> Unit = { _, _, _ -> },
     onStartGroupCall: (thread: ChatThreadItem, mode: String) -> Unit = { _, _ -> },
     onToggleMuteThread: (threadId: String, muted: Boolean, snoozeHours: Int?) -> Unit = { _, _, _ -> },
+    onRefreshChats: () -> Unit = {},
     onConsumeInitialThreadId: () -> Unit = {},
     onEditorOpenChange: (Boolean) -> Unit = {},
     onThreadOpenChange: (Boolean) -> Unit = {},
@@ -431,6 +432,21 @@ fun ChatHubScreen(
     var actionMenuMsgId by remember(initialThreadId, initialActionMsgId) { mutableStateOf(initialActionMsgId) }
     var editingMsg by remember { mutableStateOf<ChatMessageItem?>(null) }
     var showRoomInfo by remember(initialThreadId, initialShowInfo) { mutableStateOf(initialShowInfo && initialThreadId != null) }
+    var showSquareManage by remember { mutableStateOf(false) }
+    var slowModeLeft by remember { mutableIntStateOf(0) }
+    var nowTick by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(slowModeLeft) {
+        if (slowModeLeft > 0) {
+            kotlinx.coroutines.delay(1000L)
+            slowModeLeft = (slowModeLeft - 1).coerceAtLeast(0)
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(15_000L)
+            nowTick = System.currentTimeMillis()
+        }
+    }
     var mutedThreadIds by remember { mutableStateOf(threads.filter { it.muted }.map { it.id }.toSet()) }
     LaunchedEffect(threads) {
         mutedThreadIds = threads.filter { it.muted }.map { it.id }.toSet()
@@ -638,7 +654,7 @@ fun ChatHubScreen(
             mutedThreadIds = mutedThreadIds,
             pinnedThreadIds = pinnedThreadIds,
             onTogglePinThread = onTogglePinThread,
-            pinnedChatsCount = threads.count { it.pinned },
+            pinnedChatsCount = threads.count { it.pinned && !it.isGlobalSquare },
             maxPinnedChats = currentUserTier.maxPinnedChats(),
             blockedThreadIds = blockedThreadIds,
             snoozeMap = snoozeMap,
@@ -673,7 +689,10 @@ fun ChatHubScreen(
                 }
             },
             onShowLeaveConfirmChange = { showLeaveConfirm = it },
-            onEditGroup = { editingGroup = it },
+            onEditGroup = { grp ->
+                if (grp?.isGlobalSquare == true) showSquareManage = true
+                else editingGroup = grp
+            },
             onMarkUnread = onMarkUnread,
             onDeleteThread = onDeleteThread,
             onLeaveGroup = onLeaveGroup,
@@ -688,6 +707,11 @@ fun ChatHubScreen(
         val isDmRoom = openThread != null
         val roomTitle = openThread?.name ?: "#${openChannel!!.name}"
         val roomSub = when {
+            openThread?.isGlobalSquare == true -> "${openThread.memberCount} members" + when {
+                openThread.isReadOnly -> " · Read-only"
+                openThread.slowModeSeconds > 0 -> " · Slow mode ${openThread.slowModeSeconds}s"
+                else -> " · Global public chat"
+            }
             openThread != null && openThread.online -> "Active now"
             openThread != null && openThread.encrypted -> "End-to-end encrypted"
             openThread != null -> "${openThread.memberCount} online"
@@ -936,6 +960,19 @@ fun ChatHubScreen(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (openThread?.isGlobalSquare == true && openThread.isAdmin) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .clickable { showSquareManage = true },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.ShieldCheckFill, contentDescription = "Manage The Square", tint = p.brand, modifier = Modifier.size(17.dp))
+                                }
+                            }
+                            if (openThread?.isGlobalSquare != true) {
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -981,6 +1018,7 @@ fun ChatHubScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(KruzIcons.VideoCamera, contentDescription = "Video call", tint = p.inkPrimary, modifier = Modifier.size(17.dp))
+                            }
                             }
                         }
                     }
@@ -2288,6 +2326,27 @@ fun ChatHubScreen(
                             Icon(KruzIcons.PaperPlaneRightFill, contentDescription = "Send voice note", tint = Color.White, modifier = Modifier.size(17.dp))
                         }
                     }
+                } else if (openThread?.isGlobalSquare == true && !openThread.isAdmin && openThread.isReadOnly) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(p.bgCanvas).padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("The Square is currently read-only. Only admins can post.", color = p.inkMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else if (openThread?.isGlobalSquare == true && !openThread.isAdmin && !openThread.mutedUntil.isNullOrBlank() && runCatching { java.time.Instant.parse(openThread.mutedUntil).toEpochMilli() }.getOrDefault(0L) > nowTick) {
+                    val minsLeft = ((runCatching { java.time.Instant.parse(openThread.mutedUntil).toEpochMilli() }.getOrDefault(nowTick) - nowTick) / 60_000L).coerceAtLeast(1L)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(p.bgCanvas).padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(KruzIcons.SpeakerSimpleSlash, contentDescription = null, tint = p.crimson, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Timed out in The Square (${minsLeft}m remaining)", color = p.crimson, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 } else {
                 // Staged media preview bar so users can type a caption before sending
                 stagedMediaUri?.let { mediaUri ->
@@ -2411,6 +2470,15 @@ fun ChatHubScreen(
                                         onEditMessage(roomKey, ed.id, txt, !isDmRoom, activeServer?.id, openChannel?.id)
                                         editingMsg = null
                                     } else if (openThread != null) {
+                                        if (openThread.isGlobalSquare && !openThread.isAdmin) {
+                                            if (slowModeLeft > 0) {
+                                                onToast("Slow mode active. Wait ${slowModeLeft}s.")
+                                                return@clickable
+                                            }
+                                            if (openThread.slowModeSeconds > 0) {
+                                                slowModeLeft = openThread.slowModeSeconds
+                                            }
+                                        }
                                         onSendMessage(openThread.id, txt, replyTarget, draftLinkPreview)
                                     } else {
                                         onSendServerMessage(activeServer!!.id, openChannel!!.id, txt, replyTarget)
@@ -2492,6 +2560,7 @@ fun ChatHubScreen(
                 onEndCall = { activeCallMode = null },
                 onTogglePinMessage = onTogglePinMessage,
                 onOpenSeenBy = { target -> seenByMsg = target },
+                onRefreshChats = onRefreshChats,
                 onToast = onToast,
             )
 
@@ -2533,7 +2602,10 @@ fun ChatHubScreen(
             }
             qOk && fOk
         }
-        .sortedByDescending { it.pinned }
+        .sortedWith(
+            compareByDescending<ChatThreadItem> { it.isGlobalSquare }
+                .thenByDescending { it.pinned },
+        )
     val activeNow = threads.filter { it.online }
     val totalDmUnread = threads.sumOf { it.unread }
 
@@ -3069,6 +3141,21 @@ fun ChatHubScreen(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false),
                                     )
+                                    if (t.isGlobalSquare) {
+                                        Text(
+                                            "Global",
+                                            color = p.brand,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(p.brand.copy(alpha = 0.14f))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                    if (t.isGlobalSquare && t.isReadOnly) {
+                                        Icon(KruzIcons.LockSimpleFill, contentDescription = "Read-only", tint = p.inkMuted, modifier = Modifier.size(11.dp))
+                                    }
                                     if (t.verified) VerifiedBadge(size = 13.dp, isOrg = t.isSquareAvatar, isGov = t.isGov)
                                     if (!t.affiliatedOrg.isNullOrBlank()) KruzAffiliateBadge(orgName = t.affiliatedOrg, avatarUrl = t.affiliatedOrgAvatarUrl, size = 13.dp)
                                     if (t.encrypted) Icon(KruzIcons.LockSimpleFill, contentDescription = null, tint = p.inkMuted, modifier = Modifier.size(11.dp))
@@ -3491,7 +3578,7 @@ fun ChatHubScreen(
             if (target != null) {
                 KruzInboxThreadActionSheet(
                     thread = target,
-                    pinnedChatsCount = threads.count { it.pinned },
+                    pinnedChatsCount = threads.count { it.pinned && !it.isGlobalSquare },
                     maxPinnedChats = currentUserTier.maxPinnedChats(),
                     onTogglePin = { onTogglePinThread(target.id) },
                     onMarkUnread = { onMarkUnread(target.id) },
@@ -3499,6 +3586,13 @@ fun ChatHubScreen(
                         if (target.type == "group") onLeaveGroup(target.id) else onDeleteThread(target.id)
                     },
                     onDismiss = { inboxActionThreadId = null },
+                )
+            }
+            if (showSquareManage) {
+                KruzSquareManageSheet(
+                    onDismiss = { showSquareManage = false },
+                    onUpdated = onRefreshChats,
+                    onToast = onToast,
                 )
             }
         }

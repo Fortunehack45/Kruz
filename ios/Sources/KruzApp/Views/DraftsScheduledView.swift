@@ -25,6 +25,7 @@ struct DraftsScheduledView: View {
     @State private var reminderDraftTarget: PostDraftItem? = nil
     @State private var reminderDate: Date = Date().addingTimeInterval(3600)
     @State private var busyIds: Set<String> = []
+    @State private var expandedThreadIds: Set<String> = []
 
     init(
         palette: KruzPalette,
@@ -247,11 +248,25 @@ struct DraftsScheduledView: View {
                     .foregroundColor(palette.inkMuted)
             }
 
-            Text(draft.previewText)
-                .font(.system(size: 14.5, weight: .medium))
-                .foregroundColor(palette.inkPrimary)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
+            if draft.kind.lowercased() == "pulse" {
+                let railItems = draft.threadItems.isEmpty
+                    ? [DraftThreadItem(id: draft.id, text: "", mediaItems: draft.mediaItems)]
+                    : draft.threadItems
+                threadPreviewRail(
+                    cardId: "d-\(draft.id)",
+                    items: railItems,
+                    statusLabel: "Draft",
+                    pollOptions: draft.pollOptions,
+                    linkPreview: draft.linkPreview,
+                    showActionRow: false
+                )
+            } else {
+                Text(draft.previewText)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundColor(palette.inkPrimary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+            }
 
             if let remIso = draft.reminderAtIso, !remIso.isEmpty {
                 HStack(spacing: 5) {
@@ -481,101 +496,180 @@ struct DraftsScheduledView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18))
     }
 
-    private func scheduledPulsePreview(_ item: ScheduledPostItem, displayBody: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            KruzAvatar(
-                initials: authorInitials,
-                colorHex: 0x2E323B,
-                avatarUrl: authorAvatarUrl,
-                size: 38,
-                isSquare: authorIsSquare
-            )
+    private func threadPreviewRail(
+        cardId: String,
+        items: [DraftThreadItem],
+        statusLabel: String,
+        pollOptions: [String],
+        linkPreview: KruzLinkPreviewData?,
+        showActionRow: Bool
+    ) -> some View {
+        let safeItems = items.isEmpty ? [DraftThreadItem(id: cardId, text: "", mediaItems: [])] : items
+        let isExpanded = expandedThreadIds.contains(cardId)
+        let visibleCount = (isExpanded || safeItems.count <= 3) ? safeItems.count : 2
+        let visible = Array(safeItems.prefix(visibleCount))
+        let hiddenCount = max(0, safeItems.count - visible.count)
 
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
-                    Text(authorName)
-                        .font(.system(size: 14.5, weight: .heavy))
-                        .foregroundColor(palette.inkPrimary)
-                        .lineLimit(1)
-                    if authorTier.isVerified {
-                        KruzVerifiedBadge(size: 12.5, isOrg: authorTier.isOrg, isGov: authorTier.isGov, palette: palette)
-                    }
-                    if let org = currentProfile?.affiliatedOrg, !org.isEmpty {
-                        KruzAffiliateBadge(orgName: org, avatarUrl: currentProfile?.affiliatedOrgAvatarUrl, size: 13, palette: palette)
-                    }
-                    Text("@\(authorHandle)")
-                        .font(.system(size: 12.5))
-                        .foregroundColor(palette.inkMuted)
-                        .lineLimit(1)
-                }
-
-                if !displayBody.isEmpty {
-                    Text(displayBody)
-                        .font(.system(size: 14.5))
-                        .foregroundColor(palette.inkPrimary)
-                        .lineLimit(5)
-                        .multilineTextAlignment(.leading)
-                }
-
-                if let first = item.mediaItems.first, let urlStr = first.url, let url = URL(string: urlStr) {
-                    AsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
-                            image
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 170)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                        } else {
-                            RoundedRectangle(cornerRadius: 12)
-                                .fill(palette.bgCard)
-                                .frame(height: 120)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(visible.enumerated()), id: \.offset) { idx, part in
+                let hasLineBelow = idx < visible.count - 1 || hiddenCount > 0
+                let partText = (idx == 0 && linkPreview != nil)
+                    ? kruzStripPreviewURL(from: part.text, previewUrl: linkPreview?.url)
+                    : part.text
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(spacing: 4) {
+                        KruzAvatar(
+                            initials: authorInitials,
+                            colorHex: 0x2E323B,
+                            avatarUrl: authorAvatarUrl,
+                            size: idx == 0 ? 38 : 30,
+                            isSquare: authorIsSquare
+                        )
+                        if hasLineBelow {
+                            Capsule()
+                                .fill(palette.borderStrong)
+                                .frame(width: 2)
+                                .frame(minHeight: 16, maxHeight: .infinity)
                         }
                     }
-                    .padding(.top, 2)
-                }
+                    .frame(width: 38)
 
-                if item.pollOptions.count >= 2 {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(item.pollOptions.prefix(4).enumerated()), id: \.offset) { _, opt in
-                            Text(opt)
-                                .font(.system(size: 12.5, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 4) {
+                            Text(authorName)
+                                .font(.system(size: idx == 0 ? 14.5 : 13.5, weight: .heavy))
                                 .foregroundColor(palette.inkPrimary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 12)
-                                .frame(height: 34)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(palette.bgCard))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderHairline, lineWidth: 1))
+                                .lineLimit(1)
+                            if authorTier.isVerified {
+                                KruzVerifiedBadge(size: idx == 0 ? 12.5 : 11, isOrg: authorTier.isOrg, isGov: authorTier.isGov, palette: palette)
+                            }
+                            if let org = currentProfile?.affiliatedOrg, !org.isEmpty {
+                                KruzAffiliateBadge(orgName: org, avatarUrl: currentProfile?.affiliatedOrgAvatarUrl, size: idx == 0 ? 13 : 11.5, palette: palette)
+                            }
+                            Text("@\(authorHandle) · \(idx == 0 ? statusLabel : "\(idx + 1)/\(safeItems.count)")")
+                                .font(.system(size: 12))
+                                .foregroundColor(palette.inkMuted)
+                                .lineLimit(1)
                         }
-                        Text("Poll starts when published")
+
+                        if !partText.isEmpty {
+                            Text(partText)
+                                .font(.system(size: 14.25))
+                                .foregroundColor(palette.inkPrimary)
+                                .lineLimit(5)
+                                .multilineTextAlignment(.leading)
+                        }
+
+                        if let first = part.mediaItems.first, let url = URL(string: first.url) {
+                            AsyncImage(url: url) { phase in
+                                if case .success(let image) = phase {
+                                    image
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: idx == 0 ? 170 : 128)
+                                        .clipped()
+                                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                                } else {
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(palette.bgCard)
+                                        .frame(height: 110)
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+
+                        if idx == 0 && pollOptions.count >= 2 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(pollOptions.prefix(4).enumerated()), id: \.offset) { _, opt in
+                                    Text(opt)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                        .foregroundColor(palette.inkPrimary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 34)
+                                        .background(RoundedRectangle(cornerRadius: 10).fill(palette.bgCard))
+                                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderHairline, lineWidth: 1))
+                                }
+                            }
+                        }
+
+                        if idx == 0, let lp = linkPreview {
+                            KruzLinkPreviewCard(preview: lp, palette: palette, compact: true)
+                        }
+
+                        if idx == 0 && showActionRow && safeItems.count == 1 {
+                            HStack {
+                                Image(systemName: "bubble.right")
+                                Spacer()
+                                Image(systemName: "heart")
+                                Spacer()
+                                Image(systemName: "arrow.2.squarepath")
+                                Spacer()
+                                Text("KZ").font(.system(size: 11, weight: .heavy))
+                                Spacer()
+                                Image(systemName: "bookmark")
+                                Spacer()
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .font(.system(size: 13))
+                            .foregroundColor(palette.inkMuted)
+                            .opacity(0.42)
+                            .padding(.top, 4)
+                        }
+                    }
+                    .padding(.bottom, hasLineBelow ? 12 : 0)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if hiddenCount > 0 {
+                Button {
+                    expandedThreadIds.insert(cardId)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text("•••")
                             .font(.system(size: 11))
                             .foregroundColor(palette.inkMuted)
+                            .frame(width: 38)
+                        Text("Show \(hiddenCount) more \(hiddenCount == 1 ? "post" : "posts")")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(palette.brand)
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                 }
-
-                if let lp = item.linkPreview {
-                    KruzLinkPreviewCard(palette: palette, preview: lp, compact: true)
-                        .padding(.top, 2)
+                .buttonStyle(.plain)
+            } else if isExpanded && safeItems.count > 3 {
+                Button {
+                    expandedThreadIds.remove(cardId)
+                } label: {
+                    Text("Show less")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(palette.inkMuted)
+                        .padding(.leading, 48)
+                        .padding(.top, 6)
                 }
-
-                HStack {
-                    Image(systemName: "bubble.left")
-                    Spacer()
-                    Image(systemName: "heart")
-                    Spacer()
-                    Image(systemName: "arrow.2.squarepath")
-                    Spacer()
-                    Image(systemName: "bookmark")
-                    Spacer()
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .font(.system(size: 13.5))
-                .foregroundColor(palette.inkMuted.opacity(0.45))
-                .padding(.top, 4)
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    private func scheduledPulsePreview(_ item: ScheduledPostItem, displayBody: String) -> some View {
+        let fallbackMediaRefs = item.mediaItems.compactMap { m -> DraftMediaRef? in
+            guard let u = m.url, !u.isEmpty else { return nil }
+            return DraftMediaRef(url: u, type: m.isVideo ? "video" : "image")
+        }
+        let railItems = item.threadItems.isEmpty
+            ? [DraftThreadItem(id: item.id, text: item.body, mediaItems: fallbackMediaRefs)]
+            : item.threadItems
+        return threadPreviewRail(
+            cardId: "s-\(item.id)",
+            items: railItems,
+            statusLabel: "Scheduled",
+            pollOptions: item.pollOptions,
+            linkPreview: item.linkPreview,
+            showActionRow: true
+        )
     }
 
     private func scheduledSquadPreview(_ item: ScheduledPostItem, displayBody: String) -> some View {

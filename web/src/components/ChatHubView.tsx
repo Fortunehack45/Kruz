@@ -15,6 +15,7 @@ import {
   Coins,
   Copy,
   Flag,
+  Globe,
   HandPalm,
   Hash,
   Image as ImageIcon,
@@ -29,11 +30,14 @@ import {
   Phone,
   Play,
   Plus,
+  Prohibit,
   PushPin,
   ShareFat,
+  ShieldCheck,
   Smiley,
   Sparkle,
   SpeakerSimpleHigh,
+  SpeakerSlash,
   Trash,
   User,
   VideoCamera,
@@ -45,12 +49,16 @@ import { supabase } from '../services/supabase';
 import {
   listGroupMembers,
   listMessageRequests,
+  manageSquareMember,
   resolveAvatarShape,
   respondToMessageRequest,
   setGroupMemberRole,
+  squareDeleteMessage,
+  squarePinMessage,
   uploadKruzMedia,
   type MessageRequestItem,
 } from '../services/kruzApi';
+import { SquareManageSheet } from './SquareManageSheet';
 import { friendlyError } from '../utils/friendlyError';
 import { Avatar } from './Avatar';
 import { EntityEditorPage, type EntityEditorResult } from './EntityEditorPage';
@@ -232,6 +240,8 @@ interface ChatHubViewProps {
   onStartConversationCall?: (thread: ChatThread, callType: 'voice' | 'video') => void;
   onLoadOlderMessages?: (threadId: string) => Promise<boolean>;
   onOpenWallet?: () => void;
+  onRefreshChats?: () => void;
+  authUserId?: string | null;
   onToast?: (msg: string) => void;
 }
 
@@ -282,9 +292,25 @@ export function ChatHubView({
   onStartConversationCall,
   onLoadOlderMessages,
   onOpenWallet,
+  onRefreshChats,
+  authUserId = null,
   onToast,
 }: ChatHubViewProps) {
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [showSquareManage, setShowSquareManage] = useState(false);
+  const [slowModeLeft, setSlowModeLeft] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (slowModeLeft <= 0) return;
+    const id = window.setInterval(() => {
+      setSlowModeLeft((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [slowModeLeft]);
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
   const [noMoreOlderMap, setNoMoreOlderMap] = useState<Record<string, boolean>>({});
   const stagedPreviewUrlRef = useRef<string | null>(null);
   useEffect(() => {
@@ -691,6 +717,26 @@ export function ChatHubView({
       return;
     }
     if (openThread) {
+      if (openThread.isGlobalSquare) {
+        const isSquareStaff = Boolean(openThread.isAdmin || ['owner', 'admin', 'mod'].includes((openThread.myRole || '').toLowerCase()));
+        if (!isSquareStaff) {
+          if (openThread.isReadOnly) {
+            onToast?.('The Square is currently read-only.');
+            return;
+          }
+          if (openThread.mutedUntil && new Date(openThread.mutedUntil).getTime() > Date.now()) {
+            onToast?.('You are currently timed out in The Square.');
+            return;
+          }
+          if (slowModeLeft > 0) {
+            onToast?.(`Slow mode active. Wait ${slowModeLeft}s.`);
+            return;
+          }
+          if ((openThread.slowModeSeconds || 0) > 0) {
+            setSlowModeLeft(openThread.slowModeSeconds || 0);
+          }
+        }
+      }
       onSendMessage(openThread.id, txt, replyTarget || undefined, draftLinkPreview);
     } else if (activeServer && openChannel) {
       onSendServerMessage(activeServer.id, openChannel.id, txt, replyTarget || undefined);
@@ -779,17 +825,27 @@ export function ChatHubView({
                   <ShareFat size={13} weight="bold" /> Share
                 </button>
                 {openThread.isAdmin && (
-                  <button type="button" className="composer-cta" onClick={() => { setShowRoomInfo(false); setEditingGroup(openThread); }}>
-                    Edit group
+                  <button
+                    type="button"
+                    className="composer-cta"
+                    onClick={() => {
+                      setShowRoomInfo(false);
+                      if (openThread.isGlobalSquare) setShowSquareManage(true);
+                      else setEditingGroup(openThread);
+                    }}
+                  >
+                    {openThread.isGlobalSquare ? 'Manage Square' : 'Edit group'}
                   </button>
                 )}
-                <button
-                  type="button"
-                  style={{ height: 32, padding: '0 14px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--crimson)', fontSize: 12.5, fontWeight: 700 }}
-                  onClick={() => { onLeaveGroup?.(openThread.id); setRoomOpen(null, null); }}
-                >
-                  Leave group
-                </button>
+                {!openThread.isGlobalSquare && (
+                  <button
+                    type="button"
+                    style={{ height: 32, padding: '0 14px', borderRadius: 99, background: 'var(--bg-card)', color: 'var(--crimson)', fontSize: 12.5, fontWeight: 700 }}
+                    onClick={() => { onLeaveGroup?.(openThread.id); setRoomOpen(null, null); }}
+                  >
+                    Leave group
+                  </button>
+                )}
               </div>
             )}
             {openThread && openThread.type !== 'group' && (
@@ -972,6 +1028,7 @@ export function ChatHubView({
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}><Clock size={18} /> Snooze notifications</span>
               <span style={{ borderRadius: 99, background: 'var(--bg-input)', color: snoozeVal === 'Off' ? 'var(--ink-muted)' : 'var(--brand)', fontSize: 12, fontWeight: 600, padding: '3px 10px' }}>{snoozeVal}</span>
             </button>
+            {!openThread?.isGlobalSquare && (
             <div style={{ padding: '10px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14.5, color: 'var(--ink-primary)' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
                 <PushPin size={18} weight={isPinned ? 'fill' : 'regular'} color={isPinned ? 'var(--brand)' : undefined} />
@@ -991,6 +1048,7 @@ export function ChatHubView({
                 <span className="toggle-knob" />
               </button>
             </div>
+            )}
             {openThread && (
               <button
                 type="button"
@@ -1054,7 +1112,9 @@ export function ChatHubView({
     const isDmRoom = Boolean(openThread);
     const roomTitle = openThread ? openThread.name : `#${openChannel!.name}`;
     const roomSub = openThread
-      ? (openThread.online ? 'Active now' : openThread.encrypted ? 'End-to-end encrypted' : `${openThread.memberCount || 0} online`)
+      ? (openThread.isGlobalSquare
+          ? `${openThread.memberCount || 0} members${openThread.isReadOnly ? ' · Read-only' : (openThread.slowModeSeconds || 0) > 0 ? ` · Slow mode ${openThread.slowModeSeconds}s` : ' · Global public chat'}`
+          : openThread.online ? 'Active now' : openThread.encrypted ? 'End-to-end encrypted' : `${openThread.memberCount || 0} online`)
       : openChannel!.topic;
     const messages: ChatMessage[] = openThread ? openThread.messages : openChannel!.messages;
     const pinnedIdSet = new Set(openThread?.pinnedMessageIds || []);
@@ -1097,29 +1157,44 @@ export function ChatHubView({
               </div>
             </button>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="kchat-icon-btn"
-              onClick={() => {
-                if (openThread && onStartConversationCall) onStartConversationCall(openThread, 'voice');
-                else onToast?.('Open a direct or group chat to start a call');
-              }}
-              aria-label="Voice call"
-            >
-              <Phone size={16} />
-            </button>
-            <button
-              type="button"
-              className="kchat-icon-btn"
-              onClick={() => {
-                if (openThread && onStartConversationCall) onStartConversationCall(openThread, 'video');
-                else onToast?.('Open a direct or group chat to start a call');
-              }}
-              aria-label="Video call"
-            >
-              <VideoCamera size={17} />
-            </button>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            {openThread?.isGlobalSquare && openThread.isAdmin && (
+              <button
+                type="button"
+                className="kchat-icon-btn"
+                onClick={() => setShowSquareManage(true)}
+                aria-label="Manage The Square"
+                title="Manage The Square"
+              >
+                <ShieldCheck size={17} weight="bold" color="var(--brand)" />
+              </button>
+            )}
+            {!openThread?.isGlobalSquare && (
+              <>
+                <button
+                  type="button"
+                  className="kchat-icon-btn"
+                  onClick={() => {
+                    if (openThread && onStartConversationCall) onStartConversationCall(openThread, 'voice');
+                    else onToast?.('Open a direct or group chat to start a call');
+                  }}
+                  aria-label="Voice call"
+                >
+                  <Phone size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="kchat-icon-btn"
+                  onClick={() => {
+                    if (openThread && onStartConversationCall) onStartConversationCall(openThread, 'video');
+                    else onToast?.('Open a direct or group chat to start a call');
+                  }}
+                  aria-label="Video call"
+                >
+                  <VideoCamera size={17} />
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -2086,17 +2161,88 @@ export function ChatHubView({
                 >
                   <ArrowBendUpLeft size={17} /> Reply
                 </button>
+                {(!openThread.isGlobalSquare || openThread.isAdmin) && (
                 <button
                   type="button"
                   className="kchat-action-row"
                   onClick={() => {
-                    onTogglePinMessage?.(openThread.id, target.id);
+                    const tid = openThread.id;
+                    const mid = target.id;
                     setActionMsgId(null);
+                    if (openThread.isGlobalSquare) {
+                      void squarePinMessage(mid).then((res) => {
+                        if (res.ok) {
+                          onToast?.(res.pinned ? 'Message pinned in The Square' : 'Message unpinned');
+                          onRefreshChats?.();
+                        } else {
+                          onToast?.(res.error || 'Could not update pin');
+                        }
+                      });
+                    } else {
+                      onTogglePinMessage?.(tid, mid);
+                    }
                   }}
                 >
                   <PushPin size={17} weight={pinnedIdSet.has(target.id) ? 'fill' : 'regular'} color={pinnedIdSet.has(target.id) ? 'var(--brand)' : undefined} />
                   {pinnedIdSet.has(target.id) ? 'Unpin message' : 'Pin message'}
                 </button>
+                )}
+                {openThread.isGlobalSquare && openThread.isAdmin && !isMine && (
+                  <>
+                    <button
+                      type="button"
+                      className="kchat-action-row danger"
+                      onClick={() => {
+                        const mid = target.id;
+                        setActionMsgId(null);
+                        void squareDeleteMessage(mid).then((res) => {
+                          if (res.ok) {
+                            onToast?.('Message deleted');
+                            onRefreshChats?.();
+                          } else {
+                            onToast?.(res.error || 'Could not delete message');
+                          }
+                        });
+                      }}
+                    >
+                      <Trash size={17} /> Delete message (Mod)
+                    </button>
+                    {target.senderId && (
+                      <>
+                        <button
+                          type="button"
+                          className="kchat-action-row"
+                          onClick={() => {
+                            const sid = target.senderId!;
+                            setActionMsgId(null);
+                            void manageSquareMember({ targetUserId: sid, action: 'mute', durationMinutes: 60 }).then((res) => {
+                              onToast?.(res.ok ? `Timed out ${targetAuthor} for 1h` : (res.error || 'Could not time out'));
+                              if (res.ok) onRefreshChats?.();
+                            });
+                          }}
+                        >
+                          <SpeakerSlash size={17} /> Timeout 1h
+                        </button>
+                        <button
+                          type="button"
+                          className="kchat-action-row danger"
+                          onClick={() => {
+                            const sid = target.senderId!;
+                            setActionMsgId(null);
+                            const reason = window.prompt(`Reason for banning ${targetAuthor} from The Square:`, 'Violation of room guidelines');
+                            if (reason === null) return;
+                            void manageSquareMember({ targetUserId: sid, action: 'ban', reason }).then((res) => {
+                              onToast?.(res.ok ? `${targetAuthor} removed & banned` : (res.error || 'Could not ban user'));
+                              if (res.ok) onRefreshChats?.();
+                            });
+                          }}
+                        >
+                          <Prohibit size={17} /> Remove &amp; Ban
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
                 {openThread.type === 'group' && isMine && (
                   <button
                     type="button"
@@ -2222,6 +2368,19 @@ export function ChatHubView({
             </button>
           </div>
         )}
+        {openThread?.isGlobalSquare && !openThread.isAdmin && openThread.isReadOnly ? (
+          <div className="kchat-composer" style={{ justifyContent: 'center', gap: 8, color: 'var(--ink-muted)', fontSize: 13, fontWeight: 600 }}>
+            <LockSimple size={15} weight="fill" />
+            <span>The Square is currently read-only. Only admins can post.</span>
+          </div>
+        ) : openThread?.isGlobalSquare && !openThread.isAdmin && openThread.mutedUntil && new Date(openThread.mutedUntil).getTime() > nowTick ? (
+          <div className="kchat-composer" style={{ justifyContent: 'center', gap: 8, color: 'var(--crimson)', fontSize: 13, fontWeight: 600 }}>
+            <SpeakerSlash size={15} weight="fill" />
+            <span>
+              Timed out in The Square ({Math.max(1, Math.ceil((new Date(openThread.mutedUntil).getTime() - nowTick) / 60_000))}m remaining)
+            </span>
+          </div>
+        ) : (
         <div className="kchat-composer">
           <button
             type="button"
@@ -2235,7 +2394,15 @@ export function ChatHubView({
             <input
               type="text"
               className="kchat-comp-input"
-              placeholder={stagedMedia ? 'Add a caption...' : openThread ? `Message ${openThread.name.split(' ')[0]}` : `Message #${openChannel!.name}`}
+              placeholder={
+                stagedMedia
+                  ? 'Add a caption...'
+                  : openThread?.isGlobalSquare && !openThread.isAdmin && slowModeLeft > 0
+                    ? `Slow mode: wait ${slowModeLeft}s...`
+                    : openThread
+                      ? `Message ${openThread.isGlobalSquare ? openThread.name : openThread.name.split(' ')[0]}`
+                      : `Message #${openChannel!.name}`
+              }
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -2245,6 +2412,11 @@ export function ChatHubView({
                 }
               }}
             />
+            {openThread?.isGlobalSquare && !openThread.isAdmin && slowModeLeft > 0 && (
+              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--brand)', paddingRight: 4, whiteSpace: 'nowrap' }}>
+                {slowModeLeft}s
+              </span>
+            )}
             <button
               type="button"
               onClick={() => { setShowEmoji((v) => !v); setShowAttach(false); }}
@@ -2257,6 +2429,7 @@ export function ChatHubView({
           <button
             type="button"
             className={`kchat-comp-circle ${draft.trim() || stagedMedia ? 'send' : ''}`}
+            disabled={Boolean(openThread?.isGlobalSquare && !openThread.isAdmin && slowModeLeft > 0)}
             onClick={() => {
               if (stagedMedia) void sendStagedMedia();
               else if (draft.trim()) handleSend();
@@ -2267,6 +2440,7 @@ export function ChatHubView({
             {draft.trim() || stagedMedia ? <PaperPlaneRight size={17} weight="fill" /> : <Microphone size={17} weight="fill" />}
           </button>
         </div>
+        )}
         </>
         )}
 
@@ -2382,7 +2556,11 @@ export function ChatHubView({
       const fOk = dmFilter === 'All' ? true : dmFilter === 'Unread' ? t.unread > 0 : t.type !== 'dm';
       return qOk && fOk;
     })
-    .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+    .sort((a, b) => {
+      const sqDiff = Number(Boolean(b.isGlobalSquare)) - Number(Boolean(a.isGlobalSquare));
+      if (sqDiff !== 0) return sqDiff;
+      return Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+    });
   const activeNow = threads.filter((t) => t.online);
   const totalDmUnread = threads.reduce((acc, t) => acc + t.unread, 0);
 
@@ -2732,6 +2910,14 @@ export function ChatHubView({
                 <div className="kchat-thread-mid">
                   <div className="kchat-thread-top">
                     <strong className="kchat-thread-name">{t.name}</strong>
+                    {t.isGlobalSquare && (
+                      <span style={{ fontSize: 10, fontWeight: 800, color: 'var(--brand)', background: 'rgba(255,79,4,0.14)', padding: '1px 6px', borderRadius: 999 }}>
+                        Global
+                      </span>
+                    )}
+                    {t.isGlobalSquare && t.isReadOnly && (
+                      <LockSimple size={11} weight="fill" color="var(--ink-muted)" />
+                    )}
                     {t.verified && <VerifiedSeal size={13} variant={t.avatarShape === 'square' ? 'org' : 'premium'} />}
                     {t.affiliatedOrg && <AffiliateBadge orgName={t.affiliatedOrg} avatarUrl={t.affiliatedOrgAvatarUrl} size={13.5} />}
                     {t.encrypted && <LockSimple size={11} weight="fill" color="var(--ink-muted)" />}
@@ -2816,6 +3002,7 @@ export function ChatHubView({
                 </div>
               </div>
             </div>
+            {!inboxActionThread.isGlobalSquare && (
             <button
               type="button"
               onClick={() => { const id = inboxActionThread.id; setInboxActionThread(null); onTogglePinThread?.(id); }}
@@ -2824,6 +3011,7 @@ export function ChatHubView({
               <span>{inboxActionThread.pinned ? 'Unpin chat' : 'Pin chat'}</span>
               <PushPin size={16} weight={inboxActionThread.pinned ? 'fill' : 'regular'} color={inboxActionThread.pinned ? 'var(--brand)' : undefined} />
             </button>
+            )}
             <button
               type="button"
               onClick={() => { const id = inboxActionThread.id; setInboxActionThread(null); onMarkUnread?.(id); }}
@@ -2832,6 +3020,7 @@ export function ChatHubView({
               <span>Mark as unread</span>
               <ChatCircleDots size={16} />
             </button>
+            {!inboxActionThread.isGlobalSquare && (
             <button
               type="button"
               onClick={() => {
@@ -2845,8 +3034,17 @@ export function ChatHubView({
               <span>{inboxActionThread.type === 'group' ? 'Leave group' : 'Delete chat'}</span>
               <Trash size={16} />
             </button>
+            )}
           </div>
         </div>
+      )}
+      {showSquareManage && (
+        <SquareManageSheet
+          authUserId={authUserId}
+          onClose={() => setShowSquareManage(false)}
+          onUpdated={() => onRefreshChats?.()}
+          onToast={onToast}
+        />
       )}
     </div>
     <div className="kchat-hub-detail-pane">

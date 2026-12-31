@@ -6,6 +6,7 @@ import {
   validateSafetyReportForm,
 } from '../data/yuboPagesData';
 import type { HubId } from '../data/yuboPagesData';
+import { applyCurrentYear, useLocalYear } from '../utils/useLocalYear';
 
 interface HubDocumentPageProps {
   pageId: string;
@@ -299,6 +300,7 @@ export function HubDocumentPage({
   };
 
   const heroTitle = hub ? hub.title : doc.bannerTitle ?? doc.title;
+  const localYear = useLocalYear();
 
   return (
     <div className="w-full bg-white text-[#0C0C0E]">
@@ -344,7 +346,7 @@ export function HubDocumentPage({
           <article className="max-w-[740px] mx-auto">
             {doc.lastUpdated && (
               <p className="italic text-[15px] text-[#333333] mb-5">
-                {doc.lastUpdated}
+                {applyCurrentYear(doc.lastUpdated, localYear)}
               </p>
             )}
 
@@ -360,13 +362,13 @@ export function HubDocumentPage({
                   </h3>
                   <div className="space-y-4 text-[15.5px] leading-[1.72] text-[#1D1D1D]">
                     {section.paragraphs.map((p, idx) => (
-                      <p key={idx}>{p}</p>
+                      <p key={idx}>{applyCurrentYear(p, localYear)}</p>
                     ))}
                   </div>
                   {section.bullets && (
                     <ul className="mt-4 space-y-2.5 pl-5 list-disc text-[15px] leading-[1.68] text-[#222222]">
                       {section.bullets.map((item) => (
-                        <li key={item}>{item}</li>
+                        <li key={item}>{applyCurrentYear(item, localYear)}</li>
                       ))}
                     </ul>
                   )}
@@ -412,7 +414,7 @@ export function HubDocumentPage({
                 </h2>
                 {doc.lastUpdated && (
                   <span className="italic text-[13.5px] text-[#555555]">
-                    {doc.lastUpdated}
+                    {applyCurrentYear(doc.lastUpdated, localYear)}
                   </span>
                 )}
               </div>
@@ -453,13 +455,13 @@ export function HubDocumentPage({
                     </h3>
                     <div className="space-y-4 text-[15.5px] leading-[1.72] text-[#222222]">
                       {section.paragraphs.map((p, idx) => (
-                        <p key={idx}>{p}</p>
+                        <p key={idx}>{applyCurrentYear(p, localYear)}</p>
                       ))}
                     </div>
                     {section.bullets && (
                       <ul className="mt-4 space-y-2.5 pl-5 list-disc text-[15px] leading-[1.68] text-[#222222]">
                         {section.bullets.map((item) => (
-                          <li key={item}>{item}</li>
+                          <li key={item}>{applyCurrentYear(item, localYear)}</li>
                         ))}
                       </ul>
                     )}

@@ -975,7 +975,8 @@ public final class KruzBackendClient {
         communitySlug: String? = nil,
         flair: String? = nil,
         linkPreviewJson: [String: Any]? = nil,
-        clearLinkPreview: Bool = false
+        clearLinkPreview: Bool = false,
+        threadItemsJson: [[String: Any]]? = nil
     ) async -> Result<[String: Any], Error> {
         var payload: [String: Any] = ["p_post_id": postId]
         if let body { payload["p_body"] = body }
@@ -990,6 +991,9 @@ public final class KruzBackendClient {
             payload["p_link_preview_json"] = [String: Any]()
         } else if let linkPreviewJson {
             payload["p_link_preview_json"] = linkPreviewJson
+        }
+        if let threadItemsJson {
+            payload["p_thread_items_json"] = threadItemsJson
         }
         return await callRPCResult("update_own_scheduled_post", body: payload)
     }
@@ -1090,6 +1094,7 @@ public final class KruzBackendClient {
             "duration_sec": max(0, draft.durationSec),
             "is_live_pk": draft.isLivePk,
             "media_json": mediaPayload,
+            "link_preview_json": draft.linkPreview?.jsonDictionary ?? NSNull(),
             "scheduled_for": draft.scheduledForIso ?? NSNull(),
             "reminder_at": draft.reminderAtIso ?? NSNull(),
             "updated_at": ISO8601DateFormatter().string(from: Date()),
@@ -1136,7 +1141,36 @@ public final class KruzBackendClient {
             "posts",
             query: "select=*&author_id=eq.\(uid)&status=eq.scheduled&deleted_at=is.null&thread_root_id=is.null&order=scheduled_for.asc&limit=50"
         )
-        return rows.compactMap { KruzSupabaseDataService.parseScheduledPost($0) }
+        var roots = rows.compactMap { KruzSupabaseDataService.parseScheduledPost($0) }
+        guard !roots.isEmpty else { return [] }
+        let rootIds = roots.map { $0.id }.filter { $0.count == 36 }
+        var childrenByRoot: [String: [DraftThreadItem]] = [:]
+        if !rootIds.isEmpty {
+            let childRows = await fetchTable(
+                "posts",
+                query: "select=id,thread_root_id,thread_position,body,media_json&author_id=eq.\(uid)&status=eq.scheduled&deleted_at=is.null&thread_root_id=in.(\(rootIds.joined(separator: ",")))&order=thread_position.asc"
+            )
+            for row in childRows {
+                guard let rid = row["thread_root_id"] as? String, !rid.isEmpty else { continue }
+                let cid = (row["id"] as? String) ?? UUID().uuidString
+                let body = (row["body"] as? String) ?? ""
+                let mediaRefs: [DraftMediaRef] = ((row["media_json"] as? [[String: Any]]) ?? []).compactMap { m in
+                    guard let u = m["url"] as? String, !u.isEmpty else { return nil }
+                    return DraftMediaRef(url: u, type: (m["type"] as? String) ?? "image", altText: (m["alt_text"] as? String) ?? "", thumbnailUrl: m["thumbnail_url"] as? String)
+                }
+                childrenByRoot[rid, default: []].append(DraftThreadItem(id: cid, text: body, mediaItems: mediaRefs))
+            }
+        }
+        for i in roots.indices {
+            let rootMediaRefs = roots[i].mediaItems.compactMap { m -> DraftMediaRef? in
+                guard let u = m.url, !u.isEmpty else { return nil }
+                return DraftMediaRef(url: u, type: m.isVideo ? "video" : "image")
+            }
+            let combined = [DraftThreadItem(id: roots[i].id, text: roots[i].body, mediaItems: rootMediaRefs)] + (childrenByRoot[roots[i].id] ?? [])
+            roots[i].threadItems = combined
+            roots[i].threadItemsCount = combined.count
+        }
+        return roots
     }
 
     public func setPinnedPost(_ postId: String?) async -> Bool {
@@ -1536,7 +1570,7 @@ public final class KruzBackendClient {
         return await callRPC("respond_to_message_request", body: body) != nil
     }
 
-    public func sendMessage(
+    public func sendMessageDetailed(
         conversationId: String,
         body: String,
         replyToId: String? = nil,
@@ -1547,8 +1581,10 @@ public final class KruzBackendClient {
         voiceDuration: String? = nil,
         attachment: [String: Any]? = nil,
         linkPreview: [String: Any]? = nil
-    ) async -> [String: Any]? {
-        guard let uid = currentUserId, !uid.isEmpty else { return nil }
+    ) async -> Result<[String: Any], Error> {
+        guard let uid = currentUserId, !uid.isEmpty else {
+            return .failure(NSError(domain: "Kruz", code: 401, userInfo: [NSLocalizedDescriptionKey: "Not signed in"]))
+        }
         var payload: [String: Any] = [
             "conversation_id": conversationId,
             "sender_id": uid,
@@ -1577,7 +1613,97 @@ public final class KruzBackendClient {
         }
         if let attachment { payload["attachment"] = attachment }
         if let linkPreview { payload["link_preview_json"] = linkPreview }
-        return await insertRow("messages", payload: payload)
+        guard let req = buildRequest(
+            method: "POST",
+            urlString: "\(supabaseURL)/rest/v1/messages",
+            body: payload,
+            extraHeaders: ["Prefer": "return=representation"]
+        ) else {
+            return .failure(NSError(domain: "Kruz", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid request"]))
+        }
+        do {
+            let (data, http) = try await performWithRefresh(req)
+            guard (200...299).contains(http.statusCode) else {
+                let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["message"] as? String ?? "Message could not be sent."
+                return .failure(NSError(domain: "Kruz", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: msg]))
+            }
+            if let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], let first = arr.first {
+                return .success(first)
+            }
+            return .failure(NSError(domain: "Kruz", code: 500, userInfo: [NSLocalizedDescriptionKey: "Message could not be sent."]))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func ensureTheSquareMembership() async -> [String: Any]? {
+        await callRPC("ensure_the_square_membership", body: [:])
+    }
+
+    public func getTheSquareOverview(msgLimit: Int = 40, memberQuery: String = "", memberLimit: Int = 80) async -> Result<[String: Any], Error> {
+        await callRPCResult("get_the_square_admin_overview", body: [
+            "p_msg_limit": msgLimit,
+            "p_member_query": memberQuery,
+            "p_member_limit": memberLimit,
+        ])
+    }
+
+    public func updateTheSquareSettings(title: String? = nil, description: String? = nil, avatarUrl: String? = nil, slowModeSeconds: Int? = nil, isReadOnly: Bool? = nil) async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = [:]
+        if let title { payload["p_title"] = title }
+        if let description { payload["p_description"] = description }
+        if let avatarUrl { payload["p_avatar_url"] = avatarUrl }
+        if let slowModeSeconds { payload["p_slow_mode_seconds"] = slowModeSeconds }
+        if let isReadOnly { payload["p_is_read_only"] = isReadOnly }
+        return await callRPCResult("update_the_square_settings", body: payload)
+    }
+
+    public func manageSquareMember(targetUserId: String, action: String, durationMinutes: Int? = nil, reason: String = "") async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = [
+            "p_target_user_id": targetUserId,
+            "p_action": action,
+            "p_reason": reason,
+        ]
+        if let durationMinutes { payload["p_duration_minutes"] = durationMinutes }
+        return await callRPCResult("manage_square_member", body: payload)
+    }
+
+    public func squareDeleteMessage(messageId: String) async -> Result<[String: Any], Error> {
+        await callRPCResult("square_delete_message", body: ["p_message_id": messageId])
+    }
+
+    public func squarePinMessage(messageId: String, pin: Bool? = nil) async -> Result<[String: Any], Error> {
+        var payload: [String: Any] = ["p_message_id": messageId]
+        if let pin { payload["p_pin"] = pin }
+        return await callRPCResult("square_pin_message", body: payload)
+    }
+
+    public func sendMessage(
+        conversationId: String,
+        body: String,
+        replyToId: String? = nil,
+        storyReply: StoryReplyAttachment? = nil,
+        mediaUrl: String? = nil,
+        mediaType: String? = nil,
+        isVoiceNote: Bool = false,
+        voiceDuration: String? = nil,
+        attachment: [String: Any]? = nil,
+        linkPreview: [String: Any]? = nil
+    ) async -> [String: Any]? {
+        let res = await sendMessageDetailed(
+            conversationId: conversationId,
+            body: body,
+            replyToId: replyToId,
+            storyReply: storyReply,
+            mediaUrl: mediaUrl,
+            mediaType: mediaType,
+            isVoiceNote: isVoiceNote,
+            voiceDuration: voiceDuration,
+            attachment: attachment,
+            linkPreview: linkPreview
+        )
+        if case .success(let obj) = res { return obj }
+        return nil
     }
 
     public func editMessage(messageId: String, newBody: String) async -> Bool {

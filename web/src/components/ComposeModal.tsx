@@ -90,6 +90,7 @@ interface ComposeModalProps {
       flairId?: string | null;
       linkPreviewJson?: LinkPreviewData | null;
       clearLinkPreview?: boolean;
+      threadItems?: Array<{ id?: string; text: string; media_items: PostMediaItem[] }> | null;
     },
   ) => Promise<void> | void;
   onOpenDraftsManager?: () => void;
@@ -151,7 +152,14 @@ export function ComposeModal({
       }));
     }
     if (editingScheduled && editingScheduled.kind === 'pulse') {
-      return [{ id: 't-sched-0', text: editingScheduled.body || '', mediaItems: editingScheduled.media_json || [] }];
+      if (editingScheduled.thread_items?.length) {
+        return editingScheduled.thread_items.map((it, idx) => ({
+          id: it.id || `t-sched-${idx}`,
+          text: it.text || '',
+          mediaItems: Array.isArray(it.media_items) ? it.media_items : [],
+        }));
+      }
+      return [{ id: editingScheduled.id || 't-sched-0', text: editingScheduled.body || '', mediaItems: editingScheduled.media_json || [] }];
     }
     return [{ id: 't-0', text: initialText || '', mediaItems: [] }];
   });
@@ -185,11 +193,12 @@ export function ComposeModal({
     return Number.isNaN(d.getTime()) ? null : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   });
   const [linkPreview, setLinkPreview] = useState<LinkPreviewData | null>(
-    () => editingScheduled?.link_preview_json ?? null,
+    () => editingScheduled?.link_preview_json ?? initialDraft?.link_preview_json ?? null,
   );
   const [dismissedPreviewUrls, setDismissedPreviewUrls] = useState<Set<string>>(() => new Set());
   const [fetchingPreview, setFetchingPreview] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
+  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
 
   // Reel state
   const [soundIdx, setSoundIdx] = useState(() => {
@@ -430,6 +439,15 @@ export function ComposeModal({
         flairId: mode === 'squad' ? (maskMode ? null : (selectedFlairObj?.id ?? selectedFlairId)) : null,
         linkPreviewJson: mode !== 'reel' ? linkPreview : null,
         clearLinkPreview: mode !== 'reel' && !linkPreview && Boolean(editingScheduled.link_preview_json),
+        threadItems: mode === 'post'
+          ? threadItems
+              .filter((it, idx) => idx === 0 || it.text.trim().length > 0 || it.mediaItems.length > 0)
+              .map((it) => ({
+                id: /^[0-9a-f-]{36}$/i.test(it.id) ? it.id : undefined,
+                text: it.text.trim(),
+                media_items: it.mediaItems,
+              }))
+          : null,
       });
       onClose();
       return;
@@ -549,12 +567,159 @@ export function ComposeModal({
       sound_title: mappedKind === 'reel' ? SOUNDS[soundIdx] : null,
       is_live_pk: mappedKind === 'reel' && durationMode === 'Live',
       media_json: mappedKind === 'squad' ? squadMedia : mappedKind === 'reel' ? (reelVideoUrl ? [{ url: reelVideoUrl, type: 'video' }] : []) : mainItem.mediaItems,
+      link_preview_json: mappedKind !== 'reel' ? linkPreview : null,
       scheduled_for: schedIso,
       reminder_at: draftReminderIso,
     });
     setSavingDraft(false);
     onClose();
   };
+
+  const currentSnapshot = JSON.stringify({
+    mode,
+    threadItems: threadItems.map((t) => ({ text: t.text, media: t.mediaItems.map((m) => m.url) })),
+    squadTitle,
+    squadBody,
+    squadMedia: squadMedia.map((m) => m.url),
+    selectedCommSlug,
+    flair,
+    maskMode,
+    reelCaption,
+    reelVideoUrl,
+    soundIdx,
+    addPoll,
+    pollOpts,
+    replyPolicy,
+    locationTag,
+    schedIso,
+    linkUrl: linkPreview?.url ?? null,
+  });
+  const initialSnapshotRef = useRef<string | null>(null);
+  if (initialSnapshotRef.current === null) {
+    initialSnapshotRef.current = currentSnapshot;
+  }
+  const isDirty = currentSnapshot !== initialSnapshotRef.current;
+
+  const requestClose = () => {
+    if (!isDirty) {
+      onClose();
+      return;
+    }
+    setShowUnsavedDialog(true);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showUnsavedDialog) {
+          setShowUnsavedDialog(false);
+          return;
+        }
+        e.preventDefault();
+        requestClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const unsavedDialogOverlay = showUnsavedDialog && (
+    <div
+      className="sheet-backdrop"
+      style={{ zIndex: 180 }}
+      onClick={() => setShowUnsavedDialog(false)}
+    >
+      <div
+        className="sheet-panel"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: 380,
+          margin: 'auto',
+          borderRadius: 20,
+          padding: 20,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        <strong style={{ fontSize: 17.5, fontWeight: 800, color: 'var(--ink-primary)' }}>
+          {editingScheduled ? 'Save changes?' : initialDraft ? 'Update draft?' : 'Save draft?'}
+        </strong>
+        <p style={{ fontSize: 13.5, color: 'var(--ink-secondary)', margin: 0, lineHeight: 1.45 }}>
+          {editingScheduled
+            ? 'You have unsaved edits to this scheduled post.'
+            : initialDraft
+              ? 'You have unsaved changes to this draft.'
+              : 'You can save this as a draft to finish it later.'}
+        </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+          {editingScheduled ? (
+            <button
+              type="button"
+              className="composer-cta"
+              style={{ height: 42, width: '100%' }}
+              disabled={!canSubmit}
+              onClick={() => {
+                setShowUnsavedDialog(false);
+                void submit();
+              }}
+            >
+              Save changes
+            </button>
+          ) : (
+            onSaveDraft && (
+              <button
+                type="button"
+                className="composer-cta"
+                style={{ height: 42, width: '100%' }}
+                disabled={savingDraft || !hasDraftableContent}
+                onClick={() => {
+                  setShowUnsavedDialog(false);
+                  void handleSaveDraftClick();
+                }}
+              >
+                {initialDraft ? 'Update draft' : 'Save draft'}
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setShowUnsavedDialog(false);
+              onClose();
+            }}
+            style={{
+              height: 40,
+              width: '100%',
+              borderRadius: 999,
+              background: 'var(--bg-subtle)',
+              color: 'var(--crimson)',
+              fontSize: 14,
+              fontWeight: 700,
+            }}
+          >
+            {editingScheduled || initialDraft ? 'Discard changes' : 'Discard'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowUnsavedDialog(false)}
+            style={{
+              height: 40,
+              width: '100%',
+              borderRadius: 999,
+              background: 'transparent',
+              color: 'var(--ink-secondary)',
+              fontSize: 14,
+              fontWeight: 600,
+            }}
+          >
+            Keep editing
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   const scheduleSheetOverlay = showScheduleSheet && (
     <div className="sheet-backdrop" style={{ ...schedSheet.backdropStyle, zIndex: 112 }} onClick={() => setShowScheduleSheet(false)}>
@@ -734,7 +899,7 @@ export function ComposeModal({
           )}
 
           <div style={{ position: 'relative', zIndex: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 'calc(16px + var(--safe-top)) 14px 0' }}>
-            <button className="vibe-circle-btn" style={{ width: 34, height: 34 }} onClick={onClose} aria-label="Close camera">
+            <button className="vibe-circle-btn" style={{ width: 34, height: 34 }} onClick={requestClose} aria-label="Close camera">
               <X size={18} weight="bold" />
             </button>
 
@@ -982,6 +1147,7 @@ export function ComposeModal({
           </div>
         </div>
         {scheduleSheetOverlay}
+      {unsavedDialogOverlay}
       </div>
     );
   }
@@ -1003,7 +1169,7 @@ export function ComposeModal({
           flexShrink: 0,
         }}
       >
-        <button onClick={onClose} style={{ fontSize: 15, color: 'var(--ink-secondary)', fontWeight: 500 }}>
+        <button onClick={requestClose} style={{ fontSize: 15, color: 'var(--ink-secondary)', fontWeight: 500 }}>
           Cancel
         </button>
 
@@ -1855,6 +2021,7 @@ export function ComposeModal({
       )}
 
       {scheduleSheetOverlay}
+      {unsavedDialogOverlay}
 
       {showFlairPicker && selectedComm && (
         <FlairPickerModal

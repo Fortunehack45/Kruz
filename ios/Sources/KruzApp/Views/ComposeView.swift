@@ -82,6 +82,8 @@ struct ComposeView: View {
     @State private var mentionSuggestions: [(handle: String, name: String, avatarUrl: String?, isSquare: Bool)] = []
     @State private var editingMediaIdx: Int? = nil
     @State private var publishing = false
+    @State private var showUnsavedDialog = false
+    @State private var initialSnapshot: String? = nil
 
     private let reelSounds = ["Original audio", "Ambient Lo-Fi", "Afro Instrumental"]
 
@@ -187,7 +189,7 @@ struct ComposeView: View {
             VStack(spacing: 0) {
                 // Header
                 HStack {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { requestClose() }
                         .font(.system(size: 15))
                         .foregroundColor(palette.inkSecondary)
                     Spacer()
@@ -490,11 +492,40 @@ struct ComposeView: View {
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showDraftsSheet = false } } }
             }
         }
+        .interactiveDismissDisabled(isDirty)
+        .confirmationDialog(
+            activeScheduledPostId != nil ? "Save changes?" : (activeDraftId != nil ? "Update draft?" : "Save draft?"),
+            isPresented: $showUnsavedDialog,
+            titleVisibility: .visible
+        ) {
+            if activeScheduledPostId != nil {
+                Button("Save changes") { publishContent() }
+                    .disabled(!canSubmit)
+            } else if canSaveDraft {
+                Button(activeDraftId != nil ? "Update draft" : "Save draft") {
+                    saveCurrentDraft()
+                    dismiss()
+                }
+            }
+            Button(activeScheduledPostId != nil || activeDraftId != nil ? "Discard changes" : "Discard", role: .destructive) {
+                dismiss()
+            }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text(
+                activeScheduledPostId != nil
+                    ? "You have unsaved edits to this scheduled post."
+                    : (activeDraftId != nil ? "You have unsaved changes to this draft." : "Save this post as a draft to finish it later.")
+            )
+        }
         .onAppear {
             if let d = editingDraft, activeDraftId == nil {
                 loadDraftIntoComposer(d)
             } else if let s = editingScheduledPost, activeScheduledPostId == nil {
                 loadScheduledIntoComposer(s)
+            }
+            if initialSnapshot == nil {
+                initialSnapshot = currentSnapshot
             }
             Task {
                 async let dList = KruzBackendClient.shared.fetchMyDrafts()
@@ -1115,6 +1146,7 @@ struct ComposeView: View {
     private func loadDraftIntoComposer(_ draft: PostDraftItem) {
         activeDraftId = draft.id
         activeScheduledPostId = nil
+        scheduledLinkPreview = draft.linkPreview
         subscriberOnly = draft.subscriberOnly
         replyPolicyKey = draft.replyPolicy == "mentions" ? "mentioned" : draft.replyPolicy
         scheduledDate = parseIso(draft.scheduledForIso)
@@ -1159,6 +1191,25 @@ struct ComposeView: View {
         }
     }
 
+    private var currentSnapshot: String {
+        let thr = threadItems.map { "\($0.text):\($0.remoteMediaUrl ?? ""):\($0.photoData?.count ?? 0)" }.joined(separator: ";")
+        let sched = scheduledDate.map { ISO8601DateFormatter().string(from: $0) } ?? ""
+        return "\(mode)|\(title)|\(squadBody)|\(selectedCommunitySlug)|\(selectedFlairName)|\(anonymousMask)|\(reelCaption)|\(reelRemoteVideoUrl ?? "")|\(replyPolicyKey)|\(sched)|\(scheduledLinkPreview?.url ?? "")|\(thr)"
+    }
+
+    private var isDirty: Bool {
+        guard let initialSnapshot else { return false }
+        return currentSnapshot != initialSnapshot
+    }
+
+    private func requestClose() {
+        if !isDirty {
+            dismiss()
+        } else {
+            showUnsavedDialog = true
+        }
+    }
+
     private func loadScheduledIntoComposer(_ item: ScheduledPostItem) {
         activeScheduledPostId = item.id
         activeDraftId = nil
@@ -1194,12 +1245,23 @@ struct ComposeView: View {
             reelRemoteVideoUrl = item.mediaItems.first(where: { $0.isVideo })?.url ?? item.mediaItems.first?.url
         } else {
             mode = "Post"
-            threadItems = [ComposeThreadDraft(
-                text: item.body,
-                photoData: nil,
-                remoteMediaUrl: item.mediaItems.first?.url,
-                altText: item.mediaItems.first?.altText ?? ""
-            )]
+            if !item.threadItems.isEmpty {
+                threadItems = item.threadItems.map { part in
+                    ComposeThreadDraft(
+                        text: part.text,
+                        photoData: nil,
+                        remoteMediaUrl: part.mediaItems.first?.url,
+                        altText: part.mediaItems.first?.altText ?? ""
+                    )
+                }
+            } else {
+                threadItems = [ComposeThreadDraft(
+                    text: item.body,
+                    photoData: nil,
+                    remoteMediaUrl: item.mediaItems.first?.url,
+                    altText: item.mediaItems.first?.altText ?? ""
+                )]
+            }
             activeThreadIdx = 0
         }
     }
@@ -1266,6 +1328,7 @@ struct ComposeView: View {
                 subscriberOnly: subscriberOnly,
                 soundTitle: currentKind == "reel" ? reelSound : nil,
                 mediaItems: topMedia,
+                linkPreview: currentKind != "reel" ? scheduledLinkPreview : nil,
                 scheduledForIso: schedIso,
                 reminderAtIso: remIso
             )
@@ -1317,6 +1380,23 @@ struct ComposeView: View {
                     let nextBody = mode == "Squad"
                         ? squadBody.trimmingCharacters(in: .whitespacesAndNewlines)
                         : (mode == "Reel" ? reelCaption.trimmingCharacters(in: .whitespacesAndNewlines) : (threadItems.first?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""))
+                    var threadPayload: [[String: Any]]? = nil
+                    if mode == "Post" {
+                        var arr: [[String: Any]] = []
+                        for (idx, it) in threadItems.enumerated() {
+                            let txt = it.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if idx > 0 && txt.isEmpty && it.photoData == nil && (it.remoteMediaUrl ?? "").isEmpty { continue }
+                            var mArr: [[String: Any]] = []
+                            if let data = it.photoData,
+                               let u = await KruzBackendClient.shared.uploadMedia(folder: "posts", fileName: "post_\(idx).jpg", data: data, contentType: "image/jpeg") {
+                                mArr.append(["url": u, "type": "image", "is_video": false, "alt_text": it.altText])
+                            } else if let remote = it.remoteMediaUrl, !remote.isEmpty {
+                                mArr.append(["url": remote, "type": "image", "is_video": false, "alt_text": it.altText])
+                            }
+                            arr.append(["text": txt, "media_items": mArr])
+                        }
+                        threadPayload = arr
+                    }
                     let res = await KruzBackendClient.shared.updateOwnScheduledPost(
                         postId: existingSchedId,
                         body: nextBody,
@@ -1326,7 +1406,8 @@ struct ComposeView: View {
                         communitySlug: mode == "Squad" ? selectedCommunitySlug : nil,
                         flair: mode == "Squad" ? (anonymousMask ? "Anonymous" : (selectedFlairObj?.name ?? selectedFlairName)) : nil,
                         linkPreviewJson: mode != "Reel" ? scheduledLinkPreview?.jsonDictionary : nil,
-                        clearLinkPreview: mode != "Reel" && scheduledLinkPreview == nil && hadInitialScheduledLinkPreview
+                        clearLinkPreview: mode != "Reel" && scheduledLinkPreview == nil && hadInitialScheduledLinkPreview,
+                        threadItemsJson: threadPayload
                     )
                     if case .success = res { success = true }
                 } else {

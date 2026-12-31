@@ -8,6 +8,7 @@ import {
   ClockCounterClockwise,
   Flag,
   GearSix,
+  Globe,
   List,
   MagnifyingGlass,
   Megaphone,
@@ -32,8 +33,9 @@ import type { WaitlistRow } from './components/WaitlistView';
 import { BlogEditorView } from './components/BlogEditorView';
 import type { BlogPostRow } from './components/BlogEditorView';
 import { JobsView } from './components/JobsView';
+import { SquareView } from './components/SquareView';
 
-type Tab = 'overview' | 'users' | 'waitlist' | 'blog' | 'jobs' | 'requests' | 'monetization' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
+type Tab = 'overview' | 'users' | 'waitlist' | 'blog' | 'jobs' | 'square' | 'requests' | 'monetization' | 'appeals' | 'reports' | 'posts' | 'communities' | 'settings' | 'audit';
 
 function KruzTriangleLogo({ size = 24 }: { size?: number }) {
   return (
@@ -537,6 +539,7 @@ export function AdminApp() {
         { id: 'requests', label: 'Verification', icon: SealCheck, badge: Number(overview.pending_verifications ?? overview.pending_requests ?? 0) },
         { id: 'monetization', label: 'Monetization', icon: Bank },
         { id: 'communities', label: 'Squads & Groups', icon: UsersThree },
+        { id: 'square', label: 'The Square', icon: Globe },
       ],
     },
     {
@@ -709,6 +712,8 @@ export function AdminApp() {
             }}
           />
         )}
+
+        {tab === 'square' && <SquareView onToast={showToast} />}
 
         {tab === 'requests' && (
           <div className="card">

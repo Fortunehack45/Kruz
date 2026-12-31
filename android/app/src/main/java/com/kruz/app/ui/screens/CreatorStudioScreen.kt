@@ -61,6 +61,7 @@ import com.kruz.app.ui.components.KruzPosture
 import com.kruz.app.ui.components.KruzPulsePostCard
 import com.kruz.app.ui.components.KruzRichText
 import com.kruz.app.ui.components.KruzScheduledPostCard
+import com.kruz.app.ui.components.KruzThreadPreviewRail
 import com.kruz.app.ui.components.KruzSquadPostCard
 import com.kruz.app.ui.components.KruzTwoPaneLayout
 import com.kruz.app.ui.components.KzCoinMark
@@ -758,16 +759,39 @@ fun CreatorStudioScreen(
                                                 },
                                             )
                                         }
-                                        if (!d.title.isNullOrBlank()) {
-                                            Text(d.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (d.kind.equals("pulse", ignoreCase = true)) {
+                                            val railItems = if (d.threadItems.isNotEmpty()) {
+                                                d.threadItems
+                                            } else {
+                                                listOf(com.kruz.app.model.DraftThreadItemPayload(body = d.body, mediaUrls = d.mediaUrls))
+                                            }
+                                            KruzThreadPreviewRail(
+                                                items = railItems,
+                                                authorName = currentUserName.ifBlank { "You" },
+                                                authorHandle = currentUserHandle.ifBlank { "you" },
+                                                authorAvatarUrl = currentUserAvatarUrl,
+                                                authorIsSquare = currentUserIsSquare,
+                                                authorVerified = currentTier != SubscriptionTier.FREE,
+                                                authorIsOrg = currentTier.isOrg,
+                                                authorIsGov = currentTier.isGov,
+                                                authorAffiliatedOrg = currentUserAffiliatedOrg,
+                                                authorAffiliatedOrgAvatarUrl = currentUserAffiliatedOrgAvatarUrl,
+                                                statusLabel = "Draft",
+                                                pollJson = d.pollJson,
+                                                linkPreview = d.linkPreview,
+                                            )
+                                        } else {
+                                            if (!d.title.isNullOrBlank()) {
+                                                Text(d.title, color = p.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Text(
+                                                d.body.ifBlank { "(Media draft)" },
+                                                color = p.inkSecondary,
+                                                fontSize = 13.5.sp,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
-                                        Text(
-                                            d.body.ifBlank { "(Media draft)" },
-                                            color = p.inkSecondary,
-                                            fontSize = 13.5.sp,
-                                            maxLines = 3,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
                                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Text("Edit & Resume", color = p.brand, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onOpenDraft(d) })
                                             Text("Delete", color = p.crimson, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onDeleteDraft(d.id) })

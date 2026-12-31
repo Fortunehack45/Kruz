@@ -903,12 +903,57 @@ export async function requestServerBatchTranslation(
   return combined;
 }
 
+const DYNAMIC_COPYRIGHT_TEMPLATES: Record<
+  Exclude<LanguageCode, 'en'>,
+  { short: string; full: string }
+> = {
+  fr: {
+    short: '© $1 Kruz. Tous droits réservés.',
+    full: 'Copyright © $1 Kruz. Tous droits réservés.',
+  },
+  es: {
+    short: '© $1 Kruz. Todos los derechos reservados.',
+    full: 'Copyright © $1 Kruz. Todos los derechos reservados.',
+  },
+  de: {
+    short: '© $1 Kruz. Alle Rechte vorbehalten.',
+    full: 'Copyright © $1 Kruz. Alle Rechte vorbehalten.',
+  },
+  pt: {
+    short: '© $1 Kruz. Todos os direitos reservados.',
+    full: 'Copyright © $1 Kruz. Todos os direitos reservados.',
+  },
+  it: {
+    short: '© $1 Kruz. Tutti i diritti riservati.',
+    full: 'Copyright © $1 Kruz. Tutti i diritti riservati.',
+  },
+};
+
+function translateDynamicPattern(
+  trimmed: string,
+  targetCode: Exclude<LanguageCode, 'en'>
+): string | null {
+  const shortMatch = trimmed.match(/^© (\d{4}) Kruz\. All rights reserved\.$/i);
+  if (shortMatch) {
+    return DYNAMIC_COPYRIGHT_TEMPLATES[targetCode].short.replace('$1', shortMatch[1]);
+  }
+  const fullMatch = trimmed.match(/^Copyright © (\d{4}) Kruz\. All Rights Reserved\.$/i);
+  if (fullMatch) {
+    return DYNAMIC_COPYRIGHT_TEMPLATES[targetCode].full.replace('$1', fullMatch[1]);
+  }
+  return null;
+}
+
 function lookupInstantTranslation(
   trimmed: string,
   targetCode: Exclude<LanguageCode, 'en'>,
   cache: Map<string, string>
 ): string | null {
   const normalized = trimmed.replace(/\s+/g, ' ');
+  const dynamicHit = translateDynamicPattern(normalized, targetCode);
+  if (dynamicHit) {
+    return dynamicHit;
+  }
   const cached =
     cache.get(`${targetCode}::${trimmed}`) ?? cache.get(`${targetCode}::${normalized}`);
   if (cached !== undefined) {
@@ -938,6 +983,10 @@ export async function translateString(
   }
 
   const normalized = trimmed.replace(/\s+/g, ' ');
+  const dynamicHit = translateDynamicPattern(normalized, targetCode);
+  if (dynamicHit) {
+    return text.replace(trimmed, dynamicHit);
+  }
   const cacheKey = `${targetCode}::${normalized}`;
   const cached = cache.get(cacheKey) ?? cache.get(`${targetCode}::${trimmed}`);
   if (cached !== undefined) {

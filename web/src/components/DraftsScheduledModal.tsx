@@ -87,6 +87,175 @@ function draftPreviewText(d: PostDraftItem): string {
   return d.kind === 'reel' ? 'Untitled Reel draft' : 'Empty draft';
 }
 
+function ThreadPreviewRail({
+  items,
+  authorName,
+  authorHandle,
+  authorInitials,
+  authorAccent,
+  authorAvatarUrl,
+  authorShape,
+  verified,
+  badgeVariant,
+  affiliatedOrg,
+  affiliatedOrgAvatarUrl,
+  statusLabel,
+  pollJson,
+  linkPreview,
+  showActions = false,
+}: {
+  items: Array<{ text?: string; media_items?: any[] }>;
+  authorName: string;
+  authorHandle: string;
+  authorInitials: string;
+  authorAccent: string;
+  authorAvatarUrl?: string;
+  authorShape: 'circle' | 'square';
+  verified?: boolean;
+  badgeVariant: 'gov' | 'org' | 'premium';
+  affiliatedOrg?: string;
+  affiliatedOrgAvatarUrl?: string;
+  statusLabel: string;
+  pollJson?: any;
+  linkPreview?: any;
+  showActions?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const safeItems = items.length > 0 ? items : [{ text: '', media_items: [] }];
+  const visibleLimit = expanded || safeItems.length <= 3 ? safeItems.length : 2;
+  const visible = safeItems.slice(0, visibleLimit);
+  const hiddenCount = Math.max(0, safeItems.length - visible.length);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+      {visible.map((part, idx) => {
+        const isLastVisible = idx === visible.length - 1;
+        const hasLineBelow = !isLastVisible || hiddenCount > 0;
+        const rawText = (part.text || '').trim();
+        const partBody = idx === 0 && linkPreview ? stripPreviewUrlFromText(rawText, linkPreview) : rawText;
+        const partMedia = Array.isArray(part.media_items) ? part.media_items : [];
+        return (
+          <div key={idx} style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 38, flexShrink: 0 }}>
+              <Avatar
+                initials={authorInitials}
+                color={authorAccent}
+                src={authorAvatarUrl}
+                shape={authorShape}
+                size={idx === 0 ? 38 : 30}
+              />
+              {hasLineBelow && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    width: 2,
+                    flex: 1,
+                    minHeight: 18,
+                    marginTop: 4,
+                    marginBottom: 4,
+                    borderRadius: 99,
+                    background: 'var(--border-strong)',
+                    opacity: 0.72,
+                  }}
+                />
+              )}
+            </div>
+            <div style={{ flex: 1, minWidth: 0, paddingBottom: hasLineBelow ? 12 : 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: idx === 0 ? 14.5 : 13.5, color: 'var(--ink-primary)', letterSpacing: '-0.015em' }}>
+                  {authorName}
+                </strong>
+                {verified && <VerifiedSeal size={idx === 0 ? 13 : 11.5} variant={badgeVariant} />}
+                {affiliatedOrg && (
+                  <AffiliateBadge orgName={affiliatedOrg} avatarUrl={affiliatedOrgAvatarUrl} size={idx === 0 ? 13.5 : 12} />
+                )}
+                <span style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                  @{authorHandle} · {idx === 0 ? statusLabel : `${idx + 1}/${safeItems.length}`}
+                </span>
+              </div>
+              {partBody ? (
+                <div style={{ marginTop: 4, fontSize: 14.25, lineHeight: 1.44, color: 'var(--ink-primary)', whiteSpace: 'pre-wrap' }}>
+                  <RichText text={partBody} />
+                </div>
+              ) : null}
+              {partMedia.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <MediaGrid media={partMedia} maxHeight={idx === 0 ? 240 : 180} />
+                </div>
+              )}
+              {idx === 0 && pollJson && <ScheduledPollPreview pollJson={pollJson} />}
+              {idx === 0 && linkPreview && (
+                <div style={{ marginTop: 8 }}>
+                  <LinkPreviewCard preview={linkPreview} />
+                </div>
+              )}
+              {idx === 0 && showActions && safeItems.length === 1 && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginTop: 10,
+                    paddingRight: 8,
+                    color: 'var(--ink-muted)',
+                    opacity: 0.42,
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <ChatCircle size={17} />
+                  <Heart size={17} />
+                  <Repeat size={17} />
+                  <KzCoinMark size={15} />
+                  <BookmarkSimple size={16} />
+                  <UploadSimple size={16} />
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            paddingTop: 2,
+            color: 'var(--brand)',
+            fontSize: 13,
+            fontWeight: 700,
+            textAlign: 'left',
+          }}
+        >
+          <span style={{ width: 38, display: 'inline-flex', justifyContent: 'center', color: 'var(--ink-muted)', fontSize: 11 }}>
+            •••
+          </span>
+          <span>Show {hiddenCount} more {hiddenCount === 1 ? 'post' : 'posts'}</span>
+        </button>
+      )}
+      {expanded && safeItems.length > 3 && (
+        <button
+          type="button"
+          onClick={() => setExpanded(false)}
+          style={{
+            marginTop: 8,
+            marginLeft: 48,
+            alignSelf: 'flex-start',
+            color: 'var(--ink-muted)',
+            fontSize: 12.5,
+            fontWeight: 600,
+          }}
+        >
+          Show less
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ScheduledPollPreview({ pollJson }: { pollJson: any }) {
   const options = Array.isArray(pollJson?.options) ? pollJson.options : [];
   if (options.length < 2) return null;
@@ -312,9 +481,35 @@ export function DraftsScheduledModal({
                       </span>
                     </div>
 
-                    <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.42 }}>
-                      {draftPreviewText(d)}
-                    </div>
+                    {d.kind === 'pulse' ? (
+                      <ThreadPreviewRail
+                        items={
+                          d.thread_items_json?.length
+                            ? d.thread_items_json
+                            : [{ text: '', media_items: d.media_json || [] }]
+                        }
+                        authorName={authorName}
+                        authorHandle={authorHandle}
+                        authorInitials={authorInitials}
+                        authorAccent={authorAccent}
+                        authorAvatarUrl={user?.avatarUrl}
+                        authorShape={authorShape}
+                        verified={user?.verified}
+                        badgeVariant={badgeVariant}
+                        affiliatedOrg={user?.affiliatedOrg}
+                        affiliatedOrgAvatarUrl={user?.affiliatedOrgAvatarUrl}
+                        statusLabel="Draft"
+                        pollJson={d.poll_json}
+                        linkPreview={d.link_preview_json}
+                      />
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ fontSize: 14, color: 'var(--ink-primary)', lineHeight: 1.42 }}>
+                          {draftPreviewText(d)}
+                        </div>
+                        {d.link_preview_json && <LinkPreviewCard preview={d.link_preview_json} />}
+                      </div>
+                    )}
 
                     {d.reminder_at && (
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, color: 'var(--brand)' }}>
@@ -507,71 +702,27 @@ export function DraftsScheduledModal({
                   {/* Native Feed-Matched Card Preview */}
                   <div style={{ padding: '13px 14px' }}>
                     {sp.kind === 'pulse' && (
-                      <div style={{ display: 'flex', gap: 10 }}>
-                        <div style={{ flexShrink: 0 }}>
-                          <Avatar
-                            initials={authorInitials}
-                            color={authorAccent}
-                            src={user?.avatarUrl}
-                            shape={authorShape}
-                            size={38}
-                          />
-                        </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: 14.5, color: 'var(--ink-primary)', letterSpacing: '-0.015em' }}>
-                              {authorName}
-                            </strong>
-                            {user?.verified && <VerifiedSeal size={13} variant={badgeVariant} />}
-                            {user?.affiliatedOrg && (
-                              <AffiliateBadge
-                                orgName={user.affiliatedOrg}
-                                avatarUrl={user.affiliatedOrgAvatarUrl}
-                                size={13.5}
-                              />
-                            )}
-                            <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
-                              @{authorHandle} · Scheduled
-                            </span>
-                          </div>
-                          {displayBody && (
-                            <div style={{ marginTop: 4, fontSize: 14.5, lineHeight: 1.44, color: 'var(--ink-primary)', whiteSpace: 'pre-wrap' }}>
-                              <RichText text={displayBody} />
-                            </div>
-                          )}
-                          {sp.media_json?.length > 0 && (
-                            <div style={{ marginTop: 8 }}>
-                              <MediaGrid media={sp.media_json} maxHeight={260} />
-                            </div>
-                          )}
-                          {sp.poll_json && <ScheduledPollPreview pollJson={sp.poll_json} />}
-                          {sp.link_preview_json && (
-                            <div style={{ marginTop: 8 }}>
-                              <LinkPreviewCard preview={sp.link_preview_json} />
-                            </div>
-                          )}
-                          <div
-                            aria-hidden="true"
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              marginTop: 10,
-                              paddingRight: 8,
-                              color: 'var(--ink-muted)',
-                              opacity: 0.42,
-                              pointerEvents: 'none',
-                            }}
-                          >
-                            <ChatCircle size={17} />
-                            <Heart size={17} />
-                            <Repeat size={17} />
-                            <KzCoinMark size={15} />
-                            <BookmarkSimple size={16} />
-                            <UploadSimple size={16} />
-                          </div>
-                        </div>
-                      </div>
+                      <ThreadPreviewRail
+                        items={
+                          sp.thread_items?.length
+                            ? sp.thread_items
+                            : [{ text: sp.body || '', media_items: sp.media_json || [] }]
+                        }
+                        authorName={authorName}
+                        authorHandle={authorHandle}
+                        authorInitials={authorInitials}
+                        authorAccent={authorAccent}
+                        authorAvatarUrl={user?.avatarUrl}
+                        authorShape={authorShape}
+                        verified={user?.verified}
+                        badgeVariant={badgeVariant}
+                        affiliatedOrg={user?.affiliatedOrg}
+                        affiliatedOrgAvatarUrl={user?.affiliatedOrgAvatarUrl}
+                        statusLabel="Scheduled"
+                        pollJson={sp.poll_json}
+                        linkPreview={sp.link_preview_json}
+                        showActions
+                      />
                     )}
 
                     {sp.kind === 'squad' && (

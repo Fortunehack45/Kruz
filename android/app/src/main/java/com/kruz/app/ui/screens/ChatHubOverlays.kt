@@ -327,7 +327,7 @@ internal fun ChatHubRoomInfoView(
                                 )
                                 if (openThread.isAdmin) {
                                     Text(
-                                        "Edit group",
+                                        if (openThread.isGlobalSquare) "Manage Square" else "Edit group",
                                         color = p.btnSolidInk,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -341,17 +341,19 @@ internal fun ChatHubRoomInfoView(
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
                                     )
                                 }
-                                Text(
-                                    "Leave group",
-                                    color = p.crimson,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(p.bgCard)
-                                        .clickable { onShowLeaveConfirmChange(true) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                                )
+                                if (!openThread.isGlobalSquare) {
+                                    Text(
+                                        "Leave group",
+                                        color = p.crimson,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(p.bgCard)
+                                            .clickable { onShowLeaveConfirmChange(true) }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    )
+                                }
                             }
                         } else if (openThread != null) {
                             Text(
@@ -654,6 +656,7 @@ internal fun ChatHubRoomInfoView(
                                     .padding(horizontal = 10.dp, vertical = 3.dp),
                             )
                         }
+                        if (openThread?.isGlobalSquare != true) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -679,6 +682,7 @@ internal fun ChatHubRoomInfoView(
                                     }
                                 },
                             )
+                        }
                         }
                         if (openThread != null) {
                             Row(
@@ -950,10 +954,12 @@ internal fun ChatMessageActionAndCallOverlays(
     onEndCall: () -> Unit,
     onTogglePinMessage: (threadId: String, msgId: String) -> Unit = { _, _ -> },
     onOpenSeenBy: (ChatMessageItem) -> Unit = {},
+    onRefreshChats: () -> Unit = {},
     onToast: (String) -> Unit,
 ) {
     val p = LocalKruzPalette.current
     val clipboard = LocalClipboardManager.current
+    val modScope = rememberCoroutineScope()
             val menuMsg = actionMenuMsgId?.let { id -> messages.find { it.id == id && !it.unsent } }
             if (menuMsg != null) {
                 val menuIsMine = menuMsg.sender == "me"
@@ -1050,13 +1056,24 @@ internal fun ChatMessageActionAndCallOverlays(
                                 Text("Reply", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 Icon(KruzIcons.ArrowBendUpLeftBold, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
                             }
-                            if (openThread != null) {
+                            if (openThread != null && (!openThread.isGlobalSquare || openThread.isAdmin)) {
                                 val isMsgPinned = openThread.pinnedMessageIds.contains(menuMsg.id)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            onTogglePinMessage(openThread.id, menuMsg.id)
+                                            if (openThread.isGlobalSquare) {
+                                                modScope.launch {
+                                                    KruzSupabaseClient.squarePinMessage(menuMsg.id)
+                                                        .onSuccess {
+                                                            onToast(if (it.optBoolean("pinned")) "Message pinned in The Square" else "Message unpinned")
+                                                            onRefreshChats()
+                                                        }
+                                                        .onFailure { onToast(it.message ?: "Could not update pin") }
+                                                }
+                                            } else {
+                                                onTogglePinMessage(openThread.id, menuMsg.id)
+                                            }
                                             onDismissActionMenu()
                                         }
                                         .padding(horizontal = 18.dp, vertical = 13.dp),
@@ -1075,6 +1092,66 @@ internal fun ChatMessageActionAndCallOverlays(
                                         tint = if (isMsgPinned) p.brand else p.inkSecondary,
                                         modifier = Modifier.size(16.dp),
                                     )
+                                }
+                            }
+                            if (openThread?.isGlobalSquare == true && openThread.isAdmin && !menuIsMine) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onDismissActionMenu()
+                                            modScope.launch {
+                                                KruzSupabaseClient.squareDeleteMessage(menuMsg.id)
+                                                    .onSuccess { onToast("Message deleted"); onRefreshChats() }
+                                                    .onFailure { onToast(it.message ?: "Could not delete message") }
+                                            }
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 13.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("Delete message (Mod)", color = p.crimson, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Icon(KruzIcons.XBold, contentDescription = null, tint = p.crimson, modifier = Modifier.size(16.dp))
+                                }
+                                if (!menuMsg.senderId.isNullOrBlank()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val sid = menuMsg.senderId
+                                                onDismissActionMenu()
+                                                modScope.launch {
+                                                    KruzSupabaseClient.manageSquareMember(sid, "mute", 60)
+                                                        .onSuccess { onToast("Timed out user for 1h"); onRefreshChats() }
+                                                        .onFailure { onToast(it.message ?: "Could not time out") }
+                                                }
+                                            }
+                                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Timeout 1h", color = p.inkPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Icon(KruzIcons.SpeakerSimpleSlash, contentDescription = null, tint = p.inkSecondary, modifier = Modifier.size(16.dp))
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val sid = menuMsg.senderId
+                                                onDismissActionMenu()
+                                                modScope.launch {
+                                                    KruzSupabaseClient.manageSquareMember(sid, "ban", reason = "Violation of room guidelines")
+                                                        .onSuccess { onToast("Removed & banned from The Square"); onRefreshChats() }
+                                                        .onFailure { onToast(it.message ?: "Could not ban user") }
+                                                }
+                                            }
+                                            .padding(horizontal = 18.dp, vertical = 13.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Remove & Ban", color = p.crimson, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Icon(KruzIcons.MinusBold, contentDescription = null, tint = p.crimson, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                             if (openThread?.type == "group" && menuIsMine) {

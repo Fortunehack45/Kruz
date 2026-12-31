@@ -283,3 +283,215 @@ struct ChatRichBubbleContent: View {
         }
     }
 }
+
+struct SquareManageSheet: View {
+    let palette: KruzPalette
+    var onUpdated: (() -> Void)? = nil
+    var onToast: ((String) -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var tab = 0
+    @State private var loading = true
+    @State private var saving = false
+    @State private var canAdmin = false
+    @State private var title = "The Square"
+    @State private var description = ""
+    @State private var avatarUrl = ""
+    @State private var slowMode = 0
+    @State private var readOnly = false
+    @State private var members: [[String: Any]] = []
+    @State private var bans: [[String: Any]] = []
+    @State private var memberQuery = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                Picker("Tab", selection: $tab) {
+                    if canAdmin { Text("Settings").tag(0) }
+                    Text("Members (\(members.count))").tag(1)
+                    Text("Banned (\(bans.count))").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+
+                if loading {
+                    ProgressView().padding(32)
+                    Spacer()
+                } else if tab == 0 && canAdmin {
+                    Form {
+                        Section("Room Details") {
+                            TextField("Room name", text: $title)
+                            TextField("Description", text: $description)
+                            TextField("Profile image URL", text: $avatarUrl)
+                                .textInputAutocapitalization(.never)
+                        }
+                        Section("Slow Mode") {
+                            Picker("Slow mode", selection: $slowMode) {
+                                Text("Off").tag(0)
+                                Text("5s").tag(5)
+                                Text("15s").tag(15)
+                                Text("30s").tag(30)
+                                Text("60s").tag(60)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        Section {
+                            Toggle("Read-only lock", isOn: $readOnly)
+                        } footer: {
+                            Text("When enabled, only admins and moderators can send messages.")
+                        }
+                        Section {
+                            Button {
+                                saveSettings()
+                            } label: {
+                                Text(saving ? "Saving..." : "Save changes")
+                                    .frame(maxWidth: .infinity)
+                                    .font(.system(size: 15, weight: .bold))
+                            }
+                            .disabled(saving)
+                        }
+                    }
+                } else if tab == 1 {
+                    HStack(spacing: 8) {
+                        TextField("Search @handle...", text: $memberQuery)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                        Button("Find") { loadOverview(query: memberQuery) }
+                    }
+                    .padding(.horizontal, 16)
+
+                    List(Array(members.enumerated()), id: \.offset) { _, m in
+                        let uid = (m["user_id"] as? String) ?? ""
+                        let handle = (m["handle"] as? String) ?? ""
+                        let name = (m["display_name"] as? String) ?? handle
+                        let role = (m["role"] as? String) ?? "member"
+                        let isAdminRole = (role == "admin" || role == "owner")
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("\(name) (@\(handle)) · \(role)")
+                                .font(.system(size: 14, weight: .bold))
+                            if !isAdminRole && !uid.isEmpty {
+                                HStack(spacing: 12) {
+                                    if canAdmin {
+                                        Button(role == "mod" ? "Demote" : "Make Mod") {
+                                            act(userId: uid, handle: handle, action: role == "mod" ? "demote_mod" : "promote_mod")
+                                        }
+                                        .font(.system(size: 12, weight: .bold))
+                                    }
+                                    Button("Timeout 1h") {
+                                        act(userId: uid, handle: handle, action: "mute", durationMinutes: 60)
+                                    }
+                                    .font(.system(size: 12, weight: .semibold))
+                                    Button("Remove & Ban", role: .destructive) {
+                                        act(userId: uid, handle: handle, action: "ban", reason: "Violation of room guidelines")
+                                    }
+                                    .font(.system(size: 12, weight: .bold))
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                } else {
+                    if bans.isEmpty {
+                        Text("No banned accounts.")
+                            .foregroundColor(palette.inkMuted)
+                            .padding(32)
+                        Spacer()
+                    } else {
+                        List(Array(bans.enumerated()), id: \.offset) { _, b in
+                            let uid = (b["user_id"] as? String) ?? ""
+                            let handle = (b["handle"] as? String) ?? ""
+                            let reason = (b["reason"] as? String) ?? "Banned"
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("@\(handle)").font(.system(size: 14, weight: .bold))
+                                    Text(reason).font(.system(size: 12)).foregroundColor(palette.inkMuted)
+                                }
+                                Spacer()
+                                Button("Unban") {
+                                    act(userId: uid, handle: handle, action: "unban")
+                                }
+                                .font(.system(size: 12.5, weight: .bold))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 10)
+            .navigationTitle("Manage The Square")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .onAppear { loadOverview(query: "") }
+        }
+    }
+
+    private func loadOverview(query: String) {
+        loading = true
+        Task {
+            let res = await KruzBackendClient.shared.getTheSquareOverview(msgLimit: 20, memberQuery: query, memberLimit: 80)
+            await MainActor.run {
+                loading = false
+                if case .success(let obj) = res {
+                    canAdmin = (obj["can_admin"] as? Bool) ?? false
+                    if let sq = obj["square"] as? [String: Any] {
+                        title = (sq["title"] as? String) ?? "The Square"
+                        description = (sq["description"] as? String) ?? ""
+                        avatarUrl = (sq["avatar_url"] as? String) ?? ""
+                        slowMode = (sq["slow_mode_seconds"] as? Int) ?? 0
+                        readOnly = (sq["is_read_only"] as? Bool) ?? false
+                    }
+                    members = (obj["members"] as? [[String: Any]]) ?? []
+                    bans = (obj["bans"] as? [[String: Any]]) ?? []
+                    if !canAdmin && tab == 0 { tab = 1 }
+                }
+            }
+        }
+    }
+
+    private func saveSettings() {
+        saving = true
+        Task {
+            let res = await KruzBackendClient.shared.updateTheSquareSettings(
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                avatarUrl: avatarUrl.trimmingCharacters(in: .whitespacesAndNewlines),
+                slowModeSeconds: slowMode,
+                isReadOnly: readOnly
+            )
+            await MainActor.run {
+                saving = false
+                switch res {
+                case .success:
+                    onToast?("The Square updated")
+                    onUpdated?()
+                case .failure(let err):
+                    onToast?(err.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func act(userId: String, handle: String, action: String, durationMinutes: Int? = nil, reason: String = "") {
+        Task {
+            let res = await KruzBackendClient.shared.manageSquareMember(
+                targetUserId: userId,
+                action: action,
+                durationMinutes: durationMinutes,
+                reason: reason
+            )
+            await MainActor.run {
+                switch res {
+                case .success:
+                    onToast?("Updated @\(handle)")
+                    onUpdated?()
+                    loadOverview(query: memberQuery)
+                case .failure(let err):
+                    onToast?(err.localizedDescription)
+                }
+            }
+        }
+    }
+}
