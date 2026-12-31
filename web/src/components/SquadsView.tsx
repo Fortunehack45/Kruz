@@ -1530,6 +1530,21 @@ export function SquadsView({
                 {comm?.avatarUrl ? <img src={comm.avatarUrl} alt="" /> : commName.slice(0, 2).toUpperCase()}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="r-join-btn"
+                  aria-label="Share community link"
+                  title="Share community link"
+                  style={{ height: 34, width: 34, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                  onClick={() => void nativeShareUrl({
+                    title: `${commName} (${openCommunitySlug}) on Kruz`,
+                    text: comm?.description || `Join ${openCommunitySlug} on Kruz`,
+                    url: communityShareUrl(openCommunitySlug),
+                    onToast,
+                  })}
+                >
+                  <ShareFat size={14} weight="bold" />
+                </button>
                 {(comm?.isAdmin || commIsMod) && (
                   <>
                     <button

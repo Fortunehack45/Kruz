@@ -8,6 +8,7 @@ process.env.KRUZ_OG_WORKERS = '0';
 const {
   buildShareHtml,
   resolvePostPreviewMediaUrl,
+  resolvePostShareImage,
   stripTrackingParams,
 } = await import('../src/server.mjs');
 
@@ -103,4 +104,57 @@ test('buildShareHtml serves pure OG tags to crawlers and smart app-link redirect
   });
   assert.match(iosHtml, /kruz:\/\/g\/ABCD1234/);
   assert.match(iosHtml, /Continue on Web/);
+});
+
+test('resolvePostShareImage prefers post image/video cover, falls back to author avatar (summary), then unique OG card', () => {
+  // Image post -> post image (summary_large_image)
+  assert.deepEqual(
+    resolvePostShareImage({
+      id: 'p1',
+      media_json: [{ type: 'image', url: 'https://cdn.example.com/photo.jpg' }],
+      author: { avatar_url: 'https://cdn.example.com/avatar.jpg' },
+    }, 'https://kruz-production.up.railway.app'),
+    { imageUrl: 'https://cdn.example.com/photo.jpg', cardType: 'summary_large_image' },
+  );
+
+  // Video post WITH cover -> video cover (summary_large_image)
+  assert.deepEqual(
+    resolvePostShareImage({
+      id: 'p2',
+      media_json: [{ type: 'video', url: 'https://cdn.example.com/clip.mp4', thumbnail_url: 'https://cdn.example.com/cover.jpg' }],
+      author: { avatar_url: 'https://cdn.example.com/avatar.jpg' },
+    }, 'https://kruz-production.up.railway.app'),
+    { imageUrl: 'https://cdn.example.com/cover.jpg', cardType: 'summary_large_image' },
+  );
+
+  // Video post WITHOUT cover -> author avatar (compact summary card, NOT giant dark card)
+  assert.deepEqual(
+    resolvePostShareImage({
+      id: 'p3',
+      media_json: [{ type: 'video', url: 'https://cdn.example.com/clip.mp4' }],
+      author: { avatar_url: 'https://cdn.example.com/avatar.jpg' },
+    }, 'https://kruz-production.up.railway.app'),
+    { imageUrl: 'https://cdn.example.com/avatar.jpg', cardType: 'summary' },
+  );
+
+  // Text-only post -> author avatar (compact summary card)
+  assert.deepEqual(
+    resolvePostShareImage({
+      id: 'p4',
+      media_json: [],
+      author: { avatar_url: 'https://cdn.example.com/avatar.jpg' },
+    }, 'https://kruz-production.up.railway.app'),
+    { imageUrl: 'https://cdn.example.com/avatar.jpg', cardType: 'summary' },
+  );
+
+  // Text-only post where author has NO avatar -> unique /og/post/<id>.png fallback
+  assert.deepEqual(
+    resolvePostShareImage({
+      id: 'p5',
+      media_json: [],
+      created_at: '2026-12-31T10:00:00Z',
+      author: {},
+    }, 'https://kruz-production.up.railway.app'),
+    { imageUrl: 'https://kruz-production.up.railway.app/og/post/p5.png?v=2026-12-31T10%3A00%3A00Z', cardType: 'summary_large_image' },
+  );
 });

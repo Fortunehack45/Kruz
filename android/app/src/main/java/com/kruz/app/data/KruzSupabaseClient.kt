@@ -2416,18 +2416,16 @@ object KruzSupabaseClient {
             insertRow("messages", payload, bearerOverride = bearerOverride)
         }
 
-    suspend fun editMessage(messageId: String, newBody: String): Boolean = withContext(Dispatchers.IO) {
-        if (!Regex("^[0-9a-fA-F-]{36}$").matches(messageId)) return@withContext false
-        runCatching {
-            val body = JSONObject()
-                .put("body", newBody)
-                .put("edited_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
-                    timeZone = java.util.TimeZone.getTimeZone("UTC")
-                }.format(java.util.Date()))
-            val res = request("PATCH", "$SUPABASE_URL/rest/v1/messages?id=eq.$messageId", body.toString(), accessToken)
-            res.first in 200..299
-        }.getOrDefault(false)
-    }
+    suspend fun editChatMessage(messageId: String, newBody: String): Result<JSONObject> =
+        rpc(
+            "edit_chat_message",
+            JSONObject()
+                .put("p_message_id", messageId)
+                .put("p_body", newBody),
+        ).mapCatching { JSONObject(it) }
+
+    suspend fun editMessage(messageId: String, newBody: String): Boolean =
+        editChatMessage(messageId, newBody).isSuccess
 
     suspend fun unsendMessage(messageId: String): Boolean = withContext(Dispatchers.IO) {
         if (!Regex("^[0-9a-fA-F-]{36}$").matches(messageId)) return@withContext false

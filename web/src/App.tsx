@@ -4952,9 +4952,7 @@ export function App() {
                     );
                   }}
                   onEditMessage={(threadId, msgId, newText) => {
-                    if (authUserId && isUuid(msgId)) {
-                      void supabase.from('messages').update({ body: newText, edited_at: new Date().toISOString() }).eq('id', msgId).eq('sender_id', authUserId);
-                    }
+                    const prevThreads = threads;
                     setThreads((prev) =>
                       prev.map((t) => {
                         if (t.id !== threadId) return t;
@@ -4965,7 +4963,20 @@ export function App() {
                         return { ...t, messages: updated, subtitle: last?.id === msgId ? newText : t.subtitle };
                       }),
                     );
-                    showToast('Message edited');
+                    if (authUserId && isUuid(msgId)) {
+                      void supabase
+                        .rpc('edit_chat_message', { p_message_id: msgId, p_body: newText })
+                        .then(({ error }) => {
+                          if (error) {
+                            setThreads(prevThreads);
+                            showToast(error.message || 'Messages can only be edited within 15 minutes');
+                          } else {
+                            showToast('Message edited');
+                          }
+                        });
+                    } else {
+                      showToast('Message edited');
+                    }
                   }}
                   onUnsendMessage={(threadId, msgId) => {
                     if (authUserId && isUuid(msgId)) {

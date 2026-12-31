@@ -374,7 +374,7 @@ fun ComposeScreen(
         if (!kruzShouldAutoFetchPreview(detected)) return@LaunchedEffect
         if (detected in dismissedPreviewUrls) return@LaunchedEffect
         if (linkPreview?.url == detected) return@LaunchedEffect
-        kotlinx.coroutines.delay(550)
+        kotlinx.coroutines.delay(300)
         fetchingLinkPreview = true
         val fetched = com.kruz.app.data.KruzSupabaseClient.fetchLinkPreview(detected)
         fetchingLinkPreview = false

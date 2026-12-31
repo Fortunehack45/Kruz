@@ -539,10 +539,11 @@ export function PulseFeedView({
             ? (aSig.dwellMs / aSig.views) / 1000
             : 3.0;
         const negSignals = (aSig?.skips ?? 0) * 0.2;
+        const replyList = Array.isArray(post.replies) ? post.replies : [];
         return {
           likes: post.likes,
-          replies: post.replies.length,
-          authorReplies: post.replies.filter((r) => r.author.handle === post.author.handle).length,
+          replies: replyList.length,
+          authorReplies: replyList.filter((r) => r?.author?.handle === post.author.handle).length,
           reposts: post.reposts,
           quotes: post.quotes ?? 0,
           bookmarks: post.bookmarks ?? 0,

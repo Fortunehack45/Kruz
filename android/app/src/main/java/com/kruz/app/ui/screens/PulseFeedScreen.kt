@@ -146,6 +146,7 @@ fun PulseFeedScreen(
     onOpenPostMarket: (PulsePostItem) -> Unit = {},
     onOpenRepostMenu: (PulsePostItem) -> Unit = {},
     onQuotePost: (PulsePostItem) -> Unit = {},
+    onEditPost: ((PulsePostItem) -> Unit)? = null,
     onDeletePost: (String) -> Unit = {},
     pinnedPostId: String? = null,
     onTogglePinPost: (String) -> Unit = {},
@@ -260,26 +261,39 @@ fun PulseFeedScreen(
         if (isSelf) {
             val isPinned = pinnedPostId == post.id
             val curPerm = replyPermMap[post.id] ?: "Everyone"
-            return listOf(
-                KruzMenuAction(if (isPinned) "Unpin from profile" else "Pin to profile", if (isPinned) KruzIcons.PushPinFill else KruzIcons.PushPin) {
-                    onTogglePinPost(post.id)
-                    onToast(if (isPinned) "Unpinned from profile" else "Pinned to profile")
-                },
-                KruzMenuAction("Change who can reply", KruzIcons.Globe) {
-                    val next = when (curPerm) {
-                        "Everyone" -> "Campus only"
-                        "Campus only" -> "Followers"
-                        else -> "Everyone"
-                    }
-                    replyPermMap = replyPermMap + (post.id to next)
-                    onToast("Who can reply: $next")
-                },
-                KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) {
-                    onDeletePost(post.id)
-                    if (openPostId == post.id) onOpenPost(null)
-                    onToast("Post deleted")
-                },
-            )
+            return buildList {
+                if (onEditPost != null) {
+                    add(
+                        KruzMenuAction("Edit post", KruzIcons.PencilSimpleLine) {
+                            onEditPost(post)
+                        },
+                    )
+                }
+                add(
+                    KruzMenuAction(if (isPinned) "Unpin from profile" else "Pin to profile", if (isPinned) KruzIcons.PushPinFill else KruzIcons.PushPin) {
+                        onTogglePinPost(post.id)
+                        onToast(if (isPinned) "Unpinned from profile" else "Pinned to profile")
+                    },
+                )
+                add(
+                    KruzMenuAction("Change who can reply", KruzIcons.Globe) {
+                        val next = when (curPerm) {
+                            "Everyone" -> "Campus only"
+                            "Campus only" -> "Followers"
+                            else -> "Everyone"
+                        }
+                        replyPermMap = replyPermMap + (post.id to next)
+                        onToast("Who can reply: $next")
+                    },
+                )
+                add(
+                    KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) {
+                        onDeletePost(post.id)
+                        if (openPostId == post.id) onOpenPost(null)
+                        onToast("Post deleted")
+                    },
+                )
+            }
         }
         val isFollowed = isHandleFollowed(post.handle)
         return listOf(

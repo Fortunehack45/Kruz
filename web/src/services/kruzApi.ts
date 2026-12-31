@@ -1361,6 +1361,8 @@ export async function submitAccountAppeal(message: string): Promise<{ ok: boolea
 }
 
 export async function fetchMyFollowingHandles(): Promise<string[]> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData?.session?.user) return [];
   const { data, error } = await supabase.rpc('get_my_following_handles');
   if (error || !Array.isArray(data)) return [];
   const handles = data.map((h: any) => String(h || '').trim().replace(/^@+/, '').toLowerCase()).filter(Boolean);

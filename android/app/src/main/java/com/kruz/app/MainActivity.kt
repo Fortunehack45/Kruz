@@ -1271,6 +1271,7 @@ fun KruzAppRoot(
         if (activeTab != KruzTab.REELS) reelsCommentOpen = false
     }
     var selectedSquadCommunity by remember { mutableStateOf<String?>(null) }
+    var squadCommunityOpen by remember { mutableStateOf(false) }
     var showSquadSearch by remember { mutableStateOf(false) }
 
     var activeSheet by rememberSaveable(initialPreviewRoute) {
@@ -3194,7 +3195,7 @@ fun KruzAppRoot(
     val isExpanded = layoutInfo.widthClass == KruzWidthClass.EXPANDED
     val isFullBleed = activeTab == KruzTab.VIBE || activeTab == KruzTab.REELS
     val isThreadOpen = (activeTab == KruzTab.PULSE && openPulsePostId != null) ||
-        (activeTab == KruzTab.SQUADS && (openSquadPostId != null || squadEditorOpen))
+        (activeTab == KruzTab.SQUADS && (openSquadPostId != null || squadEditorOpen || squadCommunityOpen))
     val isChatRoomOpen = activeTab == KruzTab.CHAT && (chatRoomOpen || groupEditorOpen)
     val useFloatingChrome = isCompact && !isFullBleed && !isThreadOpen &&
         (activeTab == KruzTab.PULSE || activeTab == KruzTab.SQUADS)
@@ -4873,6 +4874,16 @@ fun KruzAppRoot(
                                 composeInitialMode = "Post"
                                 showCompose = true
                             },
+                            onEditPost = { post ->
+                                editTarget = com.kruz.app.ui.components.KruzEditTarget(
+                                    kind = "pulse",
+                                    id = post.id,
+                                    body = post.body,
+                                    mediaItems = post.mediaItems,
+                                    linkPreview = post.linkPreview,
+                                    editCount = post.editCount,
+                                )
+                            },
                             onDeletePost = deletePostEverywhere,
                             pinnedPostId = pinnedPostId,
                             onTogglePinPost = { id ->
@@ -5271,7 +5282,20 @@ fun KruzAppRoot(
                                 rootCommunityCampus = comm.campus
                                 rootCommunityEditorMode = "edit"
                             },
+                            onEditPost = { sq ->
+                                editTarget = com.kruz.app.ui.components.KruzEditTarget(
+                                    kind = "squad",
+                                    id = sq.id,
+                                    body = sq.body,
+                                    title = sq.title,
+                                    flair = sq.flair,
+                                    mediaItems = sq.mediaItems,
+                                    linkPreview = sq.linkPreview,
+                                    editCount = sq.editCount,
+                                )
+                            },
                             onEditorOpenChange = { squadEditorOpen = it },
+                            onCommunityOpenChange = { squadCommunityOpen = it },
                             onCreateCommunity = { form ->
                                 scope.launch {
                                     val iconUrl = form.avatarBytes?.let { KruzSupabaseClient.uploadMedia("communities", "icon.jpg", it) }
@@ -5879,6 +5903,7 @@ fun KruzAppRoot(
                                             }
                                         },
                                         onEditComment = { reelId, commentId, newText ->
+                                            val prevReels = reels
                                             reels = reels.map { r ->
                                                 if (r.id != reelId) r
                                                 else r.copy(
@@ -5889,9 +5914,15 @@ fun KruzAppRoot(
                                                 )
                                             }
                                             if (KruzSupabaseClient.isSignedIn) {
+                                                val resolvedId = tempToRealCommentIds[commentId] ?: commentId
                                                 scope.launch {
-                                                    val res = KruzSupabaseClient.editOwnComment(commentId, newText)
-                                                    if (res.isFailure) showToast("Could not update comment")
+                                                    val res = KruzSupabaseClient.editOwnComment(resolvedId, newText)
+                                                    if (res.isFailure) {
+                                                        reels = prevReels
+                                                        showToast(res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "Could not update comment")
+                                                    } else {
+                                                        showToast("Comment updated")
+                                                    }
                                                 }
                                             }
                                         },
@@ -6501,7 +6532,9 @@ fun KruzAppRoot(
                                                     if (srv.id != serverId) srv
                                                     else srv.copy(channels = srv.channels.map { ch -> if (ch.id != channelId) ch else ch.copy(messages = ch.messages.map(::editMsg)) })
                                                 }
+                                                showToast("Message edited")
                                             } else {
+                                                val prevChats = chats
                                                 chats = chats.map { t ->
                                                     if (t.id != threadId) t
                                                     else {
@@ -6509,11 +6542,20 @@ fun KruzAppRoot(
                                                         t.copy(messages = updated, subtitle = if (updated.lastOrNull()?.id == msgId) newText else t.subtitle)
                                                     }
                                                 }
-                                                if (KruzSupabaseClient.isSignedIn) {
-                                                    scope.launch { KruzSupabaseClient.editMessage(msgId, newText) }
+                                                if (KruzSupabaseClient.isSignedIn && Regex("^[0-9a-fA-F-]{36}$").matches(msgId)) {
+                                                    scope.launch {
+                                                        val res = KruzSupabaseClient.editChatMessage(msgId, newText)
+                                                        if (res.isFailure) {
+                                                            chats = prevChats
+                                                            showToast(res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: "Messages can only be edited within 15 minutes")
+                                                        } else {
+                                                            showToast("Message edited")
+                                                        }
+                                                    }
+                                                } else {
+                                                    showToast("Message edited")
                                                 }
                                             }
-                                            showToast("Message edited")
                                         },
                                         onUnsendMessage = { threadId, msgId, isServer, serverId, channelId ->
                                             fun unsendMsg(m: ChatMessageItem): ChatMessageItem =

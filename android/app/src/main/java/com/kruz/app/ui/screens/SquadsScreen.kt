@@ -167,7 +167,9 @@ fun SquadsScreen(
     onToggleJoinCommunity: (String) -> Unit = {},
     onRequestCreateCommunity: () -> Unit = {},
     onRequestEditCommunity: (CommunityItem) -> Unit = {},
+    onEditPost: ((SquadThreadItem) -> Unit)? = null,
     onEditorOpenChange: (Boolean) -> Unit = {},
+    onCommunityOpenChange: (Boolean) -> Unit = {},
     topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 0.dp,
     onToast: (String) -> Unit = {},
@@ -193,6 +195,12 @@ fun SquadsScreen(
     }
     var openCommunitySlug by remember(initialOpenCommunityPage) {
         mutableStateOf(initialOpenCommunityPage?.takeIf { it.isNotBlank() })
+    }
+    LaunchedEffect(openCommunitySlug) {
+        onCommunityOpenChange(!openCommunitySlug.isNullOrBlank())
+    }
+    DisposableEffect(Unit) {
+        onDispose { onCommunityOpenChange(false) }
     }
     LaunchedEffect(initialOpenCommunityPage) {
         if (!initialOpenCommunityPage.isNullOrBlank()) {
@@ -223,6 +231,13 @@ fun SquadsScreen(
     fun squadMenuActions(post: SquadThreadItem): List<KruzMenuAction> = buildList {
         val isMine = currentUserHandle.isNotBlank() && post.author.equals(currentUserHandle, ignoreCase = true)
         if (isMine) {
+            if (onEditPost != null) {
+                add(
+                    KruzMenuAction("Edit post", KruzIcons.PencilSimpleLine) {
+                        onEditPost(post)
+                    },
+                )
+            }
             add(
                 KruzMenuAction("Delete post", KruzIcons.XBold, destructive = true) {
                     onDeletePost(post.id)
@@ -493,6 +508,12 @@ fun SquadsScreen(
                             onCommunityClick = { openCommunitySlug = it },
                         )
                         val activeSqMedia = activePost.effectiveMedia
+                        if (activePost.linkPreview != null) {
+                            com.kruz.app.ui.components.KruzLinkPreviewCard(
+                                preview = activePost.linkPreview,
+                                compact = false,
+                            )
+                        }
                         if (activeSqMedia.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
                             KruzMediaGrid(
@@ -1167,7 +1188,25 @@ fun SquadsScreen(
                                         .clickable { onComposeInCommunity(normSlug) },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("+ Post in $normSlug", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("+ Post in $normSlug", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(p.bgCard)
+                                        .border(1.dp, p.borderHairline, CircleShape)
+                                        .clickable {
+                                            com.kruz.app.util.KruzShareHelper.shareLink(
+                                                commCtx,
+                                                "$cTitle ($normSlug) on Kruz",
+                                                comm?.description.orEmpty(),
+                                                com.kruz.app.util.KruzShareHelper.communityUrl(normSlug),
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(KruzIcons.ShareFat, contentDescription = "Share community link", tint = p.inkPrimary, modifier = Modifier.size(16.dp))
                                 }
                                 if (canEditComm && comm != null) {
                                     Row(

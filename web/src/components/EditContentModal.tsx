@@ -64,6 +64,7 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
   const isReel = target.kind === 'reel';
   const maxChars = isComment ? 1200 : 2000;
   const editsRemaining = Math.max(0, 10 - (target.editCount ?? 0));
+  void editsRemaining;
   const mentionQ = activeMentionQuery(body);
 
   useEffect(() => {
@@ -196,7 +197,7 @@ export function EditContentModal({ target, onSaved, onClose, onToast }: EditCont
               Edit {isComment ? 'reply' : isReel ? 'reel' : isSquad ? 'squad post' : 'post'}
             </strong>
             <div style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-              {editsRemaining} {editsRemaining === 1 ? 'edit' : 'edits'} left · Version history saved
+              Editable within 15 min · History saved
             </div>
           </div>
           <button

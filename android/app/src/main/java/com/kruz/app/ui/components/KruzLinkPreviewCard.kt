@@ -72,8 +72,8 @@ fun kruzExtractFirstUrl(text: String): String? {
 
 fun kruzShouldAutoFetchPreview(url: String): Boolean =
     runCatching {
-        val host = URI(url).host?.lowercase() ?: return false
-        !host.endsWith("kruzsocial.xyz")
+        val scheme = URI(url).scheme?.lowercase()
+        scheme == "http" || scheme == "https"
     }.getOrDefault(false)
 
 /**

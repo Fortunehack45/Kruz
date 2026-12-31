@@ -1,4 +1,6 @@
-import { KRUZ_API_BASE } from '../services/kruzApi';
+const KRUZ_LINK_PREVIEW_API_BASE = String(
+  ((import.meta as any)?.env?.VITE_KRUZ_API_URL) || 'https://kruz-production.up.railway.app',
+).replace(/\/+$/, '');
 
 export interface LinkPreviewData {
   url: string;
@@ -9,7 +11,6 @@ export interface LinkPreviewData {
 }
 
 const URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>()"']+)/i;
-const KRUZ_SELF_HOST_RE = /(?:^|\.)kruzsocial\.xyz$/i;
 
 export function isSafeHttpUrl(raw?: string | null): boolean {
   if (!raw) return false;
@@ -53,12 +54,7 @@ export function normalizeLinkPreview(raw: any): LinkPreviewData | null {
 }
 
 export function shouldAutoFetchPreview(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return !KRUZ_SELF_HOST_RE.test(u.hostname);
-  } catch {
-    return false;
-  }
+  return isSafeHttpUrl(url);
 }
 
 const clientCache = new Map<string, LinkPreviewData | null>();
@@ -68,7 +64,7 @@ export async function fetchLinkPreviewClient(url: string, signal?: AbortSignal):
   if (!isSafeHttpUrl(key)) return null;
   if (clientCache.has(key)) return clientCache.get(key) ?? null;
   try {
-    const endpoint = `${KRUZ_API_BASE.replace(/\/+$/, '')}/v1/link-preview?url=${encodeURIComponent(key)}`;
+    const endpoint = `${KRUZ_LINK_PREVIEW_API_BASE}/v1/link-preview?url=${encodeURIComponent(key)}`;
     const res = await fetch(endpoint, { signal });
     if (!res.ok) {
       clientCache.set(key, null);

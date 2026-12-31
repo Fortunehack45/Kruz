@@ -306,14 +306,18 @@ function resolveApproxLocationFromHeaders(req) {
   return parts.join(', ') || null;
 }
 
-function sendPng(res, buf) {
+function sendPng(reqOrRes, resOrBuf, maybeBuf) {
+  const hasReq = Boolean(maybeBuf);
+  const req = hasReq ? reqOrRes : null;
+  const res = hasReq ? resOrBuf : reqOrRes;
+  const buf = hasReq ? maybeBuf : resOrBuf;
   if (res.headersSent || res.writableEnded) return;
   res.writeHead(200, {
     'Content-Type': 'image/png',
     'Content-Length': buf.length,
     'Cache-Control': 'public, max-age=300, s-maxage=900',
   });
-  res.end(buf);
+  res.end(req?.method === 'HEAD' ? undefined : buf);
 }
 
 // ─── Sliding-Window Rate Limiter ──────────────────────────────────────────────
@@ -502,12 +506,30 @@ export function buildShareHtml({ title, description, canonicalUrl, imageUrl, ogT
 function sendShareHtml(req, res, opts) {
   if (res.headersSent || res.writableEnded) return;
   const html = buildShareHtml({ ...opts, userAgent: String(req?.headers?.['user-agent'] || '') });
+  const buf = Buffer.from(html, 'utf8');
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': buf.length,
     'Cache-Control': 'public, max-age=120, s-maxage=300',
     'Vary': 'User-Agent',
   });
-  res.end(html);
+  res.end(req?.method === 'HEAD' ? undefined : buf);
+}
+
+export function resolvePostShareImage(post, publicApiUrl = PUBLIC_API_URL) {
+  const previewMedia = resolvePostPreviewMediaUrl(post);
+  if (previewMedia) {
+    return { imageUrl: previewMedia, cardType: 'summary_large_image' };
+  }
+  const authorAvatar = String(post?.author?.avatar_url || '').trim();
+  if (/^https?:\/\//i.test(authorAvatar)) {
+    return { imageUrl: authorAvatar, cardType: 'summary' };
+  }
+  const ver = encodeURIComponent(String(post?.edited_at || post?.created_at || '1'));
+  return {
+    imageUrl: `${publicApiUrl}/og/post/${encodeURIComponent(String(post?.id || ''))}.png?v=${ver}`,
+    cardType: 'summary_large_image',
+  };
 }
 
 export function resolvePostPreviewMediaUrl(post) {
@@ -623,8 +645,98 @@ function resolvePreviewImageUrl(rawImg, baseUrl) {
   return '';
 }
 
+function parseInternalKruzShareTarget(rawUrl) {
+  let u;
+  try { u = new URL(String(rawUrl || '').trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase();
+  if (host !== 'app.kruzsocial.xyz' && host !== 'kruzsocial.xyz' && host !== 'www.kruzsocial.xyz') return null;
+  const m = u.pathname.match(/^\/(post|p|u|k|g)\/([^/]+)\/?$/i);
+  if (!m) return null;
+  return {
+    type: m[1].toLowerCase(),
+    id: decodeURIComponent(m[2]),
+    canonicalUrl: `${PUBLIC_APP_URL}/${m[1].toLowerCase() === 'p' ? 'post' : m[1].toLowerCase()}/${encodeURIComponent(decodeURIComponent(m[2]))}`,
+  };
+}
+
+async function resolveInternalKruzLinkPreview(rawUrl) {
+  const target = parseInternalKruzShareTarget(rawUrl);
+  if (!target) return null;
+  if (target.type === 'post' || target.type === 'p') {
+    const post = await fetchPostForOg(target.id);
+    if (!post) return null;
+    const author = post.author || {};
+    const aName = author.display_name || author.handle || 'Kruz User';
+    const aHandle = author.handle || 'kruz_user';
+    const desc = String(post.title ? `${post.title}: ${post.body || ''}` : post.body || 'Shared on Kruz').slice(0, 260);
+    const { imageUrl } = resolvePostShareImage(post, PUBLIC_API_URL);
+    return {
+      ok: true,
+      url: `${PUBLIC_APP_URL}/post/${encodeURIComponent(post.id)}`,
+      siteName: 'Kruz',
+      title: `${aName} (@${aHandle}) on Kruz`,
+      description: desc,
+      image: imageUrl,
+    };
+  }
+  if (target.type === 'u') {
+    const cleanHandle = target.id.replace(/^@+/, '');
+    const profile = await fetchProfileForOg(cleanHandle);
+    if (!profile) return null;
+    const pName = profile.display_name || profile.handle;
+    return {
+      ok: true,
+      url: `${PUBLIC_APP_URL}/u/${encodeURIComponent(profile.handle)}`,
+      siteName: 'Kruz',
+      title: `${pName} (@${profile.handle})`,
+      description: String(profile.bio || `${pName} on Kruz · ${profile.followers_count || 0} followers`).slice(0, 260),
+      image: /^https?:\/\//i.test(String(profile.avatar_url || '')) ? String(profile.avatar_url) : `${PUBLIC_API_URL}/og/u/${encodeURIComponent(profile.handle)}.png`,
+    };
+  }
+  if (target.type === 'k') {
+    const comm = await fetchCommunityForOg(target.id);
+    if (!comm) return null;
+    const cleanSlug = String(comm.slug || '').replace(/^k\//i, '');
+    const count = Number(comm.members_count || 0);
+    const iconUrl = /^https?:\/\//i.test(String(comm.icon_url || '').trim()) ? String(comm.icon_url).trim() : '';
+    return {
+      ok: true,
+      url: `${PUBLIC_APP_URL}/k/${encodeURIComponent(cleanSlug)}`,
+      siteName: 'Kruz Squads',
+      title: `${comm.name} (${comm.slug})`,
+      description: String(comm.description || `Join ${comm.slug} · ${count} ${count === 1 ? 'member' : 'members'}`).slice(0, 260),
+      image: iconUrl || `${PUBLIC_API_URL}/og/k/${encodeURIComponent(cleanSlug)}.png`,
+    };
+  }
+  if (target.type === 'g') {
+    const group = await fetchGroupForOg(target.id);
+    if (!group) return null;
+    const ref = group.invite_code || group.id;
+    const count = Number(group.members_count || 0);
+    const avatarUrl = /^https?:\/\//i.test(String(group.avatar_url || '').trim()) ? String(group.avatar_url).trim() : '';
+    return {
+      ok: true,
+      url: `${PUBLIC_APP_URL}/g/${encodeURIComponent(ref)}`,
+      siteName: 'Kruz Group',
+      title: `${group.title}`,
+      description: String(group.description || `Join this group chat · ${count} ${count === 1 ? 'member' : 'members'}`).slice(0, 260),
+      image: avatarUrl || `${PUBLIC_API_URL}/og/g/${encodeURIComponent(ref)}.png`,
+    };
+  }
+  return null;
+}
+
 export async function fetchLinkPreview(rawUrl) {
   const cleanedInput = stripTrackingParams(rawUrl);
+  const internalTarget = parseInternalKruzShareTarget(cleanedInput);
+  if (internalTarget) {
+    try {
+      const internal = await resolveInternalKruzLinkPreview(cleanedInput);
+      if (internal) return internal;
+    } catch {
+      // fall through to HTTP fetch
+    }
+  }
   const cached = getCachedLinkPreview(cleanedInput);
   if (cached) return cached;
 
@@ -634,7 +746,7 @@ export async function fetchLinkPreview(rawUrl) {
     const fetched = await fetchWithSafeRedirects(cleanedInput, {
       signal: controller.signal,
       headers: {
-        'User-Agent': `KruzLinkPreview/1.0 (+${PUBLIC_APP_URL})`,
+        'User-Agent': `KruzLinkPreviewBot/1.0 (+${PUBLIC_APP_URL})`,
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       },
     });
@@ -1002,33 +1114,34 @@ const server = http.createServer(async (req, res) => {
       return sendJson(req, res, 200, manifest);
     }
 
-    // ─── Dynamic Open Graph Preview Images (1200x630 PNG) ──────────────────────
-    if (req.method === 'GET' && url.pathname === '/og/default.png') {
-      return sendPng(res, await renderDefaultOgPng());
+    // ─── Dynamic Open Graph Preview Images (GET + HEAD) ────────────────────────
+    const isGetOrHead = req.method === 'GET' || req.method === 'HEAD';
+    if (isGetOrHead && url.pathname === '/og/default.png') {
+      return sendPng(req, res, await renderDefaultOgPng());
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/og/post/')) {
+    if (isGetOrHead && url.pathname.startsWith('/og/post/')) {
       const id = decodeURIComponent(url.pathname.slice('/og/post/'.length)).replace(/\.png$/i, '');
       const post = await fetchPostForOg(id);
-      return sendPng(res, await renderPostOgPng(post));
+      return sendPng(req, res, await renderPostOgPng(post));
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/og/u/')) {
+    if (isGetOrHead && url.pathname.startsWith('/og/u/')) {
       const handle = decodeURIComponent(url.pathname.slice('/og/u/'.length)).replace(/\.png$/i, '');
       const profile = await fetchProfileForOg(handle);
-      return sendPng(res, await renderProfileOgPng(profile));
+      return sendPng(req, res, await renderProfileOgPng(profile));
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/og/k/')) {
+    if (isGetOrHead && url.pathname.startsWith('/og/k/')) {
       const slug = decodeURIComponent(url.pathname.slice('/og/k/'.length)).replace(/\.png$/i, '');
       const comm = await fetchCommunityForOg(slug);
-      return sendPng(res, await renderCommunityOgPng(comm));
+      return sendPng(req, res, await renderCommunityOgPng(comm));
     }
-    if (req.method === 'GET' && url.pathname.startsWith('/og/g/')) {
+    if (isGetOrHead && url.pathname.startsWith('/og/g/')) {
       const code = decodeURIComponent(url.pathname.slice('/og/g/'.length)).replace(/\.png$/i, '');
       const group = await fetchGroupForOg(code);
-      return sendPng(res, await renderGroupOgPng(group));
+      return sendPng(req, res, await renderGroupOgPng(group));
     }
 
-    // ─── Crawler-Aware Share HTML Routes ───────────────────────────────────────
-    if (req.method === 'GET' && (url.pathname.startsWith('/share/post/') || url.pathname.startsWith('/share/p/'))) {
+    // ─── Crawler-Aware Share HTML Routes (GET + HEAD) ──────────────────────────
+    if (isGetOrHead && (url.pathname.startsWith('/share/post/') || url.pathname.startsWith('/share/p/'))) {
       const prefix = url.pathname.startsWith('/share/post/') ? '/share/post/' : '/share/p/';
       const id = decodeURIComponent(url.pathname.slice(prefix.length)).replace(/\/+$/, '');
       const post = await fetchPostForOg(id);
@@ -1044,21 +1157,20 @@ const server = http.createServer(async (req, res) => {
       const aName = author.display_name || author.handle || 'Kruz User';
       const aHandle = author.handle || 'kruz_user';
       const desc = String(post.title ? `${post.title}: ${post.body || ''}` : post.body || 'Shared on Kruz').slice(0, 200);
-      const previewMedia = resolvePostPreviewMediaUrl(post);
-      const ver = encodeURIComponent(String(post.edited_at || post.created_at || '1'));
-      // Image posts -> post image, video posts -> video cover/thumbnail, link posts -> link preview image,
-      // otherwise unique generated post card (never author.avatar_url).
-      const imageUrl = previewMedia || `${PUBLIC_API_URL}/og/post/${encodeURIComponent(post.id)}.png?v=${ver}`;
+      // Image post -> post image; video post -> video cover/thumbnail; link post -> link preview image;
+      // no image/video cover -> author's profile picture (compact summary card); last resort -> unique generated OG card.
+      const { imageUrl, cardType } = resolvePostShareImage(post, PUBLIC_API_URL);
       return sendShareHtml(req, res, {
         title: `${aName} (@${aHandle}) on Kruz`,
         description: desc,
         canonicalUrl: `${PUBLIC_APP_URL}/post/${encodeURIComponent(post.id)}`,
         imageUrl,
+        cardType,
         ogType: 'article',
       });
     }
 
-    if (req.method === 'GET' && url.pathname.startsWith('/share/u/')) {
+    if (isGetOrHead && url.pathname.startsWith('/share/u/')) {
       const handle = decodeURIComponent(url.pathname.slice('/share/u/'.length)).replace(/^@+/, '').replace(/\/+$/, '');
       const profile = await fetchProfileForOg(handle);
       if (!profile) {
@@ -1081,7 +1193,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (req.method === 'GET' && url.pathname.startsWith('/share/k/')) {
+    if (isGetOrHead && url.pathname.startsWith('/share/k/')) {
       const rawSlug = decodeURIComponent(url.pathname.slice('/share/k/'.length)).replace(/\/+$/, '');
       const comm = await fetchCommunityForOg(rawSlug);
       if (!comm) {
@@ -1106,7 +1218,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    if (req.method === 'GET' && url.pathname.startsWith('/share/g/')) {
+    if (isGetOrHead && url.pathname.startsWith('/share/g/')) {
       const code = decodeURIComponent(url.pathname.slice('/share/g/'.length)).replace(/\/+$/, '');
       const group = await fetchGroupForOg(code);
       if (!group) {

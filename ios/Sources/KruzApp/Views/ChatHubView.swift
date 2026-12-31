@@ -1010,11 +1010,26 @@ struct ChatHubView: View {
         guard !trimmed.isEmpty else { return }
         let tid = thread.wrappedValue.id
         if let editId = editingMsgId, let mi = thread.wrappedValue.messages.firstIndex(where: { $0.id == editId }) {
+            let prevText = thread.wrappedValue.messages[mi].text
+            let prevEdited = thread.wrappedValue.messages[mi].edited
             thread.wrappedValue.messages[mi].text = trimmed
             thread.wrappedValue.messages[mi].edited = true
             editingMsgId = nil
             draft = ""
-            Task { _ = await KruzBackendClient.shared.editMessage(messageId: editId, newBody: trimmed) }
+            Task {
+                let res = await KruzBackendClient.shared.editChatMessageResult(messageId: editId, newBody: trimmed)
+                await MainActor.run {
+                    if !res.ok {
+                        if let idx = thread.wrappedValue.messages.firstIndex(where: { $0.id == editId }) {
+                            thread.wrappedValue.messages[idx].text = prevText
+                            thread.wrappedValue.messages[idx].edited = prevEdited
+                        }
+                        onToast?(res.error ?? "Messages can only be edited within 15 minutes")
+                    } else {
+                        onToast?("Message edited")
+                    }
+                }
+            }
             return
         }
         let replyId = replyTarget?.id

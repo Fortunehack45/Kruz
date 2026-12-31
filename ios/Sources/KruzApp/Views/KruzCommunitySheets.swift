@@ -114,23 +114,40 @@ struct CommunityDetailView: View {
                                 .foregroundColor(palette.inkMuted)
                         }
                         Spacer()
-                        Button {
-                            let joining = !community.joined
-                            community.joined = joining
-                            community.membersCount = max(0, community.membersCount + (joining ? 1 : -1))
-                            Task {
-                                _ = joining
-                                    ? await KruzBackendClient.shared.joinCommunity(slug: community.slug)
-                                    : await KruzBackendClient.shared.leaveCommunity(slug: community.slug)
-                            }
-                            onToast(joining ? "Joined \(community.slug)" : "Left \(community.slug)")
-                        } label: {
-                            Text(community.joined ? "Joined" : "Join")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(community.joined ? palette.inkPrimary : palette.btnSolidInk)
-                                .padding(.horizontal, 16)
+                        HStack(spacing: 8) {
+                            Button { showShareSheet = true } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                    Text("Share")
+                                        .font(.system(size: 12.5, weight: .bold))
+                                }
+                                .foregroundColor(palette.inkPrimary)
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(Capsule().fill(community.joined ? palette.bgCard : palette.btnSolidBg))
+                                .background(Capsule().fill(palette.bgCard))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Share community link")
+
+                            Button {
+                                let joining = !community.joined
+                                community.joined = joining
+                                community.membersCount = max(0, community.membersCount + (joining ? 1 : -1))
+                                Task {
+                                    _ = joining
+                                        ? await KruzBackendClient.shared.joinCommunity(slug: community.slug)
+                                        : await KruzBackendClient.shared.leaveCommunity(slug: community.slug)
+                                }
+                                onToast(joining ? "Joined \(community.slug)" : "Left \(community.slug)")
+                            } label: {
+                                Text(community.joined ? "Joined" : "Join")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(community.joined ? palette.inkPrimary : palette.btnSolidInk)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 8)
+                                    .background(Capsule().fill(community.joined ? palette.bgCard : palette.btnSolidBg))
+                            }
                         }
                     }
                     .padding(.horizontal, 16)

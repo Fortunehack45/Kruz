@@ -1571,8 +1571,21 @@ public final class KruzBackendClient {
     }
 
     public func editMessage(messageId: String, newBody: String) async -> Bool {
-        let iso = ISO8601DateFormatter().string(from: Date())
-        return await patchTable("messages", query: "id=eq.\(messageId)", payload: ["body": newBody, "edited_at": iso])
+        let res = await editChatMessageResult(messageId: messageId, newBody: newBody)
+        return res.ok
+    }
+
+    public func editChatMessageResult(messageId: String, newBody: String) async -> (ok: Bool, error: String?) {
+        let res = await callRPCResult("edit_chat_message", body: [
+            "p_message_id": messageId,
+            "p_body": newBody,
+        ])
+        switch res {
+        case .success:
+            return (true, nil)
+        case .failure(let err):
+            return (false, err.localizedDescription)
+        }
     }
 
     public func unsendMessage(messageId: String) async -> Bool {

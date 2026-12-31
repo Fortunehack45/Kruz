@@ -177,7 +177,7 @@ fun KruzEditContentSheet(
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        "$editsRemaining ${if (editsRemaining == 1) "edit" else "edits"} remaining",
+                        "Editable within 15 min · History saved",
                         color = p.inkMuted,
                         fontSize = 11.5.sp,
                     )

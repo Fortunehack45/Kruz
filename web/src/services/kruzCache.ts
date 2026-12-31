@@ -312,6 +312,16 @@ export function loadWebSnapshot(uid?: string | null): KruzWebSnapshot | null {
     const parsed = JSON.parse(raw) as KruzWebSnapshot;
     if (!parsed || typeof parsed !== 'object') return null;
     if (parsed.profile?.id && parsed.profile.id !== resolvedUid) return null;
+    if (Array.isArray(parsed.posts)) {
+      parsed.posts = parsed.posts
+        .filter((p) => p && typeof p === 'object' && p.id && p.author && typeof p.author.handle === 'string')
+        .map((p) => ({
+          ...p,
+          replies: Array.isArray(p.replies) ? p.replies : [],
+        }));
+    } else {
+      parsed.posts = [];
+    }
     return parsed;
   } catch {
     return null;
